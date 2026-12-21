@@ -25,6 +25,8 @@ import java.util.LinkedHashSet;
 import java.util.stream.Collectors;
 
 import grails.proxy.SystemPropertiesAuthenticator;
+import org.apache.grails.version.GrailsReleaseType;
+import org.apache.grails.version.GrailsVersion;
 
 /**
  * The purpose of this class is to download the expanded Grails wrapper jars into GRAILS_WRAPPER_HOME (defaults to `.grails` in the user home folder)
@@ -43,8 +45,8 @@ public class GrailsWrapper {
     }
 
     public void execute(String[] args) throws Exception {
-        GrailsVersion preferredGrailsVersion = GrailsVersion.getPreferredGrailsVersion();
-        LinkedHashSet<GrailsReleaseType> allowedTypes = GrailsVersion.getAllowedReleaseTypes(preferredGrailsVersion, this);
+        GrailsVersion preferredGrailsVersion = GrailsVersionPreferences.getPreferredGrailsVersion();
+        LinkedHashSet<GrailsReleaseType> allowedTypes = GrailsVersionPreferences.getAllowedReleaseTypes(preferredGrailsVersion, this);
 
         GrailsUpdater updater = new GrailsUpdater(allowedTypes, preferredGrailsVersion);
         boolean forceUpdate = (args.length > 0 && args[0].trim().equals("update-wrapper"));
