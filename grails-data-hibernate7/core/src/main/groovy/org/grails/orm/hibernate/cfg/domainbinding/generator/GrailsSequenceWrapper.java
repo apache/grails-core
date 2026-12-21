@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.cfg.domainbinding.generator;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
@@ -33,11 +34,15 @@ import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment;
 import org.hibernate.generator.Generator;
 import org.hibernate.generator.GeneratorCreationContext;
 import org.hibernate.id.Configurable;
+import org.hibernate.id.IdentityGenerator;
+import org.hibernate.mapping.SimpleValue;
 
+import org.grails.datastore.mapping.model.ValueGenerator;
 import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity;
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 
+import static org.grails.orm.hibernate.cfg.domainbinding.generator.GrailsSequenceGeneratorEnum.NATIVE;
 import static org.grails.orm.hibernate.cfg.domainbinding.generator.GrailsSequenceGeneratorEnum.fromName;
 
 public class GrailsSequenceWrapper {
@@ -52,7 +57,31 @@ public class GrailsSequenceWrapper {
         return fromName(name)
                 .map(generator -> GrailsSequenceGeneratorEnum.getGenerator(
                         generator, context, mappedId, domainClass, jdbcEnvironment, namingStrategy))
-                .orElseGet(() -> createCustomGenerator(name, context, mappedId));
+                .orElseGet(() -> createFallbackGenerator(
+                        name, context, mappedId, domainClass, jdbcEnvironment, namingStrategy));
+    }
+
+    private Generator createFallbackGenerator(
+            String name,
+            GeneratorCreationContext context,
+            HibernateSimpleIdentity mappedId,
+            GrailsHibernatePersistentEntity domainClass,
+            JdbcEnvironment jdbcEnvironment,
+            PersistentEntityNamingStrategy namingStrategy) {
+        if (isGormGenerator(name)) {
+            return GrailsSequenceGeneratorEnum.getGenerator(
+                    NATIVE, context, mappedId, domainClass, jdbcEnvironment, namingStrategy);
+        }
+        return createCustomGenerator(name, context, mappedId);
+    }
+
+    private boolean isGormGenerator(String name) {
+        try {
+            ValueGenerator.valueOf(name.toUpperCase(Locale.ENGLISH));
+            return true;
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
     }
 
     private Generator createCustomGenerator(
@@ -69,6 +98,9 @@ public class GrailsSequenceWrapper {
 
         Generator generator = instantiateGenerator(name, generatorClass.asSubclass(Generator.class));
         configureGenerator(generator, context, mappedId);
+        if (generator instanceof IdentityGenerator && context.getValue() instanceof SimpleValue value) {
+            value.setColumnToIdentity();
+        }
         return generator;
     }
 
