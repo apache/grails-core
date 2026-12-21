@@ -1891,13 +1891,6 @@ When a plugin is compiled incrementally (in an IDE or with Gradle's incremental 
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0 or 8.0.1.
 
-## Hibernate 7 Custom Identifier Generators
-
-- **An `id` mapping whose `generator` is the fully qualified name of a custom Hibernate `Generator` now constructs, configures and uses that class.** Grails 8.0.0 and 8.0.1 accepted the mapping but used the database's native generator instead. Recognized GORM strategy names such as `auto`, `seqhilo`, `guid`, `foreign` and `select` continue to use the native fallback and are not treated as class names.
-- Search domain mappings for a class name in `id generator:`. The class must implement Hibernate's `Generator` contract and have a no-argument constructor. Check that mapping `params` are valid for its configuration and that any database objects it exports can be created in every target database.
-- A custom class that extends Hibernate's `IdentityGenerator` now marks the mapped column as an identity column, so test schema creation and a save without assigning an id.
-- This can change the ids and database objects produced by an existing mapping that relied on the unintended native fallback. To keep the earlier result, replace the custom class name with `id generator: 'native'` explicitly. No setting restores the fallback while retaining the custom class name.
-
 ## Nested Objects Are Bound by Their Own White List
 
 - **In the permissive mode a nested object is bound by its own generated white list again, as in Grails 7.** In Grails 8.0.0 and 8.0.1 every key of a nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection. Search for controllers and services that bind a request body holding nested objects, and for clients that send back the JSON they were given.
@@ -1945,6 +1938,15 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 # Grails 8.0.3
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0, 8.0.1 or 8.0.2.
+
+## Hibernate 7 Custom and Mixed-Case Identifier Generators
+
+- **An `id` mapping whose `generator` is the fully qualified name of a custom Hibernate `Generator` now constructs, configures and uses that class.** Grails 8.0.0, 8.0.1 and 8.0.2 accepted the mapping but used the database's native generator instead. Recognized GORM strategy names such as `auto`, `seqhilo`, `guid`, `foreign` and `select` continue to use the native fallback and are not treated as class names.
+- **A mixed-case built-in name now selects the named strategy.** For example, `Assigned` now requires an assigned identifier, and `Sequence` uses its mapped sequence parameters; those spellings used native generation in Grails 8.0.0 through 8.0.2.
+- Search domain mappings both for a class name in `id generator:` and for mixed-case built-in names. A custom class must implement Hibernate's `Generator` contract and have a no-argument constructor. Check that mapping `params` are valid for its configuration and that any database objects it exports can be created in every target database.
+- A custom class that extends Hibernate's `IdentityGenerator` now marks the mapped column as an identity column, so test schema creation and a save without assigning an id.
+- The corrected generator can change the ids and database objects produced by an existing mapping. To keep native generation, use `id generator: 'native'` explicitly and remove parameters that belong only to the custom or named strategy. For a `tablePerConcreteClass` hierarchy, `native` selects `sequence-identity`; verify the effective sequence, retained parameters and existing database objects before migrating.
+- No setting is needed to enable the corrected behavior, and no setting restores the native fallback while retaining the affected generator name.
 
 ## Log4j 2.25.6: a new serialized form of log events and messages
 
