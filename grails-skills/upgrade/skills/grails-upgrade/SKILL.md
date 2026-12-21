@@ -1041,6 +1041,7 @@ For a domain class mapped to several data sources, a `save()` that names a conne
 - A value that existed only on the default data source is no longer reported as a duplicate while saving to the second, and one that existed only on the second is now found, where the save used to fail at the unique index or, with MongoDB, store a second copy.
 - Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so their check does too.
 - Search for code that relied on one value being unique across every data source and enforce that yourself, for example with a check in a service that queries each connection.
+- An instance saved without a flush is validated again when the transaction commits, and that check is not made on the connection the save named: a rename on the second connection to a value that exists only on the default connection, saved without a flush, is not persisted. Save with `flush: true` to have it checked on the connection it names.
 
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 

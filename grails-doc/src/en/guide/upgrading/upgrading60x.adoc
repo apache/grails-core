@@ -1655,6 +1655,8 @@ For a domain class mapped to several data sources, a `save()` that names a conne
 
 The check now runs on the connection the save names, and on the default connection for a save that names none. Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so the check does too. If you relied on one value being unique across every data source, enforce that yourself, for example with a check in a service that queries each connection.
 
+The check runs when the save runs. An instance that is saved without a flush is validated again by Hibernate when the transaction commits, and that check is not made on the connection the save named: a rename on the second connection to a value that exists only on the default connection, saved without a flush, is not persisted. Save it with `flush: true` to have it checked on the connection it names.
+
 ==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
 
 With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,

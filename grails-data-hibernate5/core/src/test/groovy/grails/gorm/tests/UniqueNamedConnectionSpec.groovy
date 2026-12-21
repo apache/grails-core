@@ -217,6 +217,52 @@ class UniqueNamedConnectionSpec extends Specification {
         saved[0] == null
         saved[1] != null
     }
+
+    @Unroll
+    void 'a rename on the second connection to a value that exists only on the default connection is persisted when it is flushed with the save: #mode'() {
+        given: 'the value is taken on the default connection and the renamed row is on the second connection only'
+        UncBook.second.withNewTransaction { new UncBook(name: 'toRename').second.save(validate: false, flush: true) }
+
+        when: 'the row is loaded through the second connection, renamed and saved with a flush, and the transaction commits'
+        withSessions {
+            UncBook.second.withNewTransaction {
+                UncBook book = UncBook.second.findByName('toRename')
+                book.name = 'onDefault'
+                book.second.save(flush: flush)
+            }
+        }
+
+        then: 'the check of the save is made on the second connection, so the rename is not refused'
+        UncBook.second.withNewSession { UncBook.second.list()*.name.sort() } == ['onDefault', 'onSecond']
+
+        where:
+        mode      | flush
+        'flushed' | true
+    }
+
+    @Unroll
+    void 'a rename on the second connection to a value that exists on the second connection is refused: #mode'() {
+        given:
+        UncBook.second.withNewTransaction { new UncBook(name: 'toRename').second.save(validate: false, flush: true) }
+
+        when:
+        boolean saved = withSessions {
+            UncBook.second.withNewTransaction {
+                UncBook book = UncBook.second.findByName('toRename')
+                book.name = 'onSecond'
+                book.second.save(flush: flush) != null
+            }
+        }
+
+        then: 'the value of the second connection is a duplicate there, and the row keeps its name'
+        !saved
+        UncBook.second.withNewSession { UncBook.second.list()*.name.sort() } == ['onSecond', 'toRename']
+
+        where:
+        mode       | flush
+        'deferred' | false
+        'flushed'  | true
+    }
 }
 
 class UncEventChecker implements ApplicationListener<ApplicationEvent> {
