@@ -16,35 +16,27 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-
 package org.grails.databinding.grouping
 
-import java.util.function.Function
-
 import groovy.transform.CompileStatic
+import groovy.transform.TupleConstructor
 
 /**
  * Not public API. Puts the names that have more than one indexer under their first indexer, as a map: {@code columns[0][data]}
  * binds as {@code columns[0]} given {@code [data: ...]}, the way an element that the source supplies as a map binds. An
  * element that the source supplies as a map, under either spelling of its index ({@code cells['a']} or {@code cells[a]}), is
- * extended and not replaced. An element that the source supplies as anything else, null included, keeps its names as they are, and so does a
- * name that the rule refuses.
+ * extended and not replaced. An element that the source supplies as anything else, null included, keeps its names as they
+ * are, and so does a name that the rule refuses.
  */
 @CompileStatic
+@TupleConstructor(includeFields = true)
 final class MultipleIndexerGrouper {
 
+    /** Decides which destinations take the grouped entries. */
     private final GroupingRule rule
 
-    private final Function<MultipleIndexerName, GroupingDestination> destinations
-
-    /**
-     * @param rule decides which destinations take the grouped entries
-     * @param destinations tells what the first indexer of a name belongs to
-     */
-    MultipleIndexerGrouper(GroupingRule rule, Function<MultipleIndexerName, GroupingDestination> destinations) {
-        this.rule = rule
-        this.destinations = destinations
-    }
+    /** Tells what the first indexer of a name belongs to, or {@code null} when it belongs to nothing that is known. */
+    private final Closure<GroupingDestination> destinations
 
     /**
      * @param names the names of the source, in order
@@ -52,44 +44,37 @@ final class MultipleIndexerGrouper {
      * @param valueOf the value of a name
      * @return the grouped names and values, or {@code null} when no name has more than one indexer
      */
-    Map<String, Object> group(Collection<String> names, String prefix, Function<String, Object> valueOf) {
+    Map<String, Object> group(Collection<String> names, String prefix, Closure<Object> valueOf) {
         if (!MultipleIndexerName.hasMultipleIndexers(names, prefix)) {
             return null
         }
-        Map<String, Object> grouped = new LinkedHashMap<String, Object>()
-        Map<String, Map<String, Object>> entriesOf = new LinkedHashMap<String, Map<String, Object>>()
-        Map<String, Map<String, Object>> namesOf = new LinkedHashMap<String, Map<String, Object>>()
+        Map<String, Object> grouped = [:]
+        Map<String, Map<String, Object>> entriesOf = [:]
+        Map<String, Map<String, Object>> namesOf = [:]
         for (String name in names) {
             MultipleIndexerName parsed = MultipleIndexerName.parse(name, prefix)
-            if (parsed != null && accepted(parsed)) {
-                Object value = valueOf.apply(name)
-                entriesOf.computeIfAbsent(parsed.element) { new LinkedHashMap<String, Object>() }.put(parsed.entry, value)
-                namesOf.computeIfAbsent(parsed.element) { new LinkedHashMap<String, Object>() }.put(name, value)
+            if (parsed && accepted(parsed)) {
+                (entriesOf[parsed.element] ?= [:])[parsed.entry] = valueOf(name)
+                (namesOf[parsed.element] ?= [:])[name] = valueOf(name)
             } else {
-                grouped.put(name, valueOf.apply(name))
+                grouped[name] = valueOf(name)
             }
         }
         entriesOf.each { String element, Map<String, Object> entries ->
-            List<String> supplied = new ArrayList<String>(grouped.keySet().findAll { String key -> MultipleIndexerName.unquotedLastIndex(key) == element })
-            if (supplied.any { String key -> !(grouped.get(key) instanceof Map) }) {
-                grouped.putAll(namesOf.get(element))
-                return
+            List<String> supplied = grouped.keySet().findAll { MultipleIndexerName.unquotedLastIndex(it) == element }.toList()
+            if (supplied.any { !(grouped[it] instanceof Map) }) {
+                grouped << namesOf[element]
+            } else {
+                Map<String, Object> merged = [:]
+                supplied.each { merged << (grouped.remove(it) as Map) }
+                grouped[element] = merged << entries
             }
-            Map<String, Object> merged = new LinkedHashMap<String, Object>()
-            supplied.each { String key ->
-                Object value = grouped.remove(key)
-                if (value instanceof Map) {
-                    merged.putAll((Map) value)
-                }
-            }
-            merged.putAll(entries)
-            grouped.put(element, merged)
         }
         grouped
     }
 
     private boolean accepted(MultipleIndexerName name) {
-        GroupingDestination destination = destinations.apply(name)
-        destination != null && rule.accepts(destination)
+        GroupingDestination destination = destinations(name)
+        destination && rule.accepts(destination)
     }
 }

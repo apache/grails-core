@@ -16,10 +16,8 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-
 package org.grails.databinding.grouping
 
-import java.lang.reflect.Constructor
 import java.lang.reflect.Modifier
 
 import groovy.transform.CompileStatic
@@ -30,7 +28,7 @@ import groovy.transform.CompileStatic
 @CompileStatic
 final class GroupingRules {
 
-    private static final Class<?> GROUPED_MAP = LinkedHashMap
+    private static final List<String> VALUE_TYPE_PACKAGES = ['java.', 'javax.', 'jdk.']
 
     private GroupingRules() {
     }
@@ -50,13 +48,7 @@ final class GroupingRules {
 
     /** A position is a whole number from 0 up to what an {@code int} holds. */
     static GroupingRule validPosition() {
-        { GroupingDestination destination ->
-            try {
-                destination.index ==~ /\d+/ && Integer.parseInt(destination.index) >= 0
-            } catch (NumberFormatException ignored) {
-                false
-            }
-        } as GroupingRule
+        { GroupingDestination destination -> destination.index ==~ /\d+/ && destination.index.isInteger() } as GroupingRule
     }
 
     /**
@@ -64,10 +56,7 @@ final class GroupingRules {
      * it is a public bean with a public constructor without arguments, which the binder builds and binds the entries into.
      */
     static GroupingRule elementOfGroupedMap() {
-        { GroupingDestination destination ->
-            Class<?> element = destination.elementType
-            element == null || element.isAssignableFrom(GROUPED_MAP) || isBean(element)
-        } as GroupingRule
+        { GroupingDestination destination -> takesMap(destination.elementType) || isBean(destination.elementType) } as GroupingRule
     }
 
     /**
@@ -77,29 +66,17 @@ final class GroupingRules {
     static GroupingRule knownEntry() {
         { GroupingDestination destination ->
             String name = destination.entry.split(/[.\[]/, 2)[0]
-            if (name.isEmpty()) {
-                return false
-            }
-            Class<?> element = destination.elementType
-            element == null || element.isAssignableFrom(GROUPED_MAP) ||
-                    GroovySystem.metaClassRegistry.getMetaClass(element).getMetaProperty(name) != null
+            name && (takesMap(destination.elementType) || GroovySystem.metaClassRegistry.getMetaClass(destination.elementType).getMetaProperty(name))
         } as GroupingRule
     }
 
-    private static boolean isBean(Class<?> type) {
-        if (!Modifier.isPublic(type.modifiers) || type.isInterface() || type.isEnum() || type.isArray() || type.isPrimitive() || Modifier.isAbstract(type.modifiers) ||
-                Collection.isAssignableFrom(type) || Map.isAssignableFrom(type)) {
-            return false
-        }
-        String name = type.name
-        if (name.startsWith('java.') || name.startsWith('javax.') || name.startsWith('jdk.')) {
-            return false
-        }
-        try {
-            Constructor<?> constructor = type.getConstructor()
-            constructor != null
-        } catch (NoSuchMethodException ignored) {
-            false
-        }
+    private static boolean takesMap(Class type) {
+        type == null || type.isAssignableFrom(LinkedHashMap)
+    }
+
+    private static boolean isBean(Class type) {
+        !(type.interface || type.enum || type.array || type.primitive || Modifier.isAbstract(type.modifiers) || !Modifier.isPublic(type.modifiers) ||
+                Collection.isAssignableFrom(type) || Map.isAssignableFrom(type) || VALUE_TYPE_PACKAGES.any { type.name.startsWith(it) }) &&
+                type.constructors.any { it.parameterCount == 0 }
     }
 }

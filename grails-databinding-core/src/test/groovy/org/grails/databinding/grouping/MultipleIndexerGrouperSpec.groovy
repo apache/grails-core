@@ -19,19 +19,17 @@
 
 package org.grails.databinding.grouping
 
-import java.util.function.Function
-
 import spock.lang.Specification
 
 class MultipleIndexerGrouperSpec extends Specification {
 
     private static MultipleIndexerGrouper grouper(GroupingRule rule = { GroupingDestination d -> true } as GroupingRule,
             Class container = List) {
-        new MultipleIndexerGrouper(rule, { MultipleIndexerName n -> new GroupingDestination(container, null, n.index, n.entry) } as Function)
+        new MultipleIndexerGrouper(rule, { MultipleIndexerName n -> new GroupingDestination(container, null, n.index, n.entry) })
     }
 
     private static Map group(MultipleIndexerGrouper grouper, Map source, String prefix = '') {
-        grouper.group(source.keySet() as List, prefix, { String name -> source[name] } as Function)
+        grouper.group(source.keySet(), prefix) { String name -> source[name] }
     }
 
     void 'a source with no name that has two indexers is not grouped'() {
@@ -78,7 +76,7 @@ class MultipleIndexerGrouperSpec extends Specification {
     void 'a name whose destination is not known keeps its name'() {
         given:
         MultipleIndexerGrouper unknown = new MultipleIndexerGrouper({ GroupingDestination d -> true } as GroupingRule,
-                { MultipleIndexerName n -> null } as Function)
+                { MultipleIndexerName n -> null })
 
         expect:
         group(unknown, ['a[0][x]': 1]) == ['a[0][x]': 1]

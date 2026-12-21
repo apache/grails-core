@@ -16,26 +16,22 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-
 package org.grails.databinding.grouping
 
 import groovy.transform.CompileStatic
+import groovy.transform.TupleConstructor
 
 /**
  * Not public API. Two rules in a row: it accepts a destination when both accept it, and does not ask the second when the
  * first refuses.
  */
 @CompileStatic
+@TupleConstructor
 final class ChainedGroupingRule implements GroupingRule {
 
-    private final GroupingRule first
+    GroupingRule first
 
-    private final GroupingRule second
-
-    ChainedGroupingRule(GroupingRule first, GroupingRule second) {
-        this.first = first
-        this.second = second
-    }
+    GroupingRule second
 
     @Override
     boolean accepts(GroupingDestination destination) {

@@ -16,45 +16,38 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-
 package org.grails.databinding.grouping
 
-import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
+import groovy.transform.Immutable
 
 /**
  * Not public API. A name with more than one indexer, such as {@code columns[0][data]}, taken apart after its first indexer:
  * the property {@code columns}, the index {@code 0}, and the entry {@code data} that the element at that index is given.
  */
+@Immutable
 @CompileStatic
 final class MultipleIndexerName {
 
-    private static final Pattern MULTIPLE_INDEXERS = Pattern.compile(/^([^\[\]]+\[[^\[\]]*\])(\[[^\[\]]*\].*)$/)
+    private static final Pattern MULTIPLE_INDEXERS = ~/^([^\[\]]+\[[^\[\]]*\])(\[[^\[\]]*\].*)$/
 
-    private static final Pattern SECOND_INDEXER = Pattern.compile(/^\[\s*([^\s\]]*)\s*\](.*)$/)
+    private static final Pattern SECOND_INDEXER = ~/^\[\s*([^\s\]]*)\s*\](.*)$/
 
-    private static final Pattern LAST_INDEXER = Pattern.compile(/\[\s*(['"]?)([^\]'"\s]*)\1\s*\]$/)
+    private static final Pattern LAST_INDEXER = ~/\[\s*(['"]?)([^\]'"\s]*)\1\s*\]$/
 
     /** The name of the property that the first indexer belongs to, such as {@code columns}. */
-    final String property
+    String property
 
     /** The first index, without spaces or quotes, such as {@code 0}. */
-    final String index
+    String index
 
     /** The key of the element in a source, with the filter and an unquoted index, such as {@code columns[0]}. */
-    final String element
+    String element
 
     /** What the element is given: the second index, unquoted, and what follows it, such as {@code data}. */
-    final String entry
-
-    private MultipleIndexerName(String property, String index, String element, String entry) {
-        this.property = property
-        this.index = index
-        this.element = element
-        this.entry = entry
-    }
+    String entry
 
     /**
      * @param name a name of a source
@@ -62,27 +55,20 @@ final class MultipleIndexerName {
      * @return the parts of the name, or {@code null} when it has no more than one indexer after the prefix
      */
     static MultipleIndexerName parse(String name, String prefix) {
-        if (!name.startsWith(prefix)) {
-            return null
-        }
-        Matcher first = MULTIPLE_INDEXERS.matcher(name.substring(prefix.size()))
-        if (!first.matches()) {
-            return null
-        }
-        Matcher second = SECOND_INDEXER.matcher(first.group(2))
-        if (!second.matches()) {
+        def first = name.startsWith(prefix) ? name.substring(prefix.size()) =~ MULTIPLE_INDEXERS : null
+        def second = first?.matches() ? first.group(2) =~ SECOND_INDEXER : null
+        if (!second?.matches()) {
             return null
         }
         String firstIndexed = first.group(1)
         int open = firstIndexed.indexOf('[')
-        String index = unquoted(firstIndexed.substring(open + 1, firstIndexed.size() - 1).trim())
-        new MultipleIndexerName(firstIndexed.substring(0, open), index, unquotedLastIndex(prefix + firstIndexed),
-                unquoted(second.group(1)) + second.group(2))
+        new MultipleIndexerName(firstIndexed.take(open), unquoted(firstIndexed.substring(open + 1, firstIndexed.size() - 1).trim()),
+                unquotedLastIndex(prefix + firstIndexed), unquoted(second.group(1)) + second.group(2))
     }
 
     /** @return whether a name of the source has more than one indexer after the prefix */
     static boolean hasMultipleIndexers(Collection<String> names, String prefix) {
-        names.any { String name -> name.startsWith(prefix) && MULTIPLE_INDEXERS.matcher(name.substring(prefix.size())).matches() }
+        names.any { it.startsWith(prefix) && it.substring(prefix.size()) ==~ MULTIPLE_INDEXERS }
     }
 
     /** @return the key with the last index unquoted, so {@code cells['a']} and {@code cells[a]} are one key */
@@ -91,6 +77,6 @@ final class MultipleIndexerName {
     }
 
     private static String unquoted(String text) {
-        text.size() > 2 && ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith('"') && text.endsWith('"'))) ? text.substring(1, text.size() - 1) : text
+        text.size() > 2 && (text[0] in ['"', "'"]) && text[-1] == text[0] ? text[1..-2] : text
     }
 }

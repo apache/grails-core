@@ -24,7 +24,6 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import java.security.ProtectionDomain
-import java.util.function.Function
 
 import groovy.transform.CompileStatic
 import groovy.transform.TypeCheckingMode
@@ -368,25 +367,24 @@ class SimpleDataBinder implements DataBinder {
     private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter) {
         // the indexers are counted in the name that is left once the filter is taken off, a filter such as
         // selected[0] has an indexer of its own
-        Map<String, Object> grouped = multipleIndexerGrouper(obj).group(source.getPropertyNames(), filter ? filter + '.' : '',
-                { String name -> source.getPropertyValue(name) } as Function<String, Object>)
+        Map<String, Object> grouped = multipleIndexerGrouper(obj).group(source.propertyNames, filter ? filter + '.' : '') { String name ->
+            source.getPropertyValue(name)
+        }
         if (grouped == null) {
             return source
         }
-        SimpleMapDataBindingSource result = new SimpleMapDataBindingSource(grouped)
-        result.dataSourceAware = source.dataSourceAware
-        result
+        new SimpleMapDataBindingSource(grouped).tap { dataSourceAware = source.dataSourceAware }
     }
 
     private MultipleIndexerGrouper multipleIndexerGrouper(obj) {
         new MultipleIndexerGrouper(GroupingRules.standard(), { MultipleIndexerName name ->
             try {
                 MetaProperty property = GroovySystem.metaClassRegistry.getMetaClass(obj.getClass()).getMetaProperty(name.property)
-                property == null ? null : new GroupingDestination(property.type, getReferencedTypeForCollection(name.property, obj), name.index, name.entry)
+                property ? new GroupingDestination(property.type, getReferencedTypeForCollection(name.property, obj), name.index, name.entry) : null
             } catch (Exception ignored) {
                 null
             }
-        } as Function<MultipleIndexerName, GroupingDestination>)
+        })
     }
 
     protected SimpleMapDataBindingSource splitIndexedStruct(IndexedPropertyReferenceDescriptor indexedPropertyReferenceDescriptor, DataBindingSource source) {
