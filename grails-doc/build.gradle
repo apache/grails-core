@@ -44,7 +44,17 @@ ext {
     indexPage = '/docs/index.html'
 }
 
+configurations {
+    // the template the guide is laid out with
+    docTemplate {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+}
+
 dependencies {
+    docTemplate project(path: ':grails-doc-template', configuration: 'docTemplate')
+
     implementation platform(project(':grails-bom'))
     implementation 'org.apache.grails:grails-docs-core'
     implementation 'org.apache.groovy:groovy'
@@ -610,6 +620,7 @@ publishGuideTask.configure { PublishGuideTask publish ->
     publish.targetDir = project.layout.buildDirectory.dir('original-guide')
     publish.sourceRepo = "https://github.com/apache/grails-core/edit/$githubBranch/grails-doc/src/en"
     publish.sourceDir = project.layout.projectDirectory.dir('src/en')
+    publish.template.from(configurations.named('docTemplate'))
     publish.propertiesFiles = project.files(
             rootProject.layout.projectDirectory.file('gradle.properties')
     )
@@ -702,6 +713,7 @@ publishGuideTask.configure { PublishGuideTask publish ->
                 'springSecurityHtmlSingleUrl': 'https://docs.spring.io/spring-security/reference/current/',
                 'springFrameworkReferenceUrl': "https://docs.spring.io/spring-framework/reference/${springVersion}/",
                 'grailsApiDocsUrl'         : "https://grails.apache.org/docs/${grailsDocsVersion}/api/",
+                'apiDocs'                  : "https://grails.apache.org/docs/${projectVersion}/api/",
                 'springSecurityLdapApiLink': 'https://docs.spring.io/spring-security/site/docs/current/api',
                 'springSecurityLdapLink'   : 'https://docs.spring.io/spring-security/reference/current/servlet/authentication/passwords/ldap.html',
 
@@ -723,6 +735,9 @@ createReleaseDropdownTask.configure { CreateReleaseDropDownTask it ->
     it.dependsOn(publishGuideTask)
 
     it.filesToAddDropdowns = project.layout.buildDirectory.files('modified-guide/guide/single.html', 'modified-guide/index.html')
+    it.docBaseUrl = 'https://grails.apache.org/docs'
+    // the dropdown lists the versions whose documentation the site still publishes
+    it.minimumVersion = '5.0.0'
     it.sourceDocsDirectory = project.layout.buildDirectory.dir('original-guide')
     it.modifiedPagesDirectory = project.layout.buildDirectory.dir('modified-guide')
 }

@@ -42,6 +42,7 @@ class GrailsBomPlugin implements Plugin<Project> {
     private static final String BASE_CONSTRAINTS_FILE = 'grails-bom-constraints.adoc'
 
     private static final Map<String, String> GRADLE_BUILD_PROJECTS = [
+            'grails-docs-core'     : 'org.apache.grails',
             'grails-gradle-plugins': 'org.apache.grails',
             'grails-gradle-model'  : 'org.apache.grails.gradle',
             'grails-gradle-common' : 'org.apache.grails.gradle',
