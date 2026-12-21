@@ -625,14 +625,13 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         String typeName = type == null ? '<type>' : type.nameWithoutPackage.tokenize('$').last()
         List<Expression> constructorArguments = type == null ? [] : arguments.drop(1)
         String declaration
+        List<String> renderedArguments = constructorArguments.collect { Expression argument ->
+            argument instanceof ConstantExpression ? renderConstant((ConstantExpression) argument) : null
+        }
         if (named != null) {
             declaration = "bean('${name}', ${typeName}) { ... }"
-        } else if (!constructorArguments.isEmpty() &&
-                constructorArguments.every { Expression argument -> argument instanceof ConstantExpression }) {
-            String renderedArguments = constructorArguments.collect { Expression argument ->
-                renderConstant((ConstantExpression) argument)
-            }.join(', ')
-            declaration = "bean('${name}') { new ${typeName}(${renderedArguments}) }"
+        } else if (!constructorArguments.isEmpty() && renderedArguments.every { String rendered -> rendered != null }) {
+            declaration = "bean('${name}') { new ${typeName}(${renderedArguments.join(', ')}) }"
         } else if (type != null && constructorArguments.isEmpty()) {
             declaration = Introspector.decapitalize(typeName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
         } else {
@@ -646,8 +645,34 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 "If this 'beans' property is not the beans DSL at all, rename it."
     }
 
-    private static String renderConstant(ConstantExpression constant) {
-        constant.value instanceof CharSequence ? constant.value.toString().inspect() : constant.text
+    private static @Nullable String renderConstant(ConstantExpression constant) {
+        if (constant.nullExpression || constant.value == null) {
+            return 'null'
+        }
+        Object value = constant.value
+        if (value instanceof CharSequence) {
+            return value.toString().inspect()
+        }
+        if (value instanceof Boolean || value instanceof Integer) {
+            return value.toString()
+        }
+        if (value instanceof Long) {
+            return value.toString() + 'L'
+        }
+        if (value instanceof BigInteger) {
+            return value.toString() + 'G'
+        }
+        if (value instanceof Float) {
+            return Float.isFinite((Float) value) ? value.toString() + 'F' : null
+        }
+        if (value instanceof Double) {
+            return Double.isFinite((Double) value) ? value.toString() + 'D' : null
+        }
+        if (value instanceof BigDecimal) {
+            String text = value.toString()
+            return (text.indexOf('.') >= 0 || text.indexOf('e') >= 0 || text.indexOf('E') >= 0) ? text : null
+        }
+        null
     }
 
     /** Finds an unqualified {@code ref(...)} call, the bean builder's lookup of another bean. */

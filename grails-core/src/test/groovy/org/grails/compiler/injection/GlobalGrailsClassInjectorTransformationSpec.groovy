@@ -678,6 +678,53 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             e.message.contains("bean('multiline') { new Cache('line1\\nline2') }")
     }
 
+    void "a bean builder definition with typed numeric constants preserves literal suffixes so constructor overload selection is unchanged"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NumericConstantsSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                class Counter {
+                    Counter(int value) { }
+                    Counter(long value) { }
+                    Counter(float value) { }
+                    Counter(double value) { }
+                    Counter(BigInteger value) { }
+                    Counter(BigDecimal value) { }
+                }
+                class NumericConstantsSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        intCounter(Counter, 1)
+                        longCounter(Counter, 1L)
+                        negLongCounter(Counter, -5L)
+                        floatCounter(Counter, 1.5F)
+                        doubleCounter(Counter, 1.5D)
+                        bigIntCounter(Counter, 42G)
+                        bigDecCounter(Counter, 1.5)
+                        expZeroCounter(Counter, 1e0)
+                        boolAndNull(Counter, true, null)
+                        byteCounter(Counter, (byte) 1)
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 10
+            e.message.contains("bean('intCounter') { new Counter(1) }")
+            e.message.contains("bean('longCounter') { new Counter(1L) }")
+            e.message.contains("bean('negLongCounter') { new Counter(-5L) }")
+            e.message.contains("bean('floatCounter') { new Counter(1.5F) }")
+            e.message.contains("bean('doubleCounter') { new Counter(1.5D) }")
+            e.message.contains("bean('bigIntCounter') { new Counter(42G) }")
+            e.message.contains("bean('bigDecCounter') { new Counter(1.5) }")
+            e.message.contains("bean('expZeroCounter', Counter) { ... }")
+            e.message.contains("bean('boolAndNull') { new Counter(true, null) }")
+            e.message.contains("bean('byteCounter', Counter) { ... }")
+    }
+
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
         given:
             def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')
