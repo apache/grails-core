@@ -27,16 +27,16 @@ plugins {
 ext.bomVersionProperties = bomDependencyVersions
 
 dependencies {
+    for (def entry : bomPlatformDependencies.entrySet()) {
+        api platform(entry.value)
+    }
     api platform(gradleBomPlatformDependencies['spring-boot-bom']), {
+        // Imported after bomPlatformDependencies, whose versions win over it - see dependencies.gradle
         exclude group: 'org.apache.groovy'
         exclude group: 'org.spockframework'
         exclude group: 'org.liquibase'
         exclude group: 'org.hibernate'
         exclude group: 'org.hibernate.orm'
-    }
-
-    for (def entry : bomPlatformDependencies.entrySet()) {
-        api platform(entry.value)
     }
 
     constraints {

@@ -21,9 +21,9 @@ A fix that changes the result of a call that works today can ship behind a setti
 
 This page lists every such setting. The upgrade notes of the release that adds a setting describe the change in detail.
 
-[cols="3,5,2,2,2,2,2", options="header"]
+[cols="3,5,2,2,2,2,2,2", options="header"]
 |===
-| Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default | Removed in
+| Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default | Grails 9.0 default | Removed in
 
 | `grails.gorm.leftJoinAssociationSort`
 | With `true`, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with a left join, so the sort keeps the instances whose association is `null`. With `false`, it joins the association with an inner join, which leaves those instances out. Applies to GORM for Hibernate. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-7-0-18[Grails 7.0.18], link:upgrading.html#grails-8-1-0[Grails 8.1.0] and link:upgrading.html#grails-9-0-0[Grails 9.0.0].
@@ -31,6 +31,7 @@ This page lists every such setting. The upgrade notes of the release that adds a
 | `false`
 | `false`
 | `true`
+| not applicable; removed
 | 9.0.0
 
 | `grails.converters.json.enum.format` and `grails.converters.xml.enum.format`
@@ -39,13 +40,15 @@ This page lists every such setting. The upgrade notes of the release that adds a
 | not set
 | not applicable; enums use their names
 | not applicable; enums use their names
+| not applicable; enums use their names
 | 8.0.0 removes the legacy format
 
 | `grails.scaffolding.enableNamespaceViewDefaults`
-| With `true`, a scaffolded controller with a namespace that has no view of its own in that namespace renders the scaffolded template of its namespace, such as `src/main/templates/scaffolding/admin/index.gsp`, rather than the non-namespaced view, such as `grails-app/views/event/index.gsp`. With `false`, the non-namespaced view is rendered, and the scaffolded template of the namespace is used only when no view exists. Applies to the scaffolding plugin. See link:upgrading.html#grails-7-1-0[Grails 7.1.0].
+| With `true`, a scaffolded controller with a namespace that has no view of its own in that namespace renders the scaffolded template of its namespace, such as `src/main/templates/scaffolding/admin/index.gsp`, rather than the non-namespaced view, such as `grails-app/views/event/index.gsp`. With `false`, the non-namespaced view is rendered, and the scaffolded template of the namespace is used only when no view exists. Applies to the scaffolding plugin. Explicit `false` logs a startup warning naming Grails 10. See link:upgrading.html#grails-7-1-0[Grails 7.1.0] and link:upgrading.html#grails-9-0-0[Grails 9.0.0].
 | 7.1.0
 | `false`
 | `false`
 | `false`
-| 10.0.0; 9.0.0 turns it on
+| `true`
+| 10.0.0
 |===

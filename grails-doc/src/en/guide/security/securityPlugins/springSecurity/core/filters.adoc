@@ -24,15 +24,21 @@ There are a few different approaches to configuring filter chains.
 
 === Requests that arrive before startup
 
-While the application is starting, the plugin responds to every request with `503 Service Unavailable` and a `Retry-After` header of one second, which says the unavailability is temporary. That includes a request for a static resource. Requests are allowed through only after both of these have happened, in either order: the plugin has finished `doWithApplicationContext()`, and Spring Boot has published `ApplicationStartedEvent`.
+When the application runs in an embedded server, the server starts accepting requests before the plugin has built the filter chains. Until the application has started, the plugin answers every request, including requests for static resources, with `503 Service Unavailable` and a `Retry-After` header of one second, which says the unavailability is temporary, instead of passing it on unsecured. The application has started once every plugin has been initialized and the `BootStrap` classes have run, so filters registered with `clientRegisterFilter()` in `BootStrap` are in place before the first request is let through. Requests the application sends to itself from `BootStrap` get the `503` too, so send those from an `ApplicationRunner` or a listener for `ApplicationReadyEvent` instead.
 
-The property is `grails.plugin.springsecurity.rejectRequestsDuringStartup`. It defaults to `true`. Set it to `false` to let requests through during startup:
+To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`:
 
 [source,groovy]
 .Listing {counter:listing}. Disabling `rejectRequestsDuringStartup`
 ----
 grails.plugin.springsecurity.rejectRequestsDuringStartup = false
 ----
+
+The requests received before the plugin has built the filter chains are then served without any security applied, so only do this when nothing the application serves during startup needs to be secured. The plugin waits for the `ApplicationStartedEvent` that `SpringApplication` publishes, so in an application context that is started some other way it answers every request with `503`.
+
+The `503` ends when the application has started, which is before Spring Boot reports it as ready to accept traffic, because the `ApplicationRunner` and `CommandLineRunner` beans run in between. To keep traffic away from the application until it is ready, point load balancer and Kubernetes readiness checks at Spring Boot's `/actuator/health/readiness`. A check that only tests whether the port is open passes as soon as the server starts, while the plugin still answers with `503`, and an endpoint that always returns `200` passes as soon as the plugin lets requests through.
+
+The plugin secures the readiness endpoint like any other URL, so give it a rule that allows anonymous access, for example `[pattern: '/actuator/health/readiness', access: ['permitAll']]` in `grails.plugin.springsecurity.controllerAnnotations.staticRules`. Without one, the check gets a redirect to the login page once the plugin lets requests through, which Kubernetes counts as passing even while the application is not ready. Outside Kubernetes and Cloud Foundry, enable the endpoint with `management.endpoint.health.probes.enabled: true`.
 
 === Default Approach to Configuring Filter Chains
 The default is to use configuration attributes to determine which extra filters to use (for example, Basic Auth, Switch User, etc.) and add these to the "`core`" filters. For example, setting `grails.plugin.springsecurity.useSwitchUserFilter = true` adds `switchUserProcessingFilter` to the filter chain (and in the correct order). The filter chain built here is applied to all URLs. If you need more flexibility, you can use `filterChain.chainMap` as discussed in *chainMap* below.
