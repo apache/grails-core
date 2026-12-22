@@ -213,6 +213,14 @@ class WhereServiceAggregateSpec extends Specification {
         'a where query'              | { WsaReadingService s -> new WsaReadingFinder().belowAverageOfCriterionAdded() }
     }
 
+    void "a data service delete method with a criterion added with add to its of block deletes only the matching rows"() {
+        when: 'the average of 1, 2, 3 and 4 is 2.5, so the quantities below it are 1 and 2'
+        WsaReading.withNewTransaction { service.deleteBelowAverageOfCriterionAdded() }
+
+        then:
+        WsaReading.withNewTransaction { WsaReading.list()*.qty.sort() } == [3, 4, 10]
+    }
+
     void "a criteria call in a closure that an of block passes to another method stays on the criteria"() {
         expect: 'the average of 1, 2, 3 and 4 is 2.5'
         found(new WsaDynamicFinder().aboveAverageOfCriteriaCallInHelperClosure()) == [3, 4, 10]
@@ -446,6 +454,9 @@ interface WsaReadingService {
 
     @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
     List<WsaReading> belowAverageOfCriterionAdded()
+
+    @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
+    void deleteBelowAverageOfCriterionAdded()
 
     @Where({ qty == max(qty) })
     List<WsaReading> theMaximum()
