@@ -1057,6 +1057,7 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
 - A negated block, such as `holder { not { eq('name', 'h1') } }`, on an association with a `key` returned every owner. It now leaves out the matching ones, so a test on such a block may get fewer owners.
 - On the other side of a `hasOne` whose child maps the property under a `key`, a child linked or moved to another parent only by saving the parent may keep its old stored key. An association block now answers from that key, as `findAllBy` does.
+- Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
 - A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 
 ## `length` on the id in `MappingBuilder.orm`
