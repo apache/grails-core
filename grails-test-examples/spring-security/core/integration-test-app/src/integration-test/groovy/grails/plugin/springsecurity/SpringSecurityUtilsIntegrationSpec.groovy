@@ -140,6 +140,10 @@ class SpringSecurityUtilsIntegrationSpec extends AbstractIntegrationSpec {
         filters[7] instanceof GrailsAnonymousAuthenticationFilter
         filters[8] instanceof ExceptionTranslationFilter
         filters[9] instanceof FilterSecurityInterceptor
+
+        cleanup: 'remove the dummy filter, it ends every request that later specs send'
+        SpringSecurityUtils.configuredOrderedFilters.remove SecurityFilterPosition.LOGOUT_FILTER.order + 10
+        securityFilterChains.each { chain -> chain.filters.removeIf { it instanceof DummyFilter } }
     }
 
     void 'reauthenticate'() {

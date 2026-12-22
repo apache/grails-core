@@ -36,9 +36,10 @@ import spock.lang.Specification
 class GatedPropertyWriterContractSpec extends Specification {
 
     void 'the gated writer of the entries of a @JsonAnyGetter forwards every method AnyGetterWriter declares'() {
-        expect: 'depositSchemaProperty, which writes no schema for the entries, reads no state, and the methods of an ObjectNode of entries only getAndSerialize and getAndFilter call'
+        expect: 'depositSchemaProperty, which writes no schema for the entries, reads no state, serializeFilteredAsProperty only calls getAndFilter, and the methods of an ObjectNode of entries only getAndSerialize and getAndFilter call'
         unforwarded(AnyGetterWriter, gated('AnyGetter'),
-                ['depositSchemaProperty', '_verifyObjectNode', '_serializeObjectNodeEntries']) == []
+                ['depositSchemaProperty', 'serializeFilteredAsProperty', '_verifyObjectNode', '_serializeObjectNodeEntries',
+                 '_serializeFilteredObjectNodeEntries']) == []
     }
 
     void 'the gated writer of an unwrapped property forwards every method UnwrappingBeanPropertyWriter declares'() {
