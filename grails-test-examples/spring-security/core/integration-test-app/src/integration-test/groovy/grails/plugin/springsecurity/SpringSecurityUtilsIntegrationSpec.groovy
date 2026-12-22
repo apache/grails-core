@@ -144,6 +144,10 @@ class SpringSecurityUtilsIntegrationSpec extends AbstractIntegrationSpec {
         filters[8] instanceof FormContentFilter
         filters[9] instanceof ExceptionTranslationFilter
         filters[10] instanceof FilterSecurityInterceptor
+
+        cleanup: 'remove the dummy filter, it ends every request that later specs send'
+        SpringSecurityUtils.configuredOrderedFilters.remove SecurityFilterPosition.LOGOUT_FILTER.order + 10
+        securityFilterChains.each { chain -> chain.filters.removeIf { it instanceof DummyFilter } }
     }
 
     void 'reauthenticate'() {
