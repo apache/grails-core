@@ -180,22 +180,13 @@ class SimpleMapQuery extends Query {
         return sortedResults[from..to]
     }
 
-    /**
-     * Set while evaluating a block that passes through a mapped key: its nested blocks are followed back to their
-     * owners. Other blocks keep returning the identifiers they match.
-     */
-    private boolean followNestedBlocks
+    /** Set while evaluating a block that holds another block: it reads associations by name, as before. */
+    private boolean blockHoldsBlocks
 
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
-            def matching = executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
-            def reader = new SimpleMapAssociationReader(session, entityPersister)
-            if (!followNestedBlocks || !reader.canFollow(allEntities, association)) {
-                return matching
-            }
-            // the identifiers found are those of the associated entities; the owners are the ones that refer to them
-            reader.findOwnersReferringTo(allEntities, association, matching)
+            return executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
         },
 
         (FunctionCallingCriterion): { allEntities, Association association, FunctionCallingCriterion fcc ->
@@ -295,7 +286,7 @@ class SimpleMapQuery extends Query {
     ]
 
     protected queryAssociation(allEntities, Association association, Closure callable) {
-        new SimpleMapAssociationReader(session, entityPersister).findOwners(allEntities, association, callable)
+        new SimpleMapAssociationReader(session, entityPersister, !blockHoldsBlocks).findOwners(allEntities, association, callable)
     }
 
     protected queryAssociationList(allEntities, Association association, Closure callable) {
@@ -319,7 +310,13 @@ class SimpleMapQuery extends Query {
                 resultList << executeAssociationSubQuery(allEntities, associatedEntity, junction, property)
             }
         }
-        return applyJunctionToResults(queryCriteria, resultList, followNestedBlocks ? allEntities?.keySet() ?: [] : null)
+        return applyJunctionToResults(queryCriteria, resultList)
+    }
+
+    private static boolean holdsBlocks(Query.Junction junction) {
+        junction.criteria.any { criterion ->
+            criterion instanceof AssociationQuery || (criterion instanceof Query.Junction && holdsBlocks((Query.Junction) criterion))
+        }
     }
 
     def functionHandlers = [
@@ -353,12 +350,14 @@ class SimpleMapQuery extends Query {
         },
         (AssociationQuery): { AssociationQuery aq, PersistentProperty property ->
             Query.Junction queryCriteria = aq.criteria
-            followNestedBlocks = SimpleMapAssociationReader.usesMappedKey(aq.association, queryCriteria)
+            // an entity found through a nested block cannot be traced back to its owner, so such a block
+            // reads no association under a mapped key: that would return owners which do not match
+            blockHoldsBlocks = holdsBlocks(queryCriteria)
             try {
                 return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
             }
             finally {
-                followNestedBlocks = false
+                blockHoldsBlocks = false
             }
         },
         (Query.EqualsAll): { Query.EqualsAll equalsAll, PersistentProperty property, Closure function=null, boolean onValue = false ->
@@ -658,8 +657,9 @@ class SimpleMapQuery extends Query {
         return result.toList()
     }
 
-    private ArrayList negateResults(List results, Collection candidates = null) {
-        def allIds = new ArrayList(candidates == null ? datastore[family].keySet() : candidates)
+    private ArrayList negateResults(List results) {
+        def entityMap = datastore[family]
+        def allIds = new ArrayList(entityMap.keySet())
         allIds.removeAll(results)
         return allIds
     }
@@ -698,7 +698,7 @@ class SimpleMapQuery extends Query {
         return applyJunctionToResults(criteria, resultList.results)
     }
 
-    private List applyJunctionToResults(Query.Junction criteria, List resultList, Collection candidates = null) {
+    private List applyJunctionToResults(Query.Junction criteria, List resultList) {
         def finalIdentifiers = []
         if (!resultList.isEmpty()) {
             if (resultList.size() > 1) {
@@ -712,9 +712,9 @@ class SimpleMapQuery extends Query {
                 }
                 else if (criteria instanceof Query.Negation) {
                     def total = resultList.size()
-                    finalIdentifiers = negateResults(resultList[0], candidates)
+                    finalIdentifiers = negateResults(resultList[0])
                     for (num in 1..<total) {
-                        def secondList = negateResults(resultList[num], candidates)
+                        def secondList = negateResults(resultList[num])
                         finalIdentifiers = finalIdentifiers.intersect(secondList)
                     }
                 }
@@ -724,7 +724,7 @@ class SimpleMapQuery extends Query {
             }
             else {
                 if (criteria instanceof Query.Negation) {
-                    finalIdentifiers = negateResults(resultList[0], candidates)
+                    finalIdentifiers = negateResults(resultList[0])
                 }
                 else {
                     finalIdentifiers = resultList[0]
