@@ -1850,6 +1850,25 @@ With GORM for Hibernate 5, a where query, a detached criteria, a dynamic finder 
 - **`sitemesh.integration=filter` no longer fails at startup** in such an application. A GSP layout decorates nothing with it: the GSP `sitemesh.decorator.*` defaults still apply, and a page that selects a layout (`<meta name="layout">` or the default layout) gets an empty body. `<g:applyLayout>` fails, saying it needs the view-resolver integration.
 - **Excluding `org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration` with `spring.autoconfigure.exclude` drops the GSP `sitemesh.decorator.*` defaults**, in a Grails or a Spring Boot application: `prefix` (`/layouts/`), `metaTag` (`layout`), `attribute` (`org.grails.layout.name`) and `default` (no longer taken from `grails.sitemesh.default.layout` / `grails.views.layout.default`). SiteMesh's own defaults apply. `<g:applyLayout name="...">` stops selecting its layout unless the application sets `sitemesh.decorator.attribute` and `sitemesh.decorator.prefix` itself. An exclusion through `@SpringBootApplication(exclude = ...)` or `@EnableAutoConfiguration(exclude = ...)` is not detected and keeps the GSP defaults.
 
+## GORM for Hibernate 5: query arguments reach where queries and dynamic finders
+
+- `readOnly`, `fetchSize`, `timeout` and `flushMode` were ignored by `where` queries, dynamic finders and `findAll(Map, Closure)`. They are applied now, so `Person.where { age > 18 }.list(readOnly: true)` loads read-only entities. Search for these four arguments on those calls. To keep the earlier result, remove the argument from the call.
+
+## GORM: a dynamic finder refuses text after its operator
+
+- Text after a recognized comparison operator such as `GreaterThan` or `InList`, as in `findAllByAgeGreaterThanOrderByName(18)`, ran as if the text were absent, unsorted and with no error. It now throws `IllegalArgumentException` naming the `sort` and `order` arguments, for `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy`. Search for finders with `OrderBy` or other trailing text. For `findBy` and `findAllBy`, move the sort into the arguments, as in `findAllByAgeGreaterThan(18, [sort: 'name'])`; for `countBy`, which does not sort, remove the text. MongoDB ignores `sort` and `order` for `findBy` (#17567); there, `findAllBy...` with `sort`, `order` and `max: 1` applies them, and its first element is the match. `findOrCreateBy` and `findOrSaveBy` create an instance only from equality values, so a comparison or `InList` that finds no match throws `MissingMethodException` on 7.x, and Grails 8 refuses a comparison also when there is a match; with a comparison such as `GreaterThan`, or to choose among several matches, look the instance up with `findAllBy...` and `sort`, `order` and `max: 1`, take its first element, and create or save an instance with concrete values yourself when there is none. That works on 7.x and 8.x, on every datastore. A single `InRange` expression rejects an additional arguments map: for an inclusive range such as `18..30`, use `findAllByAgeBetween(18, 30, [sort: 'name'])` instead. Text after `Equal`, or after a property with no operator, is not checked: it stays part of the property name, and the datastore may then fail to resolve that property or may return no matches. Check equality finders separately.
+- A name that ends with the operator the finder joins its expressions with, such as `findAllByNameAndAgeInListAnd`, ran as if that last operator were absent. It is refused now, whatever the entity has, and no longer matches a finder in a data service interface. Remove the operator. A name that ends with the other operator is the next case.
+- A name whose last expression ends with the other operator, such as `findAllByNameAndAgeOr`, searched a property named `ageOr`, and so did a finder that joins with one operator and has the other inside an expression, such as `findAllByNameAndAgeOrTitle` (`ageOrTitle`). Both are refused now, unless the entity has a property of that name, such as `ageOr` or `bitwiseOr`: then the finder still searches that property, as in `findAllByNameAndBitwiseOr`. A property whose name ends in `And` or `Or` cannot be the last expression of a finder that joins with that same operator: `findAllByNameOrBitwiseOr` is refused as ending with the operator. A final property of a single character after the other operator, as in `findAllByNameAndAgeOrY`, is not detected: the finder is not refused for mixing operators, and the datastore then resolves `ageOrY` as one property, which is absent unless the entity declares it, so it may fail there with an error about that property. Audit mixed operators even when no mixed-operator error appears. Where the entity has no such property, use only `And` or only `Or`, or a `where` query.
+- A finder name without trailing text or a second operator is unchanged, unless a property name itself holds an operator word: in `findAllByStarLikeCount(1)` the `Like` is read as the operator and `Count` as text after it, and the finder is refused. Use a `where` query or `findAllWhere(starLikeCount: 1)`.
+
+## GORM for Hibernate 5: enum columns take the length of maxSize
+
+- Search for string-backed enum properties with `maxSize`, `size` or `inList` constraints and check their explicit column mappings. An enum stored as a string (the default, or `enumType: 'string'`; an `ordinal` or `identity` enum is unchanged) ignored these constraints, so its column was `VARCHAR(255)`. The length now comes from `maxSize` or the upper bound of `size`, and from the longest constant name of an `inList` of enum constants when neither is given; `maxSize` or `size` wins over `inList` when both are declared, and an empty `inList` leaves 255. Whichever constraint sets it, the column is never narrower than the longest constant name of the whole enum, including constants that an `inList` leaves out: with `enum Kind { ONE, THREE }`, both `inList: [Kind.ONE]` and `size: 1..2` give width 5. `maxSize` and `size` do not validate an enum value, but `inList` still rejects an unlisted constant such as `Kind.THREE` when the property is validated. An explicit column `length` or `sqlType` in the mapping is applied last and overrides the length that is inferred, so it must hold the longest name that the application stores. A collection of enums is not affected, and a property of a subclass in the table of its parent is sized like any other. Only a schema that Hibernate creates changes: an application that manages its schema by hand or by migration keeps its columns, and `hbm2ddl.auto: update` does not change an existing one.
+
+## GORM for Hibernate 5: a finder with `lock: false` no longer locks
+
+- A finder with `lock: false` took a write lock, as with `true`. It takes none now, so `[lock: params.boolean('lock')]` locks only when the parameter is true. An application that relied on `lock: false` to lock must pass `lock: true`.
+
 ## Enums, interfaces, traits and nested classes under `grails-app/domain`
 
 An enum, an interface, a trait or a nested class is no longer a domain class at compile time because its source file is under `grails-app/domain`. While such a type was compiled together with a domain class that has a property of its type, the domain class got an association id getter for the property, such as `getStatusId()` for a `status` property. Compiled against the already compiled type, as in an incremental build or when the type comes from another module, it did not. As of 8.0.1, and 7.0.18 on the 7.0.x line, the getter is not generated in either case.
@@ -1940,6 +1959,45 @@ Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in G
 - Otherwise, upgrade the applications that serialize affected objects together with those that deserialize them.
 - Before the upgrade, let the applications that deserialize them process the affected events and messages still queued, or delete those. Read stored serialized graphs containing affected classes that are still needed with Log4j 2.25.5 or earlier, for example to write them out with a text or JSON layout.
 - No Grails setting keeps the previous form.
+
+## Jackson 2.23 and 3.3: overlong UTF-8 in JSON
+
+- Jackson 2.23.1 and 3.3.1 fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 and 8.0.2 manage, read them in a string value; in a property name Jackson 2.22.4 read them too, and Jackson 3.2.4 already failed with a `StreamReadException`. Only JSON that the application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library, is affected. Grails binds JSON requests with a parser of its own.
+- Jackson 3 throws a `StreamReadException`, also when it reads such a string into a property of a bean. Jackson 2 throws a `JsonParseException`, which an `ObjectMapper` that reads such a string into a property of a bean wraps in a `JsonMappingException`, as it already did for other invalid UTF-8; `JsonProcessingException` covers both.
+
+## Jackson 3.3: `NON_DEFAULT` on a class writes `null`
+
+- With `@JsonInclude(JsonInclude.Include.NON_DEFAULT)` on a class, Jackson 3.3.1 writes a property that is `null` where an instance made with the default constructor has a value, as Jackson 2 does; Jackson 3.2.4, which Grails 8.0.1 and 8.0.2 manage, left it out. A class with `String name = "x"` gives `{"name":null}` for an instance whose `name` is `null`, where 3.2.4 gave `{}`. `NON_DEFAULT` on a property, or as the default inclusion of a `JsonMapper`, writes the same as before. Only JSON that the application writes with Jackson 3 is affected; the Grails JSON converters and JSON views do not use Jackson.
+
+## MongoDB driver 5.16: `ConnectionString.toString()` hides credentials
+
+- Since MongoDB driver 5.15.0, `ConnectionString.toString()` replaces the user name, the password and every option value with `<hidden>` and writes option names in lower case; driver 5.12.0, which Grails 8.0.1 and 8.0.2 manage, returned the string as given. GORM passes the `ConnectionString` itself to the driver, so its connections are not affected.
+- Code that turns a `ConnectionString` into a string to connect with or to pass to another client should call `getConnectionString()`, which returns the string as given.
+
+## `length` on the id in `MappingBuilder.orm`
+
+With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 8.0.3 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.
+
+- Search for `MappingBuilder.orm` and `MappingBuilder.define` mappings, including statically imported `orm` and `define` calls, whose `id` has a `length`.
+- Check the effective generated identifier and foreign key column lengths for each affected entity. If a column becomes shorter, compare its new length with the longest identifier the application stores.
+- Compare the schema Grails generates with the production schema before deploying, for each such entity.
+- To keep the previous column, remove `length` from the identifier. No setting does it.
+
+## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
+
+With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 8.0.3, with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the message named the table and the class only. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
+
+- No code has to change: the exception is still Hibernate's `MappingException`, with the original as its cause. No application that started stops starting and none that failed starts. No setting is involved.
+- A `hasOne` keeps the message of Hibernate, `persistent class not known`.
+- Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
+
+## GORM for Hibernate 5: deleteAll and updateAll reject max and offset
+
+With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detached criteria run one `delete` or `update` statement that has no row limit. A query that carried `max` or an `offset` other than 0 wrote to every matching row, so `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them. As of 8.0.3 `deleteAll()` and `updateAll(Map)` throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
+
+- Search for `deleteAll` and `updateAll` on queries that also call `max` or `offset`, in where queries, detached criteria and dynamic finders that build one.
+- To write every matching row, as before, call `deleteAll()` or `updateAll(Map)` on the query before `max` or `offset` is applied to it.
+- To limit the rows written, select the ids first with the limit on that query, then write by id: `def ids = Person.where { age > 18 }.max(2).property('id').list()` and `Person.where { id in ids }.deleteAll()`.
 
 # Grails 8.1.0
 
