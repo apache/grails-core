@@ -1055,7 +1055,8 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - Search the unit tests for association blocks on an association that has a `key` in its mapping. A test that expected no owners, and passed for that reason, now finds them.
 - A query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before. No setting restores the earlier results.
 - In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
-- The other side of a `hasOne` whose child maps the property under a `key` is no longer found by an association block when the child was saved first, with `validate: false`, and linked only by saving the parent. `findAllBy` does not find it either.
+- A negated block, such as `holder { not { eq('name', 'h1') } }`, on an association with a `key` returned every owner. It now leaves out the matching ones, so a test on such a block may get fewer owners.
+- On the other side of a `hasOne` whose child maps the property under a `key`, a child linked or moved to another parent only by saving the parent may keep its old stored key. An association block now answers from that key, as `findAllBy` does.
 - A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 
 ## `length` on the id in `MappingBuilder.orm`
