@@ -97,6 +97,6 @@ The session knows an instance by its identifier. While it holds another instance
 
 The `version` is what makes the update possible. An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one, so `save` and `merge` insert an instance that the session does not hold, and a duplicate identifier is rejected.
 
-Do not change the identifier of a loaded instance. With the identifier of another stored row, at the same `version`, `save` updates that row.
+WARNING: The identifier of a stored entity cannot be changed. Changing it in application code is not supported.
 
 An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database, collection or tenant database updates the row with the same identifier and version there, as it does for a generated identifier.
