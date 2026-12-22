@@ -121,7 +121,7 @@ final bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTas
     task.sbom = tasks.named('cyclonedxDirectBom', CyclonedxDirectTask).flatMap { it.jsonOutput }
     task.bundle(configurations.bundledComponents.incoming.artifacts)
     [
-            'org.jline:jline:4.7.0'                         : 'jline-4.txt',
+            'org.jline:jline:4.7.1'                         : 'jline-4.txt',
             'net.sf.jopt-simple:jopt-simple:5.0.4'          : 'jopt-simple.txt',
             'org.eclipse.sisu:org.eclipse.sisu.inject:1.0.0': 'sisu-inject.txt',
             'org.ow2.asm:asm:9.11.1'                        : 'asm.txt',
