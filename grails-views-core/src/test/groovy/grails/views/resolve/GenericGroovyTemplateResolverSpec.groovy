@@ -121,4 +121,30 @@ class GenericGroovyTemplateResolverSpec extends Specification {
         resolver.resolveTemplate('/w\\x\\y\\z/../../../../outside.gson') == null
         pluginResolver.resolveTemplate('/w\\x\\y\\z/../../../../plugin-outside.gson') == null
     }
+
+    @Requires({ !os.windows })
+    void 'a backslash is part of a file name, as on Unix, so a path with one may stay in the views directory'() {
+        given: 'a directory named ..\\..\\shared, which Unix reads as one name'
+        Files.createDirectories(viewsDir.resolve('a/..\\..\\shared'))
+        Files.writeString(viewsDir.resolve('a/..\\..\\shared/_item.gson'), 'item')
+        GenericGroovyTemplateResolver resolver = new GenericGroovyTemplateResolver(baseDir: viewsDir.toFile())
+
+        expect: 'no segment is .., so the path names the template'
+        resolver.resolveTemplate('/a/..\\..\\shared/_item.gson') != null
+    }
+
+    @Requires({ os.windows })
+    void 'a backslash is a separator, as on Windows, so .. after one may stay in the views directory'() {
+        given:
+        Files.createDirectories(viewsDir.resolve('book/chapter'))
+        Files.createDirectories(viewsDir.resolve('shared'))
+        Files.writeString(viewsDir.resolve('shared/_item.gson'), 'item')
+        GenericGroovyTemplateResolver resolver = new GenericGroovyTemplateResolver(baseDir: viewsDir.toFile())
+
+        expect: 'book\\chapter is two directories, so the two .. return to the views directory'
+        resolver.resolveTemplate('/book\\chapter/../../shared/_item.gson') != null
+
+        and: 'a third .. leaves it'
+        resolver.resolveTemplate('/book\\chapter/../../../outside.gson') == null
+    }
 }

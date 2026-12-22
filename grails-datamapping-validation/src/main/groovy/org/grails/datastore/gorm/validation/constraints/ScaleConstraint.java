@@ -144,6 +144,8 @@ public class ScaleConstraint extends AbstractConstraint {
     private BigDecimal getScaledValue(BigDecimal originalValue) {
         // The value is below 10 to the power of (precision - scale). When its most significant digit lies more than
         // one place below the last place kept, the value is below half of that place and rounds to zero.
+        // setScale would first compute 10 to the power of the difference of the scales, which takes minutes for
+        // 1e-99999999, a value that data binding passed on from a request body before it bounded the scale.
         if ((long) originalValue.scale() - originalValue.precision() > scale) {
             return BigDecimal.valueOf(0, scale);
         }

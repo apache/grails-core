@@ -51,7 +51,8 @@ security {
     // Also consider using fii.rejectPublicInvocations = true
     rejectIfNoRule = true
 
-    // respond with 503 to requests received before the application has started
+    // respond with 503 to requests received before the application has started, when the security
+    // filter chains may not be built yet; set to false only if those requests may be served unsecured
     rejectRequestsDuringStartup = true
 
     // hierarchical roles
