@@ -5639,3 +5639,15 @@ To keep writing every matching row, as before, call `deleteAll()` or `updateAll(
 List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
+
+==== `JsonSlurper` reads an integer beyond the range of a `long` as a `BigInteger`
+
+Grails 8.0.3 manages Groovy 5.1.5, whose `JsonSlurper` returns a `BigInteger` for a JSON integer below `-9223372036854775808` or above `9223372036854775807`. With Groovy 5.1.4, which Grails 8.0.1 and 8.0.2 manage, the default parser returned a `Long` with a different value, without an error: `9223372036854775808` was read as `-9223372036854775808`. Integers in the range of a `long` are read as before.
+
+Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a command object, so the binding of such an integer changes too:
+
+* A `Long` property is not bound and gets a `typeMismatch` error. It was bound to the different value, without an error.
+* A `BigInteger`, `BigDecimal`, `Double` or `String` property is bound to the value that was sent, a `Double` to its precision. It was bound to the different value.
+* A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
+
+Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
