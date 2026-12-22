@@ -29,13 +29,13 @@ ext {
             'asset-pipeline-gradle.version' : '5.2.3',
             'commons-text.version'          : '1.15.0',
             'directory-watcher.version'     : '0.19.1',
-            'gradle-groovy.version'         : '4.0.33',
+            'gradle-groovy.version'         : '4.0.34',
             'gradle-spock.version'          : '2.4-groovy-4.0',
             'grails-publish-plugin.version' : '1.0.0',
             'javaparser-core.version'       : '3.28.2',
             // Tracks the JLine version Groovy ships (groovy-groovysh), so the framework and groovysh
             // share one terminal stack - keep in step with groovy.version. Groovy 6 moved to JLine 4.
-            'jline.version'                 : '4.7.0',
+            'jline.version'                 : '4.7.1',
             'jna.version'                   : '5.19.1',
             'maven-model.version'           : '3.9.16',
             'objenesis.version'             : '3.6',
@@ -88,12 +88,12 @@ ext {
             // extended-scalars compatibility. See https://github.com/apache/grails-core/issues/15674
             'graphql-java.version'          : '26.2',
             'graphql-java-extended-scalars.version': '24.0',
-            'groovy.version'                : '6.0.1',
+            'groovy.version'                : '6.0.2',
             // Security: 33.8.0 fixes CVE-2026-118042 (GHSA-v5x9-67m3-7m56), hash flooding of HashBiMap and
             // LinkedHashMultimap, and retains the 33.7.2 fix for CVE-2026-102554, unbounded allocation when
             // deserializing CompactHashMap, CompactHashSet and MapMakerInternalMap.
             'guava.version'                 : '33.8.0-jre',
-            // Groovy YAML 6.0.1 depends on Jackson 2.23.0, which wins over the 2.21.9 Spring Boot 4.2.1
+            // Groovy YAML 6.0.2 depends on Jackson 2.23.1, which wins over the 2.21.9 Spring Boot 4.2.1
             // manages, so the BOM must manage at least that. 2.23.1 fixes CVE-2026-142546 (databind
             // re-buffers buffered content once per nesting level), CVE-2026-142547 (hash collisions in the
             // symbol table of long property names), CVE-2026-142548 (BLOCK_UNSAFE_POLYMORPHIC_BASE_TYPES did
@@ -220,7 +220,7 @@ ext {
             'groovy-yaml'              : "org.apache.groovy:groovy-yaml:${bomDependencyVersions['groovy.version']}",
             'guava'                       : "com.google.guava:guava:${bomDependencyVersions['guava.version']}",
             // Overrides the 2.21.9 spring-boot-dependencies imports through
-            // com.fasterxml.jackson:jackson-bom - see jackson-2-bom.version. groovy-yaml 6.0.1
+            // com.fasterxml.jackson:jackson-bom - see jackson-2-bom.version. groovy-yaml 6.0.2
             // also pulls jackson-dataformat-yaml, so the BOM must manage it at >= the resolved version.
             'jackson2-annotations'     : "com.fasterxml.jackson.core:jackson-annotations:${bomDependencyVersions['jackson2-annotations.version']}",
             'jackson-2-bom-core'       : "com.fasterxml.jackson.core:jackson-core:${bomDependencyVersions['jackson-2-bom.version']}",
