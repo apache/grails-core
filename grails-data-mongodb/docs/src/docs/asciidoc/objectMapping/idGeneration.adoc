@@ -53,8 +53,6 @@ BSON `ObjectId` instances are generated in a similar fashion to `UUIDs`.
 ==== Assigned Identifiers
 
 
-Note that if you manually assign an identifier, then you will need to use the `insert` method instead of the `save` method, otherwise GORM can't work out whether you are trying to achieve an insert or an update. Example:
-
 With an assigned identifier the instance has its identifier before it is saved, so the identifier cannot tell GORM whether the instance is stored. Declare the identifier as assigned, and choose the method that says what you mean:
 
 [cols="1,3"]
