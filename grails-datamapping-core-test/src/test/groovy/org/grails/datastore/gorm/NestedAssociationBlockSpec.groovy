@@ -215,13 +215,13 @@ class NestedEngine {
     String label
     NestedDriver driver
     static belongsTo = [car: NestedCar]
+
+    static mapping = {
+        driver key: 'stored_driver'
+    }
 }
 
 @Entity
 class NestedDriver {
     NestedTown town
-
-    static mapping = {
-        town key: 'stored_town'
-    }
 }
