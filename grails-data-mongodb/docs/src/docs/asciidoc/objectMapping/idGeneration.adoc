@@ -98,6 +98,8 @@ A stored row is one with the identifier that belongs to the same class and, with
 * If the row was removed, the instance is inserted again.
 * An insert that was rejected or vetoed leaves the `version` as it was.
 
+The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. A stateless entity, or one mapped with an unacknowledged write concern, is not looked up: `save` inserts an instance that the session does not hold.
+
 An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one: `save` inserts an instance that the session does not hold, and `merge` updates it. `merge` then writes over the stored row, also when the instance is new.
 
 An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database, collection or tenant database updates the row with the same identifier and version there, as it does for a generated identifier.

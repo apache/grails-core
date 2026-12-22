@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.gorm.mongo
 
+import com.mongodb.WriteConcern
 import com.mongodb.MongoBulkWriteException
 import grails.gorm.annotation.Entity
 import grails.mongodb.MongoEntity
@@ -35,7 +36,7 @@ import spock.lang.Unroll
 class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([Summit, Mesa, Ridge, Crag])
+        manager.domainClasses.addAll([Summit, Mesa, Cliff, Ridge, Crag])
     }
 
     private static List<String> countries(Class type) {
@@ -150,6 +151,22 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         0L     | false
         2L     | false
         2L     | true
+    }
+
+    void "a rejected unacknowledged insert saved again does not write over the stored row"() {
+        given:
+        Cliff.collection.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
+        Cliff duplicate = fresh(Cliff, 'Teide', 'Italy')
+
+        when:
+        duplicate.save(flush: true)
+        manager.session.clear()
+        duplicate.country = 'France'
+        duplicate.save(flush: true)
+        sleep(500)
+
+        then:
+        countries(Cliff) == ['Spain']
     }
 
     void "a vetoed insert does not give the instance a version"() {
@@ -352,6 +369,17 @@ class Mesa implements MongoEntity<Mesa> {
     static mapping = {
         id generator: 'assigned'
         version false
+    }
+}
+
+@Entity
+class Cliff implements MongoEntity<Cliff> {
+    String id
+    String country
+
+    static mapping = {
+        id generator: 'assigned'
+        writeConcern WriteConcern.UNACKNOWLEDGED
     }
 }
 

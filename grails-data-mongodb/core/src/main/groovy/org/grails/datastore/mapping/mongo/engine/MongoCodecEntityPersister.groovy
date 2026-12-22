@@ -61,6 +61,7 @@ import org.grails.datastore.mapping.model.types.OneToMany
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.mongo.MongoCodecSession
 import org.grails.datastore.mapping.mongo.MongoConstants
+import org.grails.datastore.mapping.mongo.config.MongoCollection as MongoCollectionMapping
 import org.grails.datastore.mapping.mongo.MongoDatastore
 import org.grails.datastore.mapping.mongo.query.MongoQuery
 import org.grails.datastore.mapping.proxy.ProxyFactory
@@ -197,6 +198,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         boolean detached = isUpdate && assignedId && !si.isStateless(persistentEntity) && !session.contains(obj) &&
                 AssignedIdVersion.tellsWhetherStored(entity) &&
                 createEntityAccess(entity, obj).getProperty(entity.version.name) != null &&
+                isWriteAcknowledged(entity) &&
                 StoredRow.exists(mongoDatastore, getMongoCollection(entity), entity, id)
         if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false
@@ -279,6 +281,12 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
             }
         }
         return id
+    }
+
+    // without an acknowledgement an insert that was rejected looks written, so its version says nothing
+    private boolean isWriteAcknowledged(PersistentEntity entity) {
+        MongoCollectionMapping mapping = (MongoCollectionMapping) entity.mapping.mappedForm
+        (mapping.writeConcern ?: getMongoCollection(entity).writeConcern).acknowledged
     }
 
     protected boolean isAssignedId(PersistentEntity persistentEntity) {
