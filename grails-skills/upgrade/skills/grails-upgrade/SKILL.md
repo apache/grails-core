@@ -1967,7 +1967,7 @@ Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in G
 ## Groovy 5.1.5: `JsonSlurper` and integers beyond the range of a `long`
 
 - `JsonSlurper` returns a `BigInteger` for a JSON integer outside the range of a `long`. With Groovy 5.1.4, which Grails 8.0.1 and 8.0.2 manage, the default parser returned a `Long` with a different value, without an error: `9223372036854775808` was read as `-9223372036854775808`. Integers in the range of a `long` are read as before.
-- Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal`, `Double` or `String` property is bound to the value that was sent. A value in a `Map` property is a `BigInteger`.
+- Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
 # After the Upgrade
