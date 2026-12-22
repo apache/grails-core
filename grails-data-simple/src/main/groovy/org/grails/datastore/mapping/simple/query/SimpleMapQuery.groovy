@@ -29,6 +29,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Custom
+import org.grails.datastore.mapping.model.types.Embedded
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.query.AssociationQuery
 import org.grails.datastore.mapping.query.Query
@@ -219,7 +220,7 @@ class SimpleMapQuery extends Query {
                 def regexFormat = like.pattern.replaceAll('%', '.*?')
                 def pattern = Pattern.compile(regexFormat, Pattern.CASE_INSENSITIVE)
                 def value = function(resolveIfEmbedded(like.property, it))
-                value != null && pattern.matcher(value).find()
+                value != null && pattern.matcher(value.toString()).find()
             }
         },
         (Query.Equals): { allEntities, Association association, Query.Equals eq, Closure function = {it} ->
@@ -293,7 +294,8 @@ class SimpleMapQuery extends Query {
             if (association instanceof ToOne) {
 
                 // the association is stored under the key of its mapping, as any other property is
-                def id = it.value[storedKey(association)]
+                // a block on an embedded association is not read under a key: there is no persister to retrieve it from
+                def id = it.value[association instanceof Embedded ? propertyName : storedKey(association)]
 
                 // If the entity isn't mocked properly this will happen and can cause a NPE.
                 PersistentEntity associatedEntity = association.associatedEntity

@@ -32,12 +32,12 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
 
     @Override
     void setupSpec() {
-        manager.domainClasses.addAll([MappedKeyBlockHolder, MappedKeyBlockOwner])
+        manager.domainClasses.addAll([MappedKeyBlockHolder, MappedKeyBlockOwner, MappedKeyBlockPlace])
     }
 
     private void seed() {
-        MappedKeyBlockHolder h1 = new MappedKeyBlockHolder(name: 'h1', note: 'text').save(failOnError: true)
-        MappedKeyBlockHolder h2 = new MappedKeyBlockHolder(name: 'h2').save(failOnError: true)
+        MappedKeyBlockHolder h1 = new MappedKeyBlockHolder(name: 'h1', note: 'text', rank: 11).save(failOnError: true)
+        MappedKeyBlockHolder h2 = new MappedKeyBlockHolder(name: 'h2', rank: 22).save(failOnError: true)
         new MappedKeyBlockOwner(label: 'o1', holder: h1, plain: h1).save(failOnError: true)
         new MappedKeyBlockOwner(label: 'o2', holder: h2, plain: h2).save(flush: true, failOnError: true)
         manager.session.clear()
@@ -74,6 +74,23 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
         association << ['holder', 'plain']
     }
 
+    void "ilike in a block matches a number property of the associated entity as like does"() {
+        given:
+        seed()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { ilike('rank', '1%') } }*.label == ['o1']
+    }
+
+    void "a block on an embedded association mapped under another key returns no rows rather than failing"() {
+        given:
+        new MappedKeyBlockPlace(label: 'p1', address: new MappedKeyBlockAddress(city: 'x')).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        MappedKeyBlockPlace.createCriteria().list { address { eq('city', 'x') } } == []
+    }
+
     void "a block on an association that is not remapped still works"() {
         given:
         seed()
@@ -98,9 +115,11 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
 class MappedKeyBlockHolder {
     String name
     String note
+    Integer rank
 
     static constraints = {
         note nullable: true
+        rank nullable: true
     }
 }
 
@@ -117,5 +136,21 @@ class MappedKeyBlockOwner {
 
     static mapping = {
         holder key: 'stored_holder'
+    }
+}
+
+class MappedKeyBlockAddress {
+    String city
+}
+
+@Entity
+class MappedKeyBlockPlace {
+    String label
+    MappedKeyBlockAddress address
+
+    static embedded = ['address']
+
+    static mapping = {
+        address key: 'stored_address'
     }
 }
