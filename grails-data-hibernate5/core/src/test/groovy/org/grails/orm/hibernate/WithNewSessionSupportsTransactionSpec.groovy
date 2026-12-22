@@ -137,6 +137,47 @@ class WithNewSessionSupportsTransactionSpec extends Specification {
     }
 
     @Unroll
+    void 'a commit of a transaction begun inside withNewSession by a disconnected request session does not succeed without its row, with lazy=#lazy readOnly=#readOnly'() {
+        given:
+        openDatastore(lazy, true)
+        requestSession.disconnect()
+        Throwable failure = null
+
+        when:
+        SupportsTransactionEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS, readOnly: readOnly) {
+            SupportsTransactionEntry.withNewSession {
+                nativeTransaction = requestSession.beginTransaction()
+                requestSession.persist(new SupportsTransactionEntry(name: 'retained'))
+                requestSession.flush()
+            }
+        }
+        try {
+            nativeTransaction.commit()
+        }
+        catch (Exception e) {
+            failure = e
+        }
+        int stored = DriverManager.getConnection(URL, USER, PASSWORD).withCloseable { connection ->
+            connection.createStatement().withCloseable { statement ->
+                statement.executeQuery('select count(*) from supports_transaction_entry').withCloseable { rows ->
+                    rows.next()
+                    rows.getInt(1)
+                }
+            }
+        }
+
+        then:
+        stored == 1 || failure != null
+
+        where:
+        lazy  | readOnly
+        true  | true
+        true  | false
+        false | true
+        false | false
+    }
+
+    @Unroll
     void 'the request session drops a borrowed connection on SUPPORTS #completion'() {
         given:
         openDatastore(true, true)
