@@ -1049,7 +1049,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 ## A detached MongoDB instance with an assigned id is updated
 
-- With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or a primitive `version` behaves as before.
+- With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false`, a primitive `version` or an unacknowledged write concern behaves as before.
 - A versioned instance whose row was changed throws `OptimisticLockingException`. Setting `version` in application code is not supported.
 - A detached instance saved inside `withDatabase` / `withCollection`, or under another tenant with a database per tenant, updates the row there, or is inserted where there is none.
 

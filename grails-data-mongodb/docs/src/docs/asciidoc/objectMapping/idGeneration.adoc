@@ -63,7 +63,7 @@ With an assigned identifier the instance has its identifier before it is saved, 
 |Inserts it. A duplicate identifier is rejected.
 
 |`save()`, `merge()`
-|Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved, and there is a row with the identifier. Otherwise inserts the instance.
+|For a stateful entity, updates the stored row when the instance has a `version`, which it gets when it is loaded or saved, and there is a row with the identifier. Otherwise inserts the instance.
 |===
 
 [source,groovy]
@@ -93,7 +93,7 @@ A stored row is one with the identifier that belongs to the same class and, with
 * If the row was removed, the instance is inserted again.
 * An insert that was rejected or vetoed leaves the `version` as it was.
 
-The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. A stateless entity, or one mapped with an unacknowledged write concern, is not looked up: `save` inserts an instance that the session does not hold.
+The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. An entity mapped with an unacknowledged write concern is not looked up: `save` inserts an instance that the session does not hold. A stateless entity is not looked up either: `save` updates it, as before, so use `insert` to store a new one.
 
 The `version` is what makes the update possible. An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one, so `save` and `merge` insert an instance that the session does not hold, and a duplicate identifier is rejected.
 

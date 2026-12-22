@@ -199,7 +199,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                 AssignedIdVersion.tellsWhetherStored(entity) &&
                 createEntityAccess(entity, obj).getProperty(entity.version.name) != null &&
                 isWriteAcknowledged(entity) &&
-                StoredRow.exists(mongoDatastore, getMongoCollection(entity), entity, id)
+                StoredRow.exists(mongoDatastore, getWriteCollection(entity), entity, id)
         if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false
         }
@@ -283,10 +283,15 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         return id
     }
 
+    // the flush writes a hierarchy to the database, collection and write concern of its root
+    private MongoCollection getWriteCollection(PersistentEntity entity) {
+        mongoSession.getCollection(entity.isRoot() ? entity : entity.rootEntity)
+    }
+
     // without an acknowledgement an insert that was rejected looks written, so its version says nothing
     private boolean isWriteAcknowledged(PersistentEntity entity) {
-        MongoCollectionMapping mapping = (MongoCollectionMapping) entity.mapping.mappedForm
-        (mapping.writeConcern ?: getMongoCollection(entity).writeConcern).acknowledged
+        MongoCollectionMapping mapping = (MongoCollectionMapping) (entity.isRoot() ? entity : entity.rootEntity).mapping.mappedForm
+        (mapping.writeConcern ?: getWriteCollection(entity).writeConcern).acknowledged
     }
 
     protected boolean isAssignedId(PersistentEntity persistentEntity) {

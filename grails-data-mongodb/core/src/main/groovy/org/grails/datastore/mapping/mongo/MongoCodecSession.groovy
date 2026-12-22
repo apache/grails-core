@@ -252,8 +252,10 @@ class MongoCodecSession extends AbstractMongoSession {
                     }
                     catch (MongoBulkWriteException e) {
                         // the writes are ordered, so those before the first rejected one were written
-                        if (isAcknowledged && e.writeErrors && e.writeConcernError == null) {
-                            keepVersions(writes.subList(0, e.writeErrors.get(0).index), insertWrites, previousVersions)
+                        // a write concern error does not undo a write
+                        if (isAcknowledged && (e.writeErrors || e.writeConcernError != null)) {
+                            keepVersions(e.writeErrors ? writes.subList(0, e.writeErrors.get(0).index) : writes,
+                                    insertWrites, previousVersions)
                         }
                         throw e
                     }

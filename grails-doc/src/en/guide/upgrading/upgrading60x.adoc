@@ -1654,9 +1654,9 @@ With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the 
 
 * An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
 * The write goes to the current database and collection. Saving a detached instance inside `withDatabase` or `withCollection`, or under another tenant with a database per tenant, updates the row with its identifier and version there, and inserts it where there is none.
-* An entity with `version false` or a primitive `version` is inserted, as before.
+* An entity with `version false`, a primitive `version` or an unacknowledged write concern is inserted, as before.
 
-An insert that is rejected now leaves the `version` as it was, instead of `0`.
+An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`, and leaves the instance out of the session.
 
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 
