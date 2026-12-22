@@ -58,7 +58,6 @@ import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher;
 import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher;
 import org.grails.datastore.gorm.events.DomainEventListener;
 import org.grails.datastore.gorm.mongo.MongoGormEnhancer;
-import org.grails.datastore.gorm.mongo.api.MongoGormInstanceApi;
 import org.grails.datastore.gorm.mongo.api.MongoStaticApi;
 import org.grails.datastore.gorm.multitenancy.MultiTenantEventListener;
 import org.grails.datastore.gorm.utils.ClasspathEntityScanner;
@@ -776,7 +775,7 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
             protected <D> GormInstanceApi<D> getInstanceApi(Class<D> cls, String qualifier) {
                 MongoDatastore mongoDatastore = getDatastoreForQualifier(cls, qualifier);
 
-                GormInstanceApi<D> instanceApi = new MongoGormInstanceApi<>(cls, mongoDatastore);
+                GormInstanceApi<D> instanceApi = new GormInstanceApi<>(cls, mongoDatastore);
                 instanceApi.setFailOnError(getFailOnError());
                 instanceApi.setMarkDirty(getMarkDirty());
                 return instanceApi;

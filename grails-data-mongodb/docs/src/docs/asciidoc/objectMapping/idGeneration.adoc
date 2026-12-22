@@ -62,11 +62,8 @@ With an assigned identifier the instance has its identifier before it is saved, 
 |`insert()`
 |Inserts it. A duplicate identifier is rejected.
 
-|`merge()`
-|Updates the stored row when there is one with the identifier, and otherwise does what `save` does. A versioned instance without a `version` is new, and is inserted. The row is looked up when `merge` is called.
-
-|`save()`
-|Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved, and there is a row with the identifier. Otherwise it inserts the instance.
+|`save()`, `merge()`
+|Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved, and there is a row with the identifier. Otherwise inserts the instance.
 |===
 
 [source,groovy]
@@ -98,6 +95,8 @@ A stored row is one with the identifier that belongs to the same class and, with
 
 The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. A stateless entity, or one mapped with an unacknowledged write concern, is not looked up: `save` inserts an instance that the session does not hold.
 
-An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one: `save` inserts an instance that the session does not hold, and `merge` updates it. `merge` then writes over the stored row, also when the instance is new.
+The `version` is what makes the update possible. An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one, so `save` and `merge` insert an instance that the session does not hold, and a duplicate identifier is rejected.
+
+Do not change the identifier of a loaded instance. With the identifier of another stored row, at the same `version`, `save` updates that row.
 
 An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database, collection or tenant database updates the row with the same identifier and version there, as it does for a generated identifier.

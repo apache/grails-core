@@ -1650,11 +1650,11 @@ When the application runs in an embedded server, the Spring Security plugin now 
 
 ==== Saving a detached MongoDB instance with an assigned identifier
 
-With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. Two calls update it now:
+With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:
 
-* `save()` updates the instance when it has a `version` and its row is stored. An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
+* An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
 * The write goes to the current database and collection. Saving a detached instance inside `withDatabase` or `withCollection`, or under another tenant with a database per tenant, updates the row with its identifier and version there, and inserts it where there is none.
-* `merge()` updates the stored row when there is one, and otherwise does what `save()` does. For an entity with `version false` this writes over the stored row, also when the instance is new; call `insert()` to keep the duplicate key error.
+* An entity with `version false` or a primitive `version` is inserted, as before.
 
 An insert that is rejected now leaves the `version` as it was, instead of `0`.
 

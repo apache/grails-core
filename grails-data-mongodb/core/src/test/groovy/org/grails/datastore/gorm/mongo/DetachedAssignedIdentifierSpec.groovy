@@ -30,7 +30,7 @@ import spock.lang.Issue
 import spock.lang.Unroll
 
 /**
- * A detached instance with an assigned id: {@code save} decides by its version and the stored row, {@code merge} by the row
+ * A detached instance with an assigned id: {@code save} and {@code merge} decide by its version and the stored row
  */
 @Issue('https://github.com/apache/grails-core/issues/14511')
 class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
@@ -223,20 +223,24 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
     }
 
     @Unroll
-    void "save of a detached #type.simpleName without a version to read is an insert, as before"() {
+    void "#method of a detached #type.simpleName without a version to read is an insert, as before"() {
         given:
         def detached = detachedCopy(type, 'Teide', 'Spain')
 
         when:
         detached.country = 'Italy'
-        detached.save(flush: true)
+        detached."$method"(flush: true)
 
         then:
         thrown(MongoBulkWriteException)
         countries(type) == ['Spain']
 
         where:
-        type << [Mesa, Ridge]
+        type  | method
+        Mesa  | 'save'
+        Mesa  | 'merge'
+        Ridge | 'save'
+        Ridge | 'merge'
     }
 
     void "insert of a detached instance is still an insert"() {
@@ -250,44 +254,24 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         thrown(MongoBulkWriteException)
     }
 
-    @Unroll
-    void "merge updates the stored row of a detached #type.simpleName"() {
+    void "merge updates the stored row of a detached versioned instance"() {
         given:
-        def detached = detachedCopy(type, 'Teide', 'Spain')
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
 
         when:
-        detached.country = 'Italy'
-        detached.merge(flush: true)
+        summit.country = 'Italy'
+        summit.merge(flush: true)
 
         then:
-        countries(type) == ['Italy']
-
-        where:
-        type << [Summit, Mesa, Ridge]
+        countries(Summit) == ['Italy']
     }
 
-    @Unroll
-    void "merge of a new #type.simpleName whose id is not stored inserts it"() {
+    void "merge of a new instance whose id is not stored inserts it"() {
         when:
-        fresh(type, 'Teide', 'Spain').merge(flush: true)
+        fresh(Summit, 'Teide', 'Spain').merge(flush: true)
 
         then:
-        countries(type) == ['Spain']
-
-        where:
-        type << [Summit, Mesa]
-    }
-
-    void "merge of a new unversioned instance writes over the stored row"() {
-        given:
-        detachedCopy(Mesa, 'Teide', 'Spain')
-
-        when:
-        fresh(Mesa, 'Teide', 'Italy').merge()
-        manager.session.flush()
-
-        then:
-        countries(Mesa) == ['Italy']
+        countries(Summit) == ['Spain']
     }
 
     void "merge of a new versioned instance does not write over the stored row"() {
@@ -319,36 +303,6 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         countries(Summit) == ['France']
     }
 
-    void "merge of an unversioned instance whose row was removed inserts it again"() {
-        given:
-        Mesa mesa = detachedCopy(Mesa, 'Teide', 'Spain')
-        Mesa.collection.deleteMany(new Document())
-
-        when:
-        mesa.merge(flush: true)
-
-        then:
-        countries(Mesa) == ['Spain']
-    }
-
-    void "merge looks for the row in the database that the write goes to"() {
-        given:
-        Mesa detached = detachedCopy(Mesa, 'Teide', 'Spain')
-        def other = Mesa.DB.name + 'Other'
-
-        when:
-        detached.country = 'Italy'
-        Mesa.withDatabase(other) {
-            detached.merge(flush: true)
-        }
-
-        then: "there is no row there, so it is inserted there"
-        countries(Mesa) == ['Spain']
-        Mesa.withDatabase(other) { countries(Mesa) } == ['Italy']
-
-        cleanup:
-        Mesa.withDatabase(other) { Mesa.collection.drop() }
-    }
 }
 
 @Entity

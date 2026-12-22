@@ -34,10 +34,10 @@ import spock.lang.Unroll
 import spock.util.environment.RestoreSystemProperties
 
 /**
- * merge() of an instance with an assigned id looks for the row of the current tenant only
+ * A detached instance with an assigned id only updates a row of the current tenant
  */
 @RestoreSystemProperties
-class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
+class AssignedIdDetachedMultiTenancySpec extends AutoStartedMongoSpec {
 
     @Shared
     @AutoCleanup
@@ -52,34 +52,20 @@ class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
         Map config = [
                 'grails.gorm.multiTenancy.mode'               : 'DISCRIMINATOR',
                 'grails.gorm.multiTenancy.tenantResolverClass': SystemPropertyTenantResolver,
-                (MongoSettings.SETTING_URL)                   : "mongodb://${mongoHost}:${mongoPort}/mergeTenantDb" as String,
+                (MongoSettings.SETTING_URL)                   : "mongodb://${mongoHost}:${mongoPort}/detachedTenantDb" as String,
         ]
-        this.datastore = new MongoDatastore(config, Parcel, Crate)
+        this.datastore = new MongoDatastore(config, Crate)
     }
 
     void setup() {
-        Parcel.DB.drop()
-        Parcel.DB.getCollection('parcel').insertOne(new Document('_id', 'P1').append('title', 'Theirs').append('tenantId', 'other'))
+        Crate.DB.drop()
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'own')
-    }
-
-    void 'merge does not write over the row of another tenant'() {
-        when:
-        Parcel.withNewSession {
-            Parcel parcel = new Parcel(title: 'Mine')
-            parcel.id = 'P1'
-            parcel.merge(flush: true)
-        }
-
-        then:
-        thrown(MongoBulkWriteException)
-        Parcel.DB.getCollection('parcel').find().first().getString('title') == 'Theirs'
     }
 
     @Unroll
     void '#method of an instance loaded for another tenant does not write over its row'() {
         given:
-        Parcel.DB.getCollection('crate').insertOne(new Document('_id', 'C1').append('title', 'Theirs').append('tenantId', 'other').append('version', 0L))
+        Crate.DB.getCollection('crate').insertOne(new Document('_id', 'C1').append('title', 'Theirs').append('tenantId', 'other').append('version', 0L))
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'other')
         Crate crate = Crate.withNewSession { Crate.get('C1') }
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'own')
@@ -92,7 +78,7 @@ class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
 
         then:
         thrown(MongoBulkWriteException)
-        Parcel.DB.getCollection('crate').find().first().getString('title') == 'Theirs'
+        Crate.DB.getCollection('crate').find().first().getString('title') == 'Theirs'
 
         where:
         method << ['save', 'merge']
@@ -114,22 +100,7 @@ class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
         }
 
         then:
-        Parcel.DB.getCollection('crate').find().first().getString('title') == 'New'
-    }
-
-    void 'merge updates the row of the current tenant'() {
-        given:
-        Parcel.DB.getCollection('parcel').insertOne(new Document('_id', 'P2').append('title', 'Old').append('tenantId', 'own'))
-
-        when:
-        Parcel.withNewSession {
-            Parcel parcel = new Parcel(title: 'New', tenantId: 'own')
-            parcel.id = 'P2'
-            parcel.merge(flush: true)
-        }
-
-        then:
-        Parcel.DB.getCollection('parcel').find(new Document('_id', 'P2')).first().getString('title') == 'New'
+        Crate.DB.getCollection('crate').find().first().getString('title') == 'New'
     }
 }
 
@@ -141,17 +112,5 @@ class Crate implements MongoEntity<Crate>, MultiTenant<Crate> {
 
     static mapping = {
         id generator: 'assigned'
-    }
-}
-
-@Entity
-class Parcel implements MongoEntity<Parcel>, MultiTenant<Parcel> {
-    String id
-    String title
-    String tenantId
-
-    static mapping = {
-        id generator: 'assigned'
-        version false
     }
 }
