@@ -185,15 +185,12 @@ class SimpleMapQuery extends Query {
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
             def matching = executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
-            if (association instanceof Embedded) {
+            if (association instanceof Embedded || (association instanceof ToOne && ((ToOne) association).isForeignKeyInChild())) {
+                // the owner does not hold the key of the associated entity, so there is nothing to follow back
                 return matching
             }
             // the identifiers found are those of the associated entities; the owners are the ones that refer to them
-            Set ids = new HashSet(matching ?: [])
-            def reflector = association.associatedEntity.reflector
-            queryAssociation(allEntities, association) {
-                ids.contains(reflector.getIdentifier(it))
-            }
+            new SimpleMapAssociationReader(session, entityPersister).findOwnersReferringTo(allEntities, association, matching)
         },
 
         (FunctionCallingCriterion): { allEntities, Association association, FunctionCallingCriterion fcc ->
@@ -317,7 +314,7 @@ class SimpleMapQuery extends Query {
                 resultList << executeAssociationSubQuery(allEntities, associatedEntity, junction, property)
             }
         }
-        return applyJunctionToResults(queryCriteria, resultList)
+        return applyJunctionToResults(queryCriteria, resultList, allEntities?.keySet() ?: [])
     }
 
     def functionHandlers = [
@@ -650,9 +647,8 @@ class SimpleMapQuery extends Query {
         return result.toList()
     }
 
-    private ArrayList negateResults(List results) {
-        def entityMap = datastore[family]
-        def allIds = new ArrayList(entityMap.keySet())
+    private ArrayList negateResults(List results, Collection candidates = null) {
+        def allIds = new ArrayList(candidates == null ? datastore[family].keySet() : candidates)
         allIds.removeAll(results)
         return allIds
     }
@@ -691,7 +687,7 @@ class SimpleMapQuery extends Query {
         return applyJunctionToResults(criteria, resultList.results)
     }
 
-    private List applyJunctionToResults(Query.Junction criteria, List resultList) {
+    private List applyJunctionToResults(Query.Junction criteria, List resultList, Collection candidates = null) {
         def finalIdentifiers = []
         if (!resultList.isEmpty()) {
             if (resultList.size() > 1) {
@@ -705,9 +701,9 @@ class SimpleMapQuery extends Query {
                 }
                 else if (criteria instanceof Query.Negation) {
                     def total = resultList.size()
-                    finalIdentifiers = negateResults(resultList[0])
+                    finalIdentifiers = negateResults(resultList[0], candidates)
                     for (num in 1..<total) {
-                        def secondList = negateResults(resultList[num])
+                        def secondList = negateResults(resultList[num], candidates)
                         finalIdentifiers = finalIdentifiers.intersect(secondList)
                     }
                 }
@@ -717,7 +713,7 @@ class SimpleMapQuery extends Query {
             }
             else {
                 if (criteria instanceof Query.Negation) {
-                    finalIdentifiers = negateResults(resultList[0])
+                    finalIdentifiers = negateResults(resultList[0], candidates)
                 }
                 else {
                     finalIdentifiers = resultList[0]

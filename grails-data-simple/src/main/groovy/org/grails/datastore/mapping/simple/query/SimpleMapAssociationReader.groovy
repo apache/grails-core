@@ -55,6 +55,33 @@ class SimpleMapAssociationReader {
         }?.keySet()?.toList()
     }
 
+    /**
+     * @param owners the stored entries of the queried family, by identifier
+     * @param association the association the block is on
+     * @param ids the identifiers of associated entities
+     * @return the identifiers of the owners that refer to any of them
+     */
+    List findOwnersReferringTo(owners, Association association, Collection ids) {
+        // compared as text: the stored keys and the identifiers of the entities can differ in type
+        Set wanted = (ids ?: []).collect { String.valueOf(it) } as Set
+        owners?.findAll { owner ->
+            storedReferences(owner, association).any { wanted.contains(String.valueOf(it)) }
+        }?.keySet()?.toList()
+    }
+
+    private Collection storedReferences(owner, Association association) {
+        if (association instanceof ToOne) {
+            return [owner.value[storedKey(association)]]
+        }
+        // a collection is indexed under the class that saved it, which can be a subclass of the one declaring it
+        PersistentEntity declaring = association.owner
+        def owningEntities = [declaring] + declaring.mappingContext.getChildEntities(declaring)
+        owningEntities.collectMany { PersistentEntity entity ->
+            Association declared = (Association) entity.getPropertyByName(association.name)
+            entityPersister.getAssociationIndexer(owner.value, declared).query(owner.key) ?: []
+        }
+    }
+
     private matchesOne(owner, Association association, Closure condition) {
         // a block on an embedded association is not read under a key: there is no persister to retrieve it from
         def id = owner.value[association instanceof Embedded ? association.name : storedKey(association)]

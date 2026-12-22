@@ -38,6 +38,6 @@ class SimpleMapPatternMatcher {
     }
 
     static boolean ilike(value, String pattern) {
-        value != null && Pattern.compile(pattern.replaceAll('%', '.*?'), Pattern.CASE_INSENSITIVE).matcher(value.toString()).matches()
+        value != null && Pattern.compile(pattern.replaceAll('%', '.*?'), Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(value.toString()).matches()
     }
 }
