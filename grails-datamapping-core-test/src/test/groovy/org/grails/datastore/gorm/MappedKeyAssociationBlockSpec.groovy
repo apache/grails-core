@@ -108,7 +108,7 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
         criteria.count() == 1
     }
 
-    void "ilike in a block matches the whole value: #name like #pattern"() {
+    void "ilike in a block finds the pattern anywhere in the value: #name like #pattern"() {
         given:
         seed()
         new MappedKeyBlockOwner(label: 'o3', holder: new MappedKeyBlockHolder(name: 'other', rank: 21).save(failOnError: true)).save(flush: true, failOnError: true)
@@ -119,10 +119,10 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
 
         where:
         name   | pattern || labels
-        'name' | '1%'    || []
+        'name' | '1%'    || ['o1']
         'name' | '%1'    || ['o1']
-        'name' | 'H%'    || ['o1', 'o2']
-        'rank' | '1%'    || ['o1']
+        'name' | 'H%'    || ['o1', 'o2', 'o3']
+        'rank' | '1%'    || ['o1', 'o3']
         'rank' | '2%'    || ['o2', 'o3']
     }
 

@@ -1654,10 +1654,10 @@ Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
 ----
 
 * A unit test that expected that query to return no owners, and passed for that reason, now finds the owners the block matches. Search the tests for association blocks on an association with a `key` in its mapping.
-* Apart from the `ilike` change below, a query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before.
+* A query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before.
 * In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
-* In a block on any association, `ilike` now matches the whole value, as `like` does. A value of several lines still matches. Before, `ilike('name', '1%')` also matched `h1`. To keep matching a part of the value, put `%` at both ends of the pattern.
-* A block that holds another association block behaves as before, apart from `ilike`. Do not rely on its result through an association with a `key` in its mapping.
+* The other side of a `hasOne` whose child maps the property under a `key` is no longer found by an association block when the child was saved first, with `validate: false`, and linked only by saving the parent. `findAllBy` does not find it either.
+* A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 * There is no setting to restore the earlier results.
 
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
