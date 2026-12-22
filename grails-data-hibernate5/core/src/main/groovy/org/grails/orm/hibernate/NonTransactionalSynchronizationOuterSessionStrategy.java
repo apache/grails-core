@@ -52,22 +52,43 @@ class NonTransactionalSynchronizationOuterSessionStrategy extends AbstractOuterS
         super.prepare();
         disconnectBeforeInnerTransactionCompletes();
         if (lazyConnection && !wasPhysicallyConnectedAtPrepare) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public int getOrder() {
-                    return SessionFactoryUtils.SESSION_SYNCHRONIZATION_ORDER;
-                }
+            // the synchronizations are a set, so one outer session has one however often withNewSession is called
+            TransactionSynchronizationManager.registerSynchronization(new ReleaseTransactionConnection(this));
+        }
+    }
 
-                @Override
-                public void suspend() {
-                    disconnectIfHoldingTransactionConnection();
-                }
+    private static final class ReleaseTransactionConnection implements TransactionSynchronization {
 
-                @Override
-                public void beforeCompletion() {
-                    disconnectIfHoldingTransactionConnection();
-                }
-            });
+        private final NonTransactionalSynchronizationOuterSessionStrategy strategy;
+
+        private ReleaseTransactionConnection(NonTransactionalSynchronizationOuterSessionStrategy strategy) {
+            this.strategy = strategy;
+        }
+
+        @Override
+        public int getOrder() {
+            return SessionFactoryUtils.SESSION_SYNCHRONIZATION_ORDER;
+        }
+
+        @Override
+        public void suspend() {
+            strategy.disconnectIfHoldingTransactionConnection();
+        }
+
+        @Override
+        public void beforeCompletion() {
+            strategy.disconnectIfHoldingTransactionConnection();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ReleaseTransactionConnection release &&
+                    release.strategy.previousHolder == strategy.previousHolder;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(strategy.previousHolder);
         }
     }
 }
