@@ -23,6 +23,7 @@ import spock.lang.AutoCleanup
 import spock.lang.Specification
 
 import grails.gorm.annotation.Entity
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
 
@@ -62,6 +63,26 @@ class UniqueNullsConnection7Spec extends Specification {
                 transaction.rollback()
             }
         }
+    }
+
+    void 'the mode is read from the database when the bound session is #state'() {
+        given: 'a mode the URL does not show'
+        UnqPooled.withTransaction {
+            datastore.sessionFactory.currentSession.createNativeQuery('SET MODE Oracle').executeUpdate()
+        }
+
+        expect:
+        UnqPooled.withNewSession { session ->
+            if (close) {
+                session.close()
+            }
+            datastore.databaseUniqueNulls == UniqueNulls.VALUE
+        }
+
+        where:
+        state    | close
+        'open'   | false
+        'closed' | true
     }
 
     private static long millisToValidate() {

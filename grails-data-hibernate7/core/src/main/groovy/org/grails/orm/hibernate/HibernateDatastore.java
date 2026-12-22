@@ -1042,7 +1042,7 @@ public class HibernateDatastore extends AbstractDatastore
             // the connection of the current session when there is one: a second one from the pool waits for a
             // transaction that holds the only connection
             Object resource = TransactionSynchronizationManager.getResource(getSessionFactory());
-            if (resource instanceof SessionHolder sessionHolder) {
+            if (resource instanceof SessionHolder sessionHolder && sessionHolder.getSession().isOpen()) {
                 return sessionHolder.getSession().doReturningWork(this::readH2Mode);
             }
             DataSource ds = getDataSource();
