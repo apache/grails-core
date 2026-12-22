@@ -29,7 +29,6 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Custom
-import org.grails.datastore.mapping.model.types.Embedded
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.query.AssociationQuery
 import org.grails.datastore.mapping.query.Query
@@ -181,12 +180,17 @@ class SimpleMapQuery extends Query {
         return sortedResults[from..to]
     }
 
+    /**
+     * Set while evaluating a block that passes through a mapped key: its nested blocks are followed back to their
+     * owners. Other blocks keep returning the identifiers they match.
+     */
+    private boolean followNestedBlocks
+
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
             def matching = executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
-            if (association instanceof Embedded || (association instanceof ToOne && ((ToOne) association).isForeignKeyInChild())) {
-                // the owner does not hold the key of the associated entity, so there is nothing to follow back
+            if (!followNestedBlocks) {
                 return matching
             }
             // the identifiers found are those of the associated entities; the owners are the ones that refer to them
@@ -314,7 +318,7 @@ class SimpleMapQuery extends Query {
                 resultList << executeAssociationSubQuery(allEntities, associatedEntity, junction, property)
             }
         }
-        return applyJunctionToResults(queryCriteria, resultList, allEntities?.keySet() ?: [])
+        return applyJunctionToResults(queryCriteria, resultList, followNestedBlocks ? allEntities?.keySet() ?: [] : null)
     }
 
     def functionHandlers = [
@@ -348,7 +352,13 @@ class SimpleMapQuery extends Query {
         },
         (AssociationQuery): { AssociationQuery aq, PersistentProperty property ->
             Query.Junction queryCriteria = aq.criteria
-            return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
+            followNestedBlocks = SimpleMapAssociationReader.usesMappedKey(aq.association, queryCriteria)
+            try {
+                return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
+            }
+            finally {
+                followNestedBlocks = false
+            }
         },
         (Query.EqualsAll): { Query.EqualsAll equalsAll, PersistentProperty property, Closure function=null, boolean onValue = false ->
             def name = equalsAll.property

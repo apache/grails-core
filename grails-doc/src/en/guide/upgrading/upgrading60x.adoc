@@ -1654,12 +1654,11 @@ Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
 ----
 
 * A unit test that expected that query to return no owners, and passed for that reason, now finds the owners the block matches. Search the tests for association blocks on an association with a `key` in its mapping.
-* An association without a `key` in its mapping, and an owner without a holder, give the same results as before.
+* Apart from the `ilike` change below, a query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before.
 * In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
-* In a block on any association, `ilike` now matches the whole value, as `like` does. Before, `ilike('name', '1%')` also matched `h1`. To keep matching a part of the value, put `%` at both ends of the pattern.
-* A block nested inside an association block now returns the owners linked to the matching entities. Before, it returned the owners whose identifiers equalled those of the entities in the middle.
-* On the in-memory datastore, `not` inside a nested block now negates the entities of that block.
-* There is no setting to restore the earlier result: it was an empty list that did not match the stored data.
+* In a block on any association, `ilike` now matches the whole value, as `like` does, including a value of several lines. Before, `ilike('name', '1%')` also matched `h1`. To keep matching a part of the value, put `%` at both ends of the pattern.
+* A block nested in association blocks now returns the right owners when one of them is on an association with a `key` in its mapping.
+* There is no setting to restore the earlier results.
 
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 

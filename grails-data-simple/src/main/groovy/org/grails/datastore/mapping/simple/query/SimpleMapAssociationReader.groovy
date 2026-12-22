@@ -27,6 +27,8 @@ import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Embedded
 import org.grails.datastore.mapping.model.types.ToOne
+import org.grails.datastore.mapping.query.AssociationQuery
+import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.simple.engine.SimpleMapEntityPersister
 
 /**
@@ -69,17 +71,26 @@ class SimpleMapAssociationReader {
         }?.keySet()?.toList()
     }
 
+    /** Whether the block, or a block nested in it, is on an association stored under a key other than its name. */
+    static boolean usesMappedKey(Association association, Query.Junction criteria) {
+        (!(association instanceof Embedded) && storedKey(association) != association.name) || hasMappedKeyBlock(criteria)
+    }
+
+    private static boolean hasMappedKeyBlock(Query.Junction criteria) {
+        criteria.criteria.any { criterion ->
+            if (criterion instanceof AssociationQuery) {
+                AssociationQuery nested = (AssociationQuery) criterion
+                return usesMappedKey(nested.association, (Query.Junction) nested.criteria)
+            }
+            criterion instanceof Query.Junction && hasMappedKeyBlock((Query.Junction) criterion)
+        }
+    }
+
     private Collection storedReferences(owner, Association association) {
         if (association instanceof ToOne) {
             return [owner.value[storedKey(association)]]
         }
-        // a collection is indexed under the class that saved it, which can be a subclass of the one declaring it
-        PersistentEntity declaring = association.owner
-        def owningEntities = [declaring] + declaring.mappingContext.getChildEntities(declaring)
-        owningEntities.collectMany { PersistentEntity entity ->
-            Association declared = (Association) entity.getPropertyByName(association.name)
-            entityPersister.getAssociationIndexer(owner.value, declared).query(owner.key) ?: []
-        }
+        entityPersister.getAssociationIndexer(owner.value, association).query(owner.key) ?: []
     }
 
     private matchesOne(owner, Association association, Closure condition) {
