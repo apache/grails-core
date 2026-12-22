@@ -1028,6 +1028,12 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A detached MongoDB instance with an assigned id is updated
+
+- With `id generator: 'assigned'`, `save()` of an instance that the session does not hold now updates it when it has a `version`, and `merge()` updates it when its row is stored. Both used to insert it and fail with a duplicate key error.
+- A versioned instance whose row was removed or changed throws `OptimisticLockingException` on `save()`; it used to be inserted again when the row was removed. New code that sets `version` itself on a new instance hits the same exception.
+- For `version false`, `merge()` of a new instance writes over a stored row with the same id. Use `insert()` where a duplicate must be rejected.
+
 ## Subqueries in MongoDB where queries
 
 - `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.

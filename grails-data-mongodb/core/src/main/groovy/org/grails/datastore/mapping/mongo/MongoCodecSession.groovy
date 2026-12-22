@@ -24,6 +24,7 @@ import groovy.transform.CompileStatic
 
 import jakarta.persistence.FlushModeType
 
+import com.mongodb.MongoBulkWriteException
 import com.mongodb.WriteConcern
 import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.client.FindIterable
@@ -60,6 +61,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.ToOne
+import org.grails.datastore.mapping.mongo.engine.AssignedIdVersion
 import org.grails.datastore.mapping.mongo.engine.MongoCodecEntityPersister
 import org.grails.datastore.mapping.mongo.engine.MongoEntityPersister
 import org.grails.datastore.mapping.mongo.engine.codecs.PersistentEntityCodec
@@ -105,6 +107,8 @@ class MongoCodecSession extends AbstractMongoSession {
     @Override
     void flush(WriteConcern writeConcern) {
         WriteConcern currentWriteConcern = this.getWriteConcern()
+        Map<PendingInsert, Object> previousVersions = new IdentityHashMap<>()
+        Map<WriteModel, PendingInsert> insertWrites = new IdentityHashMap<>()
         try {
             this.writeConcern = writeConcern
             final Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates = getPendingUpdates()
@@ -124,12 +128,18 @@ class MongoCodecSession extends AbstractMongoSession {
                 if (inserts) {
                     List<WriteModel<?>> entityWrites = getWriteModelsForEntity(persistentEntity, writeModels)
                     for (PendingInsert insert in inserts) {
+                        // the insert event sets the version before the write: kept here until the database confirms the write
+                        if (AssignedIdVersion.tellsWhetherStored(persistentEntity)) {
+                            previousVersions.put(insert, insert.entityAccess.getProperty(persistentEntity.version.name))
+                        }
                         insert.run()
 
                         if (insert.vetoed) continue
 
                         def object = insert.nativeEntry
-                        entityWrites << new InsertOneModel<?>(object)
+                        InsertOneModel write = new InsertOneModel<?>(object)
+                        entityWrites << write
+                        insertWrites.put(write, insert)
 
                         final List<PendingOperation> cascadeOperations = insert.cascadeOperations
                         addPostFlushOperations(cascadeOperations)
@@ -235,10 +245,22 @@ class MongoCodecSession extends AbstractMongoSession {
                 final List<WriteModel<?>> writes = writeModels[persistentEntity]
                 if (writes) {
 
-                    final BulkWriteResult bulkWriteResult = collection
-                                                                .bulkWrite(writes)
-
                     final boolean isAcknowledged = wc.isAcknowledged()
+                    final BulkWriteResult bulkWriteResult
+                    try {
+                        bulkWriteResult = collection.bulkWrite(writes)
+                    }
+                    catch (MongoBulkWriteException e) {
+                        // the writes are ordered, so those before the first rejected one were written
+                        if (isAcknowledged && e.writeErrors && e.writeConcernError == null) {
+                            keepVersions(writes.subList(0, e.writeErrors.get(0).index), insertWrites, previousVersions)
+                        }
+                        throw e
+                    }
+                    if (isAcknowledged && bulkWriteResult.wasAcknowledged()) {
+                        keepVersions(writes, insertWrites, previousVersions)
+                    }
+
                     if (!bulkWriteResult.wasAcknowledged() && isAcknowledged) {
                         errorOccured = true
                         throw new DataIntegrityViolationException('Write operation was not acknowledged')
@@ -260,10 +282,21 @@ class MongoCodecSession extends AbstractMongoSession {
                 postFlushOperation.run()
             }
         } finally {
+            // the inserts that were not confirmed leave their instances as new as they were
+            previousVersions.each { PendingInsert insert, Object version ->
+                insert.entityAccess.setProperty(insert.entity.version.name, version)
+            }
             clearPendingOperations()
             postFlushOperations.clear()
             firstLevelCollectionCache.clear()
             this.writeConcern = currentWriteConcern
+        }
+    }
+
+    private static void keepVersions(List<WriteModel<?>> written, Map<WriteModel, PendingInsert> insertWrites,
+                                     Map<PendingInsert, Object> previousVersions) {
+        for (WriteModel<?> write in written) {
+            previousVersions.remove(insertWrites.get(write))
         }
     }
 

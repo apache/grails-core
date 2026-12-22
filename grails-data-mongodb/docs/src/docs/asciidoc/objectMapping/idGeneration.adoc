@@ -53,30 +53,49 @@ BSON `ObjectId` instances are generated in a similar fashion to `UUIDs`.
 ==== Assigned Identifiers
 
 
-With an assigned identifier the instance has its identifier before it is saved, so the identifier cannot tell GORM whether `save` is an insert or an update. GORM decides from what the datastore has seen of the instance:
+Note that if you manually assign an identifier, then you will need to use the `insert` method instead of the `save` method, otherwise GORM can't work out whether you are trying to achieve an insert or an update. Example:
 
-* An instance that was never loaded from the database and never inserted by it is new, and `save` inserts it. A duplicate identifier is rejected by the database with a `MongoBulkWriteException`.
-* An instance that was loaded from the database, or inserted into it, is updated by `save`, also after the session that held it was cleared or closed. A changed detached instance updates its row, and a detached instance saved without a change does not insert it again.
-* An insert that the database rejected does not make the instance a detached one: saving the same instance again, also in a new session, is an insert and is rejected again, and the row that was there is not changed.
-* An instance that was loaded or inserted is inserted again by `save` when its row is no longer there, whoever removed it: `delete` of the same or of another instance, a `where` query's `deleteAll`, the MongoDB driver, or a dropped database. The datastore looks the row up once for such a save.
-* An instance is remembered under the identifier it has when it is loaded or inserted. An instance whose identifier was changed afterwards is a new instance, and `save` inserts it: when a row with the new identifier exists the database rejects it, and that row is not changed.
-* `insert` always inserts. Use it when the instance is new and you want to say so, for example for an instance that was built from the identifier of an existing row.
+With an assigned identifier the instance has its identifier before it is saved, so the identifier cannot tell GORM whether the instance is stored. Declare the identifier as assigned, and choose the method that says what you mean:
 
-The datastore remembers the instances it loaded or inserted by identity, with the identifier they had then, and holds them weakly, so an instance is forgotten when the application drops it. To change a row that the application holds only the identifier of, load it with `get(id)` and save the loaded instance.
+[cols="1,3"]
+|===
+|Method |What it does with an instance that the session does not hold
+
+|`insert()`
+|Inserts it. A duplicate identifier is rejected.
+
+|`merge()`
+|Updates the stored row when there is one with the identifier, and inserts the instance when there is not. The row is looked up when `merge` is called.
+
+|`save()`
+|Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved. Otherwise it inserts the instance.
+|===
 
 [source,groovy]
 ----
 class Person {
     String id
     String name
+
+    static mapping = {
+        id generator: 'assigned'
+    }
 }
 ...
-Person p = new Person(id: "Fred", name: "Fred")
-// to insert
-p.insert()
-// an instance that was inserted, or loaded, is updated by save
+Person p = new Person(name: "Fred")
+p.id = "Fred"
+p.save(flush: true)
+// after the session has ended, the version tells that the instance is stored
 p.name = "Frederick"
-p.save()
-// a new instance with the identifier of an existing row is an insert, and the database rejects it
-new Person(id: "Fred", name: "Other").save(flush: true)
+p.save(flush: true)
 ----
+
+Versioned entities follow optimistic locking:
+
+* `save` or `merge` of an instance whose row was changed or removed since it was read throws an `OptimisticLockingException`.
+* An insert that the database did not confirm, because it was rejected, vetoed or written with an unacknowledged write concern, leaves the `version` as it was.
+* `merge` of a new instance, which has no `version`, inserts it, so a duplicate identifier is rejected.
+
+An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one: `save` inserts an instance that the session does not hold, and `merge` updates it. `merge` then writes over the stored row, also when the instance is new.
+
+An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database or collection updates the row with the same identifier and version there, as it does for a generated identifier.
