@@ -136,7 +136,8 @@ abstract class AbstractOuterSessionLifecycleStrategy implements OuterSessionLife
         if (dataSource == null || logicalConnection == null || !logicalConnection.isOpen() || !logicalConnection.isPhysicallyConnected()) {
             return;
         }
-        if (TransactionSynchronizationManager.getResource(dataSource) == null) {
+        // a transaction that the outer session began itself runs on the connection it holds, so that one stays
+        if (TransactionSynchronizationManager.getResource(dataSource) == null || holdsTransactionOfItsOwn()) {
             return;
         }
         Connection connection = logicalConnection.getPhysicalConnection();

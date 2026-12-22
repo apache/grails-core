@@ -105,6 +105,38 @@ class WithNewSessionSupportsTransactionSpec extends Specification {
     }
 
     @Unroll
+    void 'a transaction that the request session begins after withNewSession keeps its rows when SUPPORTS is suspended, with lazy=#lazy transactionAware=#transactionAware'() {
+        given:
+        openDatastore(lazy, transactionAware)
+
+        when: 'the write is native, so that no Spring synchronization is registered for the request session'
+        SupportsTransactionEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS, readOnly: true) {
+            SupportsTransactionEntry.withNewSession { }
+            nativeTransaction = requestSession.beginTransaction()
+            requestSession.createNativeQuery("insert into supports_transaction_entry (version, name) values (0, 'retained')").executeUpdate()
+            runJdbcTransaction()
+            nativeTransaction.commit()
+        }
+
+        then:
+        DriverManager.getConnection(URL, USER, PASSWORD).withCloseable { connection ->
+            connection.createStatement().withCloseable { statement ->
+                statement.executeQuery('select count(*) from supports_transaction_entry').withCloseable { rows ->
+                    rows.next()
+                    rows.getInt(1)
+                }
+            }
+        } == 1
+
+        where:
+        lazy  | transactionAware
+        true  | true
+        false | true
+        true  | false
+        false | false
+    }
+
+    @Unroll
     void 'the request session drops a borrowed connection on SUPPORTS #completion'() {
         given:
         openDatastore(true, true)
