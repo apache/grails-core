@@ -1,0 +1,83 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package grails.gorm.tests
+
+import spock.lang.AutoCleanup
+import spock.lang.Specification
+
+import grails.gorm.annotation.Entity
+import org.grails.datastore.mapping.core.DatastoreUtils
+import org.grails.orm.hibernate.HibernateDatastore
+
+/**
+ * Finding the {@code MODE} of an H2 database uses the connection of the current session: with a pool of one
+ * connection, which a transaction holds, a validation does not wait for a second one.
+ */
+class UniqueNullsConnection5Spec extends Specification {
+
+    @AutoCleanup
+    HibernateDatastore datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+            'dataSource.url'                  : 'jdbc:h2:mem:uniqueNullsConnection5;LOCK_TIMEOUT=10000',
+            'dataSource.dbCreate'             : 'create-drop',
+            'dataSource.properties.maxActive' : 1,
+            'dataSource.properties.maxIdle'   : 1,
+            'dataSource.properties.initialSize': 1,
+            'dataSource.properties.maxWait'   : 5000
+    ]), UnqPooled)
+
+    void 'validating inside a transaction that holds the only connection does not wait for another'() {
+        expect:
+        UnqPooled.withTransaction {
+            new UnqPooled(language: 'en', country: 'US').save(flush: true, failOnError: true)
+            millisToValidate() < 4000
+        }
+    }
+
+    void 'validating inside a transaction of the Hibernate session does not wait for another connection'() {
+        expect:
+        UnqPooled.withNewSession { session ->
+            def transaction = session.beginTransaction()
+            try {
+                session.createNativeQuery('select 1').list()
+                millisToValidate() < 4000
+            }
+            finally {
+                transaction.rollback()
+            }
+        }
+    }
+
+    private static long millisToValidate() {
+        long start = System.currentTimeMillis()
+        new UnqPooled(language: 'fr', country: null).validate()
+        System.currentTimeMillis() - start
+    }
+}
+
+@Entity
+class UnqPooled {
+    String language
+    String country
+
+    static constraints = {
+        language unique: [group: 'country', nulls: 'database']
+        country nullable: true
+    }
+}

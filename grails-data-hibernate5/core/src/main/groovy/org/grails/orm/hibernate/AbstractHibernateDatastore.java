@@ -24,6 +24,7 @@ import java.io.Serializable;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -51,6 +52,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.MessageSource;
 import org.springframework.context.MessageSourceAware;
 import org.springframework.core.env.PropertyResolver;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import grails.gorm.multitenancy.Tenants;
 import org.grails.datastore.gorm.events.AutoTimestampEventListener;
@@ -84,6 +86,7 @@ import org.grails.orm.hibernate.connections.HibernateConnectionSource;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
 import org.grails.orm.hibernate.dialect.UniqueNullsPerDialect;
 import org.grails.orm.hibernate.event.listener.AbstractHibernateEventListener;
+import org.grails.orm.hibernate.support.hibernate5.SessionHolder;
 
 /**
  * Datastore implementation that uses a Hibernate SessionFactory underneath.
@@ -337,21 +340,30 @@ public abstract class AbstractHibernateDatastore extends AbstractDatastore imple
 
     protected String queryH2Mode() {
         try {
+            // the connection of the current session when there is one: a second one from the pool waits for a
+            // transaction that holds the only connection
+            Object resource = TransactionSynchronizationManager.getResource(getSessionFactory());
+            if (resource instanceof SessionHolder sessionHolder) {
+                return sessionHolder.getSession().doReturningWork(this::readH2Mode);
+            }
             DataSource ds = getDataSource();
             if (ds != null) {
-                try (Connection conn = ds.getConnection();
-                     PreparedStatement ps = conn.prepareStatement(
-                             "select setting_value from information_schema.settings where setting_name = 'MODE'");
-                     ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        return rs.getString(1);
-                    }
+                try (Connection conn = ds.getConnection()) {
+                    return readH2Mode(conn);
                 }
             }
         } catch (Exception e) {
             LOG.debug("Could not determine H2 MODE from information_schema.settings: {}", e.getMessage());
         }
         return null;
+    }
+
+    private String readH2Mode(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                     "select setting_value from information_schema.settings where setting_name = 'MODE'");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getString(1) : null;
+        }
     }
 
     private static boolean isH2Dialect(Dialect dialect) {

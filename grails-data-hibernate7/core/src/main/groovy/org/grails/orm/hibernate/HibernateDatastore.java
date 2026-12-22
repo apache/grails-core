@@ -136,6 +136,7 @@ import org.grails.orm.hibernate.multitenancy.MultiTenantCollectionEventListener;
 import org.grails.orm.hibernate.multitenancy.MultiTenantEventListener;
 import org.grails.orm.hibernate.query.HibernateQueryArgument;
 import org.grails.orm.hibernate.support.ClosureEventTriggeringInterceptor;
+import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
 
 /**
  * Datastore implementation that uses a Hibernate SessionFactory underneath.
@@ -1038,21 +1039,30 @@ public class HibernateDatastore extends AbstractDatastore
 
     protected String queryH2Mode() {
         try {
+            // the connection of the current session when there is one: a second one from the pool waits for a
+            // transaction that holds the only connection
+            Object resource = TransactionSynchronizationManager.getResource(getSessionFactory());
+            if (resource instanceof SessionHolder sessionHolder) {
+                return sessionHolder.getSession().doReturningWork(this::readH2Mode);
+            }
             DataSource ds = getDataSource();
             if (ds != null) {
-                try (Connection conn = ds.getConnection();
-                     PreparedStatement ps = conn.prepareStatement(
-                             "select setting_value from information_schema.settings where setting_name = 'MODE'");
-                     ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        return rs.getString(1);
-                    }
+                try (Connection conn = ds.getConnection()) {
+                    return readH2Mode(conn);
                 }
             }
         } catch (Exception e) {
             LOG.debug("Could not determine H2 MODE from information_schema.settings: {}", e.getMessage());
         }
         return null;
+    }
+
+    private String readH2Mode(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                     "select setting_value from information_schema.settings where setting_name = 'MODE'");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getString(1) : null;
+        }
     }
 
     private static boolean isH2Dialect(Dialect dialect) {
