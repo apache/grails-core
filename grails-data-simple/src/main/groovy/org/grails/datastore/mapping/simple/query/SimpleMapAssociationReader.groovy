@@ -71,6 +71,17 @@ class SimpleMapAssociationReader {
         }?.keySet()?.toList()
     }
 
+    /**
+     * Whether the owners store what they refer to. They do not on the other side of a hasOne or of a one-to-one.
+     */
+    boolean canFollow(owners, Association association) {
+        if (!(association instanceof ToOne)) {
+            return true
+        }
+        String key = storedKey(association)
+        !((ToOne) association).isForeignKeyInChild() && (owners?.any { it.value.containsKey(key) } ?: false)
+    }
+
     /** Whether the block, or a block nested in it, is on an association stored under a key other than its name. */
     static boolean usesMappedKey(Association association, Query.Junction criteria) {
         (!(association instanceof Embedded) && storedKey(association) != association.name) || hasMappedKeyBlock(criteria)

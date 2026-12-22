@@ -190,11 +190,12 @@ class SimpleMapQuery extends Query {
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
             def matching = executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
-            if (!followNestedBlocks) {
+            def reader = new SimpleMapAssociationReader(session, entityPersister)
+            if (!followNestedBlocks || !reader.canFollow(allEntities, association)) {
                 return matching
             }
             // the identifiers found are those of the associated entities; the owners are the ones that refer to them
-            new SimpleMapAssociationReader(session, entityPersister).findOwnersReferringTo(allEntities, association, matching)
+            reader.findOwnersReferringTo(allEntities, association, matching)
         },
 
         (FunctionCallingCriterion): { allEntities, Association association, FunctionCallingCriterion fcc ->

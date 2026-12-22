@@ -26,7 +26,8 @@ class NestedAssociationBlockSpec extends GrailsDataTckSpec {
 
     @Override
     void setupSpec() {
-        manager.domainClasses.addAll([NestedTown, NestedNose, NestedFace, NestedOwner, NestedItem, NestedParent, NestedChild, NestedBig, NestedBigRef])
+        manager.domainClasses.addAll([NestedTown, NestedNose, NestedFace, NestedOwner, NestedItem, NestedParent, NestedChild, NestedBig, NestedBigRef,
+                NestedKeyedOwner, NestedCar, NestedEngine, NestedDriver])
     }
 
     private NestedTown town(String name) {
@@ -83,6 +84,35 @@ class NestedAssociationBlockSpec extends GrailsDataTckSpec {
 
         expect:
         NestedBigRef.createCriteria().list { big { town { eq('name', 'A') } } }*.label == ['r']
+    }
+
+    void "a remapped block above a hasOne finds the owner as before"() {
+        given:
+        NestedTown b = town('B')
+        NestedTown a = town('A')
+        NestedFace f1 = new NestedFace(label: 'f1')
+        f1.nose = new NestedNose(town: b, face: f1)
+        f1.save(failOnError: true)
+        NestedFace f2 = new NestedFace(label: 'f2')
+        f2.nose = new NestedNose(town: a, face: f2)
+        f2.save(failOnError: true)
+        new NestedKeyedOwner(label: 'o1', face: f1).save(failOnError: true)
+        new NestedKeyedOwner(label: 'o2', face: f2).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        NestedKeyedOwner.createCriteria().list { face { nose { town { eq('name', 'A') } } } }*.label == ['o2']
+    }
+
+    void "a remapped block below the inverse side of a one-to-one finds the owner as before"() {
+        given:
+        NestedCar stored = new NestedCar(label: 'c1')
+        stored.engine = new NestedEngine(label: 'e1', driver: new NestedDriver(town: town('A')).save(failOnError: true), car: stored)
+        stored.save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        NestedEngine.createCriteria().list { car { engine { driver { town { eq('name', 'A') } } } } }*.label == ['e1']
     }
 
     void "ilike in a block matches a value of several lines: #pattern"() {
@@ -158,4 +188,40 @@ class NestedBig {
 class NestedBigRef {
     String label
     NestedBig big
+}
+
+@Entity
+class NestedKeyedOwner {
+    String label
+    NestedFace face
+
+    static mapping = {
+        face key: 'stored_face'
+    }
+}
+
+@Entity
+class NestedCar {
+    String label
+    NestedEngine engine
+
+    static constraints = {
+        engine nullable: true
+    }
+}
+
+@Entity
+class NestedEngine {
+    String label
+    NestedDriver driver
+    static belongsTo = [car: NestedCar]
+}
+
+@Entity
+class NestedDriver {
+    NestedTown town
+
+    static mapping = {
+        town key: 'stored_town'
+    }
 }
