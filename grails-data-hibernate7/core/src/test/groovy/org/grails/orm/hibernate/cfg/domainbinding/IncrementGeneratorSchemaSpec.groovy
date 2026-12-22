@@ -33,8 +33,15 @@ class IncrementGeneratorSchemaSpec extends Specification {
     @AutoCleanup
     HibernateDatastore datastore = new HibernateDatastore([
             'dataSource.url': 'jdbc:h2:mem:incrementGeneratorSchema;LOCK_TIMEOUT=10000;INIT=create schema if not exists fleet\\;create schema if not exists archive',
-            (Settings.SETTING_DB_CREATE): 'create-drop'
-    ], SameSchemaIncrementVehicle, SameSchemaIncrementRover, SameSchemaIncrementSpaceship)
+            (Settings.SETTING_DB_CREATE): 'create-drop',
+            'hibernate.default_schema': 'fleet'
+    ],
+            SameSchemaIncrementVehicle,
+            SameSchemaIncrementRover,
+            SameSchemaIncrementSpaceship,
+            DefaultSchemaIncrementVehicle,
+            DefaultSchemaIncrementRover,
+            DefaultSchemaIncrementSpaceship)
 
     @Shared
     PlatformTransactionManager transactionManager = datastore.transactionManager
@@ -53,6 +60,23 @@ class IncrementGeneratorSchemaSpec extends Specification {
         then:
         spaceship.id == 41L
         SameSchemaIncrementSpaceship.get(41L).name == 'Heart of Gold'
+    }
+
+    @Rollback
+    void 'increment generator applies the Hibernate default schema to unqualified concrete tables'() {
+        given:
+        datastore.sessionFactory.currentSession.createNativeMutationQuery('''
+            insert into fleet.default_schema_rover (vehicle_pk, version, name)
+            values (40, 0, 'seed rover')
+        ''').executeUpdate()
+
+        when:
+        DefaultSchemaIncrementSpaceship spaceship =
+                new DefaultSchemaIncrementSpaceship(name: 'Heart of Gold').save(flush: true)
+
+        then:
+        spaceship.id == 41L
+        DefaultSchemaIncrementSpaceship.get(41L).name == 'Heart of Gold'
     }
 }
 
@@ -79,5 +103,31 @@ class SameSchemaIncrementRover extends SameSchemaIncrementVehicle {
 class SameSchemaIncrementSpaceship extends SameSchemaIncrementVehicle {
     static mapping = {
         table name: 'spaceship', schema: 'archive'
+    }
+}
+
+@Entity
+abstract class DefaultSchemaIncrementVehicle {
+    Long id
+    String name
+
+    static mapping = {
+        table name: 'default_schema_vehicle', schema: 'fleet'
+        tablePerConcreteClass true
+        id generator: 'increment', column: 'vehicle_pk'
+    }
+}
+
+@Entity
+class DefaultSchemaIncrementRover extends DefaultSchemaIncrementVehicle {
+    static mapping = {
+        table name: 'default_schema_rover'
+    }
+}
+
+@Entity
+class DefaultSchemaIncrementSpaceship extends DefaultSchemaIncrementVehicle {
+    static mapping = {
+        table name: 'default_schema_spaceship'
     }
 }
