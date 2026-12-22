@@ -865,18 +865,6 @@ The guide gives no setting that restores encrypted JWTs without a signature.
 - An association is joined once for all the entries that sort by it. `find` and `findAll` with an example, `findWhere` and `findAllWhere` failed with `duplicate association path` for such a sort and now work.
 - Sorting by two properties of the same collection returns fewer duplicate rows. A book with three chapters occurs three times for `Book.list(sort: ['chapters.title': 'asc', 'chapters.id': 'asc'])`, rather than nine times. Update assertions that relied on the repeated joins. No compatibility setting restores them.
 
-## GORM for Hibernate 5: `merge()` of a detached instance writes its changes
-
-`merge()` of a detached instance now writes the properties that were changed, as `save(flush: true)` of the same instance does. Before, the merge returned the managed instance with the changes copied onto it, and the flush wrote nothing, so the row kept its old values. This includes an instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole: all of its properties are written.
-
-Search the application for `merge(` and check each call whose instance was changed before it:
-
-- An application that changes an instance it keeps in the HTTP session, for example to render a page, and calls `merge()` only to attach it again, now writes those changes. Call `discard()` on the instance, or load it again, to keep the row as it is.
-- `merge()` of a new instance whose id belongs to an instance that the session already manages, with its insert still pending, writes the newer values. Before, the row kept the values of the first merge. A row whose insert is done, whether it was committed and only loaded, or inserted and flushed by `save()` or `merge()`, is refused as before.
-- An instance that the session already manages is returned as it is.
-
-GORM for Hibernate 5 only. The guide gives no setting that restores the old result.
-
 ## GSP tag attributes
 
 More GSP tags HTML-encode the attribute values they write.
@@ -1039,6 +1027,21 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - No setting is needed to keep the earlier result: the two properties already turn the check and the report on and off.
 
 # Grails 7.0.19
+
+## GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
+
+`merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
+
+An instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole have all of their properties written.
+
+Search the application for `merge` calls with arguments, and check these:
+
+- A call that only attaches an instance again, such as one kept in the HTTP session. If the instance was changed before, the changes are now written. Call `discard()` on it, or load it again, to keep the row as it is.
+- A call on a new instance with the id of a stored row. Where the class has `version false`, the row is now overwritten. With a version, the call is refused as before, unless the insert of that row is still pending in the session: then the newer values are written.
+- Changes of associated instances, such as the children of a detached parent, are still not written. `save(flush: true)` of the parent writes them.
+- An instance that the session already manages is returned as it is.
+
+GORM for Hibernate 5 only. No setting restores the old result.
 
 ## Subqueries in MongoDB where queries
 

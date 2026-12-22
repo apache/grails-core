@@ -234,6 +234,19 @@ class MergeStatementMatrixSpec extends Specification {
         title == key
     }
 
+    void "merge of a new instance with the id of a committed row overwrites it when the class has no version"() {
+        given:
+        String key = 'committed-unversioned'
+        MxGenerated.withNewTransaction { new MxAssignedNoVersion(id: key, title: 'stored').merge(flush: true) }
+
+        when:
+        MxGenerated.withNewTransaction { new MxAssignedNoVersion(id: key, title: 'overwritten').merge(flush: true) }
+        String title = MxGenerated.withNewTransaction { MxAssignedNoVersion.get(key).title }
+
+        then:
+        title == 'overwritten'
+    }
+
     @IgnoreIf({ instance.neverTransient })
     void "merge of a new versioned instance with the id of a row that the session inserted, cleared and loaded again is refused as for a committed row"() {
         given:

@@ -1689,17 +1689,20 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
-==== GORM for Hibernate 5: `merge()` of a detached instance writes its changes
+==== GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
 
-`merge()` of a detached instance now writes the properties that were changed, as `save(flush: true)` of the same instance does. Before, the merge returned the managed instance with the changes copied onto it, and the flush wrote nothing, so the row kept its old values. This includes an instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole: all of its properties are written.
+`merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
 
-Search the application for `merge(` and check each call whose instance was changed before it:
+An instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole have all of their properties written.
 
-* An application that changes an instance it keeps in the HTTP session, for example to render a page, and calls `merge()` only to attach it again, now writes those changes. Call `discard()` on the instance, or load it again, to keep the row as it is.
-* `merge()` of a new instance whose id belongs to an instance that the session already manages, with its insert still pending, writes the newer values. Before, the row kept the values of the first merge. A row whose insert is done, whether it was committed and only loaded, or inserted and flushed by `save()` or `merge()`, is not covered: a `merge()` of a new instance with its id is refused as before.
+Search the application for `merge` calls with arguments, and check these:
+
+* A call that only attaches an instance again, such as one kept in the HTTP session. If the instance was changed before, the changes are now written. Call `discard()` on it, or load it again, to keep the row as it is.
+* A call on a new instance with the id of a stored row. Where the class has `version false`, the row is now overwritten. With a version, the call is refused as before, unless the insert of that row is still pending in the session: then the newer values are written.
+* Changes of associated instances, such as the children of a detached parent, are still not written. `save(flush: true)` of the parent writes them.
 * An instance that the session already manages is returned as it is.
 
-GORM for Hibernate 5 only. The guide gives no setting that restores the old result.
+GORM for Hibernate 5 only. No setting restores the old result.
 
 ==== Bulk deleteAll and updateAll reject max and offset
 
