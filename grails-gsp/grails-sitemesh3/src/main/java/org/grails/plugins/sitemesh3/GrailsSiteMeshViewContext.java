@@ -35,6 +35,8 @@ import org.sitemesh.webmvc.SiteMeshViewContext;
 import org.springframework.web.servlet.View;
 import org.springframework.web.servlet.ViewResolver;
 
+import org.grails.web.util.WebUtils;
+
 /**
  * Grails-flavoured {@link SiteMeshViewContext} that pushes a fresh
  * {@link Sitemesh3CapturedPage} onto the request for the duration of each
@@ -99,7 +101,18 @@ public class GrailsSiteMeshViewContext extends SiteMeshViewContext {
         // ViewResolver directly to stay within the Spring MVC view chain.
         if (path != null && path.startsWith("/")) {
             try {
-                View view = getViewResolver().resolveViewName(path, getLocale());
+                View view;
+                Object previousResolvingLayout = request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE);
+                request.setAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE, Boolean.TRUE);
+                try {
+                    view = getViewResolver().resolveViewName(path, getLocale());
+                } finally {
+                    if (previousResolvingLayout != null) {
+                        request.setAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE, previousResolvingLayout);
+                    } else {
+                        request.removeAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE);
+                    }
+                }
                 if (view != null) {
                     view.render(viewModel, request, response);
                     return;

@@ -49,7 +49,7 @@ aws cloudformation deploy \
     GitHubOidcProviderArn=<github-oidc-provider-arn>
 ```
 
-Deploy seven environment stacks with distinct `Slot`, `HostName`, and `ListenerRulePriority` values. Every listener priority must be unique in the range 1-50000. The command below deploys the `latest` slot.
+Deploy twelve environment stacks with distinct `Slot`, `HostName`, and `ListenerRulePriority` values. Every listener priority must be unique in the range 1-50000. The command below deploys the `latest` slot.
 
 ```bash
 aws cloudformation deploy \
@@ -68,11 +68,11 @@ aws cloudformation deploy \
     CorsAllowedOrigin=https://start.grails.org
 ```
 
-Repeat the environment deployment for `snapshot`, `next`, `next-snapshot`, `prev`, `prev-snapshot`, and `older`, supplying each existing `*.grails.org` hostname and a unique priority. `CorsAllowedOrigin` is the browser UI origin and is intentionally independent of the API slot hostname.
+Repeat the environment deployment for `snapshot`, `next`, `next-snapshot`, `prev`, `prev-snapshot`, `older`, `apple`, `pear`, `banana`, `cherry`, and `grape`, supplying each `*.grails.org` hostname and a unique priority. Because Elastic Beanstalk does not allow editing shared ALB listener rules after environment creation, attach transition fruit aliases (`orange`, `peach`, `mango`, `lemon`, `lime`, `plum`) to already-created environments using `aliases.yaml` (stack `grails-forge-aliases`, forwarding each alias hostname to its environment's existing target group; update the corresponding target group ARN parameter if an underlying environment is ever replaced). `CorsAllowedOrigin` is the browser UI origin and is intentionally independent of the API slot hostname.
 
 Do not create a GitHub OAuth app secret or pass OAuth client credentials to these stacks. The start.grails.org UI removed Push to GitHub, and the unused server-side create/OAuth integration is not deployed. Analytics is also omitted.
 
-Cloudflare is authoritative for Forge API DNS. Operators must add DNS-only CNAME records for `latest.grails.org`, `snapshot.grails.org`, `next.grails.org`, `next-snapshot.grails.org`, `prev.grails.org`, `prev-snapshot.grails.org`, and `older.grails.org`, pointing each record at the shared ALB DNS name. Do not proxy those records. Do not create or modify `start.grails.org`.
+Cloudflare is authoritative for Forge API DNS. Operators must add DNS-only CNAME records for `latest.grails.org`, `snapshot.grails.org`, `next.grails.org`, `next-snapshot.grails.org`, `prev.grails.org`, `prev-snapshot.grails.org`, `older.grails.org`, and the eleven fruit hostnames (`apple`, `pear`, `banana`, `cherry`, `grape`, `orange`, `peach`, `mango`, `lemon`, `lime`, and `plum` under `.grails.org`), pointing each record at the shared ALB DNS name. Do not proxy those records. Do not create or modify `start.grails.org`.
 
 ```bash
 aws cloudformation list-exports \
@@ -81,4 +81,4 @@ aws cloudformation list-exports \
   --output text
 ```
 
-GitHub Actions assumes the shared stack's `DeployRoleArn`. Upload the `grails-forge-web/build/distributions/grails-forge-web-aws.zip` Elastic Beanstalk source bundle to the exported artifact bucket, create an Elastic Beanstalk application version, then update one exported environment name. The trust policy allows `apache/grails-core` maintenance branches matching `refs/heads/*.x` and tags matching `refs/tags/v*`. The deploy policy is restricted to the application, its versions, and the seven declared slot environment names.
+GitHub Actions assumes the shared stack's `DeployRoleArn`. Upload the `grails-forge-web/build/distributions/grails-forge-web-aws.zip` Elastic Beanstalk source bundle to the exported artifact bucket, create an Elastic Beanstalk application version, then update one exported environment name. The trust policy allows `apache/grails-core` maintenance branches matching `refs/heads/*.x` and tags matching `refs/tags/v*`. The inline deploy policy enumerates the application, its versions, and all twelve declared slot environment names (alongside the attached AWS-managed Elastic Beanstalk policies in `shared.yaml`).
