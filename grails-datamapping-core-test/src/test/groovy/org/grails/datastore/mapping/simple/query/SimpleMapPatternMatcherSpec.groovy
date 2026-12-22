@@ -47,27 +47,18 @@ class SimpleMapPatternMatcherSpec extends Specification {
         null  | 'h'     || false
     }
 
-    void "ilike ignores case and finds the pattern anywhere in the value: #value ilike #pattern"() {
+    void "ilike ignores case and matches the whole value: #value ilike #pattern"() {
         expect:
         SimpleMapPatternMatcher.ilike(value, pattern) == matches
 
         where:
         value | pattern || matches
         'h1'  | 'H%'    || true
-        'h1'  | '1%'    || true
-        'h1'  | 'x'     || false
-    }
-
-    void "ilike fails on #value"() {
-        when:
-        SimpleMapPatternMatcher.ilike(value, 'h%')
-
-        then:
-        thrown(failure)
-
-        where:
-        value || failure
-        null  || NullPointerException
-        21    || MissingMethodException
+        'h1'  | '%1'    || true
+        'h1'  | '1%'    || false
+        'h1'  | 'h'     || false
+        21    | '2%'    || true
+        21    | '1%'    || false
+        null  | '%'     || false
     }
 }

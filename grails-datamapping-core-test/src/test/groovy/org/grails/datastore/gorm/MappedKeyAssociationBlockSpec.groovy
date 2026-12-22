@@ -19,6 +19,7 @@
 
 package org.grails.datastore.gorm
 
+import grails.gorm.DetachedCriteria
 import grails.persistence.Entity
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import spock.lang.Issue
@@ -32,7 +33,7 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
 
     @Override
     void setupSpec() {
-        manager.domainClasses.addAll([MappedKeyBlockHolder, MappedKeyBlockOwner, MappedKeyBlockPlace])
+        manager.domainClasses.addAll([MappedKeyBlockHolder, MappedKeyBlockOwner, MappedKeyBlockPlace, MappedKeyBlockTown])
     }
 
     private void seed() {
@@ -82,6 +83,69 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
         MappedKeyBlockOwner.createCriteria().list { holder { ilike('rank', '1%') } }*.label == ['o1']
     }
 
+    void "a nested block returns the owner linked to the matching entity, not the one that shares its identifier"() {
+        given: 'identifiers that differ between the levels, and a matching middle entity nobody refers to'
+        seedTowns()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { "$association" { town { eq('name', 'A') } } }*.label == ['linked']
+
+        where:
+        association << ['holder', 'plain']
+    }
+
+    void "a nested block holds through detached criteria and a count"() {
+        given:
+        seedTowns()
+        def criteria = new DetachedCriteria(MappedKeyBlockOwner).build {
+            holder {
+                town { ilike('name', 'b') }
+            }
+        }
+
+        expect:
+        criteria.list()*.label == ['other']
+        criteria.count() == 1
+    }
+
+    void "a nested block that matches nothing returns nothing"() {
+        given:
+        seedTowns()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { town { eq('name', 'nowhere') } } } == []
+    }
+
+    void "ilike in a block matches the whole value: #name like #pattern"() {
+        given:
+        seed()
+        new MappedKeyBlockOwner(label: 'o3', holder: new MappedKeyBlockHolder(name: 'other', rank: 21).save(failOnError: true)).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { holder { ilike(name, pattern) } }*.label.sort() == labels
+
+        where:
+        name   | pattern || labels
+        'name' | '1%'    || []
+        'name' | '%1'    || ['o1']
+        'name' | 'H%'    || ['o1', 'o2']
+        'rank' | '1%'    || ['o1']
+        'rank' | '2%'    || ['o2', 'o3']
+    }
+
+    private void seedTowns() {
+        MappedKeyBlockTown b = new MappedKeyBlockTown(name: 'B').save(failOnError: true)
+        MappedKeyBlockTown a = new MappedKeyBlockTown(name: 'A').save(failOnError: true)
+        MappedKeyBlockHolder unreferenced = new MappedKeyBlockHolder(name: 'unreferenced', town: a).save(failOnError: true)
+        MappedKeyBlockHolder inB = new MappedKeyBlockHolder(name: 'inB', town: b).save(failOnError: true)
+        MappedKeyBlockHolder inA = new MappedKeyBlockHolder(name: 'inA', town: a).save(failOnError: true)
+        new MappedKeyBlockOwner(label: 'other', holder: inB, plain: inB).save(failOnError: true)
+        new MappedKeyBlockOwner(label: 'linked', holder: inA, plain: inA).save(flush: true, failOnError: true)
+        assert unreferenced.id != null
+        manager.session.clear()
+    }
+
     void "a block on an embedded association mapped under another key returns no rows rather than failing"() {
         given:
         new MappedKeyBlockPlace(label: 'p1', address: new MappedKeyBlockAddress(city: 'x')).save(flush: true, failOnError: true)
@@ -116,10 +180,16 @@ class MappedKeyBlockHolder {
     String name
     String note
     Integer rank
+    MappedKeyBlockTown town
 
     static constraints = {
         note nullable: true
         rank nullable: true
+        town nullable: true
+    }
+
+    static mapping = {
+        town key: 'stored_town'
     }
 }
 
@@ -137,6 +207,11 @@ class MappedKeyBlockOwner {
     static mapping = {
         holder key: 'stored_holder'
     }
+}
+
+@Entity
+class MappedKeyBlockTown {
+    String name
 }
 
 class MappedKeyBlockAddress {

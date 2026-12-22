@@ -21,8 +21,11 @@ package org.grails.datastore.mapping.simple.query
 import groovy.transform.PackageScope
 
 import org.grails.datastore.mapping.core.Session
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValue
 import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
+import org.grails.datastore.mapping.model.types.Embedded
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.simple.engine.SimpleMapEntityPersister
 
@@ -53,7 +56,8 @@ class SimpleMapAssociationReader {
     }
 
     private matchesOne(owner, Association association, Closure condition) {
-        def id = owner.value[association.name]
+        // a block on an embedded association is not read under a key: there is no persister to retrieve it from
+        def id = owner.value[association instanceof Embedded ? association.name : storedKey(association)]
 
         // If the entity isn't mocked properly this will happen and can cause a NPE.
         PersistentEntity associatedEntity = association.associatedEntity
@@ -68,5 +72,11 @@ class SimpleMapAssociationReader {
     private matchesAny(owner, Association association, Closure condition) {
         def ids = entityPersister.getAssociationIndexer(owner.value, association).query(owner.key)
         ids ? session.retrieveAll(association.associatedEntity.javaClass, ids).any(condition) : false
+    }
+
+    /** The key a property is stored under: the key of its mapping, or its name when the mapping gives none. */
+    private static String storedKey(PersistentProperty property) {
+        KeyValue mapped = (KeyValue) property.getMapping()?.getMappedForm()
+        mapped?.getKey() != null ? mapped.getKey() : property.name
     }
 }
