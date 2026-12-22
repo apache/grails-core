@@ -257,7 +257,8 @@ class MongoCodecSession extends AbstractMongoSession {
                         }
                         throw e
                     }
-                    if (isAcknowledged && bulkWriteResult.wasAcknowledged()) {
+                    // an unacknowledged write is taken as written, as it was before
+                    if (!isAcknowledged || bulkWriteResult.wasAcknowledged()) {
                         keepVersions(writes, insertWrites, previousVersions)
                     }
 

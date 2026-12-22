@@ -22,8 +22,6 @@ import groovy.transform.CompileStatic
 
 import jakarta.persistence.CascadeType
 
-import com.mongodb.client.model.CountOptions
-import com.mongodb.ReadPreference
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.FindOneAndUpdateOptions
@@ -36,10 +34,6 @@ import org.springframework.dao.CannotAcquireLockException
 import org.springframework.dao.DataIntegrityViolationException
 
 import grails.gorm.DetachedCriteria
-import grails.gorm.multitenancy.Tenants
-import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
-import org.grails.datastore.mapping.core.connections.ConnectionSource
-import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.cache.TPCacheAdapterRepository
 import org.grails.datastore.mapping.config.Property
 import org.grails.datastore.mapping.core.IdentityGenerationException
@@ -203,11 +197,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         boolean detached = isUpdate && assignedId && !si.isStateless(persistentEntity) && !session.contains(obj) &&
                 AssignedIdVersion.tellsWhetherStored(entity) &&
                 createEntityAccess(entity, obj).getProperty(entity.version.name) != null &&
-                !isStoredForAnotherTenant(entity, id)
-        if (detached) {
-            // a detached instance is written even when it did not change, so that a removed row is reported
-            ((DirtyCheckable) obj).markDirty()
-        }
+                StoredRow.exists(mongoDatastore, getMongoCollection(entity), entity, id)
         if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false
         }
@@ -289,23 +279,6 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
             }
         }
         return id
-    }
-
-    // the update matches on the id and the version only, and validation has already put the current tenant on the instance,
-    // so the database is asked whether the id is a row of another tenant
-    private boolean isStoredForAnotherTenant(PersistentEntity entity, Serializable id) {
-        if (!entity.isMultiTenant() || mongoDatastore.multiTenancyMode != MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
-            return false
-        }
-        Serializable current = Tenants.currentId((Class<Datastore>) mongoDatastore.getClass())
-        if (current == ConnectionSource.DEFAULT) {
-            return false
-        }
-        Document query = createIdQuery(id)
-        query.put(MappingUtils.getTargetKey((PersistentProperty) entity.tenantId), new Document('$ne', current))
-        getMongoCollection(entity)
-                .withReadPreference(ReadPreference.primary())
-                .countDocuments(query, new CountOptions().limit(1)) > 0
     }
 
     protected boolean isAssignedId(PersistentEntity persistentEntity) {

@@ -19,7 +19,6 @@
 package org.grails.datastore.gorm.mongo
 
 import com.mongodb.MongoBulkWriteException
-import com.mongodb.WriteConcern
 import grails.gorm.annotation.Entity
 import grails.mongodb.MongoEntity
 import org.apache.grails.data.mongo.core.GrailsDataMongoTckManager
@@ -30,13 +29,13 @@ import spock.lang.Issue
 import spock.lang.Unroll
 
 /**
- * A detached instance with an assigned id: {@code save} decides by its version, {@code merge} by the stored row
+ * A detached instance with an assigned id: {@code save} decides by its version and the stored row, {@code merge} by the row
  */
 @Issue('https://github.com/apache/grails-core/issues/14511')
 class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([Summit, Mesa, Cliff, Ridge, Crag])
+        manager.domainClasses.addAll([Summit, Mesa, Ridge, Crag])
     }
 
     private static List<String> countries(Class type) {
@@ -153,23 +152,6 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         2L     | true
     }
 
-    void "an unacknowledged insert does not give the instance a version"() {
-        given:
-        Cliff.collection.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
-        Cliff duplicate = fresh(Cliff, 'Teide', 'Italy')
-
-        when:
-        duplicate.save(flush: true)
-        manager.session.clear()
-        duplicate.country = 'France'
-        duplicate.save(flush: true)
-        sleep(500)
-
-        then:
-        duplicate.version == null
-        countries(Cliff) == ['Spain']
-    }
-
     void "a vetoed insert does not give the instance a version"() {
         given:
         Crag crag = fresh(Crag, 'Teide', 'veto')
@@ -182,19 +164,13 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         Crag.collection.countDocuments() == 0
     }
 
-    @Unroll
-    void "save of a versioned instance whose row was #change is an optimistic locking failure"() {
+    void "save of a versioned instance whose row was changed is an optimistic locking failure"() {
         given:
         Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
-        if (change == 'removed') {
-            Summit.collection.deleteMany(new Document())
-        }
-        else {
-            Summit other = Summit.get('Teide')
-            other.country = 'France'
-            other.save(flush: true)
-            manager.session.clear()
-        }
+        Summit other = Summit.get('Teide')
+        other.country = 'France'
+        other.save(flush: true)
+        manager.session.clear()
 
         when:
         summit.country = 'Italy'
@@ -202,25 +178,19 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
 
         then:
         thrown(OptimisticLockingException)
-        countries(Summit) == rows
-
-        where:
-        change    | rows
-        'removed' | []
-        'changed' | ['France']
+        countries(Summit) == ['France']
     }
 
-    void "saveAll of an unchanged instance whose row was removed is an optimistic locking failure"() {
+    void "save of a versioned instance whose row was removed inserts it again"() {
         given:
         Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
         Summit.collection.deleteMany(new Document())
 
         when:
-        Summit.saveAll([summit])
-        manager.session.flush()
+        summit.save(flush: true)
 
         then:
-        thrown(OptimisticLockingException)
+        countries(Summit) == ['Spain']
     }
 
     void "a merge that fails validation does not leave the instance in the session"() {
@@ -382,17 +352,6 @@ class Mesa implements MongoEntity<Mesa> {
     static mapping = {
         id generator: 'assigned'
         version false
-    }
-}
-
-@Entity
-class Cliff implements MongoEntity<Cliff> {
-    String id
-    String country
-
-    static mapping = {
-        id generator: 'assigned'
-        writeConcern WriteConcern.UNACKNOWLEDGED
     }
 }
 

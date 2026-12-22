@@ -65,10 +65,10 @@ With an assigned identifier the instance has its identifier before it is saved, 
 |Inserts it. A duplicate identifier is rejected.
 
 |`merge()`
-|Updates the stored row when there is one with the identifier, and otherwise does what `save` does. The row is looked up when `merge` is called.
+|Updates the stored row when there is one with the identifier, and otherwise does what `save` does. A versioned instance without a `version` is new, and is inserted. The row is looked up when `merge` is called.
 
 |`save()`
-|Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved. Otherwise it inserts the instance.
+|Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved, and there is a row with the identifier. Otherwise it inserts the instance.
 |===
 
 [source,groovy]
@@ -90,13 +90,14 @@ p.name = "Frederick"
 p.save(flush: true)
 ----
 
-GORM sets the `version`. An application must not set or change it. Versioned entities follow optimistic locking:
+WARNING: GORM manages the `version`. Setting or changing it in application code is not supported.
 
-* `save` or `merge` of an instance whose row was changed or removed since it was read throws an `OptimisticLockingException`.
-* An insert that the database did not confirm, because it was rejected, vetoed or written with an unacknowledged write concern, leaves the `version` as it was.
-* `merge` of a new instance, which has no `version`, inserts it, so a duplicate identifier is rejected.
-* With discriminator multi-tenancy, a detached instance of another tenant is not updated.
+A stored row is one with the identifier that belongs to the same class and, with discriminator multi-tenancy, to the current tenant. Versioned entities follow optimistic locking:
+
+* `save` or `merge` of an instance whose row was changed since it was read throws an `OptimisticLockingException`.
+* If the row was removed, the instance is inserted again.
+* An insert that was rejected or vetoed leaves the `version` as it was.
 
 An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one: `save` inserts an instance that the session does not hold, and `merge` updates it. `merge` then writes over the stored row, also when the instance is new.
 
-An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database or collection updates the row with the same identifier and version there, as it does for a generated identifier.
+An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database, collection or tenant database updates the row with the same identifier and version there, as it does for a generated identifier.

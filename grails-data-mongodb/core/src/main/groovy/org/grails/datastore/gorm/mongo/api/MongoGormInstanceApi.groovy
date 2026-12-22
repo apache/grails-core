@@ -19,25 +19,18 @@
 
 package org.grails.datastore.gorm.mongo.api
 
-import com.mongodb.ReadPreference
-import com.mongodb.client.model.CountOptions
 import groovy.transform.CompileStatic
 import groovy.transform.Internal
-import org.bson.Document
 
-import grails.gorm.multitenancy.Tenants
 import org.grails.datastore.gorm.GormInstanceApi
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.Session
 import org.grails.datastore.mapping.core.SessionCallback
-import org.grails.datastore.mapping.engine.internal.MappingUtils
 import org.grails.datastore.mapping.model.PersistentEntity
-import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.mongo.AbstractMongoSession
-import org.grails.datastore.mapping.mongo.MongoConstants
 import org.grails.datastore.mapping.mongo.MongoDatastore
 import org.grails.datastore.mapping.mongo.engine.AssignedIdVersion
-import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
+import org.grails.datastore.mapping.mongo.engine.StoredRow
 
 /**
  * {@code merge} of an instance with an assigned identifier updates the row when it is stored, and inserts it when it is
@@ -87,22 +80,10 @@ class MongoGormInstanceApi<D> extends GormInstanceApi<D> {
             return false
         }
         Serializable id = (Serializable) session.getObjectIdentifier(instance)
-        if (id != null && session.getCollection(entity)
-                .withReadPreference(ReadPreference.primary())
-                .countDocuments(rowQuery(entity, id), new CountOptions().limit(1)) > 0) {
+        if (id != null && StoredRow.exists((MongoDatastore) datastore, session.getCollection(entity), entity, id)) {
             session.attach(instance)
             return true
         }
         false
-    }
-
-    private Document rowQuery(PersistentEntity entity, Serializable id) {
-        Document query = new Document(MongoConstants.MONGO_ID_FIELD, id)
-        MongoDatastore mongoDatastore = (MongoDatastore) datastore
-        // the row of another tenant is not the stored row of this instance
-        if (entity.isMultiTenant() && mongoDatastore.multiTenancyMode == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
-            query.put(MappingUtils.getTargetKey((PersistentProperty) entity.tenantId), Tenants.currentId((Class<Datastore>) mongoDatastore.getClass()))
-        }
-        query
     }
 }
