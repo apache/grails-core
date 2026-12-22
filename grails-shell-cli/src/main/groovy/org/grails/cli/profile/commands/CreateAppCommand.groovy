@@ -535,9 +535,8 @@ class CreateAppCommand extends ArgumentCompletingCommand implements ProfileRepos
             Collection<String> validFeatureNames = requestedFeatures.intersect(allFeatureNames)
             requestedFeatures.removeAll(allFeatureNames)
             requestedFeatures.each { String invalidFeature ->
-                List possibleSolutions = allFeatureNames.findAll {
-                    it.substring(0, 2) == invalidFeature.substring(0, 2)
-                }
+                String prefix = invalidFeature.take(2)
+                List possibleSolutions = prefix ? allFeatureNames.findAll { it.startsWith(prefix) } : []
                 StringBuilder warning = new StringBuilder("Feature ${invalidFeature} does not exist in the profile ${profile.name}!")
                 if (possibleSolutions) {
                     warning.append(' Possible solutions: ')

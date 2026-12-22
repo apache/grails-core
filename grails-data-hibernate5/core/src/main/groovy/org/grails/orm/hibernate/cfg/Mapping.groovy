@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.cfg
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.builder.Builder
 import groovy.transform.builder.SimpleStrategy
 
@@ -61,6 +62,13 @@ class Mapping extends Entity<PropertyConfig> {
      * The table
      */
     Table table = new Table()
+
+    /**
+     * The length that {@code id length:} gave the identifier column, used by the binder when no column declaration
+     * or constraint gives that column a length
+     */
+    @PackageScope
+    Integer identityLength
 
     /**
      * The table name
@@ -195,10 +203,43 @@ class Mapping extends Entity<PropertyConfig> {
     @Override
     Mapping id(Map identityConfig) {
         if (identity instanceof Identity) {
-            Identity.configureExisting((Identity) identity, identityConfig)
+            Map config = identityConfig == null ? null : new LinkedHashMap(identityConfig)
+            // the identity has no length, the column of the identifier does; the binder sizes it from this value
+            // only when nothing else gives the identifier column a length
+            Object length = config?.remove('length')
+            Identity.configureExisting((Identity) identity, config)
+            if (length instanceof Number) {
+                // a whole number from 1 to Integer.MAX_VALUE: a fraction, NaN or a value that does not fit an int is no length
+                identityLength = wholeLength((Number) length)
+            }
         }
         return this
     }
+    /**
+     * The length as an int, or null when it is not a whole number from 1 to {@link Integer#MAX_VALUE}. The value is checked
+     * as the exact decimal it is: a fraction too small for a double to show, such as 1.00000000000000000001, is a fraction.
+     */
+    private static Integer wholeLength(Number length) {
+        BigDecimal exact
+        if (length instanceof BigDecimal) {
+            exact = (BigDecimal) length
+        } else if (length instanceof BigInteger) {
+            exact = new BigDecimal((BigInteger) length)
+        } else {
+            double size = length.doubleValue()
+            if (Double.isNaN(size) || Double.isInfinite(size)) {
+                return null
+            }
+            exact = new BigDecimal(size)
+        }
+        try {
+            int whole = exact.intValueExact()
+            return whole >= 1 ? Integer.valueOf(whole) : null
+        } catch (ArithmeticException ignored) {
+            return null
+        }
+    }
+
     /**
      * Define the identity config
      * @param identityConfig The id config
