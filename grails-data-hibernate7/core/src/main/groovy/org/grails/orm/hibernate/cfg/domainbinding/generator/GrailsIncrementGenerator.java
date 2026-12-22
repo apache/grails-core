@@ -163,7 +163,12 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
                 Optional.ofNullable(physicalName.schema())
                         .map(Identifier::getCanonicalName)
                         .orElse(null));
-        return qualifiedTables.isEmpty() ? sqlContext : new QualifiedTableSqlContext(sqlContext, qualifiedTables);
+        SqlStringGenerationContext effectiveContext =
+                Optional.ofNullable(context.getSqlStringGenerationContext()).orElse(sqlContext);
+        if (qualifiedTables.isEmpty()) {
+            return effectiveContext;
+        }
+        return new QualifiedTableSqlContext(effectiveContext, qualifiedTables);
     }
 
     private record TableNamespace(Identifier catalog, Identifier schema) {
