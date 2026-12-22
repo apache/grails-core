@@ -273,6 +273,39 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         seen == [webRequest: null, attributes: null]
     }
 
+    void 'a task runs outside a request when the container completes and recycles the request right after the task found it live'() {
+        given: 'a task started during a request that the container completes and recycles as soon as the task has found it live'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        request.setAttribute(TaskRequestCompletion.name, new CompletingOnFirstCheck(request))
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.webRequest = GrailsWebRequest.lookup()
+        }
+
+        when:
+        runOnAnotherThread(decorated)
+
+        then: 'starting the task did not read the recycled request, and the task runs outside the request'
+        seen == [webRequest: null]
+    }
+
+    void 'a task that starts once its request is recycled keeps its web request when the listener was not told that it came in, as without the async plugin'() {
+        given: 'a task started during a request that the listener was not told of, as when WebPromises are used without the async plugin'
+        RecyclableRequest request = new RecyclableRequest(new MockServletContext())
+        GrailsWebMockUtil.bindMockWebRequest(request.servletContext, request, new MockHttpServletResponse())
+        Map seen = [:]
+        Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
+            seen.request = GrailsWebRequest.lookup()?.currentRequest
+        }
+
+        when: 'the task starts once the container has recycled the request'
+        request.recycled = true
+        runOnAnotherThread(decorated)
+
+        then: 'starting the task did not read the recycled request, and the task finds its web request, as in Grails 8.0.0'
+        seen.request.is(request)
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/15851')
     void 'a task started from a task of a request runs outside a request once the request has completed'() {
         given: 'a task started from a task while the request is live'
@@ -630,6 +663,29 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
             if (recycled) {
                 throw new IllegalStateException('The request object has been recycled and is no longer associated with this facade')
             }
+        }
+    }
+
+    // The completion of a request that the container completes, and then recycles, right after a task has found it not
+    // yet completed: the request ends while the task starts
+    static class CompletingOnFirstCheck extends TaskRequestCompletion {
+
+        private final RecyclableRequest request
+        private boolean checked
+
+        CompletingOnFirstCheck(RecyclableRequest request) {
+            this.request = request
+        }
+
+        @Override
+        boolean isCompleted() {
+            if (checked) {
+                return super.isCompleted()
+            }
+            checked = true
+            complete()
+            request.recycled = true
+            return false
         }
     }
 }
