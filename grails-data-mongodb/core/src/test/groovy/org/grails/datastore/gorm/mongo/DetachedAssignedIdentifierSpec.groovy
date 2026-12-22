@@ -123,6 +123,36 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         unsent.version == null
     }
 
+    @Unroll
+    void "saving a rejected instance again is still an insert when the stored row is at version #stored, clear: #clear"() {
+        given:
+        Summit.collection.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', stored))
+        Summit duplicate = fresh(Summit, 'Teide', 'Italy')
+
+        when:
+        duplicate.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+
+        when:
+        if (clear) {
+            manager.session.clear()
+        }
+        duplicate.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+        duplicate.version == null
+        countries(Summit) == ['Spain']
+
+        where:
+        stored | clear
+        0L     | false
+        2L     | false
+        2L     | true
+    }
+
     void "an unacknowledged insert does not give the instance a version"() {
         given:
         Cliff.collection.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
@@ -178,6 +208,31 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         change    | rows
         'removed' | []
         'changed' | ['France']
+    }
+
+    void "saveAll of an unchanged instance whose row was removed is an optimistic locking failure"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+        Summit.collection.deleteMany(new Document())
+
+        when:
+        Summit.saveAll([summit])
+        manager.session.flush()
+
+        then:
+        thrown(OptimisticLockingException)
+    }
+
+    void "a merge that fails validation does not leave the instance in the session"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+
+        when:
+        summit.country = null
+
+        then:
+        summit.merge() == null
+        Summit.get('Teide').country == 'Spain'
     }
 
     @Unroll

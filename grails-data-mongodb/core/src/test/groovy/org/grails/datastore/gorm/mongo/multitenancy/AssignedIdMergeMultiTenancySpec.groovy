@@ -30,6 +30,7 @@ import org.grails.datastore.mapping.mongo.config.MongoSettings
 import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
 import spock.lang.AutoCleanup
 import spock.lang.Shared
+import spock.lang.Unroll
 import spock.util.environment.RestoreSystemProperties
 
 /**
@@ -53,7 +54,7 @@ class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
                 'grails.gorm.multiTenancy.tenantResolverClass': SystemPropertyTenantResolver,
                 (MongoSettings.SETTING_URL)                   : "mongodb://${mongoHost}:${mongoPort}/mergeTenantDb" as String,
         ]
-        this.datastore = new MongoDatastore(config, Parcel)
+        this.datastore = new MongoDatastore(config, Parcel, Crate)
     }
 
     void setup() {
@@ -75,6 +76,47 @@ class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
         Parcel.DB.getCollection('parcel').find().first().getString('title') == 'Theirs'
     }
 
+    @Unroll
+    void '#method of an instance loaded for another tenant does not write over its row'() {
+        given:
+        Parcel.DB.getCollection('crate').insertOne(new Document('_id', 'C1').append('title', 'Theirs').append('tenantId', 'other').append('version', 0L))
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'other')
+        Crate crate = Crate.withNewSession { Crate.get('C1') }
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'own')
+
+        when:
+        Crate.withNewSession {
+            crate.title = 'Mine'
+            crate."$method"(flush: true)
+        }
+
+        then:
+        thrown(MongoBulkWriteException)
+        Parcel.DB.getCollection('crate').find().first().getString('title') == 'Theirs'
+
+        where:
+        method << ['save', 'merge']
+    }
+
+    void 'save updates a detached instance of the current tenant'() {
+        given:
+        Crate.withNewSession {
+            Crate crate = new Crate(title: 'Old')
+            crate.id = 'C2'
+            crate.save(flush: true)
+        }
+        Crate loaded = Crate.withNewSession { Crate.get('C2') }
+
+        when:
+        Crate.withNewSession {
+            loaded.title = 'New'
+            loaded.save(flush: true)
+        }
+
+        then:
+        Parcel.DB.getCollection('crate').find().first().getString('title') == 'New'
+    }
+
     void 'merge updates the row of the current tenant'() {
         given:
         Parcel.DB.getCollection('parcel').insertOne(new Document('_id', 'P2').append('title', 'Old').append('tenantId', 'own'))
@@ -88,6 +130,17 @@ class AssignedIdMergeMultiTenancySpec extends AutoStartedMongoSpec {
 
         then:
         Parcel.DB.getCollection('parcel').find(new Document('_id', 'P2')).first().getString('title') == 'New'
+    }
+}
+
+@Entity
+class Crate implements MongoEntity<Crate>, MultiTenant<Crate> {
+    String id
+    String title
+    String tenantId
+
+    static mapping = {
+        id generator: 'assigned'
     }
 }
 

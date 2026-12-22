@@ -1644,8 +1644,9 @@ A test that asserts the line of a GSP error asserts the line of the page instead
 
 With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. Two calls update it now:
 
-* `save()` updates the instance when it has a `version`. An instance that was read before its row was removed or changed throws an `OptimisticLockingException`, where the removed row used to be inserted again. An application that sets `version` itself on a new instance gets the same exception; leave `version` unset, or call `insert()`.
-* `merge()` updates the stored row when there is one, and inserts the instance when there is not. For an entity with `version false` this writes over the stored row, also when the instance is new; call `insert()` to keep the duplicate key error.
+* `save()` updates the instance when it has a `version`. An instance that was read before its row was removed or changed throws an `OptimisticLockingException`, where the removed row used to be inserted again. GORM sets the `version`; code that sets it on a new instance must stop doing so, or that instance is taken for a stored one and can write over a row.
+* The write goes to the current database and collection. Saving a detached instance inside `withDatabase` or `withCollection` updates the row with its identifier and version there, and throws where there is none; call `insert()` to copy it.
+* `merge()` updates the stored row when there is one, and otherwise does what `save()` does. For an entity with `version false` this writes over the stored row, also when the instance is new; call `insert()` to keep the duplicate key error.
 
 An insert that fails now leaves the `version` as it was, instead of `0`.
 

@@ -65,7 +65,7 @@ With an assigned identifier the instance has its identifier before it is saved, 
 |Inserts it. A duplicate identifier is rejected.
 
 |`merge()`
-|Updates the stored row when there is one with the identifier, and inserts the instance when there is not. The row is looked up when `merge` is called.
+|Updates the stored row when there is one with the identifier, and otherwise does what `save` does. The row is looked up when `merge` is called.
 
 |`save()`
 |Updates the stored row when the instance has a `version`, which it gets when it is loaded or saved. Otherwise it inserts the instance.
@@ -90,11 +90,12 @@ p.name = "Frederick"
 p.save(flush: true)
 ----
 
-Versioned entities follow optimistic locking:
+GORM sets the `version`. An application must not set or change it. Versioned entities follow optimistic locking:
 
 * `save` or `merge` of an instance whose row was changed or removed since it was read throws an `OptimisticLockingException`.
 * An insert that the database did not confirm, because it was rejected, vetoed or written with an unacknowledged write concern, leaves the `version` as it was.
 * `merge` of a new instance, which has no `version`, inserts it, so a duplicate identifier is rejected.
+* With discriminator multi-tenancy, a detached instance of another tenant is not updated.
 
 An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one: `save` inserts an instance that the session does not hold, and `merge` updates it. `merge` then writes over the stored row, also when the instance is new.
 

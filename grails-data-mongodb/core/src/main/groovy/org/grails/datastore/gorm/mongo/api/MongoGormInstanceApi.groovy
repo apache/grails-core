@@ -61,27 +61,39 @@ class MongoGormInstanceApi<D> extends GormInstanceApi<D> {
     @Override
     D merge(D instance, Map params) {
         execute({ Session session ->
-            attachWhenStored(instance, (AbstractMongoSession) session)
-            save(instance, params)
+            boolean attached = attachWhenStored(instance, (AbstractMongoSession) session)
+            D merged = null
+            try {
+                merged = save(instance, params)
+            }
+            finally {
+                // an instance that fails validation or the write does not stay in the session
+                if (attached && merged == null) {
+                    session.clear(instance)
+                }
+            }
+            merged
         } as SessionCallback<D>)
     }
 
-    private void attachWhenStored(D instance, AbstractMongoSession session) {
+    private boolean attachWhenStored(D instance, AbstractMongoSession session) {
         PersistentEntity entity = session.mappingContext.getPersistentEntity(session.mappingContext.proxyHandler.unwrap(instance).getClass().name)
         if (entity == null || !AssignedIdVersion.isAssigned(entity) || session.isStateless(entity) || session.contains(instance)) {
-            return
+            return false
         }
         // a new versioned instance is left to be inserted: it has no version to update the stored row with
         if (AssignedIdVersion.tellsWhetherStored(entity) &&
                 session.createEntityAccess(entity, instance).getProperty(entity.version.name) == null) {
-            return
+            return false
         }
         Serializable id = (Serializable) session.getObjectIdentifier(instance)
         if (id != null && session.getCollection(entity)
                 .withReadPreference(ReadPreference.primary())
                 .countDocuments(rowQuery(entity, id), new CountOptions().limit(1)) > 0) {
             session.attach(instance)
+            return true
         }
+        false
     }
 
     private Document rowQuery(PersistentEntity entity, Serializable id) {

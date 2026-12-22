@@ -285,6 +285,8 @@ class MongoCodecSession extends AbstractMongoSession {
             // the inserts that were not confirmed leave their instances as new as they were
             previousVersions.each { PendingInsert insert, Object version ->
                 insert.entityAccess.setProperty(insert.entity.version.name, version)
+                // and out of the session, where a later save would take them for stored ones
+                clear(insert.nativeEntry)
             }
             clearPendingOperations()
             postFlushOperations.clear()
