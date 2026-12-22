@@ -34,13 +34,13 @@ class IncrementGeneratorSchemaSpec extends Specification {
     HibernateDatastore datastore = new HibernateDatastore([
             'dataSource.url': 'jdbc:h2:mem:incrementGeneratorSchema;LOCK_TIMEOUT=10000;INIT=create schema if not exists fleet\\;create schema if not exists archive',
             (Settings.SETTING_DB_CREATE): 'create-drop'
-    ], CrossSchemaIncrementVehicle, CrossSchemaIncrementRover)
+    ], SameSchemaIncrementVehicle, SameSchemaIncrementRover, SameSchemaIncrementSpaceship)
 
     @Shared
     PlatformTransactionManager transactionManager = datastore.transactionManager
 
     @Rollback
-    void 'increment generator queries every table in its mapped schema'() {
+    void 'increment generator qualifies concrete tables when the abstract root uses another schema'() {
         given:
         datastore.sessionFactory.currentSession.createNativeMutationQuery('''
             insert into archive.rover (vehicle_pk, version, name)
@@ -48,16 +48,16 @@ class IncrementGeneratorSchemaSpec extends Specification {
         ''').executeUpdate()
 
         when:
-        CrossSchemaIncrementVehicle vehicle = new CrossSchemaIncrementVehicle(name: 'vehicle').save(flush: true)
+        SameSchemaIncrementSpaceship spaceship = new SameSchemaIncrementSpaceship(name: 'Heart of Gold').save(flush: true)
 
         then:
-        vehicle.id == 41L
-        CrossSchemaIncrementVehicle.get(41L).name == 'vehicle'
+        spaceship.id == 41L
+        SameSchemaIncrementSpaceship.get(41L).name == 'Heart of Gold'
     }
 }
 
 @Entity
-class CrossSchemaIncrementVehicle {
+abstract class SameSchemaIncrementVehicle {
     Long id
     String name
 
@@ -69,8 +69,15 @@ class CrossSchemaIncrementVehicle {
 }
 
 @Entity
-class CrossSchemaIncrementRover extends CrossSchemaIncrementVehicle {
+class SameSchemaIncrementRover extends SameSchemaIncrementVehicle {
     static mapping = {
         table name: 'rover', schema: 'archive'
+    }
+}
+
+@Entity
+class SameSchemaIncrementSpaceship extends SameSchemaIncrementVehicle {
+    static mapping = {
+        table name: 'spaceship', schema: 'archive'
     }
 }

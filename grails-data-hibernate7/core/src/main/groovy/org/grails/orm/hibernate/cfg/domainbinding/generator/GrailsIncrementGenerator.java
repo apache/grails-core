@@ -112,7 +112,7 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
                     .map(table -> new TableNamespace(table.getCatalogIdentifier(), table.getSchemaIdentifier()))
                     .distinct()
                     .count() > 1;
-            if (heterogeneousNamespaces) {
+            if (heterogeneousNamespaces || !identityTables.contains(context.getRootClass().getTable())) {
                 Map<String, QualifiedTableName> qualifiedTables = new LinkedHashMap<>();
                 int tableIndex = 0;
                 for (var table : identityTables) {
