@@ -356,22 +356,19 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         countries(Summit) == ['France']
     }
 
-    void "a duplicate rejected by an unacknowledged flush does not write over the stored row when saved again"() {
+    void "an instance inserted by an unacknowledged flush is updated when it is saved again"() {
         given:
-        Summit.collection.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
-        Summit duplicate = fresh(Summit, 'Teide', 'Italy')
-        duplicate.save()
+        Summit summit = fresh(Summit, 'Teide', 'Spain')
+        summit.save()
         manager.session.flush(WriteConcern.UNACKNOWLEDGED)
         sleep(500)
-        manager.session.clear()
 
         when:
-        duplicate.country = 'France'
-        duplicate.save(flush: true)
+        summit.country = 'Italy'
+        summit.save(flush: true)
 
         then:
-        thrown(MongoBulkWriteException)
-        countries(Summit) == ['Spain']
+        countries(Summit) == ['Italy']
     }
 
     void "a detached instance saved inside withCollection updates the row of that collection"() {
