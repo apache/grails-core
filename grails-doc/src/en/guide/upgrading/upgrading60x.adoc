@@ -1706,6 +1706,16 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
+==== Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
+
+These calls on Hibernate 5 failed. Each now does what it asks:
+
+* Sorting a domain class with a composite id by one of the properties of the id threw a `NullPointerException`; it sorts now (issue https://github.com/apache/grails-core/issues/14451[#14451]).
+* A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort.
+* A sort by a property of an association, in a string or a map, on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `IllegalArgumentException: Unexpected: class is not a domain class`. It now looks up the datastore of the class when a sort needs the mapping, and gives what the criteria builder of the class gives for the same call: the `grails.gorm.leftJoinAssociationSort` setting and the join type of the `fetch` argument apply, and a fetched collection comes back with its elements once. A class that GORM does not know, and the session factory of a tenant with `SCHEMA` multi-tenancy, still throw.
+
+To keep the earlier result of these calls there is nothing to keep: they threw or failed.
+
 ==== Bulk deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
@@ -1717,6 +1727,7 @@ To keep writing every matching row, as before, call `deleteAll()` or `updateAll(
 List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
+
 ==== JAXB 4.0.10 rejects a DOCTYPE and leaves a number that does not fit its type unset
 
 Grails 7.0.19 manages JAXB 4.0.10, `org.glassfish.jaxb:jaxb-runtime`, which unmarshals XML differently from 4.0.9 in

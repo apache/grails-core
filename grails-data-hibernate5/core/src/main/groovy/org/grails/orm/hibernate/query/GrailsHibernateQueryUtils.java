@@ -653,36 +653,20 @@ public class GrailsHibernateQueryUtils {
     }
 
     /**
-     * Add order directly to criteria.
+     * Add order directly to criteria, after any order already there.
      */
     private static void addOrder(PersistentEntity entity,
                                  CriteriaQuery query,
                                  From queryRoot,
                                  CriteriaBuilder criteriaBuilder,
                                  String sort, String order, boolean ignoreCase) {
-        if (sort.equalsIgnoreCase(entity.getIdentity().getName())) {
-            Expression path = queryRoot;
-
-            if (ignoreCase) {
-                path = criteriaBuilder.upper(path);
-            }
-            if (DynamicFinder.ORDER_DESC.equals(order)) {
-                addOrder(query, criteriaBuilder.desc(path));
-            } else {
-                addOrder(query, criteriaBuilder.asc(path));
-            }
-        } else {
-            Expression path = queryRoot.get(sort);
-
-            if (ignoreCase) {
-                path = criteriaBuilder.upper(path);
-            }
-            if (DynamicFinder.ORDER_DESC.equals(order)) {
-                addOrder(query, criteriaBuilder.desc(path));
-            } else {
-                addOrder(query, criteriaBuilder.asc(path));
-            }
+        // an entity with a composite id has no single identity property
+        final PersistentProperty identity = entity.getIdentity();
+        Expression path = identity != null && sort.equalsIgnoreCase(identity.getName()) ? queryRoot : queryRoot.get(sort);
+        if (ignoreCase) {
+            path = criteriaBuilder.upper(path);
         }
+        addOrder(query, DynamicFinder.ORDER_DESC.equals(order) ? criteriaBuilder.desc(path) : criteriaBuilder.asc(path));
     }
 
     /**

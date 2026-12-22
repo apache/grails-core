@@ -75,6 +75,9 @@ import org.hibernate.type.Type;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
 
+import org.grails.datastore.gorm.GormEnhancer;
+import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
@@ -88,7 +91,9 @@ import org.grails.datastore.mapping.query.api.BuildableCriteria;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.reflect.NameUtils;
 import org.grails.orm.hibernate.AbstractHibernateDatastore;
+import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
+import org.grails.orm.hibernate.cfg.Mapping;
 
 /**
  * Abstract super class for sharing code between Hibernate 3 and 4 implementations of HibernateCriteriaBuilder
@@ -1681,6 +1686,47 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     /**
+     * The Hibernate datastore of the connection that owns the session factory of this builder, found through the datastore that
+     * GORM holds for the class of the criteria. It is null for a class that GORM does not know under the default connection,
+     * and for a session factory that none of its connections owns, which keeps the behavior of a builder without a datastore.
+     */
+    private AbstractHibernateDatastore findDatastoreOfTargetClass() {
+        try {
+            Datastore found = GormEnhancer.findDatastore(targetClass, ConnectionSource.DEFAULT);
+            if (found instanceof AbstractHibernateDatastore) {
+                AbstractHibernateDatastore parent = (AbstractHibernateDatastore) found;
+                for (ConnectionSource<SessionFactory, ?> connection : parent.getConnectionSources().getAllConnectionSources()) {
+                    if (connection.getSource() == sessionFactory) {
+                        return parent.getDatastoreForConnection(connection.getName());
+                    }
+                }
+            }
+            return null;
+        }
+        catch (IllegalStateException ignored) {
+            // GORM holds no datastore of the class: the builder goes on without one, as it did before
+            return null;
+        }
+    }
+
+    /**
+     * Whether the arguments, or else the mapping, sort by a path such as <code>author.name</code> that the criteria do not join yet.
+     */
+    private boolean isSortedByUnjoinedPath(Map<?, ?> arguments) {
+        Object sort = arguments.get(HibernateQueryConstants.ARGUMENT_SORT);
+        if (sort instanceof String && ((String) sort).indexOf('.') != -1 &&
+                aliasMap.containsKey(getWholeAssociationPath(((String) sort).substring(0, ((String) sort).lastIndexOf('.'))))) {
+            sort = null;
+        }
+        if (sort == null) {
+            Mapping mapping = GrailsDomainBinder.getMapping(targetClass);
+            sort = mapping != null ? mapping.getSort().getNamesAndDirections() : Collections.emptyMap();
+        }
+        return (sort instanceof Map ? ((Map<?, ?>) sort).keySet() : Collections.singleton(sort)).stream()
+                .anyMatch(property -> String.valueOf(property).indexOf('.') != -1);
+    }
+
+    /**
      * Makes the joins of an explicit sort that uses a requested left join before the argument
      * utilities apply the sort. A collection request alone does not create a join, so the utilities
      * would otherwise create their default inner join after the requested types have been applied.
@@ -2068,6 +2114,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             }
             else {
                 invokeClosureNode(args[0]);
+            }
+            if (datastore == null && listArguments != null && isSortedByUnjoinedPath(listArguments)) {
+                // a builder made from a session factory alone: such a sort needs the mapping of the class
+                AbstractHibernateDatastore found = findDatastoreOfTargetClass();
+                if (found != null) {
+                    // as the builder of the class does, so a class with discriminator multi-tenancy is filtered
+                    setDatastore(found);
+                }
             }
             applyRequestedJoinTypes();
             applyRequestedSortJoins(listArguments);
