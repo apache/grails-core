@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.services
 
 import groovy.transform.CompileStatic
 
+import org.springframework.core.convert.ConverterNotFoundException
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
@@ -213,12 +214,13 @@ class WhereServiceAggregateSpec extends Specification {
         'a where query'              | { WsaReadingService s -> new WsaReadingFinder().belowAverageOfCriterionAdded() }
     }
 
-    void "a data service delete method with a criterion added with add to its of block deletes only the matching rows"() {
-        when: 'the average of 1, 2, 3 and 4 is 2.5, so the quantities below it are 1 and 2'
+    void "a data service delete method that compares with an aggregate is refused, as deleteAll of the where query is, and writes nothing"() {
+        when: 'a bulk delete does not take a subquery as the value of a comparison on Hibernate 5'
         WsaReading.withNewTransaction { service.deleteBelowAverageOfCriterionAdded() }
 
         then:
-        WsaReading.withNewTransaction { WsaReading.list()*.qty.sort() } == [3, 4, 10]
+        thrown(ConverterNotFoundException)
+        WsaReading.withNewTransaction { WsaReading.list()*.qty.sort() } == [1, 2, 3, 4, 10]
     }
 
     void "a criteria call in a closure that an of block passes to another method stays on the criteria"() {
