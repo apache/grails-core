@@ -63,6 +63,17 @@ class MappedKeyAssociationBlockSpec extends GrailsDataTckSpec {
         MappedKeyBlockOwner.createCriteria().list { holder { eq('name', 'nobody') } } == []
     }
 
+    void "ilike in a block on the #association association does not match an associated entity whose property is null"() {
+        given: 'the note of h2 is null'
+        seed()
+
+        expect:
+        MappedKeyBlockOwner.createCriteria().list { "$association" { ilike('note', 'TE%') } }*.label == ['o1']
+
+        where:
+        association << ['holder', 'plain']
+    }
+
     void "a block on an association that is not remapped still works"() {
         given:
         seed()

@@ -218,7 +218,8 @@ class SimpleMapQuery extends Query {
             queryAssociation(allEntities, association) {
                 def regexFormat = like.pattern.replaceAll('%', '.*?')
                 def pattern = Pattern.compile(regexFormat, Pattern.CASE_INSENSITIVE)
-                pattern.matcher(function(resolveIfEmbedded(like.property, it))).find()
+                def value = function(resolveIfEmbedded(like.property, it))
+                value != null && pattern.matcher(value).find()
             }
         },
         (Query.Equals): { allEntities, Association association, Query.Equals eq, Closure function = {it} ->
