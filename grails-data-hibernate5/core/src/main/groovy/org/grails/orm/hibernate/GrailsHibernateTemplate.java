@@ -166,9 +166,11 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
         OuterSessionLifecycleStrategy strategy = OuterSessionLifecycleStrategy.from(
                 sessionHolder, sessionFactory, dataSource, lazyConnection);
 
+        // prepare() takes nothing from the outer session, so when it fails there is nothing to clean up or to put back
+        strategy.prepare();
+
         Session newSession = null;
         try {
-            strategy.prepare();
             strategy.suspendAndUnbind();
 
             newSession = sessionFactory.openSession();
@@ -208,7 +210,6 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                     (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(dataSource) : null;
             try {
                 if (connectionHolder != null && dataSource != null &&
-                        !(dataSource instanceof org.grails.datastore.gorm.jdbc.MultiTenantDataSource) &&
                         !connectionHolder.getConnection().isClosed()) {
                     Connection conn = connectionHolder.getConnection();
                     DataSourceUtils.releaseConnection(conn, dataSource);
