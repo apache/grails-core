@@ -1057,7 +1057,7 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
 - In a block on any association, `ilike` now matches the whole value, as `like` does. Before, `ilike('name', '1%')` also matched `h1`. To keep matching a part of the value, put `%` at both ends of the pattern.
 - A block nested inside an association block now returns the owners linked to the matching entities. Before, it returned the owners whose identifiers equalled those of the entities in the middle.
-- On the in-memory datastore, `not` inside a nested block now negates the entities of that block, and a block on a `hasMany` declared on a parent class also finds instances of its subclasses when the parent is queried.
+- On the in-memory datastore, `not` inside a nested block now negates the entities of that block.
 
 ## `length` on the id in `MappingBuilder.orm`
 
