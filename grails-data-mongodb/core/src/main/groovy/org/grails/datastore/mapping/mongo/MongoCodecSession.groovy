@@ -109,6 +109,8 @@ class MongoCodecSession extends AbstractMongoSession {
         WriteConcern currentWriteConcern = this.getWriteConcern()
         Map<PendingInsert, Object> previousVersions = new IdentityHashMap<>()
         Map<WriteModel, PendingInsert> insertWrites = new IdentityHashMap<>()
+        Map<PendingUpdate, Object> detachedVersions = new IdentityHashMap<>()
+        Map<WriteModel, PendingUpdate> detachedWrites = new IdentityHashMap<>()
         try {
             this.writeConcern = writeConcern
             final Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates = getPendingUpdates()
@@ -190,7 +192,13 @@ class MongoCodecSession extends AbstractMongoSession {
                             }
                             final options = new UpdateOptions()
 
-                            entityWrites << new UpdateOneModel<Document>(id, updateDoc, options.upsert(false))
+                            UpdateOneModel<Document> write = new UpdateOneModel<Document>(id, updateDoc, options.upsert(false))
+                            entityWrites << write
+                            // a detached instance gets the version it was read with back, unless the write is confirmed
+                            if (detachedInstances.contains(changedObject)) {
+                                detachedVersions.put(update, currentVersion)
+                                detachedWrites.put(write, update)
+                            }
 
                             final List cascadeOperations = update.cascadeOperations
                             addPostFlushOperations(cascadeOperations)
@@ -254,13 +262,14 @@ class MongoCodecSession extends AbstractMongoSession {
                         // the writes are ordered, so those before the first rejected one were written
                         // a write concern error does not undo a write
                         if (isAcknowledged && (e.writeErrors || e.writeConcernError != null)) {
-                            keepVersions(e.writeErrors ? writes.subList(0, e.writeErrors.get(0).index) : writes,
-                                    insertWrites, previousVersions)
+                            List<WriteModel<?>> written = e.writeErrors ? writes.subList(0, e.writeErrors.get(0).index) : writes
+                            keepVersions(written, insertWrites, previousVersions)
+                            keepDetachedVersions(written, detachedWrites, detachedVersions)
                         }
                         throw e
                     }
-                    // an unacknowledged write is taken as written, as it was before
-                    if (!isAcknowledged || bulkWriteResult.wasAcknowledged()) {
+                    // an unacknowledged write is not known to be written, so its instances keep the versions they had
+                    if (isAcknowledged && bulkWriteResult.wasAcknowledged()) {
                         keepVersions(writes, insertWrites, previousVersions)
                     }
 
@@ -277,6 +286,7 @@ class MongoCodecSession extends AbstractMongoSession {
                             setFlushMode(FlushModeType.COMMIT)
                             throw new OptimisticLockingException(persistentEntity, null)
                         }
+                        keepDetachedVersions(writes, detachedWrites, detachedVersions)
                     }
                 }
             }
@@ -285,6 +295,10 @@ class MongoCodecSession extends AbstractMongoSession {
                 postFlushOperation.run()
             }
         } finally {
+            detachedVersions.each { PendingUpdate update, Object version ->
+                update.entityAccess.setProperty(update.entity.version.name, version)
+            }
+            detachedInstances.clear()
             // the inserts that were not confirmed leave their instances as new as they were
             previousVersions.each { PendingInsert insert, Object version ->
                 insert.entityAccess.setProperty(insert.entity.version.name, version)
@@ -303,6 +317,22 @@ class MongoCodecSession extends AbstractMongoSession {
         for (WriteModel<?> write in written) {
             previousVersions.remove(insertWrites.get(write))
         }
+    }
+
+    private static void keepDetachedVersions(List<WriteModel<?>> written, Map<WriteModel, PendingUpdate> detachedWrites,
+                                             Map<PendingUpdate, Object> detachedVersions) {
+        for (WriteModel<?> write in written) {
+            detachedVersions.remove(detachedWrites.get(write))
+        }
+    }
+
+    private final Set<Object> detachedInstances = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+
+    /**
+     * Marks a detached instance with an assigned id, which is updated by the next flush.
+     */
+    void markDetached(Object instance) {
+        detachedInstances.add(instance)
     }
 
     @Override

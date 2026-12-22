@@ -26,37 +26,27 @@ import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
 
-import grails.gorm.MultiTenant
 import grails.persistence.Entity
 import org.grails.datastore.mapping.mongo.config.MongoMappingContext
 import org.grails.datastore.mapping.mongo.connections.MongoConnectionSourceSettings
-import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 
 class StoredRowSpec extends Specification {
 
-    @Shared MongoMappingContext context = new MongoMappingContext(discriminatorTenancy(), Vessel, Barge, Cargo)
-
-    private static MongoConnectionSourceSettings discriminatorTenancy() {
-        MongoConnectionSourceSettings settings = new MongoConnectionSourceSettings()
-        settings.multiTenancy.mode = MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR
-        settings
-    }
+    @Shared MongoMappingContext context = new MongoMappingContext(new MongoConnectionSourceSettings(), Vessel, Barge)
 
     private static Document classOfTheRoot() {
         new Document('$exists', false)
     }
 
     @Unroll
-    void "the query for a #type.simpleName with tenant #tenant matches only its own row"() {
+    void "the query for a #type.simpleName matches only a row of its class"() {
         expect:
-        StoredRow.query(context.getPersistentEntity(type.name), 'a', tenant) == new Document(expected)
+        StoredRow.query(context.getPersistentEntity(type.name), 'a') == new Document(expected)
 
         where:
-        type   | tenant  | expected
-        Vessel | null    | [_id: 'a', _class: classOfTheRoot()]
-        Barge  | null    | [_id: 'a', _class: 'Barge']
-        Cargo  | null    | [_id: 'a', _class: classOfTheRoot()]
-        Cargo  | 'north' | [_id: 'a', _class: classOfTheRoot(), tenantId: 'north']
+        type   | expected
+        Vessel | [_id: 'a', _class: classOfTheRoot()]
+        Barge  | [_id: 'a', _class: 'Barge']
     }
 
     @Unroll
@@ -66,7 +56,7 @@ class StoredRowSpec extends Specification {
         MongoCollection primary = Mock()
 
         when:
-        boolean result = StoredRow.exists(null, collection, context.getPersistentEntity(Vessel.name), 'a')
+        boolean result = StoredRow.exists(collection, context.getPersistentEntity(Vessel.name), 'a')
 
         then:
         1 * collection.withReadPreference(ReadPreference.primary()) >> primary
@@ -87,10 +77,4 @@ class Vessel {
 
 @Entity
 class Barge extends Vessel {
-}
-
-@Entity
-class Cargo implements MultiTenant<Cargo> {
-    String id
-    String tenantId
 }

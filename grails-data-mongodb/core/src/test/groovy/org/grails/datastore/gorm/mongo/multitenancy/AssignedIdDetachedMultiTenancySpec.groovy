@@ -25,6 +25,7 @@ import grails.mongodb.MongoEntity
 import grails.persistence.Entity
 import org.apache.grails.testing.mongo.AutoStartedMongoSpec
 import org.bson.Document
+import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.mongo.MongoDatastore
 import org.grails.datastore.mapping.mongo.config.MongoSettings
 import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
@@ -63,12 +64,12 @@ class AssignedIdDetachedMultiTenancySpec extends AutoStartedMongoSpec {
     }
 
     @Unroll
-    void '#method of an instance loaded for another tenant does not write over its row'() {
+    void '#method of an instance loaded for another tenant does not write over its row, current tenant #current'() {
         given:
         Crate.DB.getCollection('crate').insertOne(new Document('_id', 'C1').append('title', 'Theirs').append('tenantId', 'other').append('version', 0L))
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'other')
         Crate crate = Crate.withNewSession { Crate.get('C1') }
-        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'own')
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, current)
 
         when:
         Crate.withNewSession {
@@ -81,10 +82,14 @@ class AssignedIdDetachedMultiTenancySpec extends AutoStartedMongoSpec {
         Crate.DB.getCollection('crate').find().first().getString('title') == 'Theirs'
 
         where:
-        method << ['save', 'merge']
+        method  | current
+        'save'  | 'own'
+        'merge' | 'own'
+        'save'  | ConnectionSource.DEFAULT
+        'merge' | ConnectionSource.DEFAULT
     }
 
-    void 'save updates a detached instance of the current tenant'() {
+    void 'save of a detached instance of the current tenant inserts it, as before'() {
         given:
         Crate.withNewSession {
             Crate crate = new Crate(title: 'Old')
@@ -99,8 +104,9 @@ class AssignedIdDetachedMultiTenancySpec extends AutoStartedMongoSpec {
             loaded.save(flush: true)
         }
 
-        then:
-        Crate.DB.getCollection('crate').find().first().getString('title') == 'New'
+        then: 'tenants share the collection, so the detached update does not apply'
+        thrown(MongoBulkWriteException)
+        Crate.DB.getCollection('crate').find().first().getString('title') == 'Old'
     }
 }
 

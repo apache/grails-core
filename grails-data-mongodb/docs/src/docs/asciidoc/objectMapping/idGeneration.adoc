@@ -87,11 +87,11 @@ p.save(flush: true)
 
 WARNING: GORM manages the `version`. Setting or changing it in application code is not supported.
 
-A stored row is one with the identifier that belongs to the same class and, with discriminator multi-tenancy, to the current tenant. Versioned entities follow optimistic locking:
+A stored row is one with the identifier that belongs to the same class. With discriminator multi-tenancy the tenants share a collection, so a multi-tenant entity is not updated this way: `save` and `merge` insert an instance that the session does not hold. Versioned entities follow optimistic locking:
 
 * `save` or `merge` of an instance whose row was changed since it was read throws an `OptimisticLockingException`.
 * If the row was removed, the instance is inserted again.
-* An insert that was rejected or vetoed leaves the `version` as it was.
+* An insert that was rejected or vetoed leaves the `version` as it was, and so does a flush with an unacknowledged write concern.
 
 The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. An entity mapped with an unacknowledged write concern is not looked up: `save` inserts an instance that the session does not hold. A stateless entity is not looked up either: `save` updates it, as before, so use `insert` to store a new one.
 

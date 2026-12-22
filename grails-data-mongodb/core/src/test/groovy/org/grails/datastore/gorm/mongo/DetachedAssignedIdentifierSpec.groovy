@@ -303,6 +303,94 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         countries(Summit) == ['France']
     }
 
+    void "retrying after an optimistic locking failure fails again"() {
+        given:
+        Summit old = detachedCopy(Summit, 'Teide', 'Spain')
+        Summit other = Summit.get('Teide')
+        other.country = 'France'
+        other.save(flush: true)
+        manager.session.clear()
+        old.country = 'Italy'
+
+        when:
+        old.save(flush: true)
+
+        then:
+        thrown(OptimisticLockingException)
+        old.version == 0L
+
+        when:
+        manager.session.clear()
+        old.save(flush: true)
+
+        then:
+        thrown(OptimisticLockingException)
+        countries(Summit) == ['France']
+    }
+
+    void "a detached instance takes the new version once the update is flushed, and can be saved again"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+        summit.country = 'Italy'
+
+        when:
+        summit.save()
+
+        then:
+        summit.version == 0L
+
+        when:
+        manager.session.flush()
+
+        then:
+        summit.version == 1L
+        countries(Summit) == ['Italy']
+
+        when:
+        manager.session.clear()
+        summit.country = 'France'
+        summit.save(flush: true)
+
+        then:
+        summit.version == 2L
+        countries(Summit) == ['France']
+    }
+
+    void "a duplicate rejected by an unacknowledged flush does not write over the stored row when saved again"() {
+        given:
+        Summit.collection.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
+        Summit duplicate = fresh(Summit, 'Teide', 'Italy')
+        duplicate.save()
+        manager.session.flush(WriteConcern.UNACKNOWLEDGED)
+        sleep(500)
+        manager.session.clear()
+
+        when:
+        duplicate.country = 'France'
+        duplicate.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+        countries(Summit) == ['Spain']
+    }
+
+    void "a detached instance saved inside withCollection updates the row of that collection"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+        Summit.DB.getCollection('archive').drop()
+        Summit.DB.getCollection('archive').insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
+        summit.country = 'Italy'
+
+        when:
+        Summit.withCollection('archive') {
+            summit.save(flush: true)
+        }
+
+        then:
+        countries(Summit) == ['Spain']
+        Summit.DB.getCollection('archive').find().first().getString('country') == 'Italy'
+    }
+
 }
 
 @Entity
