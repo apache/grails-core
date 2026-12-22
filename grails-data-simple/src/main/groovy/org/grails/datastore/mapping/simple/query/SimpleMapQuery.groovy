@@ -204,21 +204,17 @@ class SimpleMapQuery extends Query {
         },
         (Query.Like): { allEntities, Association association, Query.Like like, Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                def regexFormat = like.pattern.replaceAll('%', '.*?')
-                function(resolveIfEmbedded(like.property, it)) ==~ regexFormat
+                SimpleMapPatternMatcher.like(function(resolveIfEmbedded(like.property, it)), like.pattern)
             }
         },
         (Query.RLike): { allEntities, Association association, Query.RLike like, Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                def regexFormat = like.pattern
-                function(resolveIfEmbedded(like.property, it)) ==~ regexFormat
+                SimpleMapPatternMatcher.rlike(function(resolveIfEmbedded(like.property, it)), like.pattern)
             }
         },
         (Query.ILike): { allEntities, Association association, Query.Like like, Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                def regexFormat = like.pattern.replaceAll('%', '.*?')
-                def pattern = Pattern.compile(regexFormat, Pattern.CASE_INSENSITIVE)
-                pattern.matcher(function(resolveIfEmbedded(like.property, it))).find()
+                SimpleMapPatternMatcher.ilike(function(resolveIfEmbedded(like.property, it)), like.pattern)
             }
         },
         (Query.Equals): { allEntities, Association association, Query.Equals eq, Closure function = {it} ->
@@ -287,32 +283,7 @@ class SimpleMapQuery extends Query {
     ]
 
     protected queryAssociation(allEntities, Association association, Closure callable) {
-        allEntities?.findAll {
-            def propertyName = association.name
-            if (association instanceof ToOne) {
-
-                def id = it.value[propertyName]
-
-                // If the entity isn't mocked properly this will happen and can cause a NPE.
-                PersistentEntity associatedEntity = association.associatedEntity
-                if (associatedEntity == null) {
-                    throw new IllegalStateException("No associated entity found for ${association.owner}.${association.name}")
-                }
-
-                def associated = session.retrieve(associatedEntity.javaClass, id)
-                if (associated) {
-                    callable.call(associated)
-                }
-            }
-            else {
-                def indexer = entityPersister.getAssociationIndexer(it.value, association)
-                def results = indexer.query(it.key)
-                if (results) {
-                    def associatedEntities = session.retrieveAll(association.associatedEntity.javaClass, results)
-                    return associatedEntities.any(callable)
-                }
-            }
-        }?.keySet()?.toList()
+        new SimpleMapAssociationReader(session, entityPersister).findOwners(allEntities, association, callable)
     }
 
     protected queryAssociationList(allEntities, Association association, Closure callable) {
