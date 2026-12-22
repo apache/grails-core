@@ -75,7 +75,9 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
     }
 
     @Builder(builderStrategy = SimpleStrategy, prefix = '')
-    @AutoClone
+    // the arrays are shared with the clone: the generated clone() cannot call clone() on an array on Groovy 5
+    @AutoClone(excludes = ['configLocations', 'mappingLocations', 'cacheableMappingLocations', 'mappingJarLocations',
+            'mappingDirectoryLocations', 'annotatedPackages', 'packagesToScan', 'annotatedClasses'])
     static class HibernateSettings extends LinkedHashMap<String, String> {
 
         /**
