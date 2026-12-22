@@ -1056,7 +1056,7 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - Apart from the `ilike` change below, a query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before. No setting restores the earlier results.
 - In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
 - In a block on any association, `ilike` now matches the whole value, as `like` does. A value of several lines still matches. Before, `ilike('name', '1%')` also matched `h1`. To keep matching a part of the value, put `%` at both ends of the pattern.
-- A block that holds another association block still reads associations under their property names, so it finds nothing through an association with a `key` in its mapping.
+- A block that holds another association block behaves as before, apart from `ilike`. Do not rely on its result through an association with a `key` in its mapping.
 
 ## `length` on the id in `MappingBuilder.orm`
 
