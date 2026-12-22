@@ -5526,6 +5526,14 @@ that were added to the descriptor by hand.
 * A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
 * No setting keeps the earlier result, which differed from a clean build of the same sources.
 
+==== The Spring Security plugin responds with 503 until the application has started
+
+When the application runs in an embedded server, the Spring Security plugin now answers every request, including requests for static resources, with `503 Service Unavailable` until the application has started, that is, until every plugin has been initialized and the `BootStrap` classes have run. Previously the requests that the server received before the plugin had built its filter chains were served without any security applied. See the Requests that arrive before startup section of the Spring Security plugin's <<core-filters,Filters>> documentation.
+
+* Requests the application sends to itself from `BootStrap` get the `503`. Send them from an `ApplicationRunner` or a listener for `ApplicationReadyEvent` instead.
+* A load balancer or Kubernetes check that only tests whether the port is open passes while the plugin still answers with `503`. Point readiness checks at Spring Boot's `/actuator/health/readiness` instead, and give that URL a rule that allows anonymous access.
+* To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`. The requests received before the plugin has built the filter chains are then served without any security applied, as before, so only do this when nothing the application serves during startup needs to be secured.
+
 [[grails-8-0-2]]
 === Grails 8.0.2
 
@@ -5609,3 +5617,25 @@ With `@JsonInclude(JsonInclude.Include.NON_DEFAULT)` on a class, Jackson leaves 
 ==== The MongoDB driver hides credentials and options in `ConnectionString.toString()`
 
 Grails 8.0.3 manages the MongoDB Java driver 5.16.0. Since driver 5.15.0, `ConnectionString.toString()` replaces the user name, the password and the value of each option with `<hidden>`, and writes the names of the options in lower case: for `mongodb://user:secret@db.example.com/app?authSource=admin` it returns `mongodb://<hidden>:<hidden>@db.example.com/app?authsource=<hidden>`. Driver 5.12.0, which Grails 8.0.1 and 8.0.2 manage, returned the string as it was given. GORM passes the `ConnectionString` itself to the driver, so its connections are not affected. An application that turns a `ConnectionString` into a string to connect with, or to pass to another client, gets the string as it was given from `getConnectionString()`.
+
+==== `length` on the id in `MappingBuilder.orm` sizes the id column with Hibernate 5
+
+As of Grails 8.0.3, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.
+
+==== With SCHEMA multi-tenancy and Hibernate 5, a tenant schema that cannot map an association fails with a message that names the schema
+
+As of Grails 8.0.3, with GORM for Hibernate 5 and `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map, such as an entity that is not `MultiTenant` and declares no datasource, fails with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out (issue https://github.com/apache/grails-core/issues/14345[#14345]). Before, the message named the table and the class and not the schema.
+
+The exception is still Hibernate's `MappingException`, at startup and from `addTenantForSchema`, with the original as its cause, so no code has to change. No application that started on 8.0.2 stops starting, and none that failed starts. A `hasOne` keeps the message of Hibernate, `persistent class not known`. Make the target `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
+
+==== Bulk deleteAll and updateAll reject max and offset with Hibernate 5
+
+With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
+
+To keep writing every matching row, as before, call `deleteAll()` or `updateAll(Map)` on the query before `max` or `offset` are applied to it; a criteria cannot drop them once they are set. To limit the rows written, select the ids first, with the limit on that query, and delete or update by id:
+
+[source,groovy]
+----
+List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
+Person.where { id in ids }.deleteAll()
+----
