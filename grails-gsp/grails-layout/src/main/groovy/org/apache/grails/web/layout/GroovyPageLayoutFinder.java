@@ -209,6 +209,8 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
         }
 
         View view;
+        Object previousResolvingLayout = request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE);
+        request.setAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE, Boolean.TRUE);
         try {
             view = viewResolver.resolveViewName(path, request.getLocale());
             // it's only possible to check that GroovyPageView exists
@@ -217,6 +219,12 @@ public class GroovyPageLayoutFinder implements ApplicationListener<ContextRefres
             }
         } catch (Exception e) {
             throw new RuntimeException("Unable to resolve view", e);
+        } finally {
+            if (previousResolvingLayout != null) {
+                request.setAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE, previousResolvingLayout);
+            } else {
+                request.removeAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE);
+            }
         }
 
         Decorator d = null;

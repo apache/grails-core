@@ -647,10 +647,10 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 
 ## Pages Are Compiled Again Only for Changes They Can See
 
-`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. Libraries, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member normally leaves the pages up to date. `generateScaffoldedViews` also compares application classes by ABI and tracks namespace declarations separately. Libraries supplied by other projects in the build are compared by ABI unless the build detects compile-time code in a project library or the application's classes, the project's `ast` source set has nonempty output, or an `application.groovy` file exists. An empty `ast` source set alone does not enable full content comparison. External libraries, the whole output of the `ast` source set and files other than classes in the application's classes directories are compared by content. All application classes are compared by content when `grails-app/conf/application.groovy` exists.
 
 - Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
-- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
+- A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content when both `projectClasses` and `projectLibraries` are empty. Setting either collection enables ABI comparison for its entries, subject to the content checks described above.
 
 # Grails 9.0.0
 
@@ -693,6 +693,22 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
   - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
+## A Scaffolded Controller With a Namespace Prefers the Scaffolded Template of Its Namespace
+
+`grails.scaffolding.enableNamespaceViewDefaults`, added in Grails 7.1.0, is now `true` by default. A scaffolded controller with a namespace that has no view in its namespace renders the scaffolded template of its namespace, when there is one, rather than the view of the same name outside the namespace: for an `EventController` with `static namespace = 'admin'`, `src/main/templates/scaffolding/admin/index.gsp` rather than `grails-app/views/event/index.gsp`, unless `grails-app/views/admin/event/index.gsp` exists. Grails 8 rendered the view outside the namespace by default.
+
+- Search for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep a view outside the namespace, copy the view into the namespace's views directory (`grails-app/views/admin/event/`) or remove the namespace's template.
+- A view in the namespace still wins, a controller without a namespace is not affected, and one with no template of its namespace still renders the view outside the namespace.
+- `grails.scaffolding.enableNamespaceViewDefaults: false` keeps the Grails 8 resolution and logs a startup warning; Grails 10 removes the setting.
+- A template override plugin's own `ScaffoldingViewResolver` registered as `jspViewResolver` follows the setting too, unless the plugin sets `enableNamespaceViewDefaults` on it; in Grails 8 it ignored the setting:
+
+  ```groovy
+  jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
+      bean.lazyInit = true
+      bean.parent = 'abstractViewResolver'
+  }
+  ```
 
 # After the Upgrade
 

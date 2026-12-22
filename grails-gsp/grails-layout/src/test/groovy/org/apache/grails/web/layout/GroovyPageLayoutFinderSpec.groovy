@@ -189,4 +189,43 @@ class GroovyPageLayoutFinderSpec extends Specification {
         1 * layoutFinder.viewResolver.resolveViewName('/shared/main', _) >> view
         decorator != null
     }
+
+    void 'marks the request while resolving a layout view and clears the attribute afterward'() {
+        given:
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        MockHttpServletRequest request = new MockHttpServletRequest()
+        Object attributeDuringResolve = null
+        layoutFinder.viewResolver = Stub(GrailsViewResolver) {
+            resolveViewName('/event/main', _) >> {
+                attributeDuringResolve = request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE)
+                Mock(View)
+            }
+        }
+
+        when:
+        Decorator decorator = layoutFinder.getNamedDecorator(request, '../event/main', false)
+
+        then:
+        decorator != null
+        attributeDuringResolve == Boolean.TRUE
+        request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE) == null
+    }
+
+    void 'clears the resolving layout attribute even when view resolution throws'() {
+        given:
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        MockHttpServletRequest request = new MockHttpServletRequest()
+        layoutFinder.viewResolver = Stub(GrailsViewResolver) {
+            resolveViewName('/event/main', _) >> {
+                throw new IllegalStateException('boom')
+            }
+        }
+
+        when:
+        layoutFinder.getNamedDecorator(request, '../event/main', false)
+
+        then:
+        thrown(RuntimeException)
+        request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE) == null
+    }
 }
