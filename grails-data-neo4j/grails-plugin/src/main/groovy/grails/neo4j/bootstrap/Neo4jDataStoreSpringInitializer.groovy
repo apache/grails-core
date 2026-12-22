@@ -32,7 +32,6 @@ import org.grails.datastore.gorm.plugin.support.PersistenceContextInterceptorAgg
 import org.grails.datastore.gorm.support.AbstractDatastorePersistenceContextInterceptor
 import org.grails.datastore.gorm.support.DatastorePersistenceContextInterceptor
 import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
-import org.grails.datastore.mapping.core.grailsversion.GrailsVersion
 import org.springframework.beans.factory.groovy.GroovyBeanDefinitionReader
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.context.ConfigurableApplicationContext
@@ -114,7 +113,6 @@ class Neo4jDataStoreSpringInitializer extends AbstractDatastoreInitializer {
                     || resourcePatternResolver.resourceLoader instanceof ConfigurableApplicationContext
                     ? ConfigurableApplicationContextEventPublisher
                     : DefaultApplicationEventPublisher)
-            final boolean isRecentGrailsVersion = GrailsVersion.isAtLeastMajorMinor(3, 3)
             neo4jConnectionSourceFactory(Neo4jConnectionSourceFactory) { bean ->
                 bean.autowire = true
             }

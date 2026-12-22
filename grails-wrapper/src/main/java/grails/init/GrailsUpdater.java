@@ -26,7 +26,6 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -36,6 +35,9 @@ import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
 
 import org.xml.sax.SAXException;
+
+import org.apache.grails.version.GrailsReleaseType;
+import org.apache.grails.version.GrailsVersion;
 
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
@@ -113,7 +115,7 @@ public class GrailsUpdater {
             }
 
             // Force snapshots to update always
-            return preferredVersion.releaseType.isSnapshot();
+            return preferredVersion.isSnapshot();
         }
 
         return false;
@@ -144,7 +146,7 @@ public class GrailsUpdater {
             }
 
             String detailedVersion = null;
-            if (selectedVersion.releaseType.isSnapshot()) {
+            if (selectedVersion.isSnapshot()) {
                 try {
                     detailedVersion = fetchSnapshotForVersion(repo, selectedVersion);
                 } catch (GrailsReleaseNotFoundException e) {
@@ -178,9 +180,9 @@ public class GrailsUpdater {
     private boolean updateJar(GrailsWrapperRepo repo, GrailsVersion version, String snapshotVersion) {
         boolean success = false;
 
-        final String localJarFilename = GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version.version + "-all";
+        final String localJarFilename = GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version + "-all";
         // shadowjars will always have the 'all' classifier
-        final String remoteJarFilename = snapshotVersion != null ? GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + snapshotVersion + "-all" : GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version.version + "-all";
+        final String remoteJarFilename = snapshotVersion != null ? GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + snapshotVersion + "-all" : GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version + "-all";
         final String jarFileExtension = ".jar";
 
         File downloadedJar = null;
@@ -312,7 +314,7 @@ public class GrailsUpdater {
         if (!directory.exists()) {
             directory.mkdirs();
         }
-        Path jarFile = new File(directory, GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version.version + "-all.jar").toPath();
+        Path jarFile = new File(directory, GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version + "-all.jar").toPath();
         System.out.println("...Moving " + (isLocal ? "local" : "remotely") + " downloaded jar to: " + jarFile.toAbsolutePath());
         Files.move(downloadJarLocation.getAbsoluteFile().toPath(), jarFile, REPLACE_EXISTING);
 
@@ -357,7 +359,7 @@ public class GrailsUpdater {
                 throw new GrailsReleaseNotFoundException("No Grails Releases were found for the allowed types: " + grailsWrapperHome.allowedReleaseTypes.stream().map(Enum::name).collect(Collectors.joining(", ")));
             }
 
-            Collections.sort(foundVersions);
+            foundVersions.sort(GrailsVersionPreferences.NEWEST_FIRST);
 
             return foundVersions.get(0);
         }

@@ -19,11 +19,8 @@
 package org.grails.orm.hibernate.support;
 
 import org.hibernate.FlushMode;
-import org.hibernate.Hibernate;
 import org.hibernate.Query;
 import org.hibernate.Session;
-
-import org.grails.datastore.mapping.core.grailsversion.GrailsVersion;
 
 /**
  *
@@ -58,20 +55,6 @@ public class HibernateVersionSupport {
     @Deprecated
     public static void setFlushMode(Session session, FlushMode flushMode) {
         session.setHibernateFlushMode(flushMode);
-    }
-
-    /**
-     * Check the current hibernate version
-     * @param required The required version
-     * @return True if it is at least the given version
-     */
-    public static boolean isAtLeastVersion(String required) {
-        String hibernateVersion = Hibernate.class.getPackage().getImplementationVersion();
-        if (hibernateVersion != null) {
-            return GrailsVersion.isAtLeast(hibernateVersion, required);
-        } else {
-            return false;
-        }
     }
 
     /**

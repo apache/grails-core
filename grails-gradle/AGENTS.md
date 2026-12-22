@@ -45,9 +45,11 @@ Run from inside `grails-gradle/`:
 |---|---|---|
 | `bom/` | `:grails-gradle-bom` | A `java-platform` constraining the sibling projects |
 | `common/` | `:grails-gradle-common` | Shared utilities |
+| `docs-core/` | `:grails-docs-core` | The user-guide engine: the tasks that render a guide from AsciiDoc with a template the build supplies, and the release dropdown. It carries no template of its own |
 | `model/` | `:grails-gradle-model` | The subset of Grails runtime classes the plugins need at build time, before the framework is on the classpath |
 | `plugins/` | `:grails-gradle-plugins` | The `Plugin<Project>` implementations |
 | `tasks/` | `:grails-gradle-tasks` | The task classes |
+| `version/` | `:grails-version` | Parses, compares and selects Grails versions; plain Java with no dependencies, because `grails-wrapper` bundles it |
 | `buildSrc/` | none (its own `settings.gradle`) | The build conventions of this build; applies `org.apache.grails.buildsrc.properties` and the root's `dependencies.gradle`. The one part of this build that is not an included project |
 
 ## CI

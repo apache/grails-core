@@ -1759,3 +1759,92 @@ jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
 ===== Required Actions
 
 Search the application and its plugins for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep rendering a view outside the namespace, copy the view into the views directory of the namespace, such as `grails-app/views/admin/event/`, or remove the template of the namespace. Setting `grails.scaffolding.enableNamespaceViewDefaults` to `false` keeps the resolution of Grails 8 and logs a warning at startup: Grails 10 removes the setting. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+==== GORM's Version Classes and `HibernateVersionSupport.isAtLeastVersion` Are Removed
+
+The following public API is removed:
+
+* `org.grails.datastore.mapping.core.grailsversion.GrailsVersion`
+* `org.grails.datastore.mapping.core.grailsversion.Snapshot`
+* `org.grails.orm.hibernate.support.HibernateVersionSupport.isAtLeastVersion(String)` of GORM for Hibernate 5. The other methods of `HibernateVersionSupport` remain.
+
+GORM no longer reads or compares versions. Grails versions are read and compared by `org.apache.grails.version.GrailsVersion` of the new `org.apache.grails:grails-version` library, which the Grails BOM manages and which has no dependencies. It reads the versions Grails publishes, `X.Y.Z`, `X.Y.Z-M<n>`, `X.Y.Z-RC<n>` and `X.Y.Z-SNAPSHOT`, with the qualifier after a `-` or a `.`, so `7.0.0.RC1` is `7.0.0-RC1`, and `BUILD-SNAPSHOT` as a snapshot, so `3.0.0.BUILD-SNAPSHOT` is a snapshot of `3.0.0`. It does not read other formats, such as `5.6.15.Final`, which GORM's class read.
+
+* `GrailsVersion.parse(text)` reads a version and throws an `IllegalArgumentException` for any other text; `GrailsVersion.tryParse(text)` returns an empty `Optional` instead.
+* Versions compare by their numbers first, then from a snapshot, a milestone and a release candidate to the release of the same numbers, so `9.0.0-SNAPSHOT < 9.0.0-M1 < 9.0.0-RC1 < 9.0.0`. `GrailsVersion.BUILD_ORDER` orders them by how recent the code of a build is instead, with a snapshot after the milestones and release candidates of its version: `9.0.0-M1 < 9.0.0-RC1 < 9.0.0-SNAPSHOT < 9.0.0`.
+* `version.meetsMinimum(minimum)` answers `YES`, `NO` or `UNKNOWN` (`org.apache.grails.version.GrailsVersionCheck`). A snapshot and a published version with the same numbers, such as `9.0.0-SNAPSHOT` and `9.0.0-RC1`, are `UNKNOWN`, since a snapshot can hold the code of any build of its version.
+
+===== Required Actions
+
+Replace the uses of the removed API:
+
+* `GrailsVersion.isAtLeast(version, required)` becomes `GrailsVersion.parse(version).meetsMinimum(GrailsVersion.parse(required)) != GrailsVersionCheck.NO`, or `== GrailsVersionCheck.YES` to count a snapshot of the required version as older.
+* `GrailsVersion.isAtLeastMajorMinor(version, major, minor)` becomes a comparison of `getMajor()` and `getMinor()` of `GrailsVersion.parse(version)`.
+* `GrailsVersion.getCurrent()`, `GrailsVersion.isAtLeast(required)` and `GrailsVersion.isAtLeastMajorMinor(major, minor)` read the running Grails version, which `grails.util.GrailsUtil.getGrailsVersion()` returns.
+* `HibernateVersionSupport.isAtLeastVersion(required)` has no replacement in Grails. Hibernate reports its own version with `org.hibernate.Version.getVersionString()`, for an application to compare as it needs.
+
+Add `implementation 'org.apache.grails:grails-version'` to the build of a project that uses the library directly.
+
+==== A Snapshot and a Release of the Same Grails Version Are Compatible Plugin Versions
+
+A plugin declares the Grails versions it supports with its `grailsVersion` property, such as `def grailsVersion = '9.0.0 > *'`, and Grails logs a warning when the application's Grails version is outside it. A snapshot and a published version with the same numbers are now taken as compatible, since a snapshot can hold the code of any build of its version:
+
+[cols="1,1,1,1"]
+|===
+| Application | Plugin `grailsVersion` | Grails 8 | Grails 9
+
+| `9.0.0-SNAPSHOT`
+| `9.0.0 > *`
+| warning
+| compatible
+
+| `9.0.0-RC1`
+| `9.0.0-SNAPSHOT > *`
+| warning
+| compatible
+
+| `9.0.0-M1`
+| `9.0.0-SNAPSHOT > *`
+| warning
+| compatible
+
+| `9.0.0-SNAPSHOT`
+| `9.0.0`
+| warning
+| compatible
+
+| `9.0.0`
+| `9.0.0-SNAPSHOT`
+| warning
+| compatible
+|===
+
+Other versions are compared as before: `9.0.0-RC1` still does not meet `9.0.0 > *`. A qualifier after a `.` instead of a `-`, such as in `9.0.0.RC1`, or without either, such as in `9.0.0RC1`, is read as in `9.0.0-RC1`, and `9.0.0.BUILD-SNAPSHOT` is a snapshot of `9.0.0`.
+
+===== Required Actions
+
+None.
+
+==== A Plugin's `grailsVersion` Is Either `A > *` or `A`
+
+A plugin declares the Grails versions it supports with its `grailsVersion` property in one of two forms: `"A > *"` for Grails version `A` or later, and `"A"` for exactly Grails version `A`. `A` is a Grails version: `X.Y.Z`, optionally followed by `M<n>`, `RC<n>` or `SNAPSHOT`, after a `-` or a `.`, such as `7.0.0`, `7.0.0-RC1` or `7.0.0.RC1`; `BUILD-SNAPSHOT` counts as `SNAPSHOT`, so `"3.0.0.BUILD-SNAPSHOT > *"` remains valid.
+
+Earlier versions also accepted a `grailsVersion` with an upper bound, such as `"9.0.1 > 9.0.2"`, and checked it only against its lower bound, and compared a version that is not a Grails version, such as `"3.0 > *"`, by its parts. Such a `grailsVersion`, and any other form that is not one of the two, is now reported as an invalid specification at the `ERROR` level, naming the plugin, its version and the `grailsVersion`. An application whose Grails version is not a Grails version is reported at the `ERROR` level too. The plugin still loads.
+
+===== Required Actions
+
+A plugin with another form of `grailsVersion` declares `"A > *"` or `"A"`, with `A` a Grails version, instead.
+
+==== The Documentation Engine Is Published Without a Template
+
+The engine Grails renders its user guide with is published as `org.apache.grails:grails-docs-core`. It carries none of the look of the Grails guide: a build that publishes a guide with its `grails.doc.gradle.PublishGuideTask` sets the task's `template` to a directory holding the `css`, `fonts`, `img`, `js` and `style` directories, with the page templates `guideItem.html`, `section.html`, `referenceItem.html` and `layout.html` under `style`. Images, stylesheets, fonts, scripts and page templates in the task's `resourcesDir` are copied over the template.
+
+`grails.doc.dropdown.CreateReleaseDropDownTask`, which adds the version dropdown to the pages of a guide, takes the URL the documentation of every version is published under from its `docBaseUrl`, which has no default, and lists every released version unless its `minimumVersion` is set, such as `minimumVersion = '5.0.0'`. A `minimumVersion` that is not a version, such as `5.0`, fails the task.
+
+==== The Classes of the Grails Wrapper Are Not a Public API
+
+The `org.apache.grails:grails-wrapper` jar is the Grails wrapper, the executable that `grailsw` and `grailsw.bat` run. Its classes are not a public API: they may change in any release, as they do in this one, without being deprecated first.
+
+===== Required Actions
+
+None for a project that runs the wrapper through `grailsw`, `grailsw.bat` or `java -jar grails-wrapper.jar`. A build or tool that calls the classes of the wrapper jar runs the wrapper instead.

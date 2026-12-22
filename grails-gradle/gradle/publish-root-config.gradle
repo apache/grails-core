@@ -24,11 +24,13 @@ version = projectVersion
 group = 'this.will.be.overridden'
 
 def publishedProjects = [
+        'grails-docs-core',
         'grails-gradle-bom',
         'grails-gradle-common',
         'grails-gradle-model',
         'grails-gradle-plugins',
         'grails-gradle-tasks',
+        'grails-version',
 ]
 
 subprojects {

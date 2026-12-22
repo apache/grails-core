@@ -74,6 +74,7 @@ dependencies {
 
     api project(':grails-common')
     api project(':grails-bootstrap')
+    implementation 'org.apache.grails:grails-version'
     api project(':grails-spring')
 
     api project(':grails-datastore-core')

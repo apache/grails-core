@@ -35,7 +35,6 @@ project.layout.projectDirectory.file('../../gradle.properties').asFile.withInput
 }
 
 dependencies {
-    implementation project(':grails-docs-core')
     // Gradle plugins are declared by their implementation artifact, not by their plugin marker
     // (<id>:<id>.gradle.plugin). A marker is a POM-only module, so Gradle also requests a jar for it
     // that does not exist, and a proxy repository answers that miss from upstream, not from its cache.
@@ -47,7 +46,7 @@ dependencies {
     // GenerateAutoConfigurationImportsTask reads @AutoConfiguration out of class files rather than
     // loading them, so a class it cannot resolve can never be silently dropped from the imports file
     implementation gradleBomDependencies['asm']
-    // validateBomProperties reads BOM POMs with Maven's own model, as ExtractDependenciesTask in docs-core does
+    // validateBomProperties and ExtractDependenciesTask read BOM POMs with Maven's own model
     implementation "org.apache.maven:maven-model:${gradleBomDependencyVersions['maven-model.version']}"
     // Forge build conventions: the shadow transformers that assemble the grails CLI distribution
     implementation "com.gradleup.shadow:shadow-gradle-plugin:${gradleProperties.shadowVersion}"

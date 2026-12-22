@@ -38,7 +38,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.core.connections.ConnectionSource
-import org.grails.datastore.mapping.core.grailsversion.GrailsVersion
+import org.grails.datastore.mapping.reflect.ClassUtils
 
 /**
  * A factory bean that looks up a datastore by connection name
@@ -59,7 +59,9 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
     void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
         for (String dataSourceName in dataSourceNames) {
             boolean isDefault = dataSourceName == ConnectionSource.DEFAULT || dataSourceName == Settings.SETTING_DATASOURCE
-            boolean shouldConfigureDataSourceBean = GrailsVersion.isAtLeastMajorMinor(3, 3)
+            // A Grails application, which grails.util.BuildSettings marks, has its data sources created by GORM;
+            // anywhere else they are the beans of the Spring application GORM runs in
+            boolean shouldConfigureDataSourceBean = ClassUtils.isPresent('grails.util.BuildSettings')
             String dataSourceBeanName = isDefault ? Settings.SETTING_DATASOURCE : "${Settings.SETTING_DATASOURCE}_$dataSourceName"
 
             // A data source registered by other means, also as a singleton, is the one to keep

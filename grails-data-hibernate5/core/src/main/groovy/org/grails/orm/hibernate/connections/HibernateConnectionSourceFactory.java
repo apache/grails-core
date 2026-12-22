@@ -47,7 +47,7 @@ import org.grails.datastore.gorm.jdbc.connections.SpringDataSourceConnectionSour
 import org.grails.datastore.gorm.validation.jakarta.JakartaValidatorRegistry;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
-import org.grails.datastore.mapping.core.grailsversion.GrailsVersion;
+import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.HibernateEventListeners;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
@@ -277,7 +277,9 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
         if (applicationContext != null) {
             this.applicationContext = applicationContext;
             this.messageSource = applicationContext;
-            if (!GrailsVersion.isAtLeastMajorMinor(3, 3)) {
+            // Outside a Grails application, which grails.util.BuildSettings marks, the data sources are the beans of
+            // the Spring application GORM runs in
+            if (!ClassUtils.isPresent("grails.util.BuildSettings")) {
                 SpringDataSourceConnectionSourceFactory springDataSourceConnectionSourceFactory = new SpringDataSourceConnectionSourceFactory();
                 springDataSourceConnectionSourceFactory.setApplicationContext(applicationContext);
                 this.dataSourceConnectionSourceFactory = springDataSourceConnectionSourceFactory;
