@@ -29,7 +29,7 @@ ext {
             'asset-pipeline-gradle.version' : '5.2.3',
             'commons-text.version'          : '1.15.0',
             'directory-watcher.version'     : '0.19.1',
-            'gradle-groovy.version'         : '4.0.33',
+            'gradle-groovy.version'         : '4.0.34',
             'gradle-spock.version'          : '2.4-groovy-4.0',
             'grails-publish-plugin.version' : '1.0.0',
             'javaparser-core.version'       : '3.28.2',
