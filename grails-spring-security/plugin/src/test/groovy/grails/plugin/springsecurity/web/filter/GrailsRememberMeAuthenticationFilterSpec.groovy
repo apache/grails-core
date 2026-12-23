@@ -37,6 +37,7 @@ import org.springframework.security.core.context.SecurityContextHolderStrategy
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache
 import spock.lang.Issue
 import spock.lang.Unroll
@@ -423,7 +424,6 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache) {
             @Override
             protected void onUnsuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, AuthenticationException failed) {
-                super.onUnsuccessfulAuthentication(request, response, failed)
                 SecurityContextHolder.context.authentication = new TestingAuthenticationToken('fallback', 'x')
             }
         }
@@ -439,5 +439,59 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         then:
         0 * handler._
         chain.request.is(request)
+    }
+
+    void 'the handler gets the login of Spring Security when a subclass that does not call super sets another'() {
+        given:
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        RememberMeServices rememberMeServices = Stub(RememberMeServices) {
+            autoLogin(_, _) >> rememberMe
+        }
+        AuthenticationManager authenticationManager = Stub(AuthenticationManager) {
+            authenticate(_) >> rememberMe
+        }
+        GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache) {
+            @Override
+            protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
+                SecurityContextHolder.context.authentication = new TestingAuthenticationToken('other', 'x')
+            }
+        }
+        filter.authenticationSuccessHandler = handler
+        filter.afterPropertiesSet()
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+
+        when:
+        filter.doFilter(request, response, new MockFilterChain())
+
+        then:
+        1 * handler.onAuthenticationSuccess(request, response, rememberMe)
+    }
+
+    void 'a session authentication strategy that is given to the filter is still called, and the handler with it'() {
+        given:
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        SessionAuthenticationStrategy sessionStrategy = Mock(SessionAuthenticationStrategy)
+        GrailsRememberMeAuthenticationFilter filter = filterWith(handler)
+        filter.sessionAuthenticationStrategy = sessionStrategy
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+
+        when:
+        filter.doFilter(request, response, new MockFilterChain())
+
+        then:
+        1 * sessionStrategy.onAuthentication(rememberMe, request, response)
+
+        then:
+        1 * handler.onAuthenticationSuccess(request, response, rememberMe)
+    }
+
+    void 'a null session authentication strategy is rejected'() {
+        when:
+        filterWith(null).sessionAuthenticationStrategy = null
+
+        then:
+        thrown(IllegalArgumentException)
     }
 }

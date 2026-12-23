@@ -30,11 +30,11 @@ import jakarta.servlet.http.HttpServletResponse
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.AuthenticationException
-import org.springframework.security.core.context.SecurityContextHolder
-import org.springframework.security.core.context.SecurityContextHolderStrategy
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter
+import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy
 import org.springframework.security.web.savedrequest.RequestCache
 import org.springframework.util.Assert
 
@@ -64,17 +64,14 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     private AuthenticationSuccessHandler redirectHandler
 
-    /** Request attributes that tell the wrapper around the filter chain how the login of this request ended. */
+    /** The request attribute that holds the authentication of a remember-me login made by this request. */
     private static final String LOGIN = GrailsRememberMeAuthenticationFilter.name + '.LOGIN'
-    private static final String LOGIN_FAILED = GrailsRememberMeAuthenticationFilter.name + '.LOGIN_FAILED'
-
-    /** The strategy of Spring Security's filter, which keeps its own private. */
-    private SecurityContextHolderStrategy holderStrategy = SecurityContextHolder.contextHolderStrategy
 
     GrailsRememberMeAuthenticationFilter(AuthenticationManager authenticationManager, RememberMeServices rememberMeServices,
                                          RequestCache requestCache) {
         super(authenticationManager, rememberMeServices)
         this.requestCache = requestCache
+        sessionAuthenticationStrategy = new NullAuthenticatedSessionStrategy()
     }
 
     /**
@@ -86,25 +83,26 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
         this.redirectHandler = successHandler
     }
 
+    /**
+     * Spring Security calls this strategy for a remember-me login that succeeded, and for no other, before the methods
+     * that a subclass can override. The login is noted there, for the success handler.
+     */
     @Override
-    void setSecurityContextHolderStrategy(SecurityContextHolderStrategy securityContextHolderStrategy) {
-        super.setSecurityContextHolderStrategy(securityContextHolderStrategy)
-        this.holderStrategy = securityContextHolderStrategy
+    void setSessionAuthenticationStrategy(SessionAuthenticationStrategy sessionStrategy) {
+        Assert.notNull(sessionStrategy, 'sessionStrategy cannot be null')
+        super.setSessionAuthenticationStrategy({ Authentication authentication, HttpServletRequest request, HttpServletResponse response ->
+            sessionStrategy.onAuthentication(authentication, request, response)
+            request.setAttribute(LOGIN, authentication)
+        } as SessionAuthenticationStrategy)
     }
 
     @Override
     void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         // a request that is not authenticated yet is logged in by the remember-me cookie inside the call below, which runs
         // onSuccessfulAuthentication (and so the override of a subclass) and then the chain it is given
-        boolean authenticatedBefore = holderStrategy.context.authentication != null
         super.doFilter(request, response, { ServletRequest filteredRequest, ServletResponse filteredResponse ->
-            // the login that Spring Security reported, or for a subclass that does not call super, the one in the context
-            Authentication loggedIn = null
-            if (!authenticatedBefore && !filteredRequest.getAttribute(LOGIN_FAILED)) {
-                loggedIn = (Authentication) filteredRequest.getAttribute(LOGIN) ?: holderStrategy.context.authentication
-            }
+            Authentication loggedIn = (Authentication) filteredRequest.getAttribute(LOGIN)
             filteredRequest.removeAttribute(LOGIN)
-            filteredRequest.removeAttribute(LOGIN_FAILED)
             if (loggedIn && redirectHandler && redirects((HttpServletRequest) filteredRequest)) {
                 redirect((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, loggedIn, chain)
             }
@@ -132,7 +130,6 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     @Override
     protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
-        request.setAttribute(LOGIN, authResult)
         if (redirects(request)) {
             if (!requestCache.getRequest(request, response)) {
                 requestCache.saveRequest request, response
@@ -146,11 +143,6 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
         }
         catch (IllegalStateException ignored) {
         }
-    }
-
-    @Override
-    protected void onUnsuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, AuthenticationException failed) {
-        request.setAttribute(LOGIN_FAILED, true)
     }
 
     /**
