@@ -486,7 +486,9 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
             property.batchSize = namedArgs.batchSize instanceof Integer ? namedArgs.batchSize : property.batchSize
             property.ignoreNotFound = namedArgs.ignoreNotFound instanceof Boolean ? namedArgs.ignoreNotFound : property.ignoreNotFound
             property.typeParams = namedArgs.params ?: property.typeParams
-            property.setUnique(namedArgs.unique ? namedArgs.unique : property.unique)
+            def uniqueVal = namedArgs.unique
+            // an array has no setter of its own
+            property.setUnique(uniqueVal instanceof Object[] ? uniqueVal.toList() : (uniqueVal ?: property.unique))
             if (namedArgs.nullable instanceof Boolean) {
                 property.nullable = namedArgs.nullable
             }

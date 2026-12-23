@@ -443,6 +443,18 @@ class HibernateMappingBuilderTests {
     }
 
     @Test
+    void testUniqueGroupWrittenAsAnArrayOrASet() {
+        [['code', 'region'] as String[], ['code', 'region'] as Set].each { group ->
+            def mapping = new HibernateMappingBuilder("Foo").evaluate { name unique: group }
+            PropertyConfig config = mapping.getPropertyConfig('name')
+
+            assertTrue config.unique
+            assertTrue config.uniqueWithinGroup
+            assertEquals(['code', 'region'], config.uniquenessGroup)
+        }
+    }
+
+    @Test
     void testUniqueNulls() {
         assertEquals UniqueNulls.VALUE, new HibernateMappingBuilder("Foo").evaluate { uniqueNulls 'value' }.uniqueNulls
         assertEquals UniqueNulls.SKIP, new HibernateMappingBuilder("Foo").evaluate { uniqueNulls UniqueNulls.SKIP }.uniqueNulls
