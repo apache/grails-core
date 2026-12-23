@@ -66,7 +66,7 @@ In this example `username` must be unique in `group` and `department`. There mig
 
 ==== Null values in a composite key
 
-A property of the key can be `null`: a `country` that is optional in `language unique: 'country'`, a `parent` that is `null` for the top level nodes of a tree, or the constrained property itself when it is `nullable`. Whether such a row can be a duplicate of another is a question databases answer in two ways for their unique index, so the constraint has four readings of a `null`. A constraint selects its own reading, and `grails.gorm.default.mapping` supplies the one for the constraints that select none. The default, `wildcard`, is the reading of every earlier release, so a constraint that selects nothing behaves as it always did. The readings are available since Grails 8.1.
+A property of the key can be `null`: a `country` that is optional in `language unique: 'country'`, a `parent` that is `null` for the top level nodes of a tree, or the constrained property itself when it is `nullable`. Whether such a row can be a duplicate of another is a question on which the unique indexes of databases differ. The constraint has four readings of a `null`. A constraint selects its own reading, and `grails.gorm.default.mapping` supplies the one for the constraints that select none. The default, `wildcard`, is the reading of every earlier release, so a constraint that selects nothing behaves as it always did. The readings are available since Grails 8.1.
 
 [cols="1,4"]
 |===
@@ -162,7 +162,7 @@ grails.gorm.default.mapping = {
 }
 ----
 
-The default mapping is applied before the `mapping` block of each domain class, so a class can also set `uniqueNulls` in its own `mapping` block. The order is the `nulls` option of the constraint, then `uniqueNulls` of the mapping, then `wildcard`. A value of `uniqueNulls` that names no reading fails when the mapping is built, at startup.
+The default mapping is applied before the `mapping` block of each domain class, so a class can also set `uniqueNulls` in its own `mapping` block. The order is the `nulls` option of the constraint, then `uniqueNulls` of the mapping, then `wildcard`. A string given to `uniqueNulls` that names no reading fails when the mapping is built, at startup.
 
 This constraint influences  link:{hibernate5GuideFromRef}index.html#constraints[schema generation].
 
