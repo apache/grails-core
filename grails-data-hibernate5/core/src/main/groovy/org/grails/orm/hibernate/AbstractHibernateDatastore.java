@@ -340,8 +340,8 @@ public abstract class AbstractHibernateDatastore extends AbstractDatastore imple
             // JDBC transaction first, then the one of the current session, and only then a new one
             DataSource ds = getDataSource();
             Object resource = TransactionSynchronizationManager.getResource(getSessionFactory());
-            if ((ds == null || !TransactionSynchronizationManager.hasResource(ds))
-                    && resource instanceof SessionHolder sessionHolder && sessionHolder.getSession().isOpen()) {
+            if ((ds == null || !TransactionSynchronizationManager.hasResource(ds)) &&
+                    resource instanceof SessionHolder sessionHolder && sessionHolder.getSession().isOpen()) {
                 return sessionHolder.getSession().doReturningWork(this::readH2Mode);
             }
             if (ds != null) {
