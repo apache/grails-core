@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.services
 import groovy.transform.CompileStatic
 
 import org.codehaus.groovy.control.CompilationFailedException
+import org.hibernate.exception.SQLGrammarException
 
 import org.springframework.core.convert.ConverterNotFoundException
 import spock.lang.AutoCleanup
@@ -271,6 +272,36 @@ class WhereServiceAggregateSpec extends Specification {
         WsaTagged.withNewTransaction {
             WsaTagged.where { qty > avg(qty).of { createAlias('tag', 't'); eq('t.name', 'keep') } }.list()*.qty.sort()
         } == [3, 4, 10]
+    }
+
+    void "a data service @Where applies the criteria of another criteria built inside an of block to that criteria"() {
+        expect: 'the inner query selects 1 and 2, whose average is 1.5'
+        found(service.aboveAverageOfNestedQuery()) == [2, 3, 4, 10]
+    }
+
+    void "a data service @Where refuses to compile a where query written inside an of block, whose criteria calls would otherwise filter the outer query"() {
+        when:
+        new GroovyClassLoader(getClass().classLoader).parseClass("""
+            import grails.gorm.services.*
+
+            @Service(org.grails.orm.hibernate.services.WsaReading)
+            interface RefusedNested {
+                @Where({ qty > avg(qty).of { inList('qty', org.grails.orm.hibernate.services.WsaReading.where { lt('qty', 3) }.property('qty')) } })
+                List<org.grails.orm.hibernate.services.WsaReading> run()
+            }
+        """)
+
+        then:
+        CompilationFailedException e = thrown()
+        e.message.contains('#lt(java.lang.String, int)')
+    }
+
+    void "a data service @Where sends projections of an of block to the subquery, which fails as the same where query does"() {
+        when:
+        found(service.aboveAverageOfProjections())
+
+        then: 'sent to the outer query it would have returned the count in place of entities'
+        thrown(SQLGrammarException)
     }
 
     void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
@@ -528,6 +559,12 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty).of { DetachedCriteria criteria -> 10.with { Integer n -> criteria.lt('qty', n) } } })
     List<WsaReading> aboveAverageOfNamedCriteriaInHelperClosure()
+
+    @Where({ qty > avg(qty).of { inList('qty', new DetachedCriteria(WsaReading).build { lt('qty', 3) }.property('qty')) } })
+    List<WsaReading> aboveAverageOfNestedQuery()
+
+    @Where({ qty < avg(qty).of { projections { rowCount() } } })
+    List<WsaReading> aboveAverageOfProjections()
 
     @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
     void deleteBelowAverageOfCriterionAdded()

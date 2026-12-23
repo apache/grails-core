@@ -20,7 +20,6 @@ package org.grails.datastore.gorm.query.transform;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -32,14 +31,11 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
-import org.codehaus.groovy.ast.CodeVisitorSupport;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
@@ -83,7 +79,6 @@ import org.codehaus.groovy.transform.trait.Traits;
 import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.transform.AstPropertyResolveUtils;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.datastore.mapping.query.api.Criteria;
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.reflect.AstUtils;
 
@@ -654,7 +649,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             // scope of the body or to the class, which the check of the generated name does not walk, so those names are
             // reserved with the parameters of the method
             Set<String> reserved = new HashSet<>(previousReserved);
-            reserved.addAll(variableNamesIn(closureExpression.getCode()));
+            reserved.addAll(SubqueryParameterNames.variableNamesIn(closureExpression.getCode()));
             this.reservedParameterNames = reserved;
             List<String> propertyNames = AstPropertyResolveUtils.getPropertyNames(classNode);
             Statement code = closureExpression.getCode();
@@ -676,44 +671,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             this.currentClassNode = previousClassNode;
             this.reservedParameterNames = previousReserved;
         }
-    }
-
-    /**
-     * The names of the variables that a statement declares or reads, at any depth, which the name of a generated variable must
-     * not repeat.
-     */
-    private static Set<String> variableNamesIn(Statement code) {
-        Set<String> names = new HashSet<>();
-        if (code != null) {
-            code.visit(new CodeVisitorSupport() {
-                @Override
-                public void visitDeclarationExpression(DeclarationExpression expression) {
-                    if (expression.isMultipleAssignmentDeclaration()) {
-                        for (Expression element : expression.getTupleExpression().getExpressions()) {
-                            if (element instanceof VariableExpression variable) {
-                                names.add(variable.getName());
-                            }
-                        }
-                    } else {
-                        names.add(expression.getVariableExpression().getName());
-                    }
-                    super.visitDeclarationExpression(expression);
-                }
-
-                @Override
-                public void visitVariableExpression(VariableExpression expression) {
-                    names.add(expression.getName());
-                    super.visitVariableExpression(expression);
-                }
-
-                @Override
-                public void visitForLoop(ForStatement forLoop) {
-                    names.add(forLoop.getVariable().getName());
-                    super.visitForLoop(forLoop);
-                }
-            });
-        }
-        return names;
     }
 
     private void addBlockStatementToNewQuery(BlockStatement blockStatement, BlockStatement newCode, boolean addAll, List<String> propertyNames, VariableScope variableScope) {
@@ -1319,26 +1276,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             // the closure takes the criteria it builds as its parameter and adds the projection to it, as the
                             // closure of a comparison with an aggregate does: an explicit this in a statically compiled
                             // closure, such as the @Where of a data service, is the service and not the criteria
-                            ClosureExpression projectionsClosure = projectionsOnParameter(aggregateFunctionName, aggregatePropertyName, variableScope, parameterNamesIn(ce.getCode()), ce);
-                            BlockStatement bs = new BlockStatement();
+                            Set<String> nested = SubqueryParameterNames.parameterNamesIn(ce.getCode());
+                            ClosureExpression projectionsClosure = AggregateSubqueryBuilder.projections(aggregateFunctionName, aggregatePropertyName, variableScope, ce,
+                                    () -> SubqueryParameterNames.choose(variableScope, reservedParameterNames, nested));
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
                                 // owner is searched first, so a call without a receiver is the call of the enclosing criteria
                                 ce.getCode().visit(new CriteriaCallReceiver(generatedReceivers, dataServiceClosure));
                             }
-                            if (ce.getCode() instanceof BlockStatement userBlock) {
-                                bs.addStatements(userBlock.getStatements());
-                            } else if (ce.getCode() != null) {
-                                bs.addStatement(ce.getCode());
-                            }
-                            bs.addStatements(((BlockStatement) projectionsClosure.getCode()).getStatements());
-                            ClosureExpression combined = new ClosureExpression(projectionsClosure.getParameters(), bs);
-                            // the scope of the closure of the application stays, with the variables it reads from the code around it
-                            VariableScope combinedScope = ce.getVariableScope() != null ? ce.getVariableScope() : projectionsClosure.getVariableScope();
-                            if (projectionsClosure.getParameters().length > 0) {
-                                combinedScope.putDeclaredVariable(projectionsClosure.getParameters()[0]);
-                            }
-                            combined.setVariableScope(combinedScope);
+                            ClosureExpression combined = AggregateSubqueryBuilder.append(ce, projectionsClosure);
                             MethodCallExpression buildCall = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(combined));
                             // a call on a new criteria, not on this: a statically compiled closure sends a call that has no receiver of its own to the service
                             buildCall.setImplicitThis(false);
@@ -1507,125 +1453,15 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * {@link #transformClosureExpression(ClassNode, ClosureExpression, Collection)} is given. The compiler refuses to see the
      * name declared twice.
      */
-    private static final String SUBQUERY_PARAMETER_NAME = "$subquery";
-
-    /**
-     * A closure that adds the aggregate to the criteria it is called with:
-     * {@code { DetachedCriteria c -> c.getProjectionList().fn(property) }}. The call names its receiver: in a statically
-     * compiled closure, such as the {@code @Where} of a data service, a call without a receiver is not sent to the
-     * delegate, and the subquery is left without a projection. The receiver is the parameter of the closure, which no
-     * variable of the application can hide.
-     */
-    private String subqueryParameterName(VariableScope variableScope, Set<String> alsoReserved) {
-        String name = SUBQUERY_PARAMETER_NAME;
-        while (reservedParameterNames.contains(name) || alsoReserved.contains(name) || isDeclaredInScope(variableScope, name)) {
-            name = name + '$';
-        }
-        return name;
-    }
-
-    private static boolean isDeclaredInScope(VariableScope variableScope, String name) {
-        for (VariableScope scope = variableScope; scope != null; scope = scope.getParent()) {
-            if (scope.getDeclaredVariable(name) != null) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
-        return projectionsOnParameter(functionName, aggregatePropertyName, variableScope, Collections.emptySet(), null);
-    }
-
-    /**
-     * @param alsoReserved names of parameters of closures that the new closure encloses, which it must not repeat
-     * @param userClosure the closure of the application, whose parameters the new closure keeps: the closure is called with
-     *                    the criteria, so its first parameter, or the implicit parameter {@code it} of a closure without an
-     *                    arrow, is the receiver of the projection, and the statements of the application keep reading it
-     */
-    private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope, Set<String> alsoReserved, ClosureExpression userClosure) {
-        Parameter[] userParameters = userClosure != null ? userClosure.getParameters() : null;
-        boolean userDeclares = userParameters != null && userParameters.length > 0;
-        VariableScope userScope = userClosure != null ? userClosure.getVariableScope() : null;
-        Variable declaredIt = userParameters != null && userParameters.length == 0 && userScope != null ? userScope.getDeclaredVariable("it") : null;
-        Parameter implicitParameter = declaredIt instanceof Parameter ? (Parameter) declaredIt : null;
-        // getProjectionList is declared by AbstractDetachedCriteria, so any criteria that builds the subquery fits the parameter
-        Parameter criteria = userDeclares ? userParameters[0] : implicitParameter != null ? implicitParameter :
-                new Parameter(ClassHelper.makeWithoutCaching("org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria"), subqueryParameterName(variableScope, alsoReserved));
-        VariableScope scope = new VariableScope(variableScope);
-        scope.putDeclaredVariable(criteria);
-        MethodCallExpression projectionList = new MethodCallExpression(new VariableExpression(criteria), "getProjectionList",
-                new ArgumentListExpression());
-        projectionList.setImplicitThis(false);
-        MethodCallExpression aggregate = new MethodCallExpression(projectionList, functionName,
-                new ArgumentListExpression(new ConstantExpression(aggregatePropertyName)));
-        aggregate.setImplicitThis(false);
-        BlockStatement body = new BlockStatement();
-        body.addStatement(new ExpressionStatement(aggregate));
-        ClosureExpression closure = new ClosureExpression(userDeclares || implicitParameter != null ? userParameters : new Parameter[]{criteria}, body);
-        closure.setVariableScope(scope);
-        return closure;
+        return AggregateSubqueryBuilder.projections(functionName, aggregatePropertyName, variableScope, null,
+                () -> SubqueryParameterNames.choose(variableScope, reservedParameterNames, Collections.emptySet()));
     }
 
     @Override
     protected SourceUnit getSourceUnit() {
         return this.sourceUnit;
-    }
-
-    /**
-     * The names of the parameters of the closures inside a statement, which a closure that encloses the statement must not repeat.
-     */
-    private static Set<String> parameterNamesIn(Statement code) {
-        Set<String> names = new HashSet<>();
-        if (code != null) {
-            code.visit(new CodeVisitorSupport() {
-                @Override
-                public void visitClosureExpression(ClosureExpression expression) {
-                    if (expression.getParameters() != null) {
-                        for (Parameter parameter : expression.getParameters()) {
-                            names.add(parameter.getName());
-                        }
-                    }
-                    super.visitClosureExpression(expression);
-                }
-            });
-        }
-        return names;
-    }
-
-    /**
-     * Gives the calls that the transformation generated, whose receiver is a variable of its own named this, the delegate
-     * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
-     * disjunction inside it. The delegate is asked from the closure with a call and not read from a variable named
-     * delegate, which a variable of the application of that name would take the place of; only a variable named getDelegate
-     * could now. In the @Where of a data service, the same goes for a call the application wrote without a receiver, when it is
-     * a method of a criteria, add or createAlias, as in the lt('qty', 10) of an of block: the static compilation would take it for a call of
-     * the enclosing query. A where query that is not of a data service finds the criteria of the block through the delegates
-     * of its closures, also from a closure such as that of with, so its calls are left as the application wrote them, as is any
-     * other call the application wrote, a this included.
-     */
-    private static final class CriteriaCallReceiver extends CodeVisitorSupport {
-        private static final Set<String> CRITERIA_METHODS = Stream.concat(Arrays.stream(Criteria.class.getMethods()).map(Method::getName),
-                Stream.of("add", "createAlias")).collect(Collectors.toSet());
-
-        private final Set<Expression> generatedReceivers;
-        private final boolean applicationCalls;
-
-        private CriteriaCallReceiver(Set<Expression> generatedReceivers, boolean applicationCalls) {
-            this.generatedReceivers = generatedReceivers;
-            this.applicationCalls = applicationCalls;
-        }
-
-        @Override
-        public void visitMethodCallExpression(MethodCallExpression call) {
-            Expression receiver = call.getObjectExpression();
-            if (generatedReceivers.contains(receiver) || (applicationCalls && call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString()))) {
-                // getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place
-                call.setObjectExpression(new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()));
-                call.setImplicitThis(false);
-            }
-            super.visitMethodCallExpression(call);
-        }
     }
 
     private class ClosureAndArguments {
