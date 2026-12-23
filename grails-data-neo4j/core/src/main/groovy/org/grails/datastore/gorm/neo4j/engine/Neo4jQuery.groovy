@@ -267,7 +267,15 @@ class Neo4jQuery extends Query {
         CypherExpression handle(GraphPersistentEntity entity, Query.Like criterion, CypherBuilder builder, String prefix) {
             int paramNumber = addBuildParameterForCriterion(builder, entity, criterion)
             String operator = handleLike(criterion, builder, paramNumber, false)
-            return new CypherExpression(entity.formatProperty(prefix, criterion.property), "\$$paramNumber", operator)
+            String propertyRef = entity.formatProperty(prefix, criterion.property)
+            CypherExpression expression = new CypherExpression(propertyRef, "\$$paramNumber", operator)
+            if (operator == CriterionHandler.OPERATOR_CONTAINS || operator == CriterionHandler.OPERATOR_ENDS_WITH) {
+                // When Neo4j 3.5 answers these from an index without reading the value of the property, it misses
+                // what the current transaction created or changed. The comparison makes it read the value and
+                // excludes nothing, since the text that is searched for is never empty here.
+                return new CypherExpression("($expression AND $propertyRef <> '')")
+            }
+            return expression
         }
             },
             (Query.ILike): new CriterionHandler<Query.ILike>() {
@@ -673,11 +681,13 @@ class Neo4jQuery extends Query {
         String operator
         if (value) {
             int length = value.length()
-            // A lone wildcard is read as a trailing one only. STARTS WITH '' matches every value, also of nodes
-            // created in the current transaction, which Neo4j misses when it answers ENDS WITH from an index.
-            boolean left = length > 1 && value.charAt(0) == CriterionHandler.PATTERN_CHAR
+            boolean left = value.charAt(0) == CriterionHandler.PATTERN_CHAR
             boolean right = value.charAt(length - 1) == CriterionHandler.PATTERN_CHAR
-            if (left && right) {
+            if (left && right && length <= 2) {
+                // only wildcards: every value starts with the empty string
+                operator = CriterionHandler.OPERATOR_STARTS_WITH
+                builder.replaceParamAt(paramNumber, '')
+            } else if (left && right) {
                 operator = CriterionHandler.OPERATOR_CONTAINS
                 builder.replaceParamAt(paramNumber, value.substring(1, length - 1))
             } else if (right) {
