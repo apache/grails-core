@@ -1282,7 +1282,12 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
                                 // owner is searched first, so a call without a receiver is the call of the enclosing criteria
-                                ce.getCode().visit(new CriteriaCallReceiver(generatedReceivers, dataServiceClosure));
+                                CriteriaCallReceiver receiver = new CriteriaCallReceiver(generatedReceivers, dataServiceClosure);
+                                ce.getCode().visit(receiver);
+                                for (VariableExpression list : receiver.getListsTakenAsValues()) {
+                                    addError("The " + list.getName() + " of an of block cannot be used as a value in the @Where of a data service, " +
+                                            "where it is the list of the enclosing query: call a method on it instead", list);
+                                }
                             }
                             ClosureExpression combined = AggregateSubqueryBuilder.append(ce, projectionsClosure);
                             MethodCallExpression buildCall = new MethodCallExpression(new ConstructorCallExpression(getParameterizedDetachedCriteriaClassNode(null), new ArgumentListExpression(new ClassExpression(this.currentClassNode))), "build", new ArgumentListExpression(combined));

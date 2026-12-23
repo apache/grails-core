@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.query.transform
 
 import java.lang.reflect.Modifier
 
+import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -86,6 +87,28 @@ class CriteriaCallReceiverSpec extends Specification {
 
         then:
         call.objectExpression.methodAsString == 'getDelegate'
+    }
+
+    @Unroll
+    void "#name used as a value is reported: #reported"() {
+        given:
+        VariableExpression variable = new VariableExpression(name)
+        variable.accessedVariable = accessed
+        CriteriaCallReceiver receiver = new CriteriaCallReceiver([] as Set, dataService)
+
+        when:
+        variable.visit(receiver)
+
+        then:
+        receiver.listsTakenAsValues.contains(variable) == reported
+
+        where:
+        name             | accessed                          | dataService | reported
+        'criteria'       | new DynamicVariable(name, false)  | true        | true
+        'projectionList' | new DynamicVariable(name, false)  | true        | true
+        'criteria'       | new DynamicVariable(name, false)  | false       | false
+        'criteria'       | new VariableExpression(name)      | true        | false
+        'qty'            | new DynamicVariable(name, false)  | true        | false
     }
 
     private static MethodCallExpression implicitCall(String method) {

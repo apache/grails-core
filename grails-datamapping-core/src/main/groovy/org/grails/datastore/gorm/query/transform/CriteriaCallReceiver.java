@@ -19,7 +19,9 @@
 package org.grails.datastore.gorm.query.transform;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -67,6 +69,7 @@ final class CriteriaCallReceiver extends CodeVisitorSupport {
 
     private final Set<Expression> generatedReceivers;
     private final boolean applicationCalls;
+    private final List<VariableExpression> listsTakenAsValues = new ArrayList<>();
 
     CriteriaCallReceiver(Set<Expression> generatedReceivers, boolean applicationCalls) {
         this.generatedReceivers = generatedReceivers;
@@ -80,11 +83,29 @@ final class CriteriaCallReceiver extends CodeVisitorSupport {
                 (applicationCalls && call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString()))) {
             call.setObjectExpression(delegateOfClosure());
             call.setImplicitThis(false);
-        } else if (applicationCalls && receiver instanceof VariableExpression variable &&
-                variable.getAccessedVariable() instanceof DynamicVariable && QUERY_PROPERTIES.contains(variable.getName())) {
+        } else if (applicationCalls && receiver instanceof VariableExpression variable && isQueryList(variable)) {
             call.setObjectExpression(new PropertyExpression(delegateOfClosure(), variable.getName()));
         }
         super.visitMethodCallExpression(call);
+    }
+
+    /**
+     * The uses, in a data service, of the criteria or projection list as a value, such as {@code def all = criteria}: such
+     * a use cannot be sent to the block, and would be the list of the enclosing query, so the caller refuses it.
+     */
+    List<VariableExpression> getListsTakenAsValues() {
+        return listsTakenAsValues;
+    }
+
+    @Override
+    public void visitVariableExpression(VariableExpression expression) {
+        if (applicationCalls && isQueryList(expression)) {
+            listsTakenAsValues.add(expression);
+        }
+    }
+
+    private static boolean isQueryList(VariableExpression variable) {
+        return variable.getAccessedVariable() instanceof DynamicVariable && QUERY_PROPERTIES.contains(variable.getName());
     }
 
     /** getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place. */

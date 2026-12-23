@@ -314,6 +314,26 @@ class WhereServiceAggregateSpec extends Specification {
         'criteria'         | { WsaReadingService s -> s.aboveAverageOfAddedToTheProperty() }
     }
 
+    void "a data service @Where refuses to compile the #list of an of block taken as a value, which would be that of the outer query"() {
+        when:
+        new GroovyClassLoader(getClass().classLoader).parseClass("""
+            import grails.gorm.services.*
+
+            @Service(org.grails.orm.hibernate.services.WsaReading)
+            interface RefusedList {
+                @Where({ qty > avg(qty).of { def all = $list; all.clear() } })
+                List<org.grails.orm.hibernate.services.WsaReading> run()
+            }
+        """)
+
+        then:
+        CompilationFailedException e = thrown()
+        e.message.contains("The $list of an of block cannot be used as a value")
+
+        where:
+        list << ['criteria', 'projectionList']
+    }
+
     void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
         expect: 'the quantities are 1, 2, 3, 4 and 10, so the average of those below 10 is 2.5'
         found(query(new WsaReadingFinder())) == [3, 4, 10]
