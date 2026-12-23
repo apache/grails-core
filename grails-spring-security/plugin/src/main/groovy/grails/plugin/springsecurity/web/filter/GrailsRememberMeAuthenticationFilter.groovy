@@ -33,8 +33,6 @@ import org.springframework.security.core.AuthenticationException
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter
-import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy
-import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy
 import org.springframework.security.web.savedrequest.RequestCache
 import org.springframework.util.Assert
 
@@ -71,7 +69,11 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
                                          RequestCache requestCache) {
         super(authenticationManager, rememberMeServices)
         this.requestCache = requestCache
-        sessionAuthenticationStrategy = new NullAuthenticatedSessionStrategy()
+        // Spring Security calls its own handler only for a login that succeeded, after every step of it, and then leaves the
+        // chain to the handler. This one notes the login, and the redirect is decided when doFilter returns
+        super.setAuthenticationSuccessHandler({ HttpServletRequest request, HttpServletResponse response, Authentication authentication ->
+            request.setAttribute(LOGIN, authentication)
+        } as AuthenticationSuccessHandler)
     }
 
     /**
@@ -83,33 +85,19 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
         this.redirectHandler = successHandler
     }
 
-    /**
-     * Spring Security calls this strategy for a remember-me login that succeeded, and for no other, before the methods
-     * that a subclass can override. The login is noted there, for the success handler.
-     */
-    @Override
-    void setSessionAuthenticationStrategy(SessionAuthenticationStrategy sessionStrategy) {
-        Assert.notNull(sessionStrategy, 'sessionStrategy cannot be null')
-        super.setSessionAuthenticationStrategy({ Authentication authentication, HttpServletRequest request, HttpServletResponse response ->
-            sessionStrategy.onAuthentication(authentication, request, response)
-            request.setAttribute(LOGIN, authentication)
-        } as SessionAuthenticationStrategy)
-    }
-
     @Override
     void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
-        // a request that is not authenticated yet is logged in by the remember-me cookie inside the call below, which runs
-        // onSuccessfulAuthentication (and so the override of a subclass) and then the chain it is given
-        super.doFilter(request, response, { ServletRequest filteredRequest, ServletResponse filteredResponse ->
-            Authentication loggedIn = (Authentication) filteredRequest.getAttribute(LOGIN)
-            filteredRequest.removeAttribute(LOGIN)
-            if (loggedIn && redirectHandler && redirects((HttpServletRequest) filteredRequest)) {
-                redirect((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, loggedIn, chain)
+        super.doFilter(request, response, chain)
+        Authentication loggedIn = (Authentication) request.getAttribute(LOGIN)
+        if (loggedIn) {
+            request.removeAttribute(LOGIN)
+            if (redirectHandler && redirects((HttpServletRequest) request)) {
+                redirect((HttpServletRequest) request, (HttpServletResponse) response, loggedIn, chain)
             }
             else {
-                chain.doFilter(filteredRequest, filteredResponse)
+                chain.doFilter(request, response)
             }
-        } as FilterChain)
+        }
     }
 
     /**

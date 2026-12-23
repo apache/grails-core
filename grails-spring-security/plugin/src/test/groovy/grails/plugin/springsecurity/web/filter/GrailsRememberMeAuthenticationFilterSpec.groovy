@@ -37,7 +37,6 @@ import org.springframework.security.core.context.SecurityContextHolderStrategy
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
-import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache
 import spock.lang.Issue
 import spock.lang.Unroll
@@ -468,30 +467,34 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         1 * handler.onAuthenticationSuccess(request, response, rememberMe)
     }
 
-    void 'a session authentication strategy that is given to the filter is still called, and the handler with it'() {
+    void 'the success handler is not called for a login that a subclass rejects after calling super'() {
         given:
         AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
-        SessionAuthenticationStrategy sessionStrategy = Mock(SessionAuthenticationStrategy)
-        GrailsRememberMeAuthenticationFilter filter = filterWith(handler)
-        filter.sessionAuthenticationStrategy = sessionStrategy
+        RememberMeServices rememberMeServices = Mock(RememberMeServices) {
+            autoLogin(_, _) >> rememberMe
+        }
+        AuthenticationManager authenticationManager = Stub(AuthenticationManager) {
+            authenticate(_) >> rememberMe
+        }
+        GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache) {
+            @Override
+            protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
+                super.onSuccessfulAuthentication(request, response, authResult)
+                throw new BadCredentialsException('rejected')
+            }
+        }
+        filter.authenticationSuccessHandler = handler
+        filter.afterPropertiesSet()
         MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
         MockHttpServletResponse response = new MockHttpServletResponse()
+        MockFilterChain chain = new MockFilterChain()
 
         when:
-        filter.doFilter(request, response, new MockFilterChain())
+        filter.doFilter(request, response, chain)
 
         then:
-        1 * sessionStrategy.onAuthentication(rememberMe, request, response)
-
-        then:
-        1 * handler.onAuthenticationSuccess(request, response, rememberMe)
-    }
-
-    void 'a null session authentication strategy is rejected'() {
-        when:
-        filterWith(null).sessionAuthenticationStrategy = null
-
-        then:
-        thrown(IllegalArgumentException)
+        1 * rememberMeServices.loginFail(request, response)
+        0 * handler._
+        chain.request.is(request)
     }
 }
