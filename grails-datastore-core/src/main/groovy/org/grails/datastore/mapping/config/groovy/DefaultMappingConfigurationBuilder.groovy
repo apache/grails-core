@@ -133,8 +133,16 @@ class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder 
                 instance = properties['*'] ? properties['*'].clone() : propertyClass.newInstance()
             }
 
+            Map values = (Map) args[0]
+            Object unique = values.get('unique')
+            if (unique instanceof Map && !((Map) unique).get('group')) {
+                // the binder writes unique through its Boolean setter and drops the map form without a word
+                values = new LinkedHashMap(values)
+                values.put('unique', true)
+            }
+
             def binder = new DataBinder(instance)
-            binder.bind(new MutablePropertyValues(args[0]))
+            binder.bind(new MutablePropertyValues(values))
             properties[name] = instance
         }
     }

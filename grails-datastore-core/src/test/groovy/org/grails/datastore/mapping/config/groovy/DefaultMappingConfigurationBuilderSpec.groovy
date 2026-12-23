@@ -25,6 +25,35 @@ import spock.lang.Specification
 
 class DefaultMappingConfigurationBuilderSpec extends Specification {
 
+    void "the unique constraint #unique marks the mapped property unique: #expected"() {
+        // Neo4j creates a single-property database constraint from this flag, so the map form without a group has
+        // to set it as `unique: true` does, and one member of a composite key must not
+        given:
+        def entity = new Collection()
+        def builder = new DefaultMappingConfigurationBuilder(entity, TestAttribute)
+
+        when:
+        builder.evaluate {
+            email index: true, unique: unique
+        }
+        TestAttribute email = builder.properties['email'] as TestAttribute
+
+        then:
+        email.unique == expected
+        !email.uniqueWithinGroup
+
+        and: 'the other settings of the property are bound as before'
+        email.index
+
+        where:
+        unique                            || expected
+        true                              || true
+        [nulls: 'value']                  || true
+        [nulls: 'skip', group: null]      || true
+        [nulls: 'wildcard', group: []]    || true
+        [group: 'region', nulls: 'value'] || false
+    }
+
     void "mapping property in builder.properties is preserved when target.propertyConfigs has a different instance for the same key"() {
         // Exercises the changed code path in getProperties() directly. When
         // builder.properties (populated by the mapping closure via invokeMethod)
