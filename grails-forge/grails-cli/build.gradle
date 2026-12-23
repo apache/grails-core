@@ -123,7 +123,7 @@ final bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTas
             'jline:jline:2.14.6'                            : 'jline-2.txt',
             'org.jline:jline:3.23.0'                        : 'jline-3.txt',
             'net.sf.jopt-simple:jopt-simple:5.0.4'          : 'jopt-simple.txt',
-            'org.eclipse.sisu:org.eclipse.sisu.inject:1.0.0': 'sisu-inject.txt',
+            'org.eclipse.sisu:org.eclipse.sisu.inject:1.0.1': 'sisu-inject.txt',
             'org.ow2.asm:asm:9.11.1'                        : 'asm.txt',
             'org.reactivestreams:reactive-streams:1.0.4'    : 'reactive-streams.txt',
     ].each { key, licenseFile ->
