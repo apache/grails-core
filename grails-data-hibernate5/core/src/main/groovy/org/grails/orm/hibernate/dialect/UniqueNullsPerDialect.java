@@ -20,7 +20,6 @@
 package org.grails.orm.hibernate.dialect;
 
 import java.util.Arrays;
-import java.util.Locale;
 
 import org.hibernate.dialect.DB2Dialect;
 import org.hibernate.dialect.Dialect;
@@ -29,6 +28,7 @@ import org.hibernate.dialect.Oracle9Dialect;
 import org.hibernate.dialect.SQLServerDialect;
 import org.hibernate.dialect.SybaseDialect;
 
+import org.grails.datastore.mapping.config.H2CompatibilityMode;
 import org.grails.datastore.mapping.config.NullKeyStrategy;
 
 /**
@@ -94,7 +94,7 @@ public enum UniqueNullsPerDialect {
      */
     public static UniqueNullsPerDialect forDialect(Dialect dialect, String jdbcUrl, String h2Mode) {
         if (dialect != null && isH2(dialect)) {
-            String mode = h2ModeName((h2Mode != null && !h2Mode.trim().isEmpty()) ? h2Mode : jdbcUrl);
+            String mode = H2CompatibilityMode.of((h2Mode != null && !h2Mode.trim().isEmpty()) ? h2Mode : jdbcUrl);
             if (mode != null) {
                 switch (mode) {
                     case "ORACLE":
@@ -111,50 +111,6 @@ public enum UniqueNullsPerDialect {
                 .filter(entry -> entry != DEFAULT && Arrays.stream(entry.dialectClasses).anyMatch(clazz -> clazz.isInstance(dialect)))
                 .findFirst()
                 .orElse(DEFAULT);
-    }
-
-    /**
-     * The name of the H2 compatibility mode, in upper case, from a JDBC URL or from the name of a mode, or
-     * {@code null} when a URL has no {@code MODE} setting.
-     */
-    private static String h2ModeName(String jdbcUrlOrMode) {
-        if (jdbcUrlOrMode == null) {
-            return null;
-        }
-        String mode = jdbcUrlOrMode.regionMatches(true, 0, "jdbc:", 0, 5) ? modeSetting(jdbcUrlOrMode) : jdbcUrlOrMode;
-        return mode == null ? null : mode.trim().toUpperCase(Locale.ROOT);
-    }
-
-    /**
-     * The value of the {@code MODE} setting of an H2 URL, or {@code null} when it has none. H2 ends the name of the
-     * database at the first semicolon, whatever precedes it, and splits the rest into settings on semicolons, where a
-     * backslash escapes the character after it: in {@code INIT=SELECT 1\;MODE=Oracle} the semicolon belongs to the
-     * value of {@code INIT}, so that {@code MODE} is not a setting of the URL, while in
-     * {@code INIT=SELECT 1\\;MODE=Oracle} the backslash is the escaped character and the semicolon ends the
-     * setting. The name of a setting is not trimmed, as H2 does not trim it.
-     */
-    private static String modeSetting(String url) {
-        int start = url.indexOf(';');
-        if (start < 0) {
-            return null;
-        }
-        StringBuilder setting = new StringBuilder();
-        for (int i = start + 1; i <= url.length(); i++) {
-            char c = i < url.length() ? url.charAt(i) : ';';
-            if (c == '\\' && i + 1 < url.length()) {
-                setting.append(url.charAt(i + 1));
-                i++;
-            } else if (c == ';') {
-                int equals = setting.indexOf("=");
-                if (equals > 0 && "MODE".equalsIgnoreCase(setting.substring(0, equals))) {
-                    return setting.substring(equals + 1);
-                }
-                setting.setLength(0);
-            } else {
-                setting.append(c);
-            }
-        }
-        return null;
     }
 
     private static boolean isH2(Dialect dialect) {
