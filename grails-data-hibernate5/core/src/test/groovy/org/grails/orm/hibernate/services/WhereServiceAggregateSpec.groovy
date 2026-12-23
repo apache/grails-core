@@ -304,6 +304,16 @@ class WhereServiceAggregateSpec extends Specification {
         thrown(SQLGrammarException)
     }
 
+    void "a data service @Where applies a criterion that the of block adds to the criteria list to the subquery: #name"() {
+        expect: 'the average of 1, 2, 3 and 4 is 2.5, and on the outer query the criterion would leave no row'
+        found(query(service)) == [3, 4, 10]
+
+        where:
+        name               | query
+        'getCriteria()'    | { WsaReadingService s -> s.aboveAverageOfAddedToTheList() }
+        'criteria'         | { WsaReadingService s -> s.aboveAverageOfAddedToTheProperty() }
+    }
+
     void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
         expect: 'the quantities are 1, 2, 3, 4 and 10, so the average of those below 10 is 2.5'
         found(query(new WsaReadingFinder())) == [3, 4, 10]
@@ -565,6 +575,12 @@ interface WsaReadingService {
 
     @Where({ qty < avg(qty).of { projections { rowCount() } } })
     List<WsaReading> aboveAverageOfProjections()
+
+    @Where({ qty > avg(qty).of { getCriteria().add(Restrictions.lt('qty', 10)) } })
+    List<WsaReading> aboveAverageOfAddedToTheList()
+
+    @Where({ qty > avg(qty).of { criteria.add(Restrictions.lt('qty', 10)) } })
+    List<WsaReading> aboveAverageOfAddedToTheProperty()
 
     @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
     void deleteBelowAverageOfCriterionAdded()

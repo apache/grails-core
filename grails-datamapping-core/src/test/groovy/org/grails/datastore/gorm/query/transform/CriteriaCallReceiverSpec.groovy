@@ -38,8 +38,8 @@ class CriteriaCallReceiverSpec extends Specification {
 
         then: 'the methods that run the query or read from it stay with the caller'
         (names - CriteriaCallReceiver.CRITERIA_METHODS) as TreeSet == [
-                'getAlias', 'getCriteria', 'getFetchStrategies', 'getJoinTypes', 'getMetaClass', 'getOrders', 'getPersistentClass',
-                'getPersistentEntity', 'getProjectionList', 'getProjections', 'getSupersededJoinTypes', 'methodMissing',
+                'getAlias', 'getFetchStrategies', 'getJoinTypes', 'getMetaClass', 'getOrders', 'getPersistentClass',
+                'getPersistentEntity', 'getProjections', 'getSupersededJoinTypes', 'methodMissing',
                 'propertyMissing', 'setMetaClass', 'setProjectionList'
         ] as TreeSet
     }
@@ -50,7 +50,7 @@ class CriteriaCallReceiverSpec extends Specification {
         CriteriaCallReceiver.CRITERIA_METHODS.contains(method)
 
         where:
-        method << ['lt', 'or', 'add', 'createAlias', 'join', 'select', 'projections', 'sort', 'offset', 'max', 'where']
+        method << ['lt', 'or', 'add', 'createAlias', 'join', 'select', 'projections', 'sort', 'offset', 'max', 'where', 'getCriteria', 'getProjectionList']
     }
 
     @Unroll

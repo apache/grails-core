@@ -25,9 +25,11 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.codehaus.groovy.ast.CodeVisitorSupport;
+import org.codehaus.groovy.ast.DynamicVariable;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
+import org.codehaus.groovy.ast.expr.PropertyExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
@@ -49,8 +51,8 @@ import org.grails.datastore.mapping.query.api.Criteria;
 final class CriteriaCallReceiver extends CodeVisitorSupport {
 
     /**
-     * The methods of a criteria, {@code add}, and every method of a detached criteria that returns a criteria, which
-     * are those that build the query. A method that runs the query or reads from it is left out, so that a method of a
+     * The methods of a criteria, {@code add}, the getters of the lists that hold the query, and every method of a detached
+     * criteria that returns a criteria, which are those that build the query. A method that runs the query or reads from it is left out, so that a method of a
      * data service of the same name is still called.
      */
     static final Set<String> CRITERIA_METHODS = Stream.concat(
@@ -58,7 +60,10 @@ final class CriteriaCallReceiver extends CodeVisitorSupport {
                     Arrays.stream(AbstractDetachedCriteria.class.getMethods())
                             .filter(method -> Criteria.class.isAssignableFrom(method.getReturnType())))
                     .map(Method::getName),
-            Stream.of("add")).collect(Collectors.toUnmodifiableSet());
+            Stream.of("add", "getCriteria", "getProjectionList")).collect(Collectors.toUnmodifiableSet());
+
+    /** The properties of the same lists, which an application can add to as well. */
+    private static final Set<String> QUERY_PROPERTIES = Set.of("criteria", "projectionList");
 
     private final Set<Expression> generatedReceivers;
     private final boolean applicationCalls;
@@ -73,10 +78,18 @@ final class CriteriaCallReceiver extends CodeVisitorSupport {
         Expression receiver = call.getObjectExpression();
         if (generatedReceivers.contains(receiver) ||
                 (applicationCalls && call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString()))) {
-            // getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place
-            call.setObjectExpression(new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()));
+            call.setObjectExpression(delegateOfClosure());
             call.setImplicitThis(false);
+        } else if (applicationCalls && receiver instanceof VariableExpression variable &&
+                variable.getAccessedVariable() instanceof DynamicVariable && QUERY_PROPERTIES.contains(variable.getName())) {
+            call.setObjectExpression(new PropertyExpression(delegateOfClosure(), variable.getName()));
         }
         super.visitMethodCallExpression(call);
+    }
+
+    /** getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place. */
+    private static MethodCallExpression delegateOfClosure() {
+        // the call stays an implicit this call, which the static compilation types as the delegate that build declares
+        return new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression());
     }
 }

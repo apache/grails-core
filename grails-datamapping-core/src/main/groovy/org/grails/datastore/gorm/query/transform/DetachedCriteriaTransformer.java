@@ -1447,13 +1447,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         currentBody.addStatement(new ExpressionStatement(new MethodCallExpression(thisExpression, "projections", projectionsBody.getArguments())));
     }
 
-    /**
-     * The name of the parameter of the generated closure, to which {@code $} is added for as long as the application declares it:
-     * as a variable of an enclosing scope, or as a parameter of the data service method that the closure is moved into, which
-     * {@link #transformClosureExpression(ClassNode, ClosureExpression, Collection)} is given. The compiler refuses to see the
-     * name declared twice.
-     */
-
     private ClosureExpression projectionsOnParameter(String functionName, String aggregatePropertyName, VariableScope variableScope) {
         return AggregateSubqueryBuilder.projections(functionName, aggregatePropertyName, variableScope, null,
                 () -> SubqueryParameterNames.choose(variableScope, reservedParameterNames, Collections.emptySet()));
