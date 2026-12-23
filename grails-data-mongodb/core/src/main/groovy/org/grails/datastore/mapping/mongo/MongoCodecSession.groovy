@@ -352,6 +352,13 @@ class MongoCodecSession extends AbstractMongoSession {
         }
     }
 
+    @Override
+    void clear() {
+        // the marks belong to updates that clearing drops
+        detachedInstances.clear()
+        super.clear()
+    }
+
     // each detached instance with the collection its row was looked up in
     private final Map<Object, MongoNamespace> detachedInstances = new IdentityHashMap<>()
 

@@ -431,6 +431,22 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         countries(Summit) == ['France']
     }
 
+    void "clearing the session forgets a detached save that was not flushed"() {
+        given:
+        Summit detached = detachedCopy(Summit, 'Teide', 'Spain')
+        detached.country = 'Italy'
+        detached.save()
+        manager.session.clear()
+        Summit loaded = Summit.get('Teide')
+
+        when:
+        manager.session.flush()
+
+        then:
+        manager.session.contains(loaded)
+        countries(Summit) == ['Spain']
+    }
+
     void "a detached subclass update does not write over a row that became another subclass"() {
         given:
         SummitVolcano volcano = detachedCopy(SummitVolcano, 'Teide', 'Spain')
