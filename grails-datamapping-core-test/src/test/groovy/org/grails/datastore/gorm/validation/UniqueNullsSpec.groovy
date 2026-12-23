@@ -204,6 +204,32 @@ class UniqueNullsSpec extends Specification {
         NullsRoute      | null | 'GET' || true
     }
 
+    @Unroll
+    void 'a subclass held by an association of its parent type is read with its own reading, (#url, #verb) conflicts'() {
+        given: 'a default of skip, a subclass that maps value, and an owner that declares the parent type'
+        SimpleMapDatastore configured = datastoreWithDefaultMapping('skip', NullsAction, NullsStrictAction, NullsActionOwner)
+        NullsStrictAction.withNewSession {
+            new NullsStrictAction(url: '/x', verb: null).save(validate: false, flush: true)
+            new NullsStrictAction(url: null, verb: 'GET').save(validate: false, flush: true)
+        }
+
+        expect: 'the subclass rejects the duplicate when it is validated itself'
+        NullsStrictAction.withNewSession { !new NullsStrictAction(url: url, verb: verb).validate() }
+
+        and: 'and when the validation of its owner cascades to it'
+        NullsActionOwner.withNewSession {
+            !new NullsActionOwner(action: new NullsStrictAction(url: url, verb: verb)).validate()
+        }
+
+        cleanup:
+        configured?.close()
+
+        where:
+        url  | verb
+        '/x' | null
+        null | 'GET'
+    }
+
     void 'a property named uniqueNulls is constrained as any other property, beside the reading of the default mapping'() {
         given:
         SimpleMapDatastore configured = datastoreWithDefaultMapping('skip', NullsNamedProperty)
@@ -379,6 +405,32 @@ class NullsChildRoute extends NullsRoute {
     static mapping = {
         uniqueNulls 'skip'
     }
+}
+
+@Entity
+class NullsAction {
+
+    String url
+    String verb
+
+    static constraints = {
+        url(nullable: true, unique: 'verb')
+        verb(nullable: true)
+    }
+}
+
+@Entity
+class NullsStrictAction extends NullsAction {
+
+    static mapping = {
+        uniqueNulls 'value'
+    }
+}
+
+@Entity
+class NullsActionOwner {
+
+    NullsAction action
 }
 
 @Entity

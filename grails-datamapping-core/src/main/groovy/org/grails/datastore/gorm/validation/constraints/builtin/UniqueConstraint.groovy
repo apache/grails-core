@@ -149,15 +149,30 @@ class UniqueConstraint extends AbstractConstraint {
     }
 
     /**
-     * Returns the reading of nulls for the entity class: the constraint's own option, else the mapping of the entity.
-     * A constraint that names its reading, other than {@code database}, does not look the datastore up.
+     * Returns what is selected for the validated object: the constraint's own option, else the mapping of the object's
+     * class, else {@link UniqueNulls#WILDCARD}. The class is that of the object rather than the one that owns the
+     * constraint, since validation that cascades to an association uses the constraints of the declared type while a
+     * subclass can map another reading. A constraint that names its option does not look the datastore up.
      */
-    private UniqueNulls readingOf(Class<?> entityClass) {
-        if (nulls != null && nulls != UniqueNulls.DATABASE) {
+    private UniqueNulls selectedNulls(Object target) {
+        if (nulls != null) {
             return nulls
         }
-        Datastore datastore = datastoreOf(entityClass)
-        return resolveNulls(nulls ?: mappedNulls(datastore, entityClass), datastore)
+        Datastore datastore = datastoreOf(constraintOwningClass)
+        if (datastore == null) {
+            return UniqueNulls.WILDCARD
+        }
+        Class<?> targetClass = datastore.mappingContext.proxyHandler.getProxiedClass(target)
+        mappedNulls(datastoreOf(targetClass), targetClass) ?: UniqueNulls.WILDCARD
+    }
+
+    /**
+     * Returns the reading of nulls for the validated object: what is selected for it, with
+     * {@link UniqueNulls#DATABASE} replaced by what the database of its datastore does.
+     */
+    private UniqueNulls readingOf(Object target) {
+        UniqueNulls selected = selectedNulls(target)
+        selected == UniqueNulls.DATABASE ? resolveNulls(selected, datastoreOf(constraintOwningClass)) : selected
     }
 
     @Override
@@ -168,6 +183,7 @@ class UniqueConstraint extends AbstractConstraint {
         UniqueNulls selected = nulls
         UniqueNulls nullsReading = null
         if (propertyValue == null) {
+            selected = selectedNulls(target)
             if (selected == UniqueNulls.WILDCARD || selected == UniqueNulls.SKIP) {
                 return
             }
@@ -175,9 +191,6 @@ class UniqueConstraint extends AbstractConstraint {
                 nullsReading = selected
             } else {
                 datastore = datastoreOf(constraintOwningClass)
-                if (selected == null) {
-                    selected = mappedNulls(datastore, constraintOwningClass)
-                }
                 nullsReading = resolveNulls(selected, datastore)
                 if (nullsReading != UniqueNulls.VALUE) {
                     return
@@ -257,9 +270,9 @@ class UniqueConstraint extends AbstractConstraint {
         if (nullsReading == null) {
             for (prop in group) {
                 if (reflector.getProperty(target, prop.toString()) == null) {
-                    // read from the entity the constraint validates, as for a null constrained value; the class that
-                    // declares the property only scopes the lookup, and a subclass can map another reading
-                    nullsReading = readingOf(constraintOwningClass)
+                    // read from the validated object, as for a null constrained value; the class that declares the
+                    // property only scopes the lookup
+                    nullsReading = readingOf(target)
                     break
                 }
             }
