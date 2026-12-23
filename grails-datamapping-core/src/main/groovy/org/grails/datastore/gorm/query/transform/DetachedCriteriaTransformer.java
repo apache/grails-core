@@ -62,7 +62,6 @@ import org.codehaus.groovy.ast.expr.NotExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
 import org.codehaus.groovy.ast.expr.RangeExpression;
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
-import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
 import org.codehaus.groovy.ast.stmt.CaseStatement;
@@ -82,7 +81,6 @@ import org.codehaus.groovy.syntax.Types;
 import org.codehaus.groovy.transform.trait.Traits;
 
 import grails.gorm.DetachedCriteria;
-import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.gorm.transform.AstPropertyResolveUtils;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.Criteria;
@@ -175,6 +173,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     protected Set<Expression> aliasExpressions = new HashSet<>();
     protected ClassNode currentClassNode;
     private Set<String> reservedParameterNames = Collections.emptySet();
+    /** Whether the closure is the @Where of a data service, which is compiled statically. */
+    private boolean dataServiceClosure;
     // the receivers that the transformation made, which tells them from a this that the application wrote
     private final Set<Expression> generatedReceivers = Collections.newSetFromMap(new IdentityHashMap<>());
 
@@ -633,11 +633,14 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     // package-private: the data service implementers read it by reflection, as the patch line adds no public member
     void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
         Set<String> previous = this.reservedParameterNames;
+        boolean previousDataServiceClosure = this.dataServiceClosure;
         try {
             this.reservedParameterNames = new HashSet<>(reservedNames);
+            this.dataServiceClosure = true;
             transformClosureExpression(classNode, closureExpression);
         } finally {
             this.reservedParameterNames = previous;
+            this.dataServiceClosure = previousDataServiceClosure;
         }
     }
 
@@ -1321,7 +1324,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
                                 // owner is searched first, so a call without a receiver is the call of the enclosing criteria
-                                ce.getCode().visit(new CriteriaCallReceiver(generatedReceivers));
+                                ce.getCode().visit(new CriteriaCallReceiver(generatedReceivers, dataServiceClosure));
                             }
                             if (ce.getCode() instanceof BlockStatement userBlock) {
                                 bs.addStatements(userBlock.getStatements());
@@ -1595,53 +1598,33 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
      * of their closure as their receiver, which is the criteria that the closure is built into, also in the block of a
      * disjunction inside it. The delegate is asked from the closure with a call and not read from a variable named
      * delegate, which a variable of the application of that name would take the place of; only a variable named getDelegate
-     * could now. The same goes for a call the application wrote without a receiver, when it is a method of a criteria, as in
-     * the lt('qty', 10) of an of block: the owner of the data service would take it for a call of its own query. Any other call the
-     * application wrote, a this included, is left as it is.
+     * could now. In the @Where of a data service, the same goes for a call the application wrote without a receiver, when it is
+     * a method of a criteria, add or createAlias, as in the lt('qty', 10) of an of block: the static compilation would take it for a call of
+     * the enclosing query. A where query that is not of a data service finds the criteria of the block through the delegates
+     * of its closures, also from a closure such as that of with, so its calls are left as the application wrote them, as is any
+     * other call the application wrote, a this included.
      */
     private static final class CriteriaCallReceiver extends CodeVisitorSupport {
-        // the methods of a criteria, with those that only the criteria built for a subquery declares, such as add(Criterion)
-        private static final Set<String> CRITERIA_METHODS = Stream.concat(Arrays.stream(Criteria.class.getMethods()),
-                        Arrays.stream(AbstractDetachedCriteria.class.getMethods()))
-                .map(Method::getName).collect(Collectors.toSet());
+        private static final Set<String> CRITERIA_METHODS = Stream.concat(Arrays.stream(Criteria.class.getMethods()).map(Method::getName),
+                Stream.of("add", "createAlias")).collect(Collectors.toSet());
 
         private final Set<Expression> generatedReceivers;
+        private final boolean applicationCalls;
 
-        /** The closures, around the call being visited, that the application handed to a method that is not of the criteria. */
-        private int foreignClosures;
-
-        private CriteriaCallReceiver(Set<Expression> generatedReceivers) {
+        private CriteriaCallReceiver(Set<Expression> generatedReceivers, boolean applicationCalls) {
             this.generatedReceivers = generatedReceivers;
+            this.applicationCalls = applicationCalls;
         }
 
         @Override
         public void visitMethodCallExpression(MethodCallExpression call) {
             Expression receiver = call.getObjectExpression();
-            boolean handsClosuresToAnother = !call.isImplicitThis() && !generatedReceivers.contains(receiver) &&
-                    !(receiver instanceof VariableExpression && ((VariableExpression) receiver).isThisExpression());
-            // a closure that was handed to another method, as in 10.with { lt('qty', it) }, has that method's delegate: a call the
-            // application wrote in it is left to the lookup of the closure, which reaches the criteria through its owners
-            boolean criteriaCall = foreignClosures == 0 && call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString());
-            if (generatedReceivers.contains(receiver) || criteriaCall) {
+            if (generatedReceivers.contains(receiver) || (applicationCalls && call.isImplicitThis() && CRITERIA_METHODS.contains(call.getMethodAsString()))) {
                 // getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place
                 call.setObjectExpression(new MethodCallExpression(new VariableExpression("this"), "getDelegate", new ArgumentListExpression()));
                 call.setImplicitThis(false);
             }
-            receiver.visit(this);
-            call.getMethod().visit(this);
-            for (Expression argument : ((TupleExpression) call.getArguments()).getExpressions()) {
-                boolean foreign = handsClosuresToAnother && argument instanceof ClosureExpression;
-                if (foreign) {
-                    foreignClosures++;
-                }
-                try {
-                    argument.visit(this);
-                } finally {
-                    if (foreign) {
-                        foreignClosures--;
-                    }
-                }
-            }
+            super.visitMethodCallExpression(call);
         }
     }
 

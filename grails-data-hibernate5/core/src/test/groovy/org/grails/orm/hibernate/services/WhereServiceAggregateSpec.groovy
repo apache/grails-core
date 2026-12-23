@@ -20,6 +20,8 @@ package org.grails.orm.hibernate.services
 
 import groovy.transform.CompileStatic
 
+import org.codehaus.groovy.control.CompilationFailedException
+
 import org.springframework.core.convert.ConverterNotFoundException
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -41,7 +43,7 @@ import org.grails.orm.hibernate.HibernateDatastore
  */
 class WhereServiceAggregateSpec extends Specification {
 
-    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(WsaReading, WsaBase, WsaSub)
+    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(WsaReading, WsaBase, WsaSub, WsaTagged, WsaTag)
 
     @Shared WsaReadingService service
 
@@ -228,6 +230,49 @@ class WhereServiceAggregateSpec extends Specification {
         found(new WsaDynamicFinder().aboveAverageOfCriteriaCallInHelperClosure()) == [3, 4, 10]
     }
 
+    void "a data service @Where refuses to compile a criteria call in a closure that an of block passes to another method: #call"() {
+        when: 'compiled statically, the call cannot name the criteria of the block, and would otherwise filter the outer query'
+        new GroovyClassLoader(getClass().classLoader).parseClass("""
+            import grails.gorm.services.*
+
+            @Service(org.grails.orm.hibernate.services.WsaReading)
+            interface Refused {
+                @Where({ qty > avg(qty).of { $call } })
+                List<org.grails.orm.hibernate.services.WsaReading> run()
+            }
+        """)
+
+        then:
+        CompilationFailedException e = thrown()
+        e.message.contains('Cannot find matching method')
+        e.message.contains('#lt(java.lang.String, java.lang.Integer)')
+
+        where:
+        call << ["[10].each { lt('qty', it) }", "10.with { n -> lt('qty', n) }", "10.with { lt('qty', it) }"]
+    }
+
+    void "a data service @Where applies a criteria call in a helper closure that names the parameter of the of block"() {
+        expect:
+        found(service.aboveAverageOfNamedCriteriaInHelperClosure()) == [3, 4, 10]
+    }
+
+    void "a data service @Where keeps createAlias of an of block on the criteria of the subquery, like the same where query"() {
+        given: 'the tagged rows 1, 2 and 3 have the average 2'
+        WsaTagged.withNewTransaction {
+            WsaTagged.list()*.delete(flush: true)
+            WsaTag.list()*.delete(flush: true)
+            WsaTag tag = new WsaTag(name: 'keep').save(failOnError: true)
+            [1, 2, 3, 4, 10].each { new WsaTagged(qty: it, tag: it < 4 ? tag : null).save(failOnError: true, flush: true) }
+        }
+        WsaTaggedService tagged = datastore.getService(WsaTaggedService)
+
+        expect:
+        WsaTagged.withNewTransaction { tagged.aboveAverageOfTagged()*.qty.sort() } == [3, 4, 10]
+        WsaTagged.withNewTransaction {
+            WsaTagged.where { qty > avg(qty).of { createAlias('tag', 't'); eq('t.name', 'keep') } }.list()*.qty.sort()
+        } == [3, 4, 10]
+    }
+
     void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
         expect: 'the quantities are 1, 2, 3, 4 and 10, so the average of those below 10 is 2.5'
         found(query(new WsaReadingFinder())) == [3, 4, 10]
@@ -337,6 +382,30 @@ class WhereServiceAggregateSpec extends Specification {
 class WsaReading {
 
     Integer qty
+}
+
+@Entity
+class WsaTagged {
+
+    Integer qty
+    WsaTag tag
+
+    static constraints = {
+        tag nullable: true
+    }
+}
+
+@Entity
+class WsaTag {
+
+    String name
+}
+
+@Service(WsaTagged)
+interface WsaTaggedService {
+
+    @Where({ qty > avg(qty).of { createAlias('tag', 't'); eq('t.name', 'keep') } })
+    List<WsaTagged> aboveAverageOfTagged()
 }
 
 @Entity
@@ -456,6 +525,9 @@ interface WsaReadingService {
 
     @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
     List<WsaReading> belowAverageOfCriterionAdded()
+
+    @Where({ qty > avg(qty).of { DetachedCriteria criteria -> 10.with { Integer n -> criteria.lt('qty', n) } } })
+    List<WsaReading> aboveAverageOfNamedCriteriaInHelperClosure()
 
     @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
     void deleteBelowAverageOfCriterionAdded()
