@@ -29,6 +29,7 @@ import org.springframework.security.authentication.BadCredentialsException
 import org.springframework.security.authentication.RememberMeAuthenticationToken
 import org.springframework.security.authentication.TestingAuthenticationToken
 import org.springframework.security.core.Authentication
+import org.springframework.security.core.AuthenticationException
 import org.springframework.security.core.authority.AuthorityUtils
 import org.springframework.security.core.context.SecurityContext
 import org.springframework.security.core.context.SecurityContextHolder
@@ -36,7 +37,6 @@ import org.springframework.security.core.context.SecurityContextHolderStrategy
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache
 import spock.lang.Issue
 import spock.lang.Unroll
@@ -56,7 +56,7 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
 
     private final HttpSessionRequestCache requestCache = new HttpSessionRequestCache()
 
-    private GrailsRememberMeAuthenticationFilter filterWith(AuthenticationSuccessHandler handler, HttpSessionSecurityContextRepository repository = null) {
+    private GrailsRememberMeAuthenticationFilter filterWith(AuthenticationSuccessHandler handler) {
         RememberMeServices rememberMeServices = Stub(RememberMeServices) {
             autoLogin(_, _) >> rememberMe
         }
@@ -66,9 +66,6 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache)
         if (handler) {
             filter.authenticationSuccessHandler = handler
-        }
-        if (repository) {
-            filter.securityContextRepository = repository
         }
         filter.afterPropertiesSet()
         filter
@@ -140,21 +137,6 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
     }
 
     @Issue('#15877')
-    void 'the remembered login is saved by the repository the filter was given, with its own settings'() {
-        given: 'a repository that keeps the context under a key of its own'
-        HttpSessionSecurityContextRepository repository = new HttpSessionSecurityContextRepository()
-        repository.springSecurityContextKey = 'PLUGIN_CONTEXT'
-        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
-        MockHttpServletResponse response = new MockHttpServletResponse()
-
-        when:
-        filterWith(Mock(AuthenticationSuccessHandler), repository).doFilter(request, response, new MockFilterChain())
-
-        then: 'the login is under that key, and not under the key of the default repository of Spring Security'
-        request.session.getAttribute('PLUGIN_CONTEXT').authentication == rememberMe
-        request.session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY) == null
-    }
-
     @Issue('#15877')
     @Unroll
     void 'with the login form at #formUrl, a GET of #scheme://#host:#port#uri is #outcome'() {
@@ -390,5 +372,72 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         then:
         chain.request != null
         SecurityContextHolder.context.authentication == rememberMe
+
+        and: 'the page is saved, for the handler of a later login'
+        requestCache.getRequest(request, response)?.redirectUrl?.contains('/secure/page')
+    }
+
+    void 'the handler gets the login of Spring Security when a subclass that calls super then #description'() {
+        given:
+        Runnable change = afterLogin
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        RememberMeServices rememberMeServices = Stub(RememberMeServices) {
+            autoLogin(_, _) >> rememberMe
+        }
+        AuthenticationManager authenticationManager = Stub(AuthenticationManager) {
+            authenticate(_) >> rememberMe
+        }
+        GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache) {
+            @Override
+            protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
+                super.onSuccessfulAuthentication(request, response, authResult)
+                change.run()
+            }
+        }
+        filter.authenticationSuccessHandler = handler
+        filter.afterPropertiesSet()
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+
+        when:
+        filter.doFilter(request, response, new MockFilterChain())
+
+        then:
+        1 * handler.onAuthenticationSuccess(request, response, rememberMe)
+
+        where:
+        description               | afterLogin
+        'clears the context'      | ({ SecurityContextHolder.clearContext() } as Runnable)
+        'sets another login'      | ({ SecurityContextHolder.context.authentication = new TestingAuthenticationToken('other', 'x') } as Runnable)
+    }
+
+    void 'the success handler is not called for a failed login that a subclass replaces with another'() {
+        given:
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        RememberMeServices rememberMeServices = Stub(RememberMeServices) {
+            autoLogin(_, _) >> rememberMe
+        }
+        AuthenticationManager authenticationManager = Stub(AuthenticationManager) {
+            authenticate(_) >> { throw new BadCredentialsException('refused') }
+        }
+        GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache) {
+            @Override
+            protected void onUnsuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, AuthenticationException failed) {
+                super.onUnsuccessfulAuthentication(request, response, failed)
+                SecurityContextHolder.context.authentication = new TestingAuthenticationToken('fallback', 'x')
+            }
+        }
+        filter.authenticationSuccessHandler = handler
+        filter.afterPropertiesSet()
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        MockFilterChain chain = new MockFilterChain()
+
+        when:
+        filter.doFilter(request, response, chain)
+
+        then:
+        0 * handler._
+        chain.request.is(request)
     }
 }

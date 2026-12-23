@@ -64,6 +64,10 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     private AuthenticationSuccessHandler redirectHandler
 
+    /** Request attributes that tell the wrapper around the filter chain how the login of this request ended. */
+    private static final String LOGIN = GrailsRememberMeAuthenticationFilter.name + '.LOGIN'
+    private static final String LOGIN_FAILED = GrailsRememberMeAuthenticationFilter.name + '.LOGIN_FAILED'
+
     /** The strategy of Spring Security's filter, which keeps its own private. */
     private SecurityContextHolderStrategy holderStrategy = SecurityContextHolder.contextHolderStrategy
 
@@ -94,7 +98,13 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
         // onSuccessfulAuthentication (and so the override of a subclass) and then the chain it is given
         boolean authenticatedBefore = holderStrategy.context.authentication != null
         super.doFilter(request, response, { ServletRequest filteredRequest, ServletResponse filteredResponse ->
-            Authentication loggedIn = authenticatedBefore ? null : holderStrategy.context.authentication
+            // the login that Spring Security reported, or for a subclass that does not call super, the one in the context
+            Authentication loggedIn = null
+            if (!authenticatedBefore && !filteredRequest.getAttribute(LOGIN_FAILED)) {
+                loggedIn = (Authentication) filteredRequest.getAttribute(LOGIN) ?: holderStrategy.context.authentication
+            }
+            filteredRequest.removeAttribute(LOGIN)
+            filteredRequest.removeAttribute(LOGIN_FAILED)
             if (loggedIn && redirectHandler && redirects((HttpServletRequest) filteredRequest)) {
                 redirect((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, loggedIn, chain)
             }
@@ -122,7 +132,8 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     @Override
     protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
-        if (redirectHandler && redirects(request)) {
+        request.setAttribute(LOGIN, authResult)
+        if (redirects(request)) {
             if (!requestCache.getRequest(request, response)) {
                 requestCache.saveRequest request, response
             }
@@ -135,6 +146,11 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
         }
         catch (IllegalStateException ignored) {
         }
+    }
+
+    @Override
+    protected void onUnsuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, AuthenticationException failed) {
+        request.setAttribute(LOGIN_FAILED, true)
     }
 
     /**
