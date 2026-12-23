@@ -19,6 +19,9 @@
 package org.grails.cli.profile.commands
 
 import grails.build.logging.GrailsConsole
+import org.grails.build.parsing.CommandLine
+import org.grails.build.parsing.CommandLineParser
+import org.grails.cli.profile.ExecutionContext
 import org.grails.cli.profile.Feature
 import org.grails.cli.profile.Profile
 import org.spockframework.util.StringMessagePrintStream
@@ -138,6 +141,28 @@ class CreateAppCommandSpec extends Specification {
         ['', 'bar'] | "Warning |\nFeature  does not exist in the profile web!\n"
         ['x', 'bar'] | "Warning |\nFeature x does not exist in the profile web!\n"
         ['b', 'bar'] | "Warning |\nFeature b does not exist in the profile web! Possible solutions: bar, baz\n"
+    }
+
+    void "single-character unknown flag warns and continues command processing"() {
+        given:
+        CommandLine commandLine = new CommandLineParser().parse('create-app', 'sample', '-x')
+        GrailsConsole console = Mock()
+        ExecutionContext executionContext = Mock() {
+            getCommandLine() >> commandLine
+            getConsole() >> console
+            getBaseDir() >> new File('.')
+        }
+        CreateAppCommand command = Spy()
+
+        when:
+        boolean handled = command.handle(executionContext)
+
+        then:
+        handled
+        1 * console.warn('Unrecognized flag: x.')
+        1 * command.handle({ commandObject ->
+            commandObject instanceof CreateAppCommand.CreateAppCommandObject && commandObject.appName == 'sample'
+        }) >> true
     }
 
     class StringPrintStream extends StringMessagePrintStream {
