@@ -299,6 +299,7 @@ class UniqueNullsSpec extends Specification {
         then:
         constraint.group == group
         constraint.nulls == nulls
+        constraint.constraintParameter
 
         where:
         parameter                                          || group                 | nulls
@@ -306,6 +307,8 @@ class UniqueNullsSpec extends Specification {
         'country'                                          || ['country']           | null
         ['region', 'channel']                              || ['region', 'channel'] | null
         [group: 'country']                                 || ['country']           | null
+        ['region', 'channel'] as String[]                  || ['region', 'channel'] | null
+        [group: ['region', 'channel'] as String[]]         || ['region', 'channel'] | null
         [group: ['region', 'channel'], nulls: 'skip']      || ['region', 'channel'] | UniqueNulls.SKIP
         [nulls: 'WILDCARD']                                || []                    | UniqueNulls.WILDCARD
         [group: 'country', nulls: UniqueNulls.DATABASE]    || ['country']           | UniqueNulls.DATABASE

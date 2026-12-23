@@ -78,6 +78,11 @@ class UniqueConstraint extends AbstractConstraint {
                 group.add(property.toString())
             }
         }
+        else if (groupParameter instanceof Object[]) {
+            for (property in ((Object[]) groupParameter)) {
+                group.add(property.toString())
+            }
+        }
         else if (groupParameter instanceof CharSequence) {
             group.add(groupParameter.toString())
         }
@@ -94,14 +99,21 @@ class UniqueConstraint extends AbstractConstraint {
             Object groupOption = options.get(GROUP)
             // an empty map is falsy, so the constraint would validate nothing without a word
             boolean knownKeys = !options.isEmpty() && options.keySet().every { it == GROUP || it == NULLS }
-            boolean validGroup = groupOption == null || groupOption instanceof Iterable || groupOption instanceof CharSequence
+            boolean validGroup = groupOption == null || isGroup(groupOption)
             if (!knownKeys || !validGroup) {
                 throw new IllegalArgumentException("The unique constraint of [${constraintOwningClass.name}.${constraintPropertyName}] takes a map with a '${GROUP}' (a property name or a list of them) and a '${NULLS}' option, not ${options}")
             }
             UniqueNulls.of(options.get(NULLS))
             return options
         }
-        return constraintParameter instanceof Iterable || constraintParameter instanceof CharSequence
+        return isGroup(constraintParameter)
+    }
+
+    /**
+     * A group is a property name, or a collection or array of them.
+     */
+    private static boolean isGroup(Object value) {
+        value instanceof Iterable || value instanceof Object[] || value instanceof CharSequence
     }
 
     /**

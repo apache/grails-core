@@ -101,7 +101,7 @@ For most applications **no changes are required**. Check that packaged styleshee
 
 ==== 6. `unique` Constraints Written as a Map, a Set or an Array
 
-Earlier releases ran no uniqueness check for a `unique` constraint written as a map or as an array. Grails 8.1 applies an array of property names, and a map with a `group` and a `nulls` option, which selects how a `null` in the key is read. Any other map, including an empty one, is rejected with an `IllegalArgumentException`.
+Earlier releases ran no uniqueness check for a `unique` constraint written as a map or as an array. Grails 8.1 applies an array of property names, and a map with a `group` and a `nulls` option, which selects how a `null` in the key is read. A map with any other key, or an empty one, is rejected with an `IllegalArgumentException`.
 
 With Hibernate, a group written as a `Set` was validated as a composite key, but the schema mapping did not treat it as one and could make the constrained column unique on its own. The schema now has the composite key.
 
