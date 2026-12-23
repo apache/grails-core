@@ -116,6 +116,22 @@ class UniqueNullsPerDialectSpec extends Specification {
         UniqueNullsPerDialect.forDialect(null) == UniqueNullsPerDialect.DEFAULT
     }
 
+    @Unroll
+    void 'the H2 URL #url is read as #expected'() {
+        expect:
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), url).nullKeyStrategy() == expected
+
+        where:
+        url                                               || expected
+        'JDBC:h2:mem:db;mode=Derby;LOCK_TIMEOUT=1'        || NullKeyStrategy.VALUE
+        'jdbc:h2:mem:db;LOCK_TIMEOUT=1;MODE=Oracle'       || NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        'jdbc:h2:mem:MODE=Oracle'                         || NullKeyStrategy.SKIP
+        'jdbc:h2:mem:db; MODE=Oracle'                     || NullKeyStrategy.SKIP
+        'jdbc:h2:mem:db;INIT=SELECT 1\\;MODE=Oracle'       || NullKeyStrategy.SKIP
+        'jdbc:h2:mem:db;INIT=SELECT 1\\\\;MODE=Oracle'     || NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        'jdbc:h2:mem:db;MODE'                             || NullKeyStrategy.SKIP
+    }
+
     private static NullKeyStrategy strategy(UniqueNulls reading, boolean allNullExempt) {
         if (reading == UniqueNulls.SKIP) {
             return NullKeyStrategy.SKIP

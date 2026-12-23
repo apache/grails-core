@@ -22,6 +22,7 @@ package org.grails.datastore.gorm.validation.constraints.builtin
 import java.util.function.Function
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.mapping.config.Entity
@@ -36,6 +37,7 @@ import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundExcept
  * names, else what the mapping of the object's class names, else {@link UniqueNulls#WILDCARD}.
  */
 @CompileStatic
+@PackageScope
 class UniqueNullsResolver {
 
     private final Class<?> owningClass

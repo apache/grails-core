@@ -20,6 +20,7 @@
 package org.grails.datastore.gorm.validation.constraints.builtin
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import org.grails.datastore.mapping.config.NullKeyStrategy
 
@@ -27,6 +28,7 @@ import org.grails.datastore.mapping.config.NullKeyStrategy
  * Decides what to look up for the key of a {@code unique} constraint: the constrained property and its group.
  */
 @CompileStatic
+@PackageScope
 class UniqueKey {
 
     /**

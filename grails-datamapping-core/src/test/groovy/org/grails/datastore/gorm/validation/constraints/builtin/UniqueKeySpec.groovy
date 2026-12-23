@@ -17,12 +17,11 @@
  *  under the License.
  */
 
-package org.grails.datastore.gorm.validation.constraints
+package org.grails.datastore.gorm.validation.constraints.builtin
 
 import spock.lang.Specification
 import spock.lang.Unroll
 
-import org.grails.datastore.gorm.validation.constraints.builtin.UniqueKey
 import org.grails.datastore.mapping.config.NullKeyStrategy
 
 import static org.grails.datastore.mapping.config.NullKeyStrategy.SKIP
