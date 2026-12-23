@@ -40,8 +40,11 @@ import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.async.StandardServletAsyncWebRequest
 
+import grails.async.Promise
 import grails.async.web.AsyncGrailsWebRequest
+import grails.async.web.WebPromises
 import grails.util.GrailsWebMockUtil
+import org.grails.async.factory.future.CachedThreadPoolPromiseFactory
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
 import spock.lang.Issue
@@ -276,7 +279,7 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
     void 'a task runs outside a request when the container completes and recycles the request right after the task found it live'() {
         given: 'a task started during a request that the container completes and recycles as soon as the task has found it live'
         RecyclableRequest request = bindRecyclableWebRequest()
-        request.setAttribute(TaskRequestCompletion.name, new CompletingOnFirstCheck(request))
+        request.setAttribute(TaskRequestCompletion.name, new CompletingOnNextCheck(request, true))
         Map seen = [:]
         Runnable decorated = new GrailsWebRequestTaskDecorator().decorate {
             seen.webRequest = GrailsWebRequest.lookup()
@@ -323,6 +326,78 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
 
         then:
         seen == [webRequest: null]
+    }
+
+    void 'a task started from a task runs outside a request when the container completes and recycles the request right after the task started it'() {
+        given: 'a request that the container completes and recycles right after a task, starting a task, found it live'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        CompletingOnNextCheck completion = new CompletingOnNextCheck(request, false)
+        request.setAttribute(TaskRequestCompletion.name, completion)
+        GrailsWebRequestTaskDecorator decorator = new GrailsWebRequestTaskDecorator()
+        Map seen = [:]
+        Runnable[] inner = new Runnable[1]
+
+        when: 'a task of the request starts a task, which runs once the request has been recycled'
+        runOnAnotherThread(decorator.decorate {
+            completion.armed = true
+            inner[0] = decorator.decorate { seen.webRequest = GrailsWebRequest.lookup() }
+        })
+        runOnAnotherThread(inner[0])
+
+        then: 'starting it did not read the recycled request, and it runs outside the request'
+        seen == [webRequest: null]
+    }
+
+    void 'a task decorated with the web request of a task once the request has been recycled runs without a web request'() {
+        given: 'the web request of a task of a request, captured as WebPromises does to decorate a callback when it runs'
+        RecyclableRequest request = bindRecyclableWebRequest()
+        GrailsWebRequestTaskDecorator decorator = new GrailsWebRequestTaskDecorator()
+        GrailsWebRequest[] captured = new GrailsWebRequest[1]
+        runOnAnotherThread(decorator.decorate { captured[0] = GrailsWebRequest.lookup() })
+        assert captured[0] != null
+        Map seen = [:]
+
+        when: 'a task is decorated with it once the container has recycled the request'
+        destroy(request)
+        runOnAnotherThread {
+            decorator.decorate({ seen.webRequest = GrailsWebRequest.lookup() } as Runnable, captured[0]).run()
+        }
+
+        then: 'decorating it did not read the recycled request, and it runs outside the request'
+        seen == [webRequest: null]
+    }
+
+    void 'a callback that a task registers with a promise factory the application sets runs once the request has been recycled'() {
+        given: 'a promise factory the application sets, which decorates a callback only when it runs'
+        WebPromises.promiseFactory = new CachedThreadPoolPromiseFactory()
+        RecyclableRequest request = bindRecyclableWebRequest()
+        CountDownLatch released = new CountDownLatch(1)
+        Map seen = [:]
+        Promise[] callback = new Promise[1]
+
+        when: 'a task of the request registers a callback'
+        WebPromises.promiseFactory.createPromise {
+            callback[0] = WebPromises.promiseFactory.createPromise {
+                released.await(10, TimeUnit.SECONDS)
+            }.then {
+                seen.webRequest = GrailsWebRequest.lookup()
+                return 'called back'
+            }
+        }.get(10, TimeUnit.SECONDS)
+
+        and: 'the callback runs once the request thread is done with the request and the container has recycled it'
+        RequestContextHolder.resetRequestAttributes()
+        destroy(request)
+        released.countDown()
+
+        then: 'decorating the callback did not read the recycled request, and it runs outside the request'
+        callback[0].get(10, TimeUnit.SECONDS) == 'called back'
+        seen == [webRequest: null]
+
+        cleanup:
+        released.countDown()
+        ((CachedThreadPoolPromiseFactory) WebPromises.promiseFactory).close()
+        WebPromises.promiseFactory = null
     }
 
     @Issue('https://github.com/apache/grails-core/issues/15851')
@@ -666,23 +741,24 @@ class GrailsWebRequestTaskDecoratorSpec extends Specification {
         }
     }
 
-    // The completion of a request that the container completes, and then recycles, right after a task has found it not
-    // yet completed: the request ends while the task starts
-    static class CompletingOnFirstCheck extends TaskRequestCompletion {
+    // The completion of a request that the container completes, and then recycles, right after the first check once it
+    // is armed found it not yet completed: the request ends right after a task found it live
+    static class CompletingOnNextCheck extends TaskRequestCompletion {
 
         private final RecyclableRequest request
-        private boolean checked
+        boolean armed
 
-        CompletingOnFirstCheck(RecyclableRequest request) {
+        CompletingOnNextCheck(RecyclableRequest request, boolean armed) {
             this.request = request
+            this.armed = armed
         }
 
         @Override
         boolean isCompleted() {
-            if (checked) {
+            if (!armed) {
                 return super.isCompleted()
             }
-            checked = true
+            armed = false
             complete()
             request.recycled = true
             return false

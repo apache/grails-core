@@ -66,9 +66,6 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
         }
 
         TaskRequestCompletion completion = TaskRequestCompletion.of(captured)
-        // Created while the request is live, as creating a web request reads the request. When the task starts, the
-        // container may have recycled the request, even right after the task found it not yet completed
-        TaskWebRequest taskWebRequest = new TaskWebRequest(captured, completion)
         return () -> {
             RequestAttributes previous = RequestContextHolder.getRequestAttributes()
             if (completion.completed) {
@@ -78,7 +75,7 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
                 // Bound to the task's thread only: the request is still shared with the request thread, which
                 // would find the task's web request on it from then on, and a task that outlives the response,
                 // such as a fire-and-forget task, would write it to a request the container may have recycled
-                RequestContextHolder.setRequestAttributes(taskWebRequest)
+                RequestContextHolder.setRequestAttributes(new TaskWebRequest(captured, completion))
             }
             try {
                 task.run()
