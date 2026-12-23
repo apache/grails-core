@@ -91,7 +91,7 @@ class GormValidationApi<D> extends AbstractGormApi<D> {
     }
 
     private boolean doValidate(D instance, Map arguments, List fields) {
-        return ValidationConnection.call(this.@datastore) { doValidateInConnection(instance, arguments, fields) }
+        return ValidationConnection.call(this.@datastore, instance) { doValidateInConnection(instance, arguments, fields) }
     }
 
     private boolean doValidateInConnection(D instance, Map arguments, List fields) {

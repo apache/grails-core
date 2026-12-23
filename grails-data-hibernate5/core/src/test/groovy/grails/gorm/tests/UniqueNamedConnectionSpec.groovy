@@ -66,6 +66,7 @@ class UniqueNamedConnectionSpec extends Specification {
         UncAudit.third.withNewTransaction { UncAudit.third.executeUpdate('delete from UncAudit') }
         UncBook.innerSaved = null
         UncBook.cascadeErrors = null
+        UncBook.thirdChecks.clear()
     }
 
     private <T> T withSessions(Closure<T> work) {
@@ -264,6 +265,35 @@ class UniqueNamedConnectionSpec extends Specification {
         'deferred' | false
         'flushed'  | true
     }
+
+    @Unroll
+    void 'a validation of another instance on the third connection made during the check of a rename on the second checks the third: #mode'() {
+        given: 'the audit code is taken on the third connection only, and the new name on the default connection only'
+        UncAudit.third.withNewTransaction { new UncAudit(code: 'onThird').third.save(validate: false, flush: true) }
+        UncBook.second.withNewTransaction { new UncBook(name: 'toRename').second.save(validate: false, flush: true) }
+
+        when:
+        withSessions {
+            UncBook.second.withNewTransaction {
+                UncBook book = UncBook.second.findByName('toRename')
+                book.name = 'onDefault'
+                book.checkAuditOnThird = true
+                book.second.save(flush: flush)
+            }
+        }
+
+        then: 'every nested check found the duplicate of the third connection'
+        !UncBook.thirdChecks.empty
+        UncBook.thirdChecks.every { it }
+
+        and: 'the check of the rename went on against the second connection'
+        UncBook.second.withNewSession { UncBook.second.list()*.name.sort() } == ['onDefault', 'onSecond']
+
+        where:
+        mode       | flush
+        'flushed'  | true
+        'deferred' | false
+    }
 }
 
 class UncEventChecker implements ApplicationListener<ApplicationEvent> {
@@ -295,11 +325,22 @@ class UncBook {
     boolean innerSave
     boolean innerValidate
     boolean cascadeCheck
+    boolean checkAuditOnThird
+
+    // for each check of an audit on the third connection, whether it found the duplicate
+    static List<Boolean> thirdChecks = []
+
+    void beforeValidate() {
+        if (checkAuditOnThird) {
+            UncAudit audit = new UncAudit(code: 'onThird')
+            UncBook.thirdChecks << UncAudit.third.withNewTransaction { audit.third.save() == null && audit.hasErrors() }
+        }
+    }
 
     // set by the validation below: the errors of the check of an entity that is mapped to the default connection only
     static Errors cascadeErrors
 
-    static transients = ['innerSave', 'innerValidate', 'cascadeCheck']
+    static transients = ['innerSave', 'innerValidate', 'cascadeCheck', 'checkAuditOnThird']
 
     static constraints = {
         name(unique: true, validator: { String value, UncBook book ->

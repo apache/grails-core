@@ -33,7 +33,8 @@ final class ValidationConnection {
 
     private static final ThreadLocal<String> CURRENT = new ThreadLocal<>()
 
-    private static final ThreadLocal<Boolean> PINNED = new ThreadLocal<>()
+    // the connection of each instance that a check at a flush or a commit is validating
+    private static final ThreadLocal<IdentityHashMap<Object, String>> PINNED = new ThreadLocal<>()
 
     private ValidationConnection() {
     }
@@ -46,26 +47,23 @@ final class ValidationConnection {
     }
 
     /**
-     * Runs the callable with the connection of this datastore as that of the validation, so that the {@code unique}
-     * constraint checks the connection a save or a validation names and not the default connection. The datastore of the
-     * default connection names none: a save through it, made while a save on another connection runs, is checked on the
-     * default connection and not on the one the outer save named.
+     * Runs the callable with the connection of this datastore as that of the validation of the instance, so that the
+     * {@code unique} constraint checks the connection a save or a validation names and not the default connection. The
+     * datastore of the default connection names none: a save through it, made while a save on another connection runs, is
+     * checked on the default connection and not on the one the outer save named.
      */
-    static <T> T call(Datastore datastore, Closure<T> callable) {
-        return callNamed(nameOf(datastore), callable)
+    static <T> T call(Datastore datastore, Object instance, Closure<T> callable) {
+        return callNamed(nameOf(datastore), instance, callable)
     }
 
     /**
-     * Runs the callable with the named connection as that of the validation, as {@link #call} does for the connection of a
-     * datastore. Used where only the name is known, such as the connection of the session of a persistence event.
+     * Runs the callable with the named connection as that of the validation of the instance, as {@link #call} does for the
+     * connection of a datastore. Used where only the name is known, such as the connection of the session of a persistence
+     * event. An instance that {@link #callPinned} is validating keeps its connection, whatever this call names.
      */
-    static <T> T callNamed(String connection, Closure<T> callable) {
-        if (PINNED.get() != null) {
-            // the validation that the check at a flush or a commit starts keeps the connection it was started on: the validate API
-            // of the default connection it reaches, also through an override of validate(Map), does not name another one
-            return callable.call()
-        }
-        String named = connection == null || ConnectionSource.DEFAULT == connection ? null : connection
+    static <T> T callNamed(String connection, Object instance, Closure<T> callable) {
+        String pinned = PINNED.get()?.get(instance)
+        String named = pinned ?: (connection == null || ConnectionSource.DEFAULT == connection ? null : connection)
         String previous = CURRENT.get()
         if (named == previous) {
             return callable.call()
@@ -95,24 +93,32 @@ final class ValidationConnection {
 
     /**
      * Runs the callable, a validation of an instance that Hibernate starts at a flush or at a commit, on the named connection
-     * and keeps that connection for every {@link #call} the validation makes, whichever connection the validate API that
-     * the instance reaches belongs to.
+     * and keeps that connection for every {@link #call} made for that instance, whichever connection the validate API that
+     * the instance reaches belongs to. A validation of another instance names its own connection.
      */
-    static <T> T callPinned(String connection, Closure<T> callable) {
+    static <T> T callPinned(String connection, Object instance, Closure<T> callable) {
         if (connection == null) {
             return callable.call()
         }
-        return callNamed(connection) {
-            Boolean outer = PINNED.get()
-            PINNED.set(Boolean.TRUE)
+        return callNamed(connection, instance) {
+            IdentityHashMap<Object, String> pins = PINNED.get()
+            if (pins == null) {
+                pins = new IdentityHashMap<Object, String>()
+                PINNED.set(pins)
+            }
+            // a pinned call for an instance that is already pinned leaves the pin as it found it
+            boolean added = !pins.containsKey(instance)
+            if (added) {
+                pins.put(instance, CURRENT.get())
+            }
             try {
                 return callable.call()
             } finally {
-                // a pinned call inside another one leaves the pin of the outer call as it found it
-                if (outer == null) {
-                    PINNED.remove()
-                } else {
-                    PINNED.set(outer)
+                if (added) {
+                    pins.remove(instance)
+                    if (pins.isEmpty()) {
+                        PINNED.remove()
+                    }
                 }
             }
         }

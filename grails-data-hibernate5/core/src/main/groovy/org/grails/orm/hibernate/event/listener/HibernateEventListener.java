@@ -136,7 +136,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
             eventListener = findEventListener(entity, (SessionFactoryImplementor) session.getSessionFactory());
             if (eventListener != null) {
                 final ClosureEventListener listener = eventListener;
-                ValidationConnection.callNamed(connectionOf(session.getSessionFactory()), new Closure<Object>(this) {
+                ValidationConnection.callNamed(connectionOf(session.getSessionFactory()), entity, new Closure<Object>(this) {
                     @Override
                     public Object call() {
                         listener.onSaveOrUpdate(event);
@@ -174,7 +174,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
             final ClosureEventListener listener = eventListener;
-            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), new Closure<Boolean>(this) {
+            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
                 @Override
                 public Boolean call() {
                     return listener.onPreInsert(event);
@@ -189,7 +189,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
             final ClosureEventListener listener = eventListener;
-            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), new Closure<Boolean>(this) {
+            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
                 @Override
                 public Boolean call() {
                     return listener.onPreUpdate(event);

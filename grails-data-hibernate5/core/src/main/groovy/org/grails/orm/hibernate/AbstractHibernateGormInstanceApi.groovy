@@ -127,7 +127,7 @@ abstract class AbstractHibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             if (validator) {
                 // on the connection this API names, which a connection block around the save does not decide, and the
                 // listeners of the event run on it too: one that checks the target checks that connection
-                ValidationConnection.call(datastore) {
+                ValidationConnection.call(datastore, target) {
                     datastore.applicationEventPublisher?.publishEvent(new ValidationEvent(datastore, target))
 
                     if (validator instanceof CascadingValidator) {

@@ -78,7 +78,7 @@ abstract class AbstractHibernateGormValidationApi<D> extends GormValidationApi<D
         evict = ClassUtils.getBooleanFromMap(ARGUMENT_EVICT, arguments)
 
         // the listeners of the event run on the connection this API names, as the validation does
-        ValidationConnection.call(datastore) { fireEvent(instance, validatedFieldsList) }
+        ValidationConnection.call(datastore, instance) { fireEvent(instance, validatedFieldsList) }
 
         hibernateTemplate.execute { Session session ->
 
@@ -86,7 +86,7 @@ abstract class AbstractHibernateGormValidationApi<D> extends GormValidationApi<D
             applyManualFlush(session)
             try {
                 // on the connection this API names, which a connection block around the call does not decide
-                ValidationConnection.call(datastore) {
+                ValidationConnection.call(datastore, instance) {
                     if (validator instanceof CascadingValidator) {
                         ((CascadingValidator) validator).validate(instance, errors, deepValidate)
                     } else if (validator instanceof grails.gorm.validation.CascadingValidator) {

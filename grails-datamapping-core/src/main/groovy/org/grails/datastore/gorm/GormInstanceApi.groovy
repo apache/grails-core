@@ -139,7 +139,7 @@ class GormInstanceApi<D> extends AbstractGormApi<D> implements GormInstanceOpera
      * @return Returns the instance
      */
     D insert(D instance, Map params) {
-        ValidationConnection.call(datastore) {
+        ValidationConnection.call(datastore, instance) {
             execute({ Session session ->
                 doSave(instance, params, session, true)
             } as SessionCallback)
@@ -183,7 +183,7 @@ class GormInstanceApi<D> extends AbstractGormApi<D> implements GormInstanceOpera
      * @return The instance
      */
     D save(D instance, Map params) {
-        ValidationConnection.call(datastore) {
+        ValidationConnection.call(datastore, instance) {
             execute({ Session session ->
                 doSave(instance, params, session)
             } as SessionCallback)
