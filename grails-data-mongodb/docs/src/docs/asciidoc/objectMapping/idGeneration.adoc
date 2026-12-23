@@ -91,12 +91,15 @@ A stored row is one with the identifier that belongs to the same class. With dis
 
 * `save` or `merge` of an instance whose row was changed since it was read throws an `OptimisticLockingException`.
 * If the row was removed, the instance is inserted again.
-* An insert that was rejected or vetoed leaves the `version` as it was. A flush with an unacknowledged write concern cannot tell that a write was rejected, so it takes every write as made. Optimistic locking needs acknowledged writes: an instance whose insert was rejected by such a flush can update the stored row when it is saved later.
+* An insert that was rejected or vetoed leaves the `version` as it was. A flush that fails also gives every instance it was updating its old `version` back, including one whose row was written before the failure: read that instance again before updating it.
+* A flush with an unacknowledged write concern cannot tell that a write was rejected, so it takes every write as made. An instance written by such a flush is not updated once the session no longer holds it: `save` and `merge` insert it. A serialized copy of the instance is not recognized as one.
 
 The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. An entity mapped with an unacknowledged write concern is not looked up: `save` inserts an instance that the session does not hold. A stateless entity is not looked up either: `save` updates it, as before, so use `insert` to store a new one.
 
-The `version` is what makes the update possible. An entity with `version false`, or with a primitive `version`, has nothing to tell a stored instance from a new one, so `save` and `merge` insert an instance that the session does not hold, and a duplicate identifier is rejected.
+The `version` is what makes the update possible. Don't declare it, GORM adds it. An entity with `version false` has nothing to tell a stored instance from a new one, so `save` and `merge` insert an instance that the session does not hold, and a duplicate identifier is rejected.
 
 WARNING: The identifier of a stored entity cannot be changed. Changing it in application code is not supported.
 
-An instance is updated in the database and collection that the write goes to. Saving an instance that was read from another database, collection or tenant database updates the row with the same identifier and version there, as it does for a generated identifier.
+Inside `withCollection` or `withDatabase` an instance that the session does not hold is inserted, because the write can happen after the block has ended. A flush inside such a block of an update saved outside it throws an `OptimisticLockingException`.
+
+With a database per tenant, an instance is updated in the database of the current tenant. Saving an instance that was read under another tenant updates the row with the same identifier and version there, as it does for a generated identifier.

@@ -199,7 +199,8 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         boolean detached = isUpdate && assignedId && !si.isStateless(persistentEntity) && !session.contains(obj) &&
                 AssignedIdVersion.tellsWhetherStored(entity) &&
                 createEntityAccess(entity, obj).getProperty(entity.version.name) != null &&
-                isWriteAcknowledged(entity) && !isSharedByTenants(entity) &&
+                isWriteAcknowledged(entity) && !isSharedByTenants(entity) && !isScoped(entity) &&
+                !UnconfirmedInstances.contains(obj) &&
                 StoredRow.exists(getWriteCollection(entity), entity, id)
         if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false
@@ -245,7 +246,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                 })
             } else {
                 if (detached) {
-                    mongoCodecSession.markDetached(obj)
+                    mongoCodecSession.markDetached(obj, getWriteCollection(entity).namespace)
                 }
                 mongoCodecSession.addPendingUpdate(new PendingUpdateAdapter(entity, id, obj, entityAccess) {
                     @Override
@@ -296,6 +297,13 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
     private boolean isWriteAcknowledged(PersistentEntity entity) {
         MongoCollectionMapping mapping = (MongoCollectionMapping) (entity.isRoot() ? entity : entity.rootEntity).mapping.mappedForm
         (mapping.writeConcern ?: getWriteCollection(entity).writeConcern).acknowledged
+    }
+
+    // inside withCollection or withDatabase the flush may come after the scope ended, and write somewhere else
+    private boolean isScoped(PersistentEntity entity) {
+        PersistentEntity root = entity.isRoot() ? entity : entity.rootEntity
+        mongoSession.getCollectionName(root) != mongoDatastore.getCollectionName(root) ||
+                mongoSession.getDatabase(root) != mongoDatastore.getDatabaseName(root)
     }
 
     // with discriminator multi-tenancy the tenants share a collection, so a detached instance is inserted, as before

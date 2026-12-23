@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.mongo
 
 import com.mongodb.WriteConcern
 import com.mongodb.MongoBulkWriteException
+import com.mongodb.client.model.IndexOptions
 import grails.gorm.annotation.Entity
 import grails.mongodb.MongoEntity
 import org.apache.grails.data.mongo.core.GrailsDataMongoTckManager
@@ -36,7 +37,7 @@ import spock.lang.Unroll
 class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([Summit, Mesa, Cliff, Ridge, Crag])
+        manager.domainClasses.addAll([Summit, Mesa, Cliff, Ridge, Crag, SummitVolcano, SummitGlacier])
     }
 
     private static List<String> countries(Class type) {
@@ -371,21 +372,213 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         countries(Summit) == ['Italy']
     }
 
-    void "a detached instance saved inside withCollection updates the row of that collection"() {
+    private static void changeStoredRow(Class type, String id, String country) {
+        type.collection.updateOne(new Document('_id', id), new Document('$set', [country: country, version: 1L]))
+    }
+
+    void "a stale update before a rejected write of the same batch keeps its version"() {
         given:
-        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
-        Summit.DB.getCollection('archive').drop()
-        Summit.DB.getCollection('archive').insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
+        Summit.collection.createIndex(new Document('country', 1), new IndexOptions().unique(true))
+        Summit stale = detachedCopy(Summit, 'Teide', 'Spain')
+        detachedCopy(Summit, 'Etna', 'Italy')
+        detachedCopy(Summit, 'Fuji', 'Japan')
+        changeStoredRow(Summit, 'Teide', 'France')
+        Summit current = Summit.get('Etna')
+        stale.country = 'Chile'
+        current.country = 'Japan'
+
+        when:
+        stale.save()
+        current.save()
+        manager.session.flush()
+
+        then:
+        thrown(MongoBulkWriteException)
+        stale.version == 0L
+
+        when:
+        manager.session.clear()
+        stale.save(flush: true)
+
+        then:
+        thrown(OptimisticLockingException)
+        Summit.collection.find(new Document('_id', 'Teide')).first().getString('country') == 'France'
+
+        cleanup:
+        Summit.collection.dropIndexes()
+    }
+
+    void "an attached update that failed keeps its version when it is retried detached"() {
+        given:
+        detachedCopy(Summit, 'Teide', 'Spain')
+        Summit summit = Summit.get('Teide')
+        changeStoredRow(Summit, 'Teide', 'France')
         summit.country = 'Italy'
 
         when:
-        Summit.withCollection('archive') {
-            summit.save(flush: true)
+        summit.save(flush: true)
+
+        then:
+        thrown(OptimisticLockingException)
+        summit.version == 0L
+
+        when:
+        manager.session.clear()
+        summit.save(flush: true)
+
+        then:
+        thrown(OptimisticLockingException)
+        countries(Summit) == ['France']
+    }
+
+    void "a duplicate inserted by an unacknowledged flush does not write over the stored row later"() {
+        given:
+        detachedCopy(Summit, 'Teide', 'Spain')
+        Summit duplicate = fresh(Summit, 'Teide', 'Italy')
+        duplicate.save()
+        manager.session.flush(WriteConcern.UNACKNOWLEDGED)
+        sleep(500)
+        manager.session.clear()
+
+        when:
+        duplicate.country = 'France'
+        duplicate.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+        countries(Summit) == ['Spain']
+    }
+
+    void "a stale update flushed unacknowledged does not write over the stored row later"() {
+        given:
+        Summit stale = detachedCopy(Summit, 'Teide', 'Spain')
+        changeStoredRow(Summit, 'Teide', 'France')
+        stale.country = 'Italy'
+        stale.save()
+        manager.session.flush(WriteConcern.UNACKNOWLEDGED)
+        sleep(500)
+        manager.session.clear()
+
+        when:
+        stale.country = 'Chile'
+        stale.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+        countries(Summit) == ['France']
+    }
+
+    void "a detached subclass update does not write over a row that became another subclass"() {
+        given:
+        SummitVolcano volcano = detachedCopy(SummitVolcano, 'Teide', 'Spain')
+        volcano.country = 'Italy'
+        volcano.save()
+        SummitVolcano.collection.updateOne(new Document('_id', 'Teide'), new Document('$set', [_class: SummitGlacier.gormPersistentEntity.discriminator]))
+
+        when:
+        manager.session.flush()
+
+        then:
+        thrown(OptimisticLockingException)
+        countries(SummitVolcano) == ['Spain']
+    }
+
+    void "a detached instance saved without changes is still written only over a row of its class"() {
+        given:
+        SummitVolcano volcano = detachedCopy(SummitVolcano, 'Teide', 'Spain')
+        volcano.trackChanges()
+        assert !volcano.hasChanged()
+        volcano.save()
+        SummitVolcano.collection.updateOne(new Document('_id', 'Teide'), new Document('$set', [_class: SummitGlacier.gormPersistentEntity.discriminator]))
+
+        when:
+        volcano.country = 'Italy'
+        volcano.save(flush: true)
+
+        then:
+        thrown(OptimisticLockingException)
+        countries(SummitVolcano) == ['Spain']
+    }
+
+    @Unroll
+    void "a detached update flushed inside #scope is refused"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+        def other = scope == 'withCollection' ? Summit.DB.getCollection('archive') : manager.mongoClient.getDatabase('archive').getCollection(Summit.collection.namespace.collectionName)
+        other.drop()
+        other.insertOne(new Document('_id', 'Teide').append('country', 'Japan').append('version', 0L))
+        summit.country = 'Italy'
+        summit.save()
+
+        when:
+        Summit."$scope"('archive') {
+            manager.session.flush()
         }
 
         then:
+        thrown(OptimisticLockingException)
+        summit.version == 0L
         countries(Summit) == ['Spain']
-        Summit.DB.getCollection('archive').find().first().getString('country') == 'Italy'
+        other.find().first().getString('country') == 'Japan'
+
+        cleanup:
+        other.drop()
+
+        where:
+        scope << ['withCollection', 'withDatabase']
+    }
+
+    void "a detached update that failed is checked again when it is retried in the same session"() {
+        given:
+        SummitVolcano volcano = detachedCopy(SummitVolcano, 'Teide', 'Spain')
+        volcano.country = 'Italy'
+        volcano.save()
+        SummitVolcano.collection.updateOne(new Document('_id', 'Teide'), new Document('$set', [_class: SummitGlacier.gormPersistentEntity.discriminator]))
+
+        when:
+        manager.session.flush()
+
+        then:
+        thrown(OptimisticLockingException)
+
+        when:
+        volcano.country = 'Japan'
+        volcano.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+        countries(SummitVolcano) == ['Spain']
+    }
+
+    @Unroll
+    void "a detached instance saved inside #scope is inserted, as before, flush: #flush"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+        def other = scope == 'withCollection' ? Summit.DB.getCollection('archive') : manager.mongoClient.getDatabase('archive').getCollection(Summit.collection.namespace.collectionName)
+        other.drop()
+        other.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
+        summit.country = 'Italy'
+
+        when:
+        Summit."$scope"('archive') {
+            summit.save(flush: flush)
+        }
+        manager.session.flush()
+
+        then:
+        thrown(MongoBulkWriteException)
+        countries(Summit) == ['Spain']
+        other.find().first().getString('country') == 'Spain'
+
+        cleanup:
+        other.drop()
+
+        where:
+        scope            | flush
+        'withCollection' | true
+        'withCollection' | false
+        'withDatabase'   | true
+        'withDatabase'   | false
     }
 
 }
@@ -426,6 +619,7 @@ class Cliff implements MongoEntity<Cliff> {
 class Ridge implements MongoEntity<Ridge> {
     String id
     String country
+    // declaring the version is not supported: this proves such a class cannot write over a stored row
     long version
 
     static mapping = {
@@ -445,4 +639,12 @@ class Crag implements MongoEntity<Crag> {
     def beforeInsert() {
         country != 'veto'
     }
+}
+
+@Entity
+class SummitVolcano extends Summit {
+}
+
+@Entity
+class SummitGlacier extends Summit {
 }
