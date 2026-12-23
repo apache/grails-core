@@ -560,6 +560,33 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         'withDatabase'   | false
     }
 
+    @Unroll
+    void "a detached instance saved after #call is inserted, as before"() {
+        given:
+        Summit summit = detachedCopy(Summit, 'Teide', 'Spain')
+        String collection = Summit.collection.namespace.collectionName
+        String database = Summit.DB.name
+        def other = call == 'useCollection' ? Summit.DB.getCollection('archive') : manager.mongoClient.getDatabase('archive').getCollection(collection)
+        other.drop()
+        other.insertOne(new Document('_id', 'Teide').append('country', 'Spain').append('version', 0L))
+        summit.country = 'Italy'
+        Summit."$call"('archive')
+
+        when:
+        summit.save(flush: true)
+
+        then:
+        thrown(MongoBulkWriteException)
+        other.find().first().getString('country') == 'Spain'
+
+        cleanup:
+        Summit."$call"(call == 'useCollection' ? collection : database)
+        other.drop()
+
+        where:
+        call << ['useCollection', 'useDatabase']
+    }
+
 }
 
 @Entity
