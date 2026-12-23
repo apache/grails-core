@@ -63,6 +63,8 @@ class LikeQuerySpec extends Neo4jGormDatastoreSpec {
         '*'     | ['*']
         '**'    | ['**']
         '.*'    | []
+        '%'     | ['*', '**', '***', 'bar', 'baz', 'foo', 'foobar']
+        '%%'    | ['*', '**', '***', 'bar', 'baz', 'foo', 'foobar']
     }
 
     void "Test for ilike query"() {
@@ -96,6 +98,8 @@ class LikeQuerySpec extends Neo4jGormDatastoreSpec {
         '*'     | ['*']
         '**'    | ['**']
         '.*'    | []
+        '%'     | ['*', '**', '***', 'Bar', 'Baz', 'Foo', 'Foobar']
+        '%%'    | ['*', '**', '***', 'Bar', 'Baz', 'Foo', 'Foobar']
     }
 
 

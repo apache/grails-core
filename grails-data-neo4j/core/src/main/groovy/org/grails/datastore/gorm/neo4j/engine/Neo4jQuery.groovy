@@ -673,7 +673,9 @@ class Neo4jQuery extends Query {
         String operator
         if (value) {
             int length = value.length()
-            boolean left = value.charAt(0) == CriterionHandler.PATTERN_CHAR
+            // A lone wildcard is read as a trailing one only. STARTS WITH '' matches every value, also of nodes
+            // created in the current transaction, which Neo4j misses when it answers ENDS WITH from an index.
+            boolean left = length > 1 && value.charAt(0) == CriterionHandler.PATTERN_CHAR
             boolean right = value.charAt(length - 1) == CriterionHandler.PATTERN_CHAR
             if (left && right) {
                 operator = CriterionHandler.OPERATOR_CONTAINS
