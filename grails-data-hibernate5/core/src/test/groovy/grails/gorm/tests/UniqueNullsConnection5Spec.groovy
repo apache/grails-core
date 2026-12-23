@@ -22,9 +22,13 @@ package grails.gorm.tests
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.core.DatastoreUtils
+import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
 import org.grails.orm.hibernate.HibernateDatastore
 
 /**
@@ -63,6 +67,28 @@ class UniqueNullsConnection5Spec extends Specification {
                 transaction.rollback()
             }
         }
+    }
+
+    void 'validating inside a JDBC transaction on a data source that is not transaction aware does not wait'() {
+        given: 'a pool of one connection handed to the datastore as it is'
+        def pool = new org.apache.tomcat.jdbc.pool.DataSource(
+                url: "jdbc:h2:mem:uniqueNullsRaw5;LOCK_TIMEOUT=10000", driverClassName: 'org.h2.Driver',
+                username: 'sa', password: '', maxActive: 1, maxIdle: 1, initialSize: 1, maxWait: 5000)
+        HibernateDatastore raw = new HibernateDatastore(pool, DatastoreUtils.createPropertyResolver(
+                ['dataSource.dbCreate': 'create-drop']), new DefaultApplicationEventPublisher(), UnqPooled)
+
+        expect:
+        UnqPooled.withNewSession {
+            new TransactionTemplate(new DataSourceTransactionManager(pool)).execute { status ->
+                // nothing to commit, and the session has no transaction of its own to flush in
+                status.setRollbackOnly()
+                millisToValidate() < 4000
+            }
+        }
+
+        cleanup:
+        raw?.close()
+        pool?.close()
     }
 
     void 'the mode is read from the database when the bound session is #state'() {

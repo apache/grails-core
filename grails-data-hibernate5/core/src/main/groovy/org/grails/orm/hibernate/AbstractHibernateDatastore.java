@@ -52,6 +52,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.MessageSource;
 import org.springframework.context.MessageSourceAware;
 import org.springframework.core.env.PropertyResolver;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import grails.gorm.multitenancy.Tenants;
@@ -335,16 +336,21 @@ public abstract class AbstractHibernateDatastore extends AbstractDatastore imple
 
     protected String queryH2Mode() {
         try {
-            // the connection of the current session when there is one: a second one from the pool waits for a
-            // transaction that holds the only connection
+            // never a second connection while a transaction holds the only one: the one bound to the data source by a
+            // JDBC transaction first, then the one of the current session, and only then a new one
+            DataSource ds = getDataSource();
             Object resource = TransactionSynchronizationManager.getResource(getSessionFactory());
-            if (resource instanceof SessionHolder sessionHolder && sessionHolder.getSession().isOpen()) {
+            if ((ds == null || !TransactionSynchronizationManager.hasResource(ds))
+                    && resource instanceof SessionHolder sessionHolder && sessionHolder.getSession().isOpen()) {
                 return sessionHolder.getSession().doReturningWork(this::readH2Mode);
             }
-            DataSource ds = getDataSource();
             if (ds != null) {
-                try (Connection conn = ds.getConnection()) {
+                Connection conn = DataSourceUtils.getConnection(ds);
+                try {
                     return readH2Mode(conn);
+                }
+                finally {
+                    DataSourceUtils.releaseConnection(conn, ds);
                 }
             }
         } catch (Exception e) {
