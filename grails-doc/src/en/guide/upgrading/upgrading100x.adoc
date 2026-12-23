@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 is in development. It does not differ from Grails 9 yet, so there is nothing to change in an application today. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
+Grails 10 is in development. Check the response media types of actions that render arbitrary objects or maps. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
 
 [TIP]
 ====
@@ -41,7 +41,16 @@ skill 'org.apache.grails.skills:grails-upgrade:{version}'
 
 Upgrade the application to the last Grails 9 release before moving to Grails 10, following <<upgrading90x,Upgrading from Grails 8 to Grails 9>> and <<upgrading91x,Upgrading from Grails 9.0 to Grails 9.1>>. An application on Grails 8 or earlier upgrades one major version at a time.
 
-==== 2. Defaults That Grails 9 Announced for Grails 10
+==== 2. Check controller responses that use inspect()
+
+When `render` falls back to the Groovy `inspect()` representation of an object or a map, the default response type changes from `text/html` to `text/plain`.
+The response body stays the same. Browsers now display any markup in that representation as text.
+Ordinary string rendering and explicit media types are unchanged.
+
+Check actions and tests that rely on HTML for these responses. To return HTML intentionally, use a view or render trusted markup explicitly, for example `render(text: '<strong>Ready</strong>', contentType: 'text/html')`.
+If the action already sets `response.contentType`, Grails keeps that type.
+
+==== 3. Defaults That Grails 9 Announced for Grails 10
 
 Grails 9 added settings that keep the Grails 8 behavior by default, and its upgrade guide announces which defaults Grails 10 changes. None of them has changed on Grails 10 yet. Set each one explicitly while the application is on Grails 9, so that the upgrade changes nothing unannounced:
 
