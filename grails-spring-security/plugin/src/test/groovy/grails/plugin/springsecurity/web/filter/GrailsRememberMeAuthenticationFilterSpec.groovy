@@ -25,11 +25,15 @@ import org.springframework.mock.web.MockFilterChain
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.authentication.AuthenticationManager
+import org.springframework.security.authentication.BadCredentialsException
 import org.springframework.security.authentication.RememberMeAuthenticationToken
 import org.springframework.security.authentication.TestingAuthenticationToken
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.authority.AuthorityUtils
+import org.springframework.security.core.context.SecurityContext
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.core.context.SecurityContextHolderStrategy
+import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository
@@ -291,7 +295,7 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         !requestCache.getRequest(request, response)
 
         where:
-        method << ['POST', 'PUT', 'PATCH', 'DELETE']
+        method << ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']
     }
 
     void 'an Ajax request goes on down the filter chain as the remembered user, with no redirect'() {
@@ -309,6 +313,69 @@ class GrailsRememberMeAuthenticationFilterSpec extends AbstractUnitSpec {
         0 * handler._
         chain.request != null
         SecurityContextHolder.context.authentication == rememberMe
+        !requestCache.getRequest(request, response)
+    }
+
+    void 'a null success handler is rejected, as the inherited setter rejects it'() {
+        when:
+        filterWith(null).authenticationSuccessHandler = null
+
+        then:
+        thrown(IllegalArgumentException)
+    }
+
+    void 'a success handler that fails the authentication is handled as Spring Security handles it'() {
+        given:
+        RememberMeServices rememberMeServices = Mock(RememberMeServices) {
+            autoLogin(_, _) >> rememberMe
+        }
+        AuthenticationManager authenticationManager = Stub(AuthenticationManager) {
+            authenticate(_) >> rememberMe
+        }
+        GrailsRememberMeAuthenticationFilter filter = new GrailsRememberMeAuthenticationFilter(authenticationManager, rememberMeServices, requestCache)
+        filter.authenticationSuccessHandler = { HttpServletRequest r, HttpServletResponse s, Authentication a ->
+            throw new BadCredentialsException('refused')
+        } as AuthenticationSuccessHandler
+        filter.afterPropertiesSet()
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        MockFilterChain chain = new MockFilterChain()
+
+        when:
+        filter.doFilter(request, response, chain)
+
+        then: 'the remember-me login is reported as failed, and the request goes on down the chain'
+        noExceptionThrown()
+        1 * rememberMeServices.loginFail(request, response)
+        chain.request.is(request)
+    }
+
+    void 'the login is read from the context holder strategy the filter was given'() {
+        given: 'a strategy of its own, which the static holder does not see'
+        SecurityContextHolderStrategy strategy = new SecurityContextHolderStrategy() {
+            SecurityContext context = new SecurityContextImpl()
+
+            void clearContext() {
+                context = new SecurityContextImpl()
+            }
+
+            SecurityContext createEmptyContext() {
+                new SecurityContextImpl()
+            }
+        }
+        AuthenticationSuccessHandler handler = Mock(AuthenticationSuccessHandler)
+        GrailsRememberMeAuthenticationFilter filter = filterWith(handler)
+        filter.securityContextHolderStrategy = strategy
+        MockHttpServletRequest request = new MockHttpServletRequest('GET', '/secure/page')
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        MockFilterChain chain = new MockFilterChain()
+
+        when:
+        filter.doFilter(request, response, chain)
+
+        then:
+        1 * handler.onAuthenticationSuccess(request, response, rememberMe)
+        chain.request == null
     }
 
     void 'without a success handler a GET goes on down the filter chain'() {

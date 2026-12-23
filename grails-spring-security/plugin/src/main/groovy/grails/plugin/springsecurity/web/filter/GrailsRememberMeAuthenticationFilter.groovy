@@ -29,11 +29,14 @@ import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.core.Authentication
+import org.springframework.security.core.AuthenticationException
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.core.context.SecurityContextHolderStrategy
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter
 import org.springframework.security.web.savedrequest.RequestCache
+import org.springframework.util.Assert
 
 import grails.plugin.springsecurity.SpringSecurityUtils
 
@@ -61,6 +64,9 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     private AuthenticationSuccessHandler redirectHandler
 
+    /** The strategy of Spring Security's filter, which keeps its own private. */
+    private SecurityContextHolderStrategy holderStrategy = SecurityContextHolder.contextHolderStrategy
+
     GrailsRememberMeAuthenticationFilter(AuthenticationManager authenticationManager, RememberMeServices rememberMeServices,
                                          RequestCache requestCache) {
         super(authenticationManager, rememberMeServices)
@@ -72,23 +78,46 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
      */
     @Override
     void setAuthenticationSuccessHandler(AuthenticationSuccessHandler successHandler) {
+        Assert.notNull(successHandler, 'successHandler cannot be null')
         this.redirectHandler = successHandler
+    }
+
+    @Override
+    void setSecurityContextHolderStrategy(SecurityContextHolderStrategy securityContextHolderStrategy) {
+        super.setSecurityContextHolderStrategy(securityContextHolderStrategy)
+        this.holderStrategy = securityContextHolderStrategy
     }
 
     @Override
     void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         // a request that is not authenticated yet is logged in by the remember-me cookie inside the call below, which runs
         // onSuccessfulAuthentication (and so the override of a subclass) and then the chain it is given
-        boolean authenticatedBefore = SecurityContextHolder.context.authentication != null
+        boolean authenticatedBefore = holderStrategy.context.authentication != null
         super.doFilter(request, response, { ServletRequest filteredRequest, ServletResponse filteredResponse ->
-            Authentication loggedIn = authenticatedBefore ? null : SecurityContextHolder.context.authentication
+            Authentication loggedIn = authenticatedBefore ? null : holderStrategy.context.authentication
             if (loggedIn && redirectHandler && redirects((HttpServletRequest) filteredRequest)) {
-                redirectHandler.onAuthenticationSuccess((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, loggedIn)
+                redirect((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, loggedIn, chain)
             }
             else {
                 chain.doFilter(filteredRequest, filteredResponse)
             }
         } as FilterChain)
+    }
+
+    /**
+     * Calls the success handler, and treats an {@link AuthenticationException} from it as Spring Security's filter does,
+     * which calls its handler where it also handles a failed remember-me login.
+     */
+    private void redirect(HttpServletRequest request, HttpServletResponse response, Authentication loggedIn,
+                          FilterChain chain) throws IOException, ServletException {
+        try {
+            redirectHandler.onAuthenticationSuccess(request, response, loggedIn)
+        }
+        catch (AuthenticationException e) {
+            rememberMeServices.loginFail(request, response)
+            onUnsuccessfulAuthentication(request, response, e)
+            chain.doFilter(request, response)
+        }
     }
 
     @Override
