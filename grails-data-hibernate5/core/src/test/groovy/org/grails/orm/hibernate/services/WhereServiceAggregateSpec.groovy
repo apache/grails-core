@@ -334,6 +334,16 @@ class WhereServiceAggregateSpec extends Specification {
         list << ['criteria', 'projectionList']
     }
 
+    void "a data service @Where with of reads its own parameter named #name"() {
+        expect: 'the four elements of the list keep 1 to 4 in the average, which is 2.5; the two criteria of the block would keep 1 and 2'
+        found(query(service)) == expected
+
+        where:
+        name                                 | expected  | query
+        'criteria, as a receiver'            | [3, 4, 10] | { WsaReadingService s -> s.aboveAverageUpToSizeOf([4, 4, 4, 4]) }
+        'projectionList, as a value'         | [3]       | { WsaReadingService s -> s.aboveAverageBelowNumber(4) }
+    }
+
     void "an aggregate over an of block that declares a parameter keeps the parameter: #name"() {
         expect: 'the quantities are 1, 2, 3, 4 and 10, so the average of those below 10 is 2.5'
         found(query(new WsaReadingFinder())) == [3, 4, 10]
@@ -601,6 +611,12 @@ interface WsaReadingService {
 
     @Where({ qty > avg(qty).of { criteria.add(Restrictions.lt('qty', 10)) } })
     List<WsaReading> aboveAverageOfAddedToTheProperty()
+
+    @Where({ qty > avg(qty).of { lt('qty', 10); gt('qty', 0); le('qty', criteria.size()) } })
+    List<WsaReading> aboveAverageUpToSizeOf(List criteria)
+
+    @Where({ qty > avg(qty).of { lt('qty', projectionList) } && qty < projectionList })
+    List<WsaReading> aboveAverageBelowNumber(Integer projectionList)
 
     @Where({ qty < avg(qty).of { add(Restrictions.lt('qty', 10)) } })
     void deleteBelowAverageOfCriterionAdded()

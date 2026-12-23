@@ -170,6 +170,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     private Set<String> reservedParameterNames = Collections.emptySet();
     /** Whether the closure is the @Where of a data service, which is compiled statically. */
     private boolean dataServiceClosure;
+    /** The parameters of the data service method whose @Where is being transformed. */
+    private Set<String> methodParameterNames = Collections.emptySet();
     // the receivers that the transformation made, which tells them from a this that the application wrote
     private final Set<Expression> generatedReceivers = Collections.newSetFromMap(new IdentityHashMap<>());
 
@@ -629,13 +631,16 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     void transformClosureExpression(ClassNode classNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
         Set<String> previous = this.reservedParameterNames;
         boolean previousDataServiceClosure = this.dataServiceClosure;
+        Set<String> previousParameterNames = this.methodParameterNames;
         try {
             this.reservedParameterNames = new HashSet<>(reservedNames);
             this.dataServiceClosure = true;
+            this.methodParameterNames = new HashSet<>(reservedNames);
             transformClosureExpression(classNode, closureExpression);
         } finally {
             this.reservedParameterNames = previous;
             this.dataServiceClosure = previousDataServiceClosure;
+            this.methodParameterNames = previousParameterNames;
         }
     }
 
@@ -1282,7 +1287,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             if (ce.getCode() != null) {
                                 // the criteria calls that the transformation generated name the criteria this closure builds: the
                                 // owner is searched first, so a call without a receiver is the call of the enclosing criteria
-                                CriteriaCallReceiver receiver = new CriteriaCallReceiver(generatedReceivers, dataServiceClosure);
+                                CriteriaCallReceiver receiver = new CriteriaCallReceiver(generatedReceivers, dataServiceClosure, methodParameterNames);
                                 ce.getCode().visit(receiver);
                                 for (VariableExpression list : receiver.getListsTakenAsValues()) {
                                     addError("The " + list.getName() + " of an of block cannot be used as a value in the @Where of a data service, " +

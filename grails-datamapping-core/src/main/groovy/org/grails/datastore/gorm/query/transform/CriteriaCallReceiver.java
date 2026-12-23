@@ -69,11 +69,17 @@ final class CriteriaCallReceiver extends CodeVisitorSupport {
 
     private final Set<Expression> generatedReceivers;
     private final boolean applicationCalls;
+    private final Set<String> methodParameterNames;
     private final List<VariableExpression> listsTakenAsValues = new ArrayList<>();
 
-    CriteriaCallReceiver(Set<Expression> generatedReceivers, boolean applicationCalls) {
+    /**
+     * @param methodParameterNames the parameters of the data service method, which the closure reads by name and which a
+     *                             list of the criteria of the same name does not take the place of
+     */
+    CriteriaCallReceiver(Set<Expression> generatedReceivers, boolean applicationCalls, Set<String> methodParameterNames) {
         this.generatedReceivers = generatedReceivers;
         this.applicationCalls = applicationCalls;
+        this.methodParameterNames = methodParameterNames;
     }
 
     @Override
@@ -104,8 +110,9 @@ final class CriteriaCallReceiver extends CodeVisitorSupport {
         }
     }
 
-    private static boolean isQueryList(VariableExpression variable) {
-        return variable.getAccessedVariable() instanceof DynamicVariable && QUERY_PROPERTIES.contains(variable.getName());
+    private boolean isQueryList(VariableExpression variable) {
+        return variable.getAccessedVariable() instanceof DynamicVariable && QUERY_PROPERTIES.contains(variable.getName()) &&
+                !methodParameterNames.contains(variable.getName());
     }
 
     /** getDelegate() is a call on the closure, so a variable of the application named delegate cannot take its place. */

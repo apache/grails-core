@@ -60,7 +60,7 @@ class CriteriaCallReceiverSpec extends Specification {
         MethodCallExpression call = implicitCall(method)
 
         when:
-        call.visit(new CriteriaCallReceiver([] as Set, dataService))
+        call.visit(new CriteriaCallReceiver([] as Set, dataService, [] as Set))
 
         then:
         call.implicitThis == !moved
@@ -83,7 +83,7 @@ class CriteriaCallReceiverSpec extends Specification {
         receivers.add(generated)
 
         when:
-        call.visit(new CriteriaCallReceiver(receivers, false))
+        call.visit(new CriteriaCallReceiver(receivers, false, [] as Set))
 
         then:
         call.objectExpression.methodAsString == 'getDelegate'
@@ -94,7 +94,7 @@ class CriteriaCallReceiverSpec extends Specification {
         given:
         VariableExpression variable = new VariableExpression(name)
         variable.accessedVariable = accessed
-        CriteriaCallReceiver receiver = new CriteriaCallReceiver([] as Set, dataService)
+        CriteriaCallReceiver receiver = new CriteriaCallReceiver([] as Set, dataService, [] as Set)
 
         when:
         variable.visit(receiver)
@@ -109,6 +109,27 @@ class CriteriaCallReceiverSpec extends Specification {
         'criteria'       | new DynamicVariable(name, false)  | false       | false
         'criteria'       | new VariableExpression(name)      | true        | false
         'qty'            | new DynamicVariable(name, false)  | true        | false
+    }
+
+    @Unroll
+    void "a parameter of the service method named #name is not taken for the list of the criteria"() {
+        given:
+        VariableExpression variable = new VariableExpression(name)
+        variable.accessedVariable = new DynamicVariable(name, false)
+        MethodCallExpression call = new MethodCallExpression(variable, 'size', new ArgumentListExpression())
+        call.implicitThis = false
+        CriteriaCallReceiver receiver = new CriteriaCallReceiver([] as Set, true, [name] as Set)
+
+        when:
+        variable.visit(receiver)
+        call.visit(receiver)
+
+        then:
+        receiver.listsTakenAsValues.empty
+        call.objectExpression.is(variable)
+
+        where:
+        name << ['criteria', 'projectionList']
     }
 
     private static MethodCallExpression implicitCall(String method) {
