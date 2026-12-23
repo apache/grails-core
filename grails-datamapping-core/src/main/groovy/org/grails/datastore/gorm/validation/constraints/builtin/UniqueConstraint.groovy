@@ -36,6 +36,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.ToOne
+import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundException
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.reflect.EntityReflector
 
@@ -137,13 +138,14 @@ class UniqueConstraint extends AbstractConstraint {
 
     /**
      * The datastore of the entity class, or {@code null} when none is registered for it, as for a validator used
-     * before GORM is started or for a class that is not an entity.
+     * before GORM is started or for a class that is not an entity, or when it takes a tenant to find one and there is
+     * none.
      */
     private static Datastore datastoreOf(Class<?> entityClass) {
         try {
             return GormRegistry.findDatastore(entityClass)
         }
-        catch (IllegalStateException | IllegalArgumentException ignored) {
+        catch (IllegalStateException | IllegalArgumentException | TenantNotFoundException ignored) {
             return null
         }
     }

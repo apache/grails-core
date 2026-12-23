@@ -25,7 +25,14 @@ import org.springframework.context.support.StaticMessageSource
 import org.springframework.validation.BeanPropertyBindingResult
 import org.springframework.validation.Errors
 
+import grails.gorm.MultiTenant
+import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.gorm.validation.constraints.builtin.UniqueConstraint
+import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
+import org.grails.datastore.mapping.multitenancy.MultiTenantCapableDatastore
+import org.grails.datastore.mapping.multitenancy.TenantResolver
+import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundException
 
 /**
  * A {@code null} value of a {@code unique} constraint that does not read nulls as values is not checked, and nothing
@@ -55,6 +62,34 @@ class UniqueConstraintNullValueSpec extends Specification {
         'that reads wildcard'             | [group: 'other', nulls: 'wildcard']
         'that reads skip'                 | [group: 'other', nulls: 'skip']
     }
+
+    void 'a null value of the unique constraint of a multi tenant class needs no tenant'() {
+        given: 'a datastore per tenant, and no tenant to resolve'
+        GormRegistry.reset()
+        GormRegistry.instance.registerDatastore(ConnectionSource.DEFAULT, Mock(MultiTenantCapableDatastore) {
+            getMultiTenancyMode() >> MultiTenancySettings.MultiTenancyMode.DATABASE
+            getTenantResolver() >> Stub(TenantResolver) {
+                resolveTenantIdentifier() >> { throw new TenantNotFoundException('no tenant') }
+            }
+        })
+        UniqueNullTenantTarget target = new UniqueNullTenantTarget()
+        Errors errors = new BeanPropertyBindingResult(target, 'target')
+
+        when:
+        new UniqueConstraint(UniqueNullTenantTarget, 'name', true, new StaticMessageSource()).validate(target, null, errors)
+
+        then:
+        noExceptionThrown()
+        !errors.hasErrors()
+
+        cleanup:
+        GormRegistry.reset()
+    }
+}
+
+class UniqueNullTenantTarget implements MultiTenant<UniqueNullTenantTarget> {
+
+    String name
 }
 
 class UniqueNullValueTarget {
