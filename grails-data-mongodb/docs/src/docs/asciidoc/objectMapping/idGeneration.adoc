@@ -92,7 +92,7 @@ A stored row is one with the identifier that belongs to the same class. With dis
 * `save` or `merge` of an instance whose row was changed since it was read throws an `OptimisticLockingException`.
 * If the row was removed, the instance is inserted again.
 * An insert that was rejected or vetoed leaves the `version` as it was. A flush that fails also gives every instance it was updating its old `version` back, including one whose row was written before the failure: read that instance again before updating it.
-* A flush with an unacknowledged write concern cannot tell that a write was rejected, so it takes every write as made. An instance written by such a flush is not updated once the session no longer holds it: `save` and `merge` insert it. A serialized copy of the instance is not recognized as one.
+* A flush with an unacknowledged write concern cannot tell that a write was rejected, so it takes every write as made. Optimistic locking needs acknowledged writes: an instance whose insert was rejected by such a flush can update the stored row when it is saved later.
 
 The session knows an instance by its identifier. While it holds another instance with the same identifier, `save` updates that row, as before; use `insert` to have a duplicate rejected. An entity mapped with an unacknowledged write concern is not looked up: `save` inserts an instance that the session does not hold. A stateless entity is not looked up either: `save` updates it, as before, so use `insert` to store a new one.
 

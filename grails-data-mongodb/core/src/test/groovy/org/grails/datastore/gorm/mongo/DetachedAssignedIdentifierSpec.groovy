@@ -431,43 +431,6 @@ class DetachedAssignedIdentifierSpec extends GrailsDataTckSpec<GrailsDataMongoTc
         countries(Summit) == ['France']
     }
 
-    void "a duplicate inserted by an unacknowledged flush does not write over the stored row later"() {
-        given:
-        detachedCopy(Summit, 'Teide', 'Spain')
-        Summit duplicate = fresh(Summit, 'Teide', 'Italy')
-        duplicate.save()
-        manager.session.flush(WriteConcern.UNACKNOWLEDGED)
-        sleep(500)
-        manager.session.clear()
-
-        when:
-        duplicate.country = 'France'
-        duplicate.save(flush: true)
-
-        then:
-        thrown(MongoBulkWriteException)
-        countries(Summit) == ['Spain']
-    }
-
-    void "a stale update flushed unacknowledged does not write over the stored row later"() {
-        given:
-        Summit stale = detachedCopy(Summit, 'Teide', 'Spain')
-        changeStoredRow(Summit, 'Teide', 'France')
-        stale.country = 'Italy'
-        stale.save()
-        manager.session.flush(WriteConcern.UNACKNOWLEDGED)
-        sleep(500)
-        manager.session.clear()
-
-        when:
-        stale.country = 'Chile'
-        stale.save(flush: true)
-
-        then:
-        thrown(MongoBulkWriteException)
-        countries(Summit) == ['France']
-    }
-
     void "a detached subclass update does not write over a row that became another subclass"() {
         given:
         SummitVolcano volcano = detachedCopy(SummitVolcano, 'Teide', 'Spain')

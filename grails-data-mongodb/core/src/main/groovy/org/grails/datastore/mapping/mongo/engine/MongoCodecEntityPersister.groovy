@@ -200,7 +200,6 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                 AssignedIdVersion.tellsWhetherStored(entity) &&
                 createEntityAccess(entity, obj).getProperty(entity.version.name) != null &&
                 isWriteAcknowledged(entity) && !isSharedByTenants(entity) && !isScoped(entity) &&
-                !UnconfirmedInstances.contains(obj) &&
                 StoredRow.exists(getWriteCollection(entity), entity, id)
         if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false

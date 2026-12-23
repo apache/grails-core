@@ -66,7 +66,6 @@ import org.grails.datastore.mapping.mongo.engine.AssignedIdVersion
 import org.grails.datastore.mapping.mongo.engine.MongoCodecEntityPersister
 import org.grails.datastore.mapping.mongo.engine.MongoEntityPersister
 import org.grails.datastore.mapping.mongo.engine.StoredRow
-import org.grails.datastore.mapping.mongo.engine.UnconfirmedInstances
 import org.grails.datastore.mapping.mongo.engine.codecs.PersistentEntityCodec
 import org.grails.datastore.mapping.mongo.query.MongoQuery
 import org.grails.datastore.mapping.query.Query
@@ -291,12 +290,6 @@ class MongoCodecSession extends AbstractMongoSession {
                     if (!isAcknowledged) {
                         keepUpdateVersions(writes, updateWrites, updateVersions)
                         writes.each { WriteModel<?> write -> writtenInstances.add(updateWrites.get(write)?.nativeEntry) }
-                        writes.each { WriteModel<?> write ->
-                            Object instance = instanceOf(write, insertWrites, updateWrites)
-                            if (instance != null) {
-                                UnconfirmedInstances.add(instance)
-                            }
-                        }
                     }
 
                     if (!bulkWriteResult.wasAcknowledged() && isAcknowledged) {
@@ -314,12 +307,6 @@ class MongoCodecSession extends AbstractMongoSession {
                         }
                         keepUpdateVersions(writes, updateWrites, updateVersions)
                         writes.each { WriteModel<?> write -> writtenInstances.add(updateWrites.get(write)?.nativeEntry) }
-                        writes.each { WriteModel<?> write ->
-                            Object instance = instanceOf(write, insertWrites, updateWrites)
-                            if (instance != null) {
-                                UnconfirmedInstances.remove(instance)
-                            }
-                        }
                     }
                 }
             }
@@ -363,16 +350,6 @@ class MongoCodecSession extends AbstractMongoSession {
         for (WriteModel<?> write in written) {
             updateVersions.remove(updateWrites.get(write))
         }
-    }
-
-    // the instance of a write whose version tells whether it is stored, or null for any other write
-    private static Object instanceOf(WriteModel<?> write, Map<WriteModel, PendingInsert> insertWrites,
-                                     Map<WriteModel, PendingUpdate> updateWrites) {
-        PendingInsert insert = insertWrites.get(write)
-        if (insert != null) {
-            return AssignedIdVersion.tellsWhetherStored(insert.entity) ? insert.nativeEntry : null
-        }
-        updateWrites.get(write)?.nativeEntry
     }
 
     // each detached instance with the collection its row was looked up in
