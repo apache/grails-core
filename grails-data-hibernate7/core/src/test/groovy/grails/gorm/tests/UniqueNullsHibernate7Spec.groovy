@@ -32,6 +32,7 @@ import spock.lang.Shared
 import spock.lang.Unroll
 
 import grails.gorm.annotation.Entity
+import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.config.UniqueNulls
 
 /**
@@ -90,7 +91,7 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
         }
 
         then: 'the datastore says what the database does, and the validation agrees with the index'
-        manager.session.datastore.databaseUniqueNulls == reading
+        manager.session.datastore.databaseNullKeyStrategy.matchesNull() == (reading == UniqueNulls.VALUE)
         validationRejects == indexRejects
         indexRejects == (reading == UniqueNulls.VALUE)
 
@@ -129,7 +130,7 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
         }
 
         expect: 'the database stays what H2 is, and the setting decides the constraint without an option, wildcard when there is none'
-        manager.session.datastore.databaseUniqueNulls == UniqueNulls.SKIP
+        !manager.session.datastore.databaseNullKeyStrategy.matchesNull()
         UnqLanguageDefault.withNewSession { UnqLanguageDefault.withNewTransaction { !new UnqLanguageDefault(language: 'en', country: null).validate() } } == duplicate
 
         and: 'a constraint that asks for value keeps it whatever the setting says'
@@ -197,23 +198,23 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
         }
 
         then: 'both rows pass validation and are accepted by the database'
-        manager.session.datastore.entirelyNullKeyExempt == exempt
+        manager.session.datastore.databaseNullKeyStrategy == strategy
         emailValid
         compositeValid
         emailAccepted
         compositeAccepted
 
         where:
-        db         | container | exempt
-        'H2'       | null      | false
-        'Postgres' | postgres  | false
-        'MySQL'    | mysql     | false
-        'MariaDB'  | mariadb   | false
-        'Oracle'   | oracle    | true
+        db         | container | strategy
+        'H2'       | null      | NullKeyStrategy.SKIP
+        'Postgres' | postgres  | NullKeyStrategy.SKIP
+        'MySQL'    | mysql     | NullKeyStrategy.SKIP
+        'MariaDB'  | mariadb   | NullKeyStrategy.SKIP
+        'Oracle'   | oracle    | NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
     }
 
     @Unroll
-    void 'H2 in #h2Mode mode resolves uniqueNulls as #reading and allNullExempt as #allNullExempt'() {
+    void 'H2 in #h2Mode mode resolves to the #strategy strategy'() {
         given:
         manager.destroy()
         manager.grailsConfig = [
@@ -244,20 +245,19 @@ class UniqueNullsHibernate7Spec extends HibernateGormDatastoreSpec {
         }
 
         then: 'the datastore reflects the mode and validation agrees with the index'
-        manager.session.datastore.databaseUniqueNulls == reading
-        manager.session.datastore.isEntirelyNullKeyExempt() == allNullExempt
+        manager.session.datastore.databaseNullKeyStrategy == strategy
         validationRejects == indexRejects
         indexRejects == (reading == UniqueNulls.VALUE)
 
         where:
-        h2Mode        || reading             | allNullExempt
-        'Oracle'      || UniqueNulls.VALUE   | true
-        'MSSQLServer' || UniqueNulls.VALUE   | false
-        'Derby'       || UniqueNulls.VALUE   | false
-        'DB2'         || UniqueNulls.SKIP    | false
-        'PostgreSQL'  || UniqueNulls.SKIP    | false
-        'MySQL'       || UniqueNulls.SKIP    | false
-        'REGULAR'     || UniqueNulls.SKIP    | false
+        h2Mode        || reading             | strategy
+        'Oracle'      || UniqueNulls.VALUE   | NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        'MSSQLServer' || UniqueNulls.VALUE   | NullKeyStrategy.VALUE
+        'Derby'       || UniqueNulls.VALUE   | NullKeyStrategy.VALUE
+        'DB2'         || UniqueNulls.SKIP    | NullKeyStrategy.SKIP
+        'PostgreSQL'  || UniqueNulls.SKIP    | NullKeyStrategy.SKIP
+        'MySQL'       || UniqueNulls.SKIP    | NullKeyStrategy.SKIP
+        'REGULAR'     || UniqueNulls.SKIP    | NullKeyStrategy.SKIP
     }
 
     void 'a unique constraint with a Set group generates a composite unique index'() {

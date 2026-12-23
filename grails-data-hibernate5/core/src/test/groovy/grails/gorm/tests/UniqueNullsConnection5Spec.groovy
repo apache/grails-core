@@ -23,7 +23,7 @@ import spock.lang.AutoCleanup
 import spock.lang.Specification
 
 import grails.gorm.annotation.Entity
-import org.grails.datastore.mapping.config.UniqueNulls
+import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
 
@@ -76,7 +76,7 @@ class UniqueNullsConnection5Spec extends Specification {
             if (close) {
                 session.close()
             }
-            datastore.databaseUniqueNulls == UniqueNulls.VALUE
+            datastore.databaseNullKeyStrategy == NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
         }
 
         where:

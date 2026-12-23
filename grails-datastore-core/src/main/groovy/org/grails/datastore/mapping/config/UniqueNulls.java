@@ -50,8 +50,9 @@ public enum UniqueNulls {
 
     /**
      * The reading of the database's own unique index: {@link #SKIP} where the index treats {@code null}s as distinct,
-     * {@link #VALUE} where it compares them, so that the validation and the index agree. A datastore that does not
-     * know, or keeps no such index, reads {@link #VALUE}. It is selected, never the default.
+     * {@link #VALUE} where it compares them, so that the validation and the index agree. The datastore answers it with
+     * a {@link NullKeyStrategy}, which can also leave out a key that is {@code null} in every property, as Oracle does
+     * and as a datastore that keeps no such index answers. It is selected, never the default.
      */
     DATABASE;
 

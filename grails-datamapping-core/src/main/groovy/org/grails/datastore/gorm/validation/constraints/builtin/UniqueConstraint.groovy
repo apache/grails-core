@@ -27,6 +27,7 @@ import org.springframework.validation.Errors
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.mapping.config.Entity
+import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
@@ -113,20 +114,6 @@ class UniqueConstraint extends AbstractConstraint {
     }
 
     /**
-     * Resolves the selected reading: none is {@link UniqueNulls#WILDCARD}, and {@link UniqueNulls#DATABASE} is what
-     * the unique index of the datastore's database does.
-     */
-    protected static UniqueNulls resolveNulls(UniqueNulls selected, Datastore datastore) {
-        if (selected == null) {
-            return UniqueNulls.WILDCARD
-        }
-        if (selected == UniqueNulls.DATABASE) {
-            return datastore != null ? datastore.getDatabaseUniqueNulls() : UniqueNulls.VALUE
-        }
-        return selected
-    }
-
-    /**
      * The reading the mapping of the entity class selects, with {@code uniqueNulls} in its own mapping or in
      * {@code grails.gorm.default.mapping}, or {@code null} when it selects none or the class is not an entity.
      */
@@ -169,34 +156,27 @@ class UniqueConstraint extends AbstractConstraint {
     }
 
     /**
-     * Returns the reading of nulls for the validated object: what is selected for it, with
-     * {@link UniqueNulls#DATABASE} replaced by what the database of its datastore does.
+     * Returns what to do with the nulls of the validated object's key: the strategy of what is selected for it, or,
+     * for {@link UniqueNulls#DATABASE}, the one of the database of its datastore.
      */
-    private UniqueNulls readingOf(Object target) {
+    private NullKeyStrategy strategyOf(Object target) {
         UniqueNulls selected = selectedNulls(target)
-        selected == UniqueNulls.DATABASE ? resolveNulls(selected, datastoreOf(constraintOwningClass)) : selected
+        if (selected != UniqueNulls.DATABASE) {
+            return NullKeyStrategy.of(selected)
+        }
+        Datastore datastore = datastoreOf(constraintOwningClass)
+        datastore != null ? datastore.databaseNullKeyStrategy : NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
     }
 
     @Override
     protected void processValidate(Object target, Object propertyValue, Errors errors) {
         // a null constrained value is not a value to be unique, unless nulls are values; this is decided before the
         // entity is looked at, as the constraint did when a null value never reached it
-        Datastore datastore = null
-        UniqueNulls selected = nulls
-        UniqueNulls nullsReading = null
+        NullKeyStrategy strategy = null
         if (propertyValue == null) {
-            selected = selectedNulls(target)
-            if (selected == UniqueNulls.WILDCARD || selected == UniqueNulls.SKIP) {
+            strategy = strategyOf(target)
+            if (!strategy.matchesNull()) {
                 return
-            }
-            if (selected == UniqueNulls.VALUE) {
-                nullsReading = selected
-            } else {
-                datastore = datastoreOf(constraintOwningClass)
-                nullsReading = resolveNulls(selected, datastore)
-                if (nullsReading != UniqueNulls.VALUE) {
-                    return
-                }
             }
         }
 
@@ -230,20 +210,6 @@ class UniqueConstraint extends AbstractConstraint {
         String constraintPropertyName = this.constraintPropertyName
         List group = this.group
 
-        boolean isEntirelyNull = propertyValue == null
-        if (isEntirelyNull && !group.isEmpty()) {
-            for (prop in group) {
-                if (reflector.getProperty(target, prop.toString()) != null) {
-                    isEntirelyNull = false
-                    break
-                }
-            }
-        }
-        boolean explicitValue = selected == UniqueNulls.VALUE
-        if (isEntirelyNull && !explicitValue && (datastore == null || datastore.isEntirelyNullKeyExempt())) {
-            return
-        }
-
         if (target instanceof DirtyCheckable) {
             Boolean anyChanges = target.hasChanged(constraintPropertyName)
             for (prop in group) {
@@ -269,14 +235,20 @@ class UniqueConstraint extends AbstractConstraint {
             }
         }
 
-        if (nullsReading == null) {
-            for (prop in group) {
-                if (reflector.getProperty(target, prop.toString()) == null) {
-                    // read from the validated object, as for a null constrained value; the class that declares the
-                    // property only scopes the lookup
-                    nullsReading = readingOf(target)
-                    break
-                }
+        int groupNulls = 0
+        for (prop in group) {
+            if (reflector.getProperty(target, prop.toString()) == null) {
+                groupNulls++
+            }
+        }
+        if (propertyValue == null || groupNulls > 0) {
+            if (strategy == null) {
+                // decided for the validated object, as for a null constrained value; the class that declares the
+                // property only scopes the lookup
+                strategy = strategyOf(target)
+            }
+            if (!strategy.looksUpNullKey(propertyValue == null && groupNulls == group.size())) {
+                return
             }
         }
 
@@ -312,14 +284,11 @@ class UniqueConstraint extends AbstractConstraint {
                                 }
                             }
                             eq(propName, value)
-                        } else if (nullsReading == UniqueNulls.VALUE) {
+                        } else if (strategy.matchesNull()) {
                             // null is compared as a value: only a row whose value is also null conflicts
                             isNull(propName)
-                        } else if (nullsReading == UniqueNulls.SKIP) {
-                            // a null in the key is never a duplicate, as in a SQL unique predicate
-                            shouldValidate = false
                         }
-                        // UniqueNulls.WILDCARD: a null group value leaves its property out, so it matches every row
+                        // otherwise a null group value leaves its property out, so it matches every row
                     }
                 }
             }.id()

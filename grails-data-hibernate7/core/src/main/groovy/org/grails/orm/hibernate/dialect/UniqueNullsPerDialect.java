@@ -27,7 +27,7 @@ import org.hibernate.dialect.DB2zDialect;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.OracleDialect;
 
-import org.grails.datastore.mapping.config.UniqueNulls;
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 
 /**
  * How the unique index Hibernate creates for a {@code unique} constraint with a group treats a {@code null} in the key,
@@ -36,42 +36,40 @@ import org.grails.datastore.mapping.config.UniqueNulls;
  * <li>{@link #ORACLE} and {@link #DB2}: Oracle indexes a row that has a {@code null} in some of the key columns and
  * compares its other columns, so {@code ('en', null)} twice is a violation, and only a key that is {@code null} in
  * every column is left out. Db2 for Linux, UNIX and Windows comes to the same: Hibernate creates the index with
- * {@code exclude null keys}. A {@code null} is a value: {@link UniqueNulls#VALUE}.</li>
+ * {@code exclude null keys}. A {@code null} is a value: {@link NullKeyStrategy#VALUE_UNLESS_ENTIRELY_NULL}.</li>
  * <li>{@link #DB2_IBM_I}, {@link #DB2_ZOS} and {@link #DEFAULT}: H2, PostgreSQL, MySQL and MariaDB treat {@code null}s
  * as distinct, so such a row never conflicts. SQL Server compares them, but Hibernate renders the index for a nullable
  * key as a filtered unique index that leaves the rows with a {@code null} out, which comes to the same, and on Db2 for
  * IBM i and z/OS as {@code create unique where not null index}, under which {@code null}s are not equal.
- * {@link UniqueNulls#SKIP}.</li>
+ * {@link NullKeyStrategy#SKIP}.</li>
  * </ul>
  *
  * @since 8.1
  */
 public enum UniqueNullsPerDialect {
 
-    ORACLE(UniqueNulls.VALUE, true, OracleDialect.class),
+    ORACLE(NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL, OracleDialect.class),
 
     // Db2 for IBM i and z/OS: `create unique where not null index`, under which nulls are not equal; their dialects
     // extend the one for Linux, UNIX and Windows, so they come first
-    DB2_IBM_I(UniqueNulls.SKIP, false, DB2iDialect.class),
+    DB2_IBM_I(NullKeyStrategy.SKIP, DB2iDialect.class),
 
-    DB2_ZOS(UniqueNulls.SKIP, false, DB2zDialect.class),
+    DB2_ZOS(NullKeyStrategy.SKIP, DB2zDialect.class),
 
     // Db2 for Linux, UNIX and Windows: `exclude null keys` leaves out only a key that is null in every column
-    DB2(UniqueNulls.VALUE, true, DB2Dialect.class),
+    DB2(NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL, DB2Dialect.class),
 
     // Compatibility modes (e.g. H2 in MODE=MSSQLServer or MODE=Derby) where all keys including all-null are compared
-    COMPARE_ALL(UniqueNulls.VALUE, false),
+    COMPARE_ALL(NullKeyStrategy.VALUE),
 
-    DEFAULT(UniqueNulls.SKIP, false, Dialect.class);
+    DEFAULT(NullKeyStrategy.SKIP, Dialect.class);
 
-    private final UniqueNulls uniqueNulls;
-    private final boolean entirelyNullKeyExempt;
+    private final NullKeyStrategy nullKeyStrategy;
     private final Class<? extends Dialect>[] dialectClasses;
 
     @SafeVarargs
-    UniqueNullsPerDialect(UniqueNulls uniqueNulls, boolean entirelyNullKeyExempt, Class<? extends Dialect>... dialectClasses) {
-        this.uniqueNulls = uniqueNulls;
-        this.entirelyNullKeyExempt = entirelyNullKeyExempt;
+    UniqueNullsPerDialect(NullKeyStrategy nullKeyStrategy, Class<? extends Dialect>... dialectClasses) {
+        this.nullKeyStrategy = nullKeyStrategy;
         this.dialectClasses = dialectClasses;
     }
 
@@ -169,11 +167,7 @@ public enum UniqueNullsPerDialect {
                 dialect.getClass().getSimpleName().startsWith("H2");
     }
 
-    public UniqueNulls uniqueNulls() {
-        return uniqueNulls;
-    }
-
-    public boolean isEntirelyNullKeyExempt() {
-        return entirelyNullKeyExempt;
+    public NullKeyStrategy nullKeyStrategy() {
+        return nullKeyStrategy;
     }
 }

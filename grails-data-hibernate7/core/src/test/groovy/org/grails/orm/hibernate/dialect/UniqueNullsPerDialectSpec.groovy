@@ -31,6 +31,7 @@ import org.hibernate.dialect.SQLServerDialect
 import spock.lang.Specification
 import spock.lang.Unroll
 
+import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.config.UniqueNulls
 
 class UniqueNullsPerDialectSpec extends Specification {
@@ -38,8 +39,7 @@ class UniqueNullsPerDialectSpec extends Specification {
     @Unroll
     void '#dialect.class.simpleName reads a null in a unique key as #expected with all-null exempt #allNullExempt'() {
         expect:
-        UniqueNullsPerDialect.forDialect(dialect).uniqueNulls() == expected
-        UniqueNullsPerDialect.forDialect(dialect).isEntirelyNullKeyExempt() == allNullExempt
+        UniqueNullsPerDialect.forDialect(dialect).nullKeyStrategy() == strategy(expected, allNullExempt)
 
         where:
         dialect                 || expected          | allNullExempt
@@ -58,8 +58,7 @@ class UniqueNullsPerDialectSpec extends Specification {
     @Unroll
     void 'H2 with #url reads nulls as #expected with all-null exempt #allNullExempt'() {
         expect:
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), url).uniqueNulls() == expected
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), url).isEntirelyNullKeyExempt() == allNullExempt
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), url).nullKeyStrategy() == strategy(expected, allNullExempt)
 
         where:
         url                                 || expected          | allNullExempt
@@ -86,8 +85,7 @@ class UniqueNullsPerDialectSpec extends Specification {
     @Unroll
     void 'H2 with mode #mode reads nulls as #expected with all-null exempt #allNullExempt'() {
         expect:
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), null, mode).uniqueNulls() == expected
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), null, mode).isEntirelyNullKeyExempt() == allNullExempt
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), null, mode).nullKeyStrategy() == strategy(expected, allNullExempt)
 
         where:
         mode          || expected          | allNullExempt
@@ -103,8 +101,22 @@ class UniqueNullsPerDialectSpec extends Specification {
 
     void 'the runtime mode of H2 wins over the MODE of its URL'() {
         expect:
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db;MODE=Oracle', 'REGULAR').uniqueNulls() == UniqueNulls.SKIP
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db', 'Oracle').uniqueNulls() == UniqueNulls.VALUE
-        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db;MODE=Oracle', ' ').uniqueNulls() == UniqueNulls.VALUE
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db;MODE=Oracle', 'REGULAR').nullKeyStrategy() == NullKeyStrategy.SKIP
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db', 'Oracle').nullKeyStrategy() == NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), 'jdbc:h2:mem:db;MODE=Oracle', ' ').nullKeyStrategy() == NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+    }
+
+    void 'the mode of a URL applies to H2 only, a mode name may be padded, and no dialect reads as the default'() {
+        expect:
+        UniqueNullsPerDialect.forDialect(new PostgreSQLDialect(), 'jdbc:h2:mem:db;MODE=Oracle').nullKeyStrategy() == NullKeyStrategy.SKIP
+        UniqueNullsPerDialect.forDialect(new H2Dialect(), null, ' Oracle ').nullKeyStrategy() == NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        UniqueNullsPerDialect.forDialect(null) == UniqueNullsPerDialect.DEFAULT
+    }
+
+    private static NullKeyStrategy strategy(UniqueNulls reading, boolean allNullExempt) {
+        if (reading == UniqueNulls.SKIP) {
+            return NullKeyStrategy.SKIP
+        }
+        allNullExempt ? NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL : NullKeyStrategy.VALUE
     }
 }

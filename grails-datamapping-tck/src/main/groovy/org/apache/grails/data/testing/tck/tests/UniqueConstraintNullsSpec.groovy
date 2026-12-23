@@ -34,7 +34,7 @@ import org.apache.grails.data.testing.tck.domains.UniqueNullKeyNamedProperty
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeySkip
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyValue
 import org.apache.grails.data.testing.tck.domains.UniqueNullKeyWildcard
-import org.grails.datastore.mapping.config.UniqueNulls
+import org.grails.datastore.mapping.config.NullKeyStrategy
 
 /**
  * How the {@code unique} constraint reads a {@code null} in a composite key, per reading: the same rows and the same
@@ -137,18 +137,18 @@ class UniqueConstraintNullsSpec extends GrailsDataTckSpec {
     @Unroll
     void 'a constraint that asks for the database reading follows it for the probe (#language, #country)'() {
         given:
-        UniqueNulls databaseReading = manager.session.datastore.databaseUniqueNulls
-        boolean entirelyNullExempt = manager.session.datastore.entirelyNullKeyExempt
+        NullKeyStrategy database = manager.session.datastore.databaseNullKeyStrategy
         [['en', 'US'], ['en', null], [null, 'US'], [null, null]].each { String l, String c ->
             UniqueNullKeyDatabase.newInstance(language: l, country: c).save(validate: false, flush: true)
         }
 
-        expect: 'the datastore answers SKIP or VALUE, and the constraint reads the same'
-        databaseReading in [UniqueNulls.SKIP, UniqueNulls.VALUE]
+        expect: 'the datastore answers what its database does with a null key, and the constraint does the same'
+        database != NullKeyStrategy.WILDCARD
         !new UniqueNullKeyDatabase(language: language, country: country).validate() ==
-                (databaseReading == UniqueNulls.VALUE
-                        ? ((language == null && country == null && entirelyNullExempt) ? skipConflicts : valueConflicts)
-                        : skipConflicts)
+                (database == NullKeyStrategy.SKIP
+                        || (database == NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL && language == null && country == null)
+                        ? skipConflicts
+                        : valueConflicts)
 
         where:
         language | country || valueConflicts | skipConflicts

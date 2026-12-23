@@ -29,7 +29,7 @@ import org.hibernate.dialect.Oracle9Dialect;
 import org.hibernate.dialect.SQLServerDialect;
 import org.hibernate.dialect.SybaseDialect;
 
-import org.grails.datastore.mapping.config.UniqueNulls;
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 
 /**
  * How the unique index Hibernate creates for a {@code unique} constraint with a group treats a {@code null} in the key,
@@ -37,41 +37,39 @@ import org.grails.datastore.mapping.config.UniqueNulls;
  * <ul>
  * <li>{@link #ORACLE}: Oracle indexes a row that has a {@code null} in some of the key columns and compares its
  * other columns, so {@code ('en', null)} twice is a violation, and only a key that is {@code null} in every column is
- * left out. A {@code null} is a value: {@link UniqueNulls#VALUE}. The deprecated {@code OracleDialect} and
+ * left out. A {@code null} is a value: {@link NullKeyStrategy#VALUE_UNLESS_ENTIRELY_NULL}. The deprecated {@code OracleDialect} and
  * {@code Oracle9Dialect} extend {@code Dialect} directly, so they are matched as well as {@code Oracle8iDialect}.</li>
  * <li>{@link #SQL_SERVER} and {@link #SYBASE}: Hibernate 5.6 has no filtered-index delegate, so these dialects get
  * the plain {@code alter table ... add constraint ... unique (...)} of {@code DefaultUniqueDelegate}, and a plain
  * unique constraint compares {@code null}s on SQL Server and, for Sybase, treats them as equal as well, so
- * {@code ('en', null)} twice is a violation: {@link UniqueNulls#VALUE}.</li>
+ * {@code ('en', null)} twice is a violation: {@link NullKeyStrategy#VALUE}.</li>
  * <li>{@link #DB2}: the {@code DB2UniqueDelegate} of every Db2 dialect of Hibernate 5 renders the constraint over a
  * nullable key as a plain {@code create unique index}, which treats a {@code null} as any other value on Db2 for
- * Linux, UNIX and Windows, IBM i and z/OS alike: {@link UniqueNulls#VALUE}.</li>
+ * Linux, UNIX and Windows, IBM i and z/OS alike: {@link NullKeyStrategy#VALUE}.</li>
  * <li>{@link #DEFAULT}: H2, PostgreSQL, MySQL and MariaDB treat {@code null}s as distinct, so such a row never
- * conflicts. {@link UniqueNulls#SKIP}.</li>
+ * conflicts. {@link NullKeyStrategy#SKIP}.</li>
  * </ul>
  *
  * @since 8.1
  */
 public enum UniqueNullsPerDialect {
 
-    ORACLE(UniqueNulls.VALUE, true, Oracle8iDialect.class, Oracle9Dialect.class),
+    ORACLE(NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL, Oracle8iDialect.class, Oracle9Dialect.class),
 
-    SQL_SERVER(UniqueNulls.VALUE, false, SQLServerDialect.class),
+    SQL_SERVER(NullKeyStrategy.VALUE, SQLServerDialect.class),
 
-    SYBASE(UniqueNulls.VALUE, false, SybaseDialect.class),
+    SYBASE(NullKeyStrategy.VALUE, SybaseDialect.class),
     // every Db2 dialect of Hibernate 5 creates a plain unique index, which compares null values
-    DB2(UniqueNulls.VALUE, false, DB2Dialect.class),
+    DB2(NullKeyStrategy.VALUE, DB2Dialect.class),
 
-    DEFAULT(UniqueNulls.SKIP, false, Dialect.class);
+    DEFAULT(NullKeyStrategy.SKIP, Dialect.class);
 
-    private final UniqueNulls uniqueNulls;
-    private final boolean entirelyNullKeyExempt;
+    private final NullKeyStrategy nullKeyStrategy;
     private final Class<? extends Dialect>[] dialectClasses;
 
     @SafeVarargs
-    UniqueNullsPerDialect(UniqueNulls uniqueNulls, boolean entirelyNullKeyExempt, Class<? extends Dialect>... dialectClasses) {
-        this.uniqueNulls = uniqueNulls;
-        this.entirelyNullKeyExempt = entirelyNullKeyExempt;
+    UniqueNullsPerDialect(NullKeyStrategy nullKeyStrategy, Class<? extends Dialect>... dialectClasses) {
+        this.nullKeyStrategy = nullKeyStrategy;
         this.dialectClasses = dialectClasses;
     }
 
@@ -164,11 +162,7 @@ public enum UniqueNullsPerDialect {
                 dialect.getClass().getSimpleName().startsWith("H2");
     }
 
-    public UniqueNulls uniqueNulls() {
-        return uniqueNulls;
-    }
-
-    public boolean isEntirelyNullKeyExempt() {
-        return entirelyNullKeyExempt;
+    public NullKeyStrategy nullKeyStrategy() {
+        return nullKeyStrategy;
     }
 }

@@ -54,7 +54,8 @@ class UniqueNullsSpec extends Specification {
             NullsFolderSkip,
             NullsFolderValue,
             NullsSingleProperty,
-            NullsSinglePropertyValue
+            NullsSinglePropertyValue,
+            NullsSinglePropertyDatabase
     )
 
     def setup() {
@@ -99,6 +100,14 @@ class UniqueNullsSpec extends Specification {
         !new NullsSinglePropertyValue(email: null).validate()
     }
 
+    void 'a unique property without a group that reads the database allows multiple nulls where no index is kept'() {
+        given:
+        new NullsSinglePropertyDatabase(email: null).save(validate: false, flush: true)
+
+        expect: 'a key that is null in every property is exempt'
+        new NullsSinglePropertyDatabase(email: null).validate()
+    }
+
     @Unroll
     void 'with the #reading reading the probes of a folder name grouped by its nullable parent conflict as #conflicts'() {
         given:
@@ -133,7 +142,7 @@ class UniqueNullsSpec extends Specification {
 
     void 'a datastore without a unique index of its own reads nulls as values for database'() {
         expect:
-        datastore.databaseUniqueNulls == UniqueNulls.VALUE
+        datastore.databaseNullKeyStrategy.matchesNull()
     }
 
     @Unroll
@@ -512,5 +521,15 @@ class NullsSinglePropertyValue {
 
     static constraints = {
         email(nullable: true, unique: [nulls: 'value'])
+    }
+}
+
+@Entity
+class NullsSinglePropertyDatabase {
+
+    String email
+
+    static constraints = {
+        email(nullable: true, unique: [nulls: 'database'])
     }
 }

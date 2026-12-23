@@ -23,7 +23,7 @@ import groovy.lang.Closure;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ConfigurableApplicationContext;
 
-import org.grails.datastore.mapping.config.UniqueNulls;
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.services.ServiceRegistry;
 
@@ -88,26 +88,15 @@ public interface Datastore extends ServiceRegistry {
     boolean isSchemaless();
 
     /**
-     * How the unique index of the database this datastore keeps treats a {@code null} in a composite key: {@link UniqueNulls#SKIP}
-     * where nulls are distinct, {@link UniqueNulls#VALUE} where they are compared. A datastore that keeps no such index,
-     * or does not know the database, answers {@link UniqueNulls#VALUE}.
+     * What the unique index of the database this datastore keeps does with a key that has a {@code null} in it, for a
+     * constraint that reads {@code database}. A datastore that does not override this, such as one that
+     * keeps no such index, compares nulls except in a key that is {@code null} in every column.
      *
-     * @return {@link UniqueNulls#SKIP} or {@link UniqueNulls#VALUE}
+     * @return {@link NullKeyStrategy#SKIP}, {@link NullKeyStrategy#VALUE} or
+     *         {@link NullKeyStrategy#VALUE_UNLESS_ENTIRELY_NULL}
      */
-    default UniqueNulls getDatabaseUniqueNulls() {
-        return UniqueNulls.VALUE;
-    }
-
-    /**
-     * Whether the unique index of the database this datastore keeps omits a key that is {@code null} in every
-     * column, or the datastore does not have a unique index of its own (such as {@code MongoDatastore},
-     * {@code Neo4jDatastore} or {@code SimpleMapDatastore}), so that two rows whose unique key is entirely null
-     * do not conflict.
-     *
-     * @return {@code true} if entirely-null unique keys are exempt from uniqueness checks under the database reading
-     */
-    default boolean isEntirelyNullKeyExempt() {
-        return true;
+    default NullKeyStrategy getDatabaseNullKeyStrategy() {
+        return NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL;
     }
 
     /**

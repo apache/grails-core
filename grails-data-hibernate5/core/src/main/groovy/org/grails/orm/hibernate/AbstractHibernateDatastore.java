@@ -59,8 +59,8 @@ import org.grails.datastore.gorm.events.AutoTimestampEventListener;
 import org.grails.datastore.gorm.jdbc.schema.DefaultSchemaHandler;
 import org.grails.datastore.gorm.jdbc.schema.SchemaHandler;
 import org.grails.datastore.gorm.validation.registry.support.ValidatorRegistries;
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 import org.grails.datastore.mapping.config.Settings;
-import org.grails.datastore.mapping.config.UniqueNulls;
 import org.grails.datastore.mapping.core.AbstractDatastore;
 import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.core.DatastoreAware;
@@ -302,13 +302,8 @@ public abstract class AbstractHibernateDatastore extends AbstractDatastore imple
      * key; see {@link UniqueNullsPerDialect}.
      */
     @Override
-    public UniqueNulls getDatabaseUniqueNulls() {
-        return getResolvedUniqueNulls().uniqueNulls();
-    }
-
-    @Override
-    public boolean isEntirelyNullKeyExempt() {
-        return getResolvedUniqueNulls().isEntirelyNullKeyExempt();
+    public NullKeyStrategy getDatabaseNullKeyStrategy() {
+        return getResolvedUniqueNulls().nullKeyStrategy();
     }
 
     protected UniqueNullsPerDialect getResolvedUniqueNulls() {

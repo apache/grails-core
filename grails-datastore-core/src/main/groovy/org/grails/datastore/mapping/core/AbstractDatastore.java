@@ -120,11 +120,6 @@ public abstract class AbstractDatastore implements Datastore, StatelessDatastore
         this(mappingContext, mapToPropertyResolver(connectionDetails), ctx, cacheAdapterRepository);
     }
 
-    @Override
-    public boolean isEntirelyNullKeyExempt() {
-        return true;
-    }
-
     protected static PropertyResolver mapToPropertyResolver(Map<String, Object> connectionDetails) {
         return DatastoreUtils.createPropertyResolver(connectionDetails);
     }

@@ -95,7 +95,7 @@ import org.grails.datastore.gorm.validation.constraints.MappingContextAwareConst
 import org.grails.datastore.gorm.validation.constraints.builtin.UniqueConstraint;
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry;
 import org.grails.datastore.gorm.validation.registry.support.ValidatorRegistries;
-import org.grails.datastore.mapping.config.UniqueNulls;
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 import org.grails.datastore.mapping.core.AbstractDatastore;
 import org.grails.datastore.mapping.core.ConnectionNotFoundException;
 import org.grails.datastore.mapping.core.Datastore;
@@ -1001,13 +1001,8 @@ public class HibernateDatastore extends AbstractDatastore
      * key; see {@link UniqueNullsPerDialect}.
      */
     @Override
-    public UniqueNulls getDatabaseUniqueNulls() {
-        return getResolvedUniqueNulls().uniqueNulls();
-    }
-
-    @Override
-    public boolean isEntirelyNullKeyExempt() {
-        return getResolvedUniqueNulls().isEntirelyNullKeyExempt();
+    public NullKeyStrategy getDatabaseNullKeyStrategy() {
+        return getResolvedUniqueNulls().nullKeyStrategy();
     }
 
     protected UniqueNullsPerDialect getResolvedUniqueNulls() {
