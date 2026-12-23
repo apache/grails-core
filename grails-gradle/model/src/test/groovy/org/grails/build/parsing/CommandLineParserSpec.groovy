@@ -162,6 +162,23 @@ class CommandLineParserSpec extends Specification {
             cl.optionValue('host') == "localhost"
     }
 
+    void "Test parse command preserves the value of #assignment"() {
+        when:
+            def parser = new CommandLineParser()
+            def cl = parser.parse("create-app", "demo", assignment)
+
+        then:
+            cl.commandName == 'create-app'
+            cl.remainingArgs == ['demo']
+            cl.hasOption(name)
+            cl.optionValue(name) == value
+
+        where:
+            assignment    | name       | value
+            '--features=' | 'features' | ''
+            '--token=a=b' | 'token'    | 'a=b'
+    }
+
     void "Test parse command with environment, sys props, arguments and undeclared options with values no equals"() {
         when:
         def parser = new CommandLineParser()
