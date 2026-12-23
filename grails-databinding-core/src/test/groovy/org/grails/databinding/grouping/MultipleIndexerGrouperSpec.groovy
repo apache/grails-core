@@ -50,6 +50,14 @@ class MultipleIndexerGrouperSpec extends Specification {
         group(grouper(), ['cells[a]': [data: 'id'], 'cells[a][other]': 'title']) == ['cells[a]': [data: 'id', other: 'title']]
     }
 
+    void 'maps supplied under both spellings are merged in the order of the source, and one that is not a map keeps the names'() {
+        expect:
+        group(grouper(), ['cells[a]': [data: 'first'], "cells['a']": [data: 'second'], 'cells[a][other]': 'x']) ==
+                ['cells[a]': [data: 'second', other: 'x']]
+        group(grouper(), ["cells['a']": [data: 'first'], 'cells[a]': null, 'cells[a][other]': 'x']) ==
+                ["cells['a']": [data: 'first'], 'cells[a]': null, 'cells[a][other]': 'x']
+    }
+
     void 'the entries win over a key of the supplied map'() {
         expect:
         group(grouper(), ['cells[a]': [data: 'old', keep: 'k'], 'cells[a][data]': 'new']) == ['cells[a]': [data: 'new', keep: 'k']]

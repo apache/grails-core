@@ -58,7 +58,9 @@ final class MultipleIndexerGrouper {
                 grouped[name] = valueOf(name)
             }
         }
-        elements.values().each { it.putInto(grouped) }
+        // the keys of the source by the element they spell, read once: no element adds a key that spells another one
+        Map<String, List<String>> spellings = grouped.keySet().groupBy { String key -> MultipleIndexerName.unquotedLastIndex(key) }
+        elements.values().each { it.putInto(grouped, spellings[it.key] ?: []) }
         grouped
     }
 

@@ -47,9 +47,11 @@ final class GroupedElement {
      * Puts the element in the source that is being grouped. A map that the source supplies for the element, under either
      * spelling of its index ({@code cells['a']} or {@code cells[a]}), is extended by the entries, which win over its keys. When
      * the source supplies the element as anything else, null included, the names stay as they were.
+     *
+     * @param grouped the source that is being grouped
+     * @param supplied the keys of the source that spell this element, in the order of the source
      */
-    void putInto(Map<String, Object> grouped) {
-        List<String> supplied = grouped.keySet().findAll { MultipleIndexerName.unquotedLastIndex(it) == key }.toList()
+    void putInto(Map<String, Object> grouped, List<String> supplied) {
         if (supplied.any { !(grouped[it] instanceof Map) }) {
             grouped << names
         } else {

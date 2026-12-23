@@ -35,7 +35,7 @@ class GroupedElementSpec extends Specification {
         Map<String, Object> grouped = [x: 1]
 
         when:
-        element('columns[0]', ['columns[0][data]': 'a', 'columns[0][other]': 'b']).putInto(grouped)
+        putInto(element('columns[0]', ['columns[0][data]': 'a', 'columns[0][other]': 'b']), grouped)
 
         then:
         grouped == [x: 1, 'columns[0]': [data: 'a', other: 'b']]
@@ -48,7 +48,7 @@ class GroupedElementSpec extends Specification {
         Map<String, Object> grouped = [(supplied): [data: 'id']]
 
         when:
-        element('cells[a]', [(entry): 'title']).putInto(grouped)
+        putInto(element('cells[a]', [(entry): 'title']), grouped)
 
         then:
         grouped == ['cells[a]': [data: 'id', other: 'title']]
@@ -66,7 +66,7 @@ class GroupedElementSpec extends Specification {
         Map<String, Object> grouped = ['cells[a]': [data: 'old', keep: 'k']]
 
         when:
-        element('cells[a]', ['cells[a][data]': 'new']).putInto(grouped)
+        putInto(element('cells[a]', ['cells[a][data]': 'new']), grouped)
 
         then:
         grouped == ['cells[a]': [data: 'new', keep: 'k']]
@@ -78,7 +78,7 @@ class GroupedElementSpec extends Specification {
         Map<String, Object> grouped = ['cells[a]': value]
 
         when:
-        element('cells[a]', ['cells[a][data]': 'x', 'cells[a][other]': 'y']).putInto(grouped)
+        putInto(element('cells[a]', ['cells[a][data]': 'x', 'cells[a][other]': 'y']), grouped)
 
         then:
         grouped == ['cells[a]': value, 'cells[a][data]': 'x', 'cells[a][other]': 'y']
@@ -96,9 +96,12 @@ class GroupedElementSpec extends Specification {
         Map<String, Object> grouped = ['cells[b]': [data: 'b']]
 
         when:
-        element('cells[a]', ['cells[a][data]': 'x']).putInto(grouped)
+        putInto(element('cells[a]', ['cells[a][data]': 'x']), grouped)
 
         then:
         grouped == ['cells[b]': [data: 'b'], 'cells[a]': [data: 'x']]
+    }
+    private static void putInto(GroupedElement element, Map<String, Object> grouped) {
+        element.putInto(grouped, grouped.keySet().findAll { MultipleIndexerName.unquotedLastIndex(it) == element.key }.toList())
     }
 }
