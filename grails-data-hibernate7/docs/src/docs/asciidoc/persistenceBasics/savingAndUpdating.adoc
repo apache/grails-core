@@ -16,10 +16,8 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics-savingAndUpdating]]
-== Saving and Updating
 
-=== Saving
+==== Saving
 
 Call `save()` on a domain instance to persist it. GORM delegates to Hibernate's `Session.saveOrUpdate()`:
 
@@ -39,7 +37,7 @@ if (!book.save()) {
 }
 ----
 
-=== Fail on Error
+==== Fail on Error
 
 Use `failOnError: true` to throw a `ValidationException` instead of returning `null`:
 
@@ -48,7 +46,7 @@ Use `failOnError: true` to throw a `ValidationException` instead of returning `n
 book.save(failOnError: true)    // throws ValidationException on constraint violation
 ----
 
-=== Flush
+==== Flush
 
 By default Hibernate delays SQL writes until the session is flushed. Force an immediate flush:
 
@@ -58,7 +56,7 @@ book.save(flush: true)      // <1>
 ----
 <1> Issues the `INSERT` or `UPDATE` immediately.
 
-=== Updating
+==== Updating
 
 Modify properties on a loaded instance and call `save()`:
 
@@ -69,7 +67,7 @@ book.title = 'Updated Title'
 book.save()
 ----
 
-=== Dynamic Update
+==== Dynamic Update
 
 To generate `UPDATE` statements that only include changed columns (useful for wide tables), enable `dynamicUpdate`:
 
@@ -82,7 +80,7 @@ class Book {
 }
 ----
 
-=== Dynamic Insert
+==== Dynamic Insert
 
 Similarly, `dynamicInsert` generates `INSERT` statements that omit null properties:
 

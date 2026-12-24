@@ -112,6 +112,9 @@ class SpringSecurityOAuth2ControllerSpec extends Specification implements Contro
                 'https://bücher.de:8443/oauth2/authorize?client_id=abc',
                 'https://user:secret@bücher.de/oauth2/authorize',
                 'https://пример.рф/oauth2/authorize',
+                'https://GROẞ.local/oauth2/authorize',
+                'https://ꞵ.local/oauth2/authorize',
+                'https://ɂ.local/oauth2/authorize',
                 'https://127.0.0.1:8080/oauth2/authorize',
                 'https://[::1]:8443/oauth2/authorize',
                 'HTTPS://LOGIN.EXAMPLE.COM/oauth2/authorize'
@@ -134,7 +137,7 @@ class SpringSecurityOAuth2ControllerSpec extends Specification implements Contro
 
         where:
         url << [null, '', '   ', 'not a url', 'javascript:alert(1)', 'ftp://example.com/auth', 'https:///no-host',
-                'https://:8080/auth', 'https://exa mple.com/auth', 'https://bücher.de:port/auth', 'https://bü cher.de/auth',
+                'https://:8080/auth', 'https://exa mple.com/auth', 'https://bücher.de:port/auth', 'https://bücher.de:٨٠/auth', 'https://bü cher.de/auth',
                 'file:///etc/passwd', 'mailto:someone@example.com', '//example.com/auth', 'example.com/auth']
     }
 
