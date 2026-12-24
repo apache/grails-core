@@ -20,20 +20,39 @@
 package org.grails.forge.options
 
 import spock.lang.Specification
+import spock.lang.Unroll
 
 class JdkVersionSpec extends Specification {
 
-    void 'test valueOf with a supported JDK version'() {
+    void 'test supported JDK versions'() {
         expect:
-        JdkVersion.DEFAULT_OPTION == JdkVersion.valueOf(JdkVersion.DEFAULT_OPTION.majorVersion())
+        JdkVersion.values() as List == [JdkVersion.JDK_21, JdkVersion.JDK_25, JdkVersion.JDK_27]
+        JdkVersion.DEFAULT_OPTION == JdkVersion.JDK_21
     }
 
-    void 'test valueOf when the JDK version does not exist'() {
+    @Unroll
+    void 'test valueOf with supported JDK version #majorVersion'() {
+        expect:
+        JdkVersion.valueOf(majorVersion) == expected
+        expected.majorVersion() == majorVersion
+
+        where:
+        majorVersion || expected
+        21           || JdkVersion.JDK_21
+        25           || JdkVersion.JDK_25
+        27           || JdkVersion.JDK_27
+    }
+
+    @Unroll
+    void 'test valueOf when JDK version #majorVersion is not supported'() {
         when:
-        JdkVersion.valueOf(3)
+        JdkVersion.valueOf(majorVersion)
 
         then:
         def ex = thrown(IllegalArgumentException)
-        ex.message == "Unsupported JDK version: 3. Supported values are " + JdkVersion.SUPPORTED_JDKS
+        ex.message == "Unsupported JDK version: ${majorVersion}. Supported values are [21, 25, 27]"
+
+        where:
+        majorVersion << [3, 26]
     }
 }

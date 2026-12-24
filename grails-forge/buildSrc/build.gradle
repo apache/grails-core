@@ -53,6 +53,23 @@ dependencies {
     implementation "org.apache.ant:ant:$antVersion"
     implementation "org.apache.grails.gradle:grails-gradle-common:$projectVersion"
     implementation "org.cyclonedx:cyclonedx-gradle-plugin:$gradleCycloneDxPluginVersion"
+
+    testImplementation "org.spockframework:spock-core:${gradleBomDependencyVersions['gradle-spock.version']}", {
+        // the tests run on the Groovy of Gradle, as the classes they test do in a build
+        exclude group: 'org.codehaus.groovy'
+    }
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+configurations {
+    // the Groovy that the Grails Gradle plugins depend on would be a second Groovy on the classpath of the tests, next
+    // to the one of Gradle
+    testCompileClasspath.exclude group: 'org.apache.groovy', module: 'groovy'
+    testRuntimeClasspath.exclude group: 'org.apache.groovy', module: 'groovy'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }
 
 gradlePlugin {

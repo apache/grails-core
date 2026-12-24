@@ -21,9 +21,10 @@ package grails.gorm.tests
 import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.DatastoreUtils
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
+import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
 import org.grails.orm.hibernate.cfg.Settings
 import org.grails.orm.hibernate.HibernateDatastore
+import org.hibernate.MappingException
 import spock.lang.Issue
 import spock.lang.Specification
 
@@ -31,11 +32,15 @@ import spock.lang.Specification
 class SchemaTenantAssociationSpec extends Specification {
 
     private static HibernateDatastore start(Class... classes) {
+        start('org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver', classes)
+    }
+
+    private static HibernateDatastore start(String tenantResolver, Class... classes) {
         Map config = [
             (Settings.SETTING_DB_CREATE)                 : 'create-drop',
             'dataSource.url'                             : "jdbc:h2:mem:schemaTenantAssociation${System.nanoTime()};LOCK_TIMEOUT=10000",
             'grails.gorm.multiTenancy.mode'              : 'SCHEMA',
-            'grails.gorm.multiTenancy.tenantResolverClass': 'org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver'
+            'grails.gorm.multiTenancy.tenantResolverClass': tenantResolver
         ]
         new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), classes)
     }
@@ -45,9 +50,11 @@ class SchemaTenantAssociationSpec extends Specification {
         start(StaOwner, StaShared)
 
         then:
-        ConfigurationException e = thrown()
-        e.message.contains('StaOwner.shared -> StaShared')
+        MappingException e = thrown()
+        e.message.contains('could not map the tenant schema')
+        e.message.contains('StaShared')
         e.message.contains('DISCRIMINATOR')
+        e.cause instanceof MappingException
     }
 
     void "a to-one association from a multi tenant entity to an entity that is not multi tenant is refused"() {
@@ -55,8 +62,40 @@ class SchemaTenantAssociationSpec extends Specification {
         start(StaRef, StaShared)
 
         then:
-        ConfigurationException e = thrown()
-        e.message.contains('StaRef.shared -> StaShared')
+        MappingException e = thrown()
+        e.message.contains('could not map the tenant schema')
+        e.message.contains('StaShared')
+    }
+
+    void "associations between multi tenant entities start when there is no tenant at startup, and a tenant can be added"() {
+        when:
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, StaTenantChild, StaTenantParent)
+        datastore.addTenantForSchema('staAddedLater')
+
+        then:
+        noExceptionThrown()
+
+        cleanup:
+        datastore?.close()
+    }
+
+    void "an association to an entity that is not multi tenant starts when there is no tenant at startup, as on 7.0.x, and a tenant added later is refused with the clear message"() {
+        when:
+        HibernateDatastore datastore = start(StaNoTenantsResolver.name, StaOwner, StaShared)
+
+        then:
+        noExceptionThrown()
+
+        when:
+        datastore.addTenantForSchema('staAddedLater')
+
+        then:
+        MappingException e = thrown()
+        e.message.contains('could not map the tenant schema [staAddedLater]')
+        e.message.contains('StaShared')
+
+        cleanup:
+        datastore?.close()
     }
 
     void "associations between multi tenant entities still start"() {
@@ -68,6 +107,19 @@ class SchemaTenantAssociationSpec extends Specification {
 
         cleanup:
         datastore?.close()
+    }
+}
+
+class StaNoTenantsResolver implements AllTenantsResolver {
+
+    @Override
+    Serializable resolveTenantIdentifier() {
+        'default'
+    }
+
+    @Override
+    Iterable<Serializable> resolveTenantIds() {
+        []
     }
 }
 

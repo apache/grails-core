@@ -108,14 +108,14 @@ class QuartzGrailsPlugin extends Plugin {
 Adds Quartz job scheduling features
 '''
     def profiles = ['web']
-    List loadAfter = ['hibernate3', 'hibernate4', 'hibernate5', 'services']
-    def documentation = "https://apache.github.io/grails-quartz/latest/"
+    def loadAfter = ['hibernate', 'services']
+    def documentation = "https://grails.apache.org/documentation.html"
     def license = "APACHE"
-    def issueManagement = [ system: "Github Issues", url: "https://github.com/apache/grails-quartz/issues" ]
+    def issueManagement = [ system: "Github Issues", url: "https://github.com/apache/grails-core/issues" ]
     def developers = [
             [ name: "Joe Dev", email: "joedev@example.com" ]
     ]
-    def scm = [ url: "https://github.com/apache/grails-quartz" ]
+    def scm = [ url: "https://github.com/apache/grails-core" ]
 
     BeanRegistrar beanRegistrar()......
 ----
@@ -443,7 +443,7 @@ You can also provide additional information about your plugin using several spec
 * `issueManagement` - Issue Tracker of the plugin
 * `scm` - Source code management location of the plugin
 
-Here is a slimmed down example from the https://github.com/apache/grails-quartz[Quartz Grails plugin]:
+Here is a slimmed down example from the https://github.com/apache/grails-core/tree/HEAD/grails-quartz[Quartz Grails plugin]:
 
 [source,groovy]
 ----
@@ -464,14 +464,14 @@ class QuartzGrailsPlugin extends Plugin {
 Adds Quartz job scheduling features
 '''
     def profiles = ['web']
-    List loadAfter = ['hibernate3', 'hibernate4', 'hibernate5', 'services']
-    def documentation = "https://apache.github.io/grails-quartz/latest/"
+    def loadAfter = ['hibernate', 'services']
+    def documentation = "https://grails.apache.org/documentation.html"
     def license = "APACHE"
-    def issueManagement = [ system: "Github Issues", url: "https://github.com/apache/grails-quartzissues" ]
+    def issueManagement = [ system: "Github Issues", url: "https://github.com/apache/grails-core/issues" ]
     def developers = [
             [ name: "Joe Dev", email: "joedev@example.com" ]
     ]
-    def scm = [ url: "https://github.com/apache/grails-quartz" ]
+    def scm = [ url: "https://github.com/apache/grails-core" ]
 
     BeanRegistrar beanRegistrar()......
 ----

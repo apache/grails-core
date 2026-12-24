@@ -22,17 +22,26 @@ package grails.gorm.tests
 import grails.gorm.MultiTenant
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.DatastoreUtils
-import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.multitenancy.AllTenantsResolver
+import org.grails.datastore.mapping.multitenancy.TenantDataSourceConfig
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
+import org.hibernate.HibernateException
+import org.hibernate.MappingException
+import org.hibernate.engine.spi.SharedSessionContractImplementor
+import org.hibernate.usertype.UserType
 import spock.lang.Issue
 import spock.lang.Specification
 import spock.lang.Unroll
 
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Types
+
 /**
  * With SCHEMA multi-tenancy a tenant schema maps the multi tenant entities and the others only when they use every
- * connection. The startup check must refuse exactly the associations that have nothing to refer to, so each layout
+ * connection. The refusal must cover exactly the associations that have nothing to refer to, so each layout
  * a mapping can declare for the target is tried: the ones that reach the tenant schemas must start.
  */
 @Issue('https://github.com/apache/grails-core/issues/14345')
@@ -59,8 +68,8 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         start(*classes)
 
         then:
-        ConfigurationException e = thrown()
-        e.message.contains(classes[0].simpleName)
+        MappingException e = thrown()
+        e.message.contains(classes[1].simpleName)
 
         where:
         layout                          | classes
@@ -104,9 +113,17 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
 
         where:
         layout                                          | classes
-        'lists the default connection and the tenant'   | [KnownOwnerDefaultAndTenant, KnownTargetDefaultAndTenant]
         'declares datasource ALL'                       | [KnownOwnerAll, KnownTargetAll]
         'is mapped by a JPA annotation and lists no datasource' | [KnownOwnerJpa, KnownJpaTarget]
+        'is a multi tenant entity that lists no datasource'     | [KnownOwnerToTenant, KnownTenantTarget]
+        'is a multi tenant entity that excludes a schema that does not exist' | [KnownOwnerToOtherExcluded, KnownOtherExcludedTarget]
+        'excludes the tenant schema, from an owner that excludes it too'      | [KnownOwnerExcludingBoth, KnownExcludingBothTarget]
+        'lists default and the tenant schema, the names being case-sensitive'    | [KnownOwnerDefaultAndTenant, KnownTargetDefaultAndTenant]
+        'uses every datasource and excludes the tenant schema, from an owner that excludes it too' | [KnownOwnerExcludingAll, KnownAllExcludingTarget2]
+        'is bound as a basic value through a custom type'                       | [KnownOwnerBasicType, KnownBasicTypeTarget]
+        'is bound as a basic value through a serialized collection'             | [KnownOwnerSerialized, KnownSerializedTarget]
+        'is a default only target, from an owner that is a subclass of a root excluding the tenant schema' | [KnownExcludedChild, KnownExcludedRoot, KnownTargetDefaultOnly]
+        'is a JPA entity that is multi tenant and excludes the tenant schema'   | [KnownOwnerToJpaMultiTenant, KnownJpaMultiTenantExcluding]
     }
 
     @Unroll
@@ -115,47 +132,31 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         startWithTenants(*classes)
 
         then:
-        ConfigurationException e = thrown()
-        e.message.contains(classes[0].simpleName)
+        MappingException e = thrown()
+        e.message.contains(classes[1].simpleName)
 
         where:
         layout                                                  | classes
         'lists only the default connection'                     | [KnownOwnerDefaultOnly, KnownTargetDefaultOnly]
-        'lists the default connection and another tenant'       | [KnownOwnerOtherTenant, KnownTargetOtherTenant]
+        'is a multi tenant entity that excludes the tenant schema' | [KnownOwnerToExcludingTenant, KnownExcludingTenantTarget]
+        'is a multi tenant entity mapped to every datasource that excludes the tenant schema' | [KnownOwnerToAllExcluding, KnownAllExcludingTarget]
+        'is a multi tenant entity that lists the tenant schema and excludes it' | [KnownOwnerToListedExcluding, KnownListedExcludingTarget]
     }
 
     void "with the tenant schemas known, an owner pointing at a target that lists only the tenant schema does not start"() {
-        when: 'the default connection also maps the owner, and not the target; Hibernate refuses it before the schema check runs'
+        when: 'the default connection also maps the owner, and not the target; Hibernate refuses it before the tenant schema is built'
         startWithTenants(KnownOwnerTenantOnly, KnownTargetTenantOnly)
 
         then:
         thrown(Exception)
     }
 
-    @Unroll
-    void "with the tenant schemas known, an owner whose collection of a default-only target is bound as #binding starts"() {
-        when:
-        HibernateDatastore datastore = startWithTenants(*classes)
+    void "with the tenant schemas known, an owner pointing at a target that excludes the default connection does not start"() {
+        when: 'the default connection maps the owner, and not the target; Hibernate refuses it before the tenant schema is built'
+        startWithTenants(KnownOwnerToDefaultExcluded, KnownDefaultExcludedTarget)
 
         then:
-        noExceptionThrown()
-
-        cleanup:
-        datastore?.close()
-
-        where:
-        binding                                         | classes
-        'a serialized basic value by its own mapping'   | [KnownSerialOwner, KnownSerialTarget]
-        'a serialized basic value by the class mapping' | [KnownSerialClassOwner, KnownSerialTarget]
-    }
-
-    void "with the tenant schemas known, an owner whose collection of a default-only target is a relationship is still refused"() {
-        when:
-        startWithTenants(KnownRelationOwner, KnownSerialTarget)
-
-        then:
-        ConfigurationException e = thrown()
-        e.message.contains('KnownRelationOwner.items -> KnownSerialTarget')
+        thrown(Exception)
     }
 
     void "an owner of a multi tenant entity pointing at a target that uses every connection through the default mapping starts"() {
@@ -168,58 +169,6 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
 
         cleanup:
         datastore?.close()
-    }
-
-    private static String startWithoutTenants(Object setting, List<String> logged, Class... classes) {
-        PrintStream previousErrorStream = System.err
-        ByteArrayOutputStream output = new ByteArrayOutputStream()
-        PrintStream errorStream = new PrintStream(output, true, 'UTF-8')
-        System.setErr(errorStream)
-        HibernateDatastore datastore = null
-        try {
-            Map extra = ['grails.gorm.multiTenancy.tenantResolverClass': NoTenantsYetResolver.name]
-            if (setting != null) {
-                extra['grails.gorm.multiTenancy.checkAssociationsWithoutTenantSchemas'] = setting
-            }
-            datastore = startWith(extra, classes)
-            return 'starts'
-        }
-        catch (ConfigurationException e) {
-            return 'refused: ' + e.message
-        }
-        finally {
-            System.setErr(previousErrorStream)
-            errorStream.close()
-            logged << output.toString('UTF-8')
-            datastore?.close()
-        }
-    }
-
-    @Unroll
-    void "with the setting #description and a resolver that returns no tenant, an owner pointing at a default-only target #outcome"() {
-        given:
-        List<String> logged = []
-
-        when:
-        String result = startWithoutTenants(setting, logged, NoTenantsOwner, NoTenantsTarget)
-
-        then:
-        result.startsWith(expected)
-        logged[0].contains('checkAssociationsWithoutTenantSchemas is explicitly false') == warns
-
-        where:
-        setting | description | expected  | outcome                      | warns
-        null    | 'unset'     | 'starts'  | 'starts'                     | false
-        false   | 'false'     | 'starts'  | 'starts, with a warning'     | true
-        true    | 'true'      | 'refused' | 'is refused at startup'      | false
-    }
-
-    void "with the setting true, a resolver that returns no tenant starts when the target is mapped on every connection"() {
-        given:
-        List<String> logged = []
-
-        expect:
-        startWithoutTenants(true, logged, NoTenantsOwnerAll, NoTenantsTargetAll) == 'starts'
     }
 }
 
@@ -324,41 +273,6 @@ class KnownOwnerJpa implements MultiTenant<KnownOwnerJpa> {
     KnownJpaTarget target
 }
 
-@Entity
-class KnownSerialTarget implements Serializable {
-    String name
-    static mapping = {
-        datasources(['default'])
-    }
-}
-
-@Entity
-class KnownSerialOwner implements MultiTenant<KnownSerialOwner> {
-    String name
-    Set<KnownSerialTarget> items
-    static hasMany = [items: KnownSerialTarget]
-    static mapping = {
-        items type: 'serializable'
-    }
-}
-
-@Entity
-class KnownSerialClassOwner implements MultiTenant<KnownSerialClassOwner> {
-    String name
-    Set<KnownSerialTarget> items
-    static hasMany = [items: KnownSerialTarget]
-    static mapping = {
-        'user-type'(class: Set, type: 'serializable')
-    }
-}
-
-@Entity
-class KnownRelationOwner implements MultiTenant<KnownRelationOwner> {
-    String name
-    Set<KnownSerialTarget> items
-    static hasMany = [items: KnownSerialTarget]
-}
-
 class KnownTenantsResolver implements AllTenantsResolver {
     @Override
     Serializable resolveTenantIdentifier() {
@@ -438,40 +352,207 @@ class KnownOwnerOtherTenant implements MultiTenant<KnownOwnerOtherTenant> {
     KnownTargetOtherTenant target
 }
 
-class NoTenantsYetResolver implements AllTenantsResolver {
-    @Override
-    Serializable resolveTenantIdentifier() {
-        'tenant1'
-    }
-
-    @Override
-    Iterable<Serializable> resolveTenantIds() {
-        []
-    }
-}
-
 @Entity
-class NoTenantsTarget {
+class KnownTenantTarget implements MultiTenant<KnownTenantTarget> {
     String name
 }
 
 @Entity
-class NoTenantsOwner implements MultiTenant<NoTenantsOwner> {
+class KnownOwnerToTenant implements MultiTenant<KnownOwnerToTenant> {
     String name
-    Set<NoTenantsTarget> items
-    static hasMany = [items: NoTenantsTarget]
+    KnownTenantTarget target
 }
 
 @Entity
-class NoTenantsTargetAll {
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownExcludingTenantTarget implements MultiTenant<KnownExcludingTenantTarget> {
     String name
+}
+
+@Entity
+class KnownOwnerToExcludingTenant implements MultiTenant<KnownOwnerToExcludingTenant> {
+    String name
+    KnownExcludingTenantTarget target
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownAllExcludingTarget implements MultiTenant<KnownAllExcludingTarget> {
+    String name
+
     static mapping = {
         datasource 'ALL'
     }
 }
 
 @Entity
-class NoTenantsOwnerAll implements MultiTenant<NoTenantsOwnerAll> {
+class KnownOwnerToAllExcluding implements MultiTenant<KnownOwnerToAllExcluding> {
     String name
-    NoTenantsTargetAll target
+    KnownAllExcludingTarget target
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownListedExcludingTarget implements MultiTenant<KnownListedExcludingTarget> {
+    String name
+
+    static mapping = {
+        datasources(['default', 'tenant1'])
+    }
+}
+
+@Entity
+class KnownOwnerToListedExcluding implements MultiTenant<KnownOwnerToListedExcluding> {
+    String name
+    KnownListedExcludingTarget target
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['default'])
+class KnownDefaultExcludedTarget implements MultiTenant<KnownDefaultExcludedTarget> {
+    String name
+}
+
+@Entity
+class KnownOwnerToDefaultExcluded implements MultiTenant<KnownOwnerToDefaultExcluded> {
+    String name
+    KnownDefaultExcludedTarget target
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant2'])
+class KnownOtherExcludedTarget implements MultiTenant<KnownOtherExcludedTarget> {
+    String name
+}
+
+@Entity
+class KnownOwnerToOtherExcluded implements MultiTenant<KnownOwnerToOtherExcluded> {
+    String name
+    KnownOtherExcludedTarget target
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownExcludingBothTarget implements MultiTenant<KnownExcludingBothTarget> {
+    String name
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownOwnerExcludingBoth implements MultiTenant<KnownOwnerExcludingBoth> {
+    String name
+    KnownExcludingBothTarget target
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownAllExcludingTarget2 implements MultiTenant<KnownAllExcludingTarget2> {
+    String name
+
+    static mapping = {
+        datasource 'ALL'
+    }
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownOwnerExcludingAll implements MultiTenant<KnownOwnerExcludingAll> {
+    String name
+    KnownAllExcludingTarget2 target
+}
+
+@Entity
+class KnownBasicTypeTarget {
+    String name
+}
+
+class KnownBasicTypeTargetType implements UserType {
+    @Override
+    int[] sqlTypes() { [Types.VARCHAR] as int[] }
+
+    @Override
+    Class returnedClass() { KnownBasicTypeTarget }
+
+    @Override
+    boolean equals(Object x, Object y) throws HibernateException { x == y }
+
+    @Override
+    int hashCode(Object x) throws HibernateException { x.hashCode() }
+
+    @Override
+    Object nullSafeGet(ResultSet rs, String[] names, SharedSessionContractImplementor session, Object owner) throws HibernateException, SQLException {
+        String name = rs.getString(names[0])
+        name == null ? null : new KnownBasicTypeTarget(name: name)
+    }
+
+    @Override
+    void nullSafeSet(PreparedStatement st, Object value, int index, SharedSessionContractImplementor session) throws HibernateException, SQLException {
+        st.setString(index, value == null ? null : ((KnownBasicTypeTarget) value).name)
+    }
+
+    @Override
+    Object deepCopy(Object value) throws HibernateException { value }
+
+    @Override
+    boolean isMutable() { false }
+
+    @Override
+    Serializable disassemble(Object value) throws HibernateException { (Serializable) value }
+
+    @Override
+    Object assemble(Serializable cached, Object owner) throws HibernateException { cached }
+
+    @Override
+    Object replace(Object original, Object target, Object owner) throws HibernateException { original }
+}
+
+@Entity
+class KnownOwnerBasicType implements MultiTenant<KnownOwnerBasicType> {
+    String name
+    KnownBasicTypeTarget target
+
+    static mapping = {
+        target type: KnownBasicTypeTargetType
+    }
+}
+
+@Entity
+class KnownSerializedTarget implements Serializable {
+    String name
+}
+
+@Entity
+class KnownOwnerSerialized implements MultiTenant<KnownOwnerSerialized> {
+    String name
+    Set<KnownSerializedTarget> targets
+
+    static hasMany = [targets: KnownSerializedTarget]
+    static mapping = {
+        targets type: 'serializable'
+    }
+}
+
+@Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownExcludedRoot implements MultiTenant<KnownExcludedRoot> {
+    String name
+}
+
+@Entity
+class KnownExcludedChild extends KnownExcludedRoot {
+    KnownTargetDefaultOnly target
+}
+
+@jakarta.persistence.Entity
+@TenantDataSourceConfig(dataSourcesToExclude = ['tenant1'])
+class KnownJpaMultiTenantExcluding implements MultiTenant<KnownJpaMultiTenantExcluding> {
+    @jakarta.persistence.Id
+    Long id
+    String name
+}
+
+@Entity
+class KnownOwnerToJpaMultiTenant implements MultiTenant<KnownOwnerToJpaMultiTenant> {
+    String name
+    KnownJpaMultiTenantExcluding target
 }

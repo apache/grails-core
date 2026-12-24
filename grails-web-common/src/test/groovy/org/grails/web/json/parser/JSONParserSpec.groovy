@@ -79,6 +79,18 @@ class JSONParserSpec extends Specification {
         '12345678901'              | 12345678901L
     }
 
+    void "a number of a million digits is kept as a string without being converted"() {
+        given: 'a number that would take about 15 seconds to convert to a BigInteger'
+        final digits = '7' * 1_000_000
+        final parser = new JSONParser(new StringReader('{"value": ' + digits + '}'))
+
+        when:
+        final value = (parser.parseJSON() as JSONObject).get('value')
+
+        then:
+        value == digits
+    }
+
     private static InputStream getJsonObjectInputStream(byte[] array) {
         String arrayObjectStr = "{\"array\": ${array}}"
         return new ByteArrayInputStream(arrayObjectStr.getBytes(StandardCharsets.UTF_8))
