@@ -158,6 +158,26 @@ public class HibernateQuery extends Query {
     }
 
     /**
+     * Marks the blocks of a copy of criteria that copy a block of a criteria query. The copy keeps the order and the nesting
+     * of the criteria, so a block and its copy are at the same place.
+     */
+    private void copyCriteriaQueryBlocks(List<Query.Criterion> original, List<Query.Criterion> copied, Set<DetachedCriteria<?>> blocks) {
+        for (int i = 0; i < original.size() && i < copied.size(); i++) {
+            Query.Criterion source = original.get(i);
+            Query.Criterion copy = copied.get(i);
+            if (source instanceof DetachedAssociationCriteria<?> block && copy instanceof DetachedAssociationCriteria<?> copiedBlock) {
+                if (criteriaQueryBlocks.contains(block)) {
+                    blocks.add(copiedBlock);
+                }
+                copyCriteriaQueryBlocks(block.getCriteria(), copiedBlock.getCriteria(), blocks);
+            }
+            else if (source instanceof Query.Junction junction && copy instanceof Query.Junction copiedJunction) {
+                copyCriteriaQueryBlocks(junction.getCriteria(), copiedJunction.getCriteria(), blocks);
+            }
+        }
+    }
+
+    /**
      * Whether an association block is one of a criteria query, which the builder made the criteria of this query while
      * it read the block. The query applies a join that such a block requests, and leaves alone one that a block of a
      * detached criteria or a where query requests, as Hibernate 5 does.
@@ -1435,6 +1455,8 @@ public class HibernateQuery extends Query {
                     hibernateQuery.setDetachedCriteria(this.detachedCriteria.clone());
                     hibernateQuery.aliases.addAll(this.aliases);
                     hibernateQuery.criteriaQueryBlocks.addAll(this.criteriaQueryBlocks);
+                    // the copy of the criteria has copies of the blocks, which are the blocks of a criteria query as the ones they copy are
+                    copyCriteriaQueryBlocks(this.detachedCriteria.getCriteria(), hibernateQuery.detachedCriteria.getCriteria(), hibernateQuery.criteriaQueryBlocks);
                     hibernateQuery.joinTypesReplacedByAlias.addAll(this.joinTypesReplacedByAlias);
                     hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;
