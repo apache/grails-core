@@ -148,7 +148,6 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         }
     }
 
-    @Unroll
     void "a call that locks the rows does not add the mapped fetch join, so the lock stays on the flights alone: #args"() {
         when: 'a locking query selects only from the table of the entity, as it does without the mapping'
         List<FjFlight> flights = FjFlight.withTransaction { FjFlight.list(args + [lock: true]) }
@@ -173,7 +172,6 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         flights.every { !Hibernate.isInitialized(it.destination) }
     }
 
-    @Unroll
     void "the rows of a #route with lock #lock and #detail are locked as asked and the mapped fetch join follows the lock"() {
         when:
         List<FjFlight> flights = FjFlight.withTransaction { readFlights(route, args + [lock: lock]) }
