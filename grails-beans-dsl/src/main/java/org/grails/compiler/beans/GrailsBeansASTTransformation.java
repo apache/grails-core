@@ -2981,12 +2981,22 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
     }
 
+    private static ClassNode erasePlaceholder(ClassNode placeholder) {
+        if (placeholder == null) {
+            return ClassHelper.OBJECT_TYPE;
+        }
+        ClassNode erasure = placeholder.redirect();
+        return erasure == placeholder || erasure.isGenericsPlaceHolder() ?
+                ClassHelper.OBJECT_TYPE :
+                GenericsUtils.nonGeneric(erasure);
+    }
+
     private static ClassNode eraseUnresolvedPlaceholders(ClassNode type) {
         if (type == null || !GenericsUtils.hasUnresolvedGenerics(type)) {
             return type;
         }
         if (type.isGenericsPlaceHolder()) {
-            return ClassHelper.OBJECT_TYPE;
+            return erasePlaceholder(type);
         }
         if (type.isArray()) {
             return eraseUnresolvedPlaceholders(type.getComponentType()).makeArray();
@@ -2999,7 +3009,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         for (int i = 0; i < generics.length; i++) {
             GenericsType gt = generics[i];
             if (gt.isPlaceholder()) {
-                cleaned[i] = new GenericsType(ClassHelper.OBJECT_TYPE);
+                cleaned[i] = new GenericsType(erasePlaceholder(gt.getType()));
             }
             else if (gt.isWildcard()) {
                 ClassNode[] upper = gt.getUpperBounds();

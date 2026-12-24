@@ -7498,10 +7498,16 @@ class GrailsBeansASTTransformationSpec extends Specification {
                         new RawBoundedMethodRepo().find('key').create()
                     }
                     bean('fBoundedGenericMethod', ServiceApi).autowireByName() {
-                        new FBoundedRepo().selfBound().create()
+                        new FBoundedRepo().selfBound().self().create()
                     }
                     bean('fBoundedPairPreservesConcreteArg', ServiceApi).autowireByName() {
                         new FBoundedPairRepo().selfPair().first.create()
+                    }
+                    bean('rawClassLevelFBound', ServiceApi).autowireByName() {
+                        new RawSelfMakerHolder().maker.self().create()
+                    }
+                    bean('rawChainedTypeParamBound', ServiceApi).autowireByName() {
+                        new RawChainedMakerBox().maker.create()
                     }
                     bean('staticNestedInGenericOuter', ServiceApi).autowireByName() {
                         new GenericOuterWithStaticInner.Inner().maker.create()
@@ -7570,11 +7576,20 @@ class GrailsBeansASTTransformationSpec extends Specification {
             }
 
             class SelfMaker<S extends SelfMaker<S>> {
+                S self() { (S) this }
                 ConcreteServiceImpl create() { new ConcreteServiceImpl() }
             }
 
             class FBoundedRepo {
                 <U extends SelfMaker<U>> U selfBound() { null }
+            }
+
+            class RawSelfMakerHolder<T extends SelfMaker<T>> {
+                T maker
+            }
+
+            class RawChainedMakerBox<T extends ServiceMaker, U extends T> {
+                U maker
             }
 
             class MakerPair<A, B> {
@@ -7627,6 +7642,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('rawRepoGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('fBoundedGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('fBoundedPairPreservesConcreteArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('rawClassLevelFBound').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('rawChainedTypeParamBound').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('staticNestedInGenericOuter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
