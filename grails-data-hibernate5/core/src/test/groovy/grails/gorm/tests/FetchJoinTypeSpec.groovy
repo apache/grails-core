@@ -45,9 +45,9 @@ import jakarta.persistence.criteria.JoinType
  * </pre>
  *
  * Every club has a team, so a right join returns the same teams as an inner join. A where query, a dynamic finder
-     * and {@code list}, as well as a query by example with a typed collection fetch, return each team once.
-     * An unpaged criteria query returns a team once for each fetched collection element. A paged criteria
-     * query loads the collection separately.
+ * and {@code list}, as well as a query by example with a typed collection fetch, return each team once.
+ * An unpaged criteria query returns a team once for each fetched collection element. A paged criteria
+ * query loads the collection separately.
  */
 class FetchJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 

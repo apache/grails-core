@@ -829,6 +829,25 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'static page'     | { AssociationSortOwner.list(max: 10, sort: 'scores.score').totalCount }
     }
 
+    void 'a collection fetch and sort count roots once using #form'() {
+        given:
+        new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = query.call()
+
+        then:
+        results*.name.sort() == ['Ann', 'Bob', 'Empty']
+        results.totalCount == 3
+
+        where:
+        form             | query
+        'fetch argument' | { AssociationSortOwner.createCriteria().list(max: 10, sort: 'scores.score', fetch: [scores: JoinType.LEFT]) {} }
+        'join call'      | { AssociationSortOwner.createCriteria().list(max: 10, sort: 'scores.score') { join('scores', JoinType.LEFT) } }
+        'order call'     | { AssociationSortOwner.createCriteria().list(max: 10, fetch: [scores: JoinType.LEFT]) { order('scores.score') } }
+    }
+
     void '#api sorted by a collection returns an owner once for each score'() {
         given:
         new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
@@ -936,7 +955,7 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
         'a criteria query' | { AssociationSortOwner.createCriteria().list(max: 10) { join('scores', JoinType.INNER); order('scores.score') } }
     }
 
-    void 'every row of a criteria query with a fetch mode for the collection it is sorted by is on a page of #max that its total reaches'() {
+    void 'every owner of a criteria query that fetches the collection it is sorted by with a fetch mode is on a page of #max that its total reaches'() {
         given:
         new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
         manager.session.clear()
@@ -955,9 +974,10 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManag
             rows.addAll(query.call(offset)*.name)
         }
 
-        then: 'the list does not fetch the scores for the fetch mode, so it has a row for each score, and the total counts those rows'
-        first.totalCount == 4
-        rows == ['Ann', 'Bob', 'Ann', 'Bob']
+        then: 'the fetch mode fetches the scores with a left join, which the sort reads, so the list has each owner once, also the owner without a score, and the total counts the owners'
+        first.every { Hibernate.isInitialized(it.scores) }
+        first.totalCount == 3
+        rows == ['Empty', 'Ann', 'Bob']
 
         where:
         max << [10, 2]

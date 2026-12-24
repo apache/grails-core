@@ -80,6 +80,52 @@ class JsonNumberScaleBindingSpec extends Specification implements ControllerUnit
         '1e-1000' | '0.00'
     }
 
+    void "a JSON number of 1e-99999999 is a type mismatch without being converted"() {
+        given: 'a body of about 40 bytes whose numbers take minutes to convert to an Integer and to round'
+        request.method = 'POST'
+        request.json = '{"amount": 1e-99999999, "quantity": 1e-99999999}'
+
+        when:
+        final command = controller.order().command as OrderCommand
+
+        then:
+        command.amount == null
+        command.quantity == null
+        'typeMismatch' in command.errors.getFieldError('amount').codes
+        'typeMismatch' in command.errors.getFieldError('quantity').codes
+    }
+
+    void "a JSON number of 1e-99999999 as the id of an element of a collection is a type mismatch without being converted"() {
+        given: 'a body whose id takes minutes to convert to a Long for the lookup of the element'
+        request.method = 'POST'
+        request.json = '{"books": [{"id": 1e-99999999}]}'
+
+        when:
+        final shelf = controller."${action}"().shelf
+
+        then:
+        shelf.books == null
+        'typeMismatch' in shelf.errors.getFieldError('books').codes
+
+        where:
+        action << ['shelf', 'shelfCommand']
+    }
+
+    void "a JSON number of 1e-99999999 as the id of a domain class argument is not looked up"() {
+        given: 'a body whose id takes minutes to convert to a Long for the lookup of the argument'
+        request.method = 'PUT'
+        request.json = json
+
+        when:
+        final record = controller.record().record
+
+        then:
+        record == null
+
+        where:
+        json << ['{"id": 1e-99999999}', '{"record": {"id": 1e-99999999}}']
+    }
+
     void "bindData with request.JSON reports a number with a scale beyond 1000 either way as a type mismatch"() {
         given:
         request.method = 'POST'

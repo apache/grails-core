@@ -55,6 +55,7 @@ import org.hibernate.engine.spi.EntityKey
 import org.hibernate.engine.spi.PersistenceContext
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.jpa.AvailableHints
+import org.hibernate.jpa.LegacySpecHints
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.query.QueryFlushMode
 
@@ -71,10 +72,19 @@ import org.grails.datastore.mapping.core.Session as DatastoreSession
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.model.PersistentProperty
+import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.types.Association
+import org.grails.datastore.mapping.model.types.Embedded
+import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.datastore.mapping.query.api.BuildableCriteria as GrailsCriteria
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
+import org.grails.orm.hibernate.cfg.HibernateMappingContext
+import org.grails.orm.hibernate.cfg.Mapping
+import org.grails.orm.hibernate.cfg.SortConfig
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty
 import org.grails.orm.hibernate.query.GrailsQueryFlushMode
 import org.grails.orm.hibernate.query.HibernateHqlQueryCreator
 import org.grails.orm.hibernate.query.HibernatePagedResultList
@@ -439,7 +449,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     @Override
     D findWhere(Map queryMap, Map args) {
         if (!queryMap) return null
-        if (requestsSort(args)) {
+        if (requestsJoinType(args) || requestsSort(args)) {
             return (D) withWhereCriteria(queryMap, buildFindWhereArgs(args)) { GormQuery query -> query.singleResult() }
         }
         executeSingleHqlQuery(prepareWhereHqlQuery(queryMap, buildFindWhereArgs(args)))
@@ -448,14 +458,24 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     @Override
     List<D> findAllWhere(Map queryMap, Map args) {
         if (!queryMap) return null
-        if (requestsSort(args)) {
-            // a plain list, as an unsorted call returns. The criteria query takes a limit only when it is positive, and
-            // max: 0 lists nothing, as Hibernate does for the HQL query of an unsorted call
+        if (requestsJoinType(args) || requestsSort(args)) {
+            // a plain list, as the HQL query returns. The criteria query takes a limit only when it is positive, and
+            // max: 0 lists nothing, as Hibernate does for the HQL query of a call without a sort or a join type
             return new ArrayList<D>((List<D>) withWhereCriteria(queryMap, buildQuerySettings(args)) { GormQuery query ->
                 query.getMax() == 0 ? Collections.emptyList() : query.list()
             })
         }
         executeListHqlQuery(prepareWhereHqlQuery(queryMap, buildQuerySettings(args)))
+    }
+
+    /**
+     * Whether the {@code fetch} argument requests a join type for an association, and not only a fetch mode. A
+     * join type also decides which instances a query returns and counts, so such a query is run as a criteria
+     * query, which applies it.
+     */
+    private static boolean requestsJoinType(Map args) {
+        Object fetch = args?.get(DynamicFinder.ARGUMENT_FETCH)
+        fetch instanceof Map && ((Map) fetch).values().any { Object value -> value instanceof JoinType }
     }
 
     /**
@@ -470,29 +490,53 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     /**
      * Runs the criteria of {@code findWhere} or {@code findAllWhere} as a detached criteria runs them, and applies
      * the {@code readOnly}, {@code flushMode}, {@code fetchSize} and {@code timeout} arguments and the read-only,
-     * flush mode, fetch size and timeout hints,
-     * and rejects a negative {@code max} or {@code offset}, as the HQL query of an unsorted call does. A detached
-     * criteria does not read them.
+     * flush mode, fetch size and timeout hints, and rejects a negative {@code max} or {@code offset}, as the HQL
+     * query of a call without a sort or a join type does. A detached criteria does not read them.
      */
     private Object withWhereCriteria(Map queryMap, Map<String, Object> args, Closure callable) {
         DetachedCriteria<D> criteria = whereCriteria(queryMap)
-        withDatastoreSession { DatastoreSession session ->
-            GormQuery query = session.createQuery(persistentClass)
-            DynamicFinder.applyDetachedCriteria(query, criteria)
-            DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withoutLazyFetches(args))
-            if (query instanceof HibernateQuery) {
-                applyQuerySettings((HibernateQuery) query, args)
-            }
-            // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
-            // read-only loads read-only instances, and a Hibernate exception is translated
-            hibernateTemplate.execute { Session templateSession -> callable.call(query) }
+        if (requestsJoinType(args) && !requestsSort(args)) {
+            // on the connection of this API, as the HQL query of a call without a join type runs: the session of the
+            // datastore is that of the current tenant, also for a class that is not multi-tenant
+            HibernateQuery query = new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
+            applyTimeoutThatIsNotPositive(query, args)
+            return runWhereCriteria(query, criteria, args, callable)
         }
+        withDatastoreSession { DatastoreSession session ->
+            runWhereCriteria(session.createQuery(persistentClass), criteria, args, callable)
+        }
+    }
+
+    private Object runWhereCriteria(GormQuery query, DetachedCriteria<D> criteria, Map<String, Object> args, Closure callable) {
+        DynamicFinder.applyDetachedCriteria(query, criteria)
+        Map<String, Object> criteriaArguments = withoutLazyFetches(args)
+        if (args.get(HibernateQueryArgument.SORT.value()) == null && args.containsKey(HibernateQueryArgument.ORDER.value())) {
+            // the HQL query of a call without a sort does not order by anything, where a criteria query would
+            // order by the identifier in the direction that it is given
+            criteriaArguments = new LinkedHashMap<String, Object>(criteriaArguments)
+            criteriaArguments.remove(HibernateQueryArgument.ORDER.value())
+        }
+        DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
+        if (query instanceof HibernateQuery) {
+            // a sorted call hands the driver a fetchSize argument that is not positive in place of the fetch size hint,
+            // also with a join type, as GORM for Hibernate 5 does, which reads no fetch size hint there
+            Object fetchSizeArgument = args.get(HibernateQueryArgument.FETCH_SIZE.value())
+            boolean handsFetchSizeArgument = requestsSort(args) && fetchSizeArgument != null &&
+                    HqlQueryMethods.toInteger(fetchSizeArgument) <= 0
+            applyQuerySettings((HibernateQuery) query, args, requestsJoinType(args) && !handsFetchSizeArgument)
+            if (requestsJoinType(args)) {
+                applyRemainingHints((HibernateQuery) query, args)
+            }
+        }
+        // in the template, as the HQL query of an unsorted call runs, so that a session that the template makes
+        // read-only loads read-only instances, and a Hibernate exception is translated
+        hibernateTemplate.execute { Session templateSession -> callable.call(query) }
     }
 
     /**
      * The arguments without the {@code fetch} entries that leave a path to be loaded when it is read, which the HQL
-     * query of a call without a sort leaves out as well. The criteria query would select such a path, and so return
-     * the values of a property that is not an association, or reject a path that names no property.
+     * query leaves out as well. The criteria query would select such a path, and so return the values of a property
+     * that is not an association, or reject a path that names no property.
      */
     private static Map<String, Object> withoutLazyFetches(Map<String, Object> args) {
         Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
@@ -506,7 +550,49 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         arguments
     }
 
-    private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args) {
+    /**
+     * Whether the HQL of {@code list} fetches a path for a value of the {@code fetch} argument: only for {@code join}
+     * and {@code eager} as they are written here, and not in another case or as a GString.
+     */
+    private static boolean isListFetchMode(Object mode) {
+        // a String only: the HQL of list does not take a GString for one
+        mode instanceof String && (HibernateQueryArgument.JOIN.value() == mode || HibernateQueryArgument.EAGER.value() == mode)
+    }
+
+    /**
+     * The arguments of a static {@code list} with the {@code fetch} entries that the HQL of {@code list} fetches, and
+     * those with a join type, so that a list that runs as a criteria query fetches the same paths. A join type for a
+     * path that names something else than associations, which the HQL of {@code list} ignored, is left out, so that
+     * the list is the list without it.
+     */
+    private Map<String, Object> withListFetches(Map<String, Object> args) {
+        Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
+        if (!(fetch instanceof Map)) {
+            return args
+        }
+        Map<String, Object> arguments = new LinkedHashMap<>(args)
+        arguments.put(DynamicFinder.ARGUMENT_FETCH, ((Map) fetch).findAll { Object path, Object mode ->
+            mode instanceof JoinType && namesAssociations(path.toString()) || isListFetchMode(mode)
+        })
+        arguments
+    }
+
+    /**
+     * Whether each name of a path is an association.
+     */
+    private boolean namesAssociations(String path) {
+        PersistentEntity current = persistentEntity
+        for (String token : path.split('\\.', -1)) {
+            PersistentProperty property = current?.getPropertyByName(token)
+            if (!(property instanceof Association)) {
+                return false
+            }
+            current = ((Association) property).associatedEntity
+        }
+        true
+    }
+
+    private static void applyQuerySettings(HibernateQuery query, Map<String, Object> args, boolean handsHintedFetchSize) {
         // the criteria query leaves out a negative max or offset and lists every row, where Hibernate rejects it for
         // the HQL query of an unsorted call
         Object max = args.get(HibernateQueryArgument.MAX.value())
@@ -537,6 +623,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         // setting for win over the arguments here too, read as Hibernate reads them
         if (args.containsKey(AvailableHints.HINT_FLUSH_MODE)) {
             query.setHibernateFlushMode(hintFlushMode(args.get(AvailableHints.HINT_FLUSH_MODE)))
+            // and handed to Hibernate as the hint as well, which flushes for AUTO in a session that does not flush
+            // by itself, where the flush mode of a query would follow the session
+            query.setHint(AvailableHints.HINT_FLUSH_MODE, args.get(AvailableHints.HINT_FLUSH_MODE))
         }
         if (args.containsKey(AvailableHints.HINT_FETCH_SIZE)) {
             query.setFetchSize(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_FETCH_SIZE)))
@@ -547,6 +636,63 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (args.containsKey(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) {
             // in milliseconds, which Hibernate rounds to the seconds of the query timeout
             query.setTimeout((int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d))
+        }
+        // a sorted findWhere or findAllWhere without a join type hands the driver the fetchSize argument only, as GORM
+        // for Hibernate 5 does, which reads no fetch size hint there, and so does one with a join type for a
+        // fetchSize argument that is not positive
+        Object fetchSize = handsHintedFetchSize && args.containsKey(AvailableHints.HINT_FETCH_SIZE) ?
+                args.get(AvailableHints.HINT_FETCH_SIZE) : args.get(HibernateQueryArgument.FETCH_SIZE.value())
+        if (fetchSize != null && HqlQueryMethods.toInteger(fetchSize) <= 0) {
+            // the criteria query leaves out a fetch size that is not positive, where the HQL query hands it to the
+            // driver, which reads some of them, such as the one that makes MySQL stream, and rejects the others
+            query.setHint(AvailableHints.HINT_FETCH_SIZE, HqlQueryMethods.toInteger(fetchSize))
+        }
+    }
+
+    /**
+     * Hands Hibernate a timeout that is not positive, which the criteria query leaves out, as the HQL query of a call
+     * without a join type does: a timeout of zero takes the place of the timeout that the session gives its queries.
+     * The timeout is read as {@link #applyQuerySettings} reads it, the hints after the argument.
+     */
+    private static void applyTimeoutThatIsNotPositive(HibernateQuery query, Map<String, Object> args) {
+        Integer timeout = null
+        if (args.get(HibernateQueryArgument.TIMEOUT.value()) != null) {
+            timeout = HqlQueryMethods.toInteger(args.get(HibernateQueryArgument.TIMEOUT.value()))
+        }
+        if (args.get(AvailableHints.HINT_TIMEOUT) != null) {
+            timeout = HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_TIMEOUT))
+        }
+        if (args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT) != null) {
+            timeout = (int) Math.round(HqlQueryMethods.toInteger(args.get(AvailableHints.HINT_SPEC_QUERY_TIMEOUT)) / 1000.0d)
+        }
+        if (timeout != null && timeout <= 0) {
+            query.setHint(AvailableHints.HINT_TIMEOUT, timeout)
+        }
+    }
+
+    private static final Set<String> HINTS_WITH_A_SETTING = [
+            AvailableHints.HINT_READ_ONLY, AvailableHints.HINT_FLUSH_MODE, AvailableHints.HINT_FETCH_SIZE,
+            AvailableHints.HINT_TIMEOUT, AvailableHints.HINT_SPEC_QUERY_TIMEOUT
+    ] as Set<String>
+
+    private static final Set<String> ENTITY_GRAPH_HINTS = [
+            AvailableHints.HINT_SPEC_LOAD_GRAPH, AvailableHints.HINT_SPEC_FETCH_GRAPH,
+            LegacySpecHints.HINT_JAVAEE_LOAD_GRAPH, LegacySpecHints.HINT_JAVAEE_FETCH_GRAPH
+    ] as Set<String>
+
+    /**
+     * Hands the query the hints that it has no setting for, such as an entity graph, as the HQL query of
+     * {@code findWhere} and {@code findAllWhere} without a join type does: a join type in the {@code fetch} argument
+     * runs the call as a criteria query, which would otherwise drop them. A sorted call applies no entity graph, as
+     * 8.0.x and GORM for Hibernate 5 apply none there.
+     */
+    private static void applyRemainingHints(HibernateQuery query, Map<String, Object> args) {
+        Set<String> definedHints = AvailableHints.definedHints
+        args.each { Object name, Object value ->
+            if (name instanceof String && definedHints.contains(name) && !HINTS_WITH_A_SETTING.contains(name) &&
+                    !(requestsSort(args) && ENTITY_GRAPH_HINTS.contains(name))) {
+                query.setHint((String) name, value)
+            }
         }
     }
 
@@ -763,6 +909,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     @Override
     List<D> list(Map params = Collections.emptyMap()) {
+        if (requiresCriteriaFetch(params)) {
+            return listAsCriteria(params)
+        }
         firePreQueryEvent()
         HqlListQueryBuilder builder = new HqlListQueryBuilder((GrailsHibernatePersistentEntity) persistentEntity, params)
         String hql = builder.buildListHql()
@@ -779,6 +928,177 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         List<D> result = (List<D>) hqlQuery.list()
         firePostQueryEvent(result)
         result
+    }
+
+    /**
+     * Runs a static list as a criteria query, with the arguments as the HQL of {@code list} reads them: the default
+     * sort of the mapping applies, with its own directions, when the arguments name no sort, and {@code max: 0}
+     * lists no instance, where a criteria query takes it as no limit. The total of such an empty page counts what
+     * the query would list. The query applies the {@code readOnly}, {@code flushMode}, {@code fetchSize} and
+     * {@code timeout} arguments, and lists an instance once for each element of a collection that it sorts by, as the
+     * HQL of {@code list} does; a detached criteria does neither.
+     */
+    private List<D> listAsCriteria(Map params) {
+        Map arguments = new LinkedHashMap(params)
+        // the HQL of list rejects an invalid direction also where a sort map or the sort of the mapping gives the
+        // directions, which a criteria query reads instead
+        Object order = arguments.get(HibernateQueryArgument.ORDER.value())
+        DynamicFinder.normalizeDirection(order instanceof String ? (String) order : null)
+        if (order != null && !(order instanceof String)) {
+            // the HQL of list reads a String only as the direction, and sorts in ascending order for a GString
+            arguments.remove(HibernateQueryArgument.ORDER.value())
+        }
+        Object sort = arguments.get(HibernateQueryArgument.SORT.value())
+        if (sort != null && !(sort instanceof String) && !(sort instanceof Map)) {
+            // the HQL of list reads a String or a Map only as the sort, and applies the sort of the mapping otherwise
+            arguments.remove(HibernateQueryArgument.SORT.value())
+        }
+        if (arguments.get(HibernateQueryArgument.SORT.value()) == null) {
+            Mapping mapping = ((HibernateMappingContext) persistentEntity.mappingContext).mappingCacheHolder.getMapping(persistentClass)
+            // a single sort property of the mapping is a map of one entry as well
+            Map namesAndDirections = ((SortConfig) mapping?.getSort())?.namesAndDirections
+            if (namesAndDirections) {
+                arguments.put(HibernateQueryArgument.SORT.value(), new LinkedHashMap(namesAndDirections))
+            }
+        }
+        if (arguments.get(HibernateQueryArgument.SORT.value()) == null) {
+            // the HQL of list checks a direction that comes without a sort and does not order by anything, where a
+            // criteria query would order by the identifier
+            arguments.remove(HibernateQueryArgument.ORDER.value())
+        }
+        // the HQL of list sorts without regard to case unless ignoreCase is false, also when it is null, and with
+        // regard to case for a value that is not a Boolean, where a criteria query converts the value
+        String ignoreCase = HibernateQueryArgument.IGNORE_CASE.value()
+        if (arguments.containsKey(ignoreCase)) {
+            Object value = arguments.get(ignoreCase)
+            arguments.put(ignoreCase, value == null || (value instanceof Boolean && (Boolean) value))
+        }
+        Object max = arguments.get(HibernateQueryArgument.MAX.value())
+        boolean listsNoInstance = max != null && conversionService.convert(max, Integer) == 0
+        // on the connection of this API, as the HQL query of a list without a join type runs: the session of the
+        // datastore is that of the current tenant, also for a class that is not multi-tenant
+        HibernateQuery query = listsNoInstance ? queryListingNoInstance(hibernateSession) :
+                fetchesCollection(withListFetches(arguments)) ? queryListingEachInstanceOnce(hibernateSession) :
+                new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
+        DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
+        applyQuerySettings(query, arguments, true)
+        applyTimeoutThatIsNotPositive(query, arguments)
+        query.setRowForEachElement(true)
+        query.setSortedByUpperCase(true)
+        // in the template, as the HQL query of a list without a join type runs, so that a session that the
+        // template makes read-only loads read-only instances, and a Hibernate exception is translated
+        (List<D>) hibernateTemplate.execute { Session templateSession ->
+            // a page whenever the arguments name max, as with Hibernate 5, also for a null max, which limits nothing
+            // the total, read after the list, is counted in the template, as the total of the HQL query of a list
+            // without a join type is, so that the count flushes the session as the template does
+            arguments.containsKey(HibernateQueryArgument.MAX.value()) ?
+                    new HibernatePagedResultList(hibernateTemplate, (GrailsHibernatePersistentEntity) persistentEntity, query) :
+                    query.list()
+        }
+    }
+
+    /**
+     * The query of a page of {@code max: 0}, which lists no instance, as the HQL of {@code list} does; the total of
+     * the page counts what a copy of the query lists.
+     */
+    private HibernateQuery queryListingNoInstance(HibernateSession session) {
+        GrailsHibernatePersistentEntity entity = (GrailsHibernatePersistentEntity) persistentEntity
+        new HibernateQuery(session, entity) {
+            @Override
+            List list() {
+                Collections.emptyList()
+            }
+        }
+    }
+
+    /**
+     * The query of a static {@code list} that fetches a collection, which lists each instance once, as GORM for
+     * Hibernate 5 does: also when the list loads a bag after the query next to a sort by another collection, whose
+     * rows repeat an instance. The pages still go through those rows, and the total counts them. A {@code null} that a
+     * right join lists for a row without an instance stays a row of its own.
+     */
+    private HibernateQuery queryListingEachInstanceOnce(HibernateSession session) {
+        GrailsHibernatePersistentEntity entity = (GrailsHibernatePersistentEntity) persistentEntity
+        new HibernateQuery(session, entity) {
+            @Override
+            List list(Session currentSession) {
+                Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+                List<Object> instances = []
+                for (Object row : super.list(currentSession)) {
+                    if (row == null || listed.add(row)) {
+                        instances.add(row)
+                    }
+                }
+                instances
+            }
+        }
+    }
+
+    /**
+     * Whether the {@code fetch} argument of a static {@code list} fetches a collection, also on a longer path through
+     * one, with a join type or a fetch mode that the list fetches. A collection that is mapped to a column of its
+     * owner, as a serializable one is, is read with its owner and has nothing to join, so its path fetches nothing, as
+     * the criteria query leaves it out.
+     */
+    private boolean fetchesCollection(Map<String, Object> arguments) {
+        Object fetch = arguments.get(HibernateQueryArgument.FETCH.value())
+        if (!(fetch instanceof Map)) {
+            return false
+        }
+        for (Object path : ((Map) fetch).keySet()) {
+            PersistentEntity current = persistentEntity
+            for (String token : path.toString().split('\\.', -1)) {
+                PersistentProperty property = current?.getPropertyByName(token)
+                if (!(property instanceof Association) || property instanceof Embedded) {
+                    break
+                }
+                if (property instanceof ToMany && property instanceof HibernatePersistentProperty &&
+                        !HibernateToManyProperty.isBoundAsCollection((HibernatePersistentProperty) property)) {
+                    break
+                }
+                if (property instanceof ToMany) {
+                    return true
+                }
+                current = ((Association) property).associatedEntity
+            }
+        }
+        false
+    }
+
+    /**
+     * Whether {@code list} runs as a criteria query: for a join type in the {@code fetch} argument, which only a
+     * criteria query applies, and for a fetch of a nested path or of a bag that the query sorts. A {@code join} or
+     * {@code eager} fetch mode for a path that does not consist of associations keeps the HQL of {@code list}, which
+     * rejects it.
+     */
+    private boolean requiresCriteriaFetch(Map params) {
+        Object fetch = params.get(HibernateQueryArgument.FETCH.value())
+        if (!(fetch instanceof Map)) {
+            return false
+        }
+        boolean criteriaFetch = requestsJoinType(params)
+        for (Object item : ((Map) fetch).entrySet()) {
+            Map.Entry entry = (Map.Entry) item
+            if (!isListFetchMode(entry.value)) {
+                continue
+            }
+            String path = entry.key.toString()
+            boolean sortedBag = false
+            PersistentEntity current = persistentEntity
+            // a path that ends with a dot has an empty last name, which the HQL of list rejects as well
+            for (String token : path.split('\\.', -1)) {
+                PersistentProperty property = current?.getPropertyByName(token)
+                if (!(property instanceof Association) || property instanceof Embedded) {
+                    // the HQL of list rejects a path that does not consist of associations, as it did before, also
+                    // next to a path that a criteria query would fetch or a join type
+                    return false
+                }
+                sortedBag |= property instanceof ToMany && property.type == Collection && params.containsKey(HibernateQueryArgument.SORT.value())
+                current = ((Association) property).associatedEntity
+            }
+            criteriaFetch |= path.contains('.') || sortedBag
+        }
+        criteriaFetch
     }
 
     @Override
