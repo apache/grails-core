@@ -7498,8 +7498,13 @@ class GrailsBeansASTTransformationSpec extends Specification {
                         new RawBoundedMethodRepo().find('key').create()
                     }
                     bean('fBoundedGenericMethod', ServiceApi).autowireByName() {
-                        new FBoundedRepo().selfBound()
-                        new ServiceMaker().create()
+                        new FBoundedRepo().selfBound().create()
+                    }
+                    bean('fBoundedPairPreservesConcreteArg', ServiceApi).autowireByName() {
+                        new FBoundedPairRepo().selfPair().first.create()
+                    }
+                    bean('staticNestedInGenericOuter', ServiceApi).autowireByName() {
+                        new GenericOuterWithStaticInner.Inner().maker.create()
                     }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
@@ -7564,8 +7569,29 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <R> T find(R key) { new ServiceMaker() as T }
             }
 
-            class FBoundedRepo<T extends Comparable<T>> {
-                <U extends Comparable<U>> U selfBound() { null }
+            class SelfMaker<S extends SelfMaker<S>> {
+                ConcreteServiceImpl create() { new ConcreteServiceImpl() }
+            }
+
+            class FBoundedRepo {
+                <U extends SelfMaker<U>> U selfBound() { null }
+            }
+
+            class MakerPair<A, B> {
+                A first
+                B second
+            }
+
+            class FBoundedPairRepo {
+                <U extends MakerPair<ServiceMaker, U>> U selfPair() { null }
+            }
+
+            class BaseMakerBox<T> {
+                T maker
+            }
+
+            class GenericOuterWithStaticInner<T extends OtherServiceMaker> {
+                static class Inner extends BaseMakerBox<ServiceMaker> { }
             }
         '''
 
@@ -7600,6 +7626,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('rawBoundedHoldersTernary').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
         beans.getDeclaredMethod('rawRepoGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('fBoundedGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('fBoundedPairPreservesConcreteArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('staticNestedInGenericOuter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 

@@ -2928,7 +2928,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 }
             }
             else {
-                for (ClassNode owner = target; owner != null; owner = owner.getOuterClass()) {
+                for (ClassNode owner = target; owner != null;
+                        owner = Modifier.isStatic(owner.getModifiers()) ? null : owner.getOuterClass()) {
                     GenericsType[] ownerParams = owner.getGenericsTypes();
                     if (ownerParams == null) {
                         continue;
@@ -2938,7 +2939,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                         ClassNode bound = upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null ?
                                 upperBounds[0] : ClassHelper.OBJECT_TYPE;
                         if (GenericsUtils.hasUnresolvedGenerics(bound)) {
-                            bound = GenericsUtils.nonGeneric(bound);
+                            bound = eraseUnresolvedPlaceholders(bound);
                         }
                         spec.putIfAbsent(ownerParam.getName(), bound);
                     }
@@ -2962,7 +2963,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                             }
                         }
                         if (GenericsUtils.hasUnresolvedGenerics(bound)) {
-                            bound = GenericsUtils.nonGeneric(bound);
+                            bound = eraseUnresolvedPlaceholders(bound);
                         }
                     }
                     spec.put(methodParam.getName(), bound);
@@ -2978,6 +2979,49 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         catch (RuntimeException ignored) {
             return memberType;
         }
+    }
+
+    private static ClassNode eraseUnresolvedPlaceholders(ClassNode type) {
+        if (type == null || !GenericsUtils.hasUnresolvedGenerics(type)) {
+            return type;
+        }
+        if (type.isGenericsPlaceHolder()) {
+            return ClassHelper.OBJECT_TYPE;
+        }
+        if (type.isArray()) {
+            return eraseUnresolvedPlaceholders(type.getComponentType()).makeArray();
+        }
+        GenericsType[] generics = type.getGenericsTypes();
+        if (generics == null || generics.length == 0) {
+            return GenericsUtils.nonGeneric(type);
+        }
+        GenericsType[] cleaned = new GenericsType[generics.length];
+        for (int i = 0; i < generics.length; i++) {
+            GenericsType gt = generics[i];
+            if (gt.isPlaceholder()) {
+                cleaned[i] = new GenericsType(ClassHelper.OBJECT_TYPE);
+            }
+            else if (gt.isWildcard()) {
+                ClassNode[] upper = gt.getUpperBounds();
+                ClassNode[] cleanedUpper = null;
+                if (upper != null) {
+                    cleanedUpper = new ClassNode[upper.length];
+                    for (int j = 0; j < upper.length; j++) {
+                        cleanedUpper[j] = eraseUnresolvedPlaceholders(upper[j]);
+                    }
+                }
+                ClassNode lower = gt.getLowerBound() != null ?
+                        eraseUnresolvedPlaceholders(gt.getLowerBound()) : null;
+                GenericsType wildcard = new GenericsType(
+                        ClassHelper.makeWithoutCaching("?"), cleanedUpper, lower);
+                wildcard.setWildcard(true);
+                cleaned[i] = wildcard;
+            }
+            else {
+                cleaned[i] = new GenericsType(eraseUnresolvedPlaceholders(gt.getType()));
+            }
+        }
+        return GenericsUtils.makeClassSafeWithGenerics(type.redirect(), cleaned);
     }
 
     private int argumentCount(Expression arguments) {
