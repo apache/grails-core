@@ -2014,6 +2014,11 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## GORM for Hibernate 5: `rlike` on CockroachDB with its dialect
+
+- With `CockroachDB192Dialect` configured, Grails 8.0.1 and 8.0.2 render `rlike` as `like`; 8.0.3 matches with `~*`, a case-insensitive regular expression. The same query can return different rows: `%` and `_` are literal characters, and a pattern without them matches every text that contains it.
+- Search criteria, where queries and `Rlike` finders. Change a query that relies on `%` or `_`, or on an exact match, to `like` or a `Like` finder. No setting restores the earlier result.
+
 # After the Upgrade
 
 ## Verification Checklist
