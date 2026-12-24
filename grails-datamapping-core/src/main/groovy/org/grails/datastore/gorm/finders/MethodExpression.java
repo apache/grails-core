@@ -65,7 +65,7 @@ public abstract class MethodExpression {
     }
 
     public int getArgumentsConsumed(Object[] arguments) {
-        return argumentsRequired;
+        return getArgumentsRequired();
     }
 
     public void convertArguments(PersistentEntity persistentEntity) {

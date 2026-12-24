@@ -19,6 +19,8 @@
 package org.grails.datastore.gorm.finders
 
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+import org.grails.datastore.mapping.query.Query
+import org.grails.datastore.mapping.query.Restrictions
 
 import spock.lang.Specification
 
@@ -73,9 +75,45 @@ class DynamicFinderSpec extends Specification {
         invocation.arguments == [queryOptions] as Object[]
     }
 
+    void "a registered expression can override the required argument count"() {
+        given:
+        DynamicFinder.registerNewMethodExpression(Outside)
+        def mappingContext = new KeyValueMappingContext('test')
+        mappingContext.addPersistentEntity(Person)
+        def finder = new FindAllByFinder(mappingContext)
+        def queryOptions = [sort: 'name']
+
+        when:
+        DynamicFinderInvocation invocation = finder.createFinderInvocation(
+                Person, 'findAllByAgeOutside', null, [18, 30, queryOptions] as Object[])
+
+        then:
+        invocation.expressions*.arguments == [[18, 30]]
+        invocation.arguments == [queryOptions] as Object[]
+    }
+
     private static class Person {
         Long id
         Integer age
         String name
+    }
+
+    static class Outside extends MethodExpression {
+
+        Outside(Class<?> targetClass, String propertyName) {
+            super(targetClass, propertyName)
+        }
+
+        @Override
+        int getArgumentsRequired() {
+            2
+        }
+
+        @Override
+        Query.Criterion createCriterion() {
+            Restrictions.disjunction(
+                    Restrictions.lt(propertyName, arguments[0]),
+                    Restrictions.gt(propertyName, arguments[1]))
+        }
     }
 }
