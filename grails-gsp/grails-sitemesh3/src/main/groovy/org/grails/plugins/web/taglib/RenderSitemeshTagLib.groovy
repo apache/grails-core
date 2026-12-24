@@ -58,10 +58,14 @@ class RenderSitemeshTagLib implements TagLibrary {
     @Autowired
     CodecLookup codecLookup
 
-    @Autowired
+    // Both come from SiteMesh's view-resolver integration (sitemesh.integration=view-resolver, the
+    // default). Its filter integration registers neither, nor does a web unit test or an application
+    // that excludes SiteMesh's auto-configuration, and the application still starts: only
+    // <g:applyLayout>, which decorates with them, then reports that it cannot.
+    @Autowired(required = false)
     ContentProcessor contentProcessor
 
-    @Autowired
+    @Autowired(required = false)
     DecoratorSelector<SiteMeshContext> decoratorSelector
 
     // Break the circular dependency
@@ -109,6 +113,11 @@ class RenderSitemeshTagLib implements TagLibrary {
     // down the outer request scope before the outer render finished —
     // causing "request is not active anymore" errors.
     def applyLayout(Map attrs, Closure body) {
+        if (contentProcessor == null || decoratorSelector == null) {
+            throw new IllegalStateException('<g:applyLayout> needs the contentProcessor and decoratorSelector beans ' +
+                    'of SiteMesh\'s view-resolver integration, and this application context has none; ' +
+                    'sitemesh.integration=filter does not register them')
+        }
         String savedAttribute = request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)
         // Save the request-scoped captured page (the one being decorated by the
         // outer SiteMesh render) and push a fresh one for the duration of the

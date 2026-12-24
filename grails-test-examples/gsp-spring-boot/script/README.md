@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 
-Use the following command with Groovy CLI 4.x
+Use the following command with the Groovy CLI of the version in `.sdkmanrc`
 
 ```shell
 sdk env

@@ -47,7 +47,7 @@ A pull request that fixes a bug is judged on the behavior it claims to fix, on a
 
 ## Layering
 
-- **Core is universal.** A type in `grails-datastore-core` or `grails-datamapping-core` must make sense to a datastore that is not SQL. It never names a database, a dialect, a driver or a JDBC URL. A fact that differs by store reaches core as a question on `Datastore` (for example `getUniqueNulls()`), and each module answers it.
+- **Core is universal.** A type in `grails-datastore-core` or `grails-datamapping-core` must make sense to a datastore that is not SQL. It never names a database, a dialect, a driver or a JDBC URL. A fact that differs by store reaches core as a question on `Datastore` (for example `isSchemaless()`), and each module answers it.
 - **A SQL module owns its databases.** A SQL module declares the supported databases once, keyed by its own Hibernate dialect classes, and everything that depends on the database asks that one declaration: the regular expression pattern, the native SQL syntax, how a unique index treats a `null`, how H2 modes change that. Hibernate 5 and 7 render different SQL, so each module has its own table. Each Hibernate module has that declaration in `SupportedDatabase`; extend it and do not add another list of databases, dialects or modes next to it.
 - **A store that is not SQL owns its own.** MongoDB, Neo4j, the in-memory datastore and a future module answer the same questions in their own module and import nothing from a SQL module.
 - **Public in core is API.** Java cannot narrow visibility between artifacts, so a type that two modules share but applications must not use is public and goes in an `internal` package, with Javadoc that says it is internal, that it carries no compatibility promise and that it can change in a patch release (the generic, database-free `ClassKeyed` lookup is the example). Never put it in a docs page.
@@ -59,7 +59,7 @@ Run it before changing a type that holds state or hides a decision: a builder, a
 
 1. **Inventory the state.** List every field, including the ones a subclass or an inner class reaches, and the way each is copied (`clone`, `newInstance`, a shared reference).
 2. **Inventory the ways in.** List every method that writes it, every method that reads it, and every caller in other modules. Do not trust a search for one name. `DetachedCriteria` is written by `add`, the criterion DSL, `order`, `sort`, `join`, `select`, `setAlias`, `createAlias`, the projection methods and the clone-and-modify methods, and read by `getCriteria`, `getProjections`, `getOrders` and by translators in the H5 builder, the H7 handlers, `JpaQueryBuilder`, `DynamicFinder`, MongoDB, Neo4j and the in-memory datastore.
-3. **State the invariant in one sentence** and put it in the class Javadoc. For a deferred criteria it is: the pending closure runs once, under a lock, before any read, write or copy, and a query reads a copy.
+3. **State the invariant in one sentence** and put it in the class Javadoc. For a deferred criteria, the invariant that #16820 proposes is: the pending closure runs once, under a lock, before any read, write or copy, and a query reads a copy. `DetachedCriteria` on 8.0.x does not have it yet: `applyLazyCriteria()` runs the closure on the criteria itself, with no lock, so do not rely on it.
 4. **Enforce it at a chokepoint**, not at each call site: one method that every way in calls first. A rule that depends on each author remembering it fails at the next method someone adds.
 5. **Test the invariant the change relies on.** Write a table with one row for each way in that the change touches, and assert the invariant for each (`DetachedCriteriaDeferredQuerySpec`, in review with the deferred-criteria fix, is the model). A new method then has an obvious place to go and an obvious failure if it is missed.
 6. **Check what the type is shared with.** Mutable lists handed out by a getter, a shallow `clone`, a projection list shared between two objects and a reader that bypasses the accessor are the usual leaks.
@@ -94,7 +94,7 @@ Check that the change fixes the example in the issue and breaks nothing. [Scope]
 
 ## Parity
 
-- **Across datastores.** A change to shared criteria, query or validation code must run the suites of the other datastores that use it: `grails-data-simple`, `grails-data-mongodb` (core and bson), `grails-data-neo4j` (core), and both Hibernate modules.
+- **Across datastores.** A change to shared criteria, query or validation code must run the suites of the other datastores that use it: `grails-datamapping-core-test` (the shared in-memory TCK suite), `grails-data-simple`, `grails-data-mongodb` (core and bson), `grails-data-neo4j` (core), and both Hibernate modules.
 - **Across Hibernate versions.** Hibernate 5 is the reference for behavior. When Hibernate 7 differs, match Hibernate 5. When Hibernate 5 was wrong and was never documented, fix it and make the reference docs state the behavior, for both versions. When a difference is deliberate, document it where users look for it. A difference that a pull request meets, and that is there without its change, gets its own issue.
 - **Across branches.** A fix lands on the oldest branch it applies to and merges up. A change that rewrites code already merged to an older branch will conflict on the merge-up: say so in the PR.
 
