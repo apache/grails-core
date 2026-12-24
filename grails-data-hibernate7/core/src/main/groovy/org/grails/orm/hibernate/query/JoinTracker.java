@@ -31,6 +31,9 @@ public class JoinTracker {
     private static final String ROOT = "root";
 
     private final Map<String, From<?, ?>> joinsByPath;
+    // the alias that shares the join of a path, by the path from the root of the query: the first alias of a path in
+    // the query or in any of its blocks
+    private final Map<String, String> aliasClaims;
     private final String prefix;
     private final JoinTracker owner;
     private From<?, ?> root;
@@ -45,6 +48,7 @@ public class JoinTracker {
         this.root = root;
         this.parent = parent;
         this.joinsByPath = new HashMap<>();
+        this.aliasClaims = new HashMap<>();
         this.prefix = "";
         this.owner = this;
     }
@@ -54,6 +58,7 @@ public class JoinTracker {
         this.parent = parent;
         this.owner = parent.owner;
         this.joinsByPath = owner.joinsByPath;
+        this.aliasClaims = owner.aliasClaims;
         this.prefix = parent.prefix.isEmpty() ? blockPath : parent.prefix + "." + blockPath;
     }
 
@@ -79,6 +84,23 @@ public class JoinTracker {
             return;
         }
         joinsByPath.put(key(path), from);
+    }
+
+    /**
+     * Whether an alias other than the given one already shares the join of a path of this scope. The first alias of
+     * a path shares the join of the path wherever it is declared, and every alias after it, in the same query or in
+     * another block, has a join of its own.
+     */
+    boolean isClaimedByOther(String path, String alias) {
+        String claimant = aliasClaims.get(key(path));
+        return claimant != null && !claimant.equals(alias);
+    }
+
+    /**
+     * Records that an alias shares the join of a path of this scope, unless another alias already does.
+     */
+    void claim(String path, String alias) {
+        aliasClaims.putIfAbsent(key(path), alias);
     }
 
     public From<?, ?> getJoin(String path) {
