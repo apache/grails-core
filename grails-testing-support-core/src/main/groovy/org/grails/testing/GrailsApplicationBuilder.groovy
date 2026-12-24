@@ -1449,6 +1449,10 @@ class GrailsApplicationBuilder {
         Set<Class<?>> imported = new LinkedHashSet<>()
         Set<Class<?>> visited = new HashSet<>()
         try {
+            // Both TestImportSourceMetadata (for the test class hierarchy) and Spring's ASM-based
+            // SimpleAnnotationMetadata (used by ConfigurationClassParser for every @Import target)
+            // inspect only directly declared annotations at each class/superclass level rather than
+            // reflective @Inherited annotations from superclasses.
             for (Class<?> current = rootClass;
                  current != null && current != Object && !current.name.startsWith('java.');
                  current = current.superclass) {

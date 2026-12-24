@@ -1095,7 +1095,6 @@ class InMemoryGroovyClassLoaderImportSpec extends Specification {
             package org.grails.testing.inmemory
             import org.springframework.context.annotation.ImportSelector
             import org.springframework.core.type.AnnotationMetadata
-import org.springframework.core.type.MethodMetadata
             class InMemorySelector implements ImportSelector {
                 @Override
                 String[] selectImports(AnnotationMetadata metadata) {
@@ -1109,7 +1108,6 @@ import org.springframework.core.type.MethodMetadata
             import org.springframework.beans.factory.support.RootBeanDefinition
             import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
             import org.springframework.core.type.AnnotationMetadata
-import org.springframework.core.type.MethodMetadata
             class InMemoryRegistrar implements ImportBeanDefinitionRegistrar {
                 @Override
                 void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
@@ -2355,6 +2353,77 @@ class ProgrammaticAnnotatedFactoryRegistrarBeanSpec extends Specification implem
     void "an active registrar's programmatic AnnotatedGenericBeanDefinition with factoryMethodMetadata keeps test ownership alongside a skipped wrapper"() {
         expect:
         applicationContext.getBean('messageSource') instanceof ProgrammaticAnnotatedFactoryMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class InheritedComposedFromConfigBaseMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class InheritedComposedFromConfigBaseConfiguration {
+
+    @Bean
+    InheritedComposedFromConfigBaseMessageSource messageSource() {
+        new InheritedComposedFromConfigBaseMessageSource()
+    }
+}
+
+@Import(SelectedConfiguration)
+@EnableInheritedAliasedImport(InheritedComposedFromConfigBaseConfiguration)
+abstract class BaseConfigWithDirectAndInheritedAliasedImport {
+}
+
+@Configuration
+class ChildConfigInheritingComposedImport extends BaseConfigWithDirectAndInheritedAliasedImport {
+}
+
+@Import([ChildConfigInheritingComposedImport, DisabledSharedImportWrapperConfiguration])
+class ImportedConfigInheritingComposedImportSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(InheritedComposedFromConfigBaseConfiguration)
+    static class NestedImporter {
+    }
+
+    void "an imported @Configuration subclass follows Spring's direct bytecode metadata and does not claim a shadowed @Inherited base import loaded via a nested @Configuration"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class InterfaceImportedMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class InterfaceImportedMessageSourceConfiguration {
+
+    @Bean
+    InterfaceImportedMessageSource messageSource() {
+        new InterfaceImportedMessageSource()
+    }
+}
+
+@Import(InterfaceImportedMessageSourceConfiguration)
+interface SpecImportProvidingInterface {
+}
+
+@Import(SelectedConfiguration)
+abstract class BaseSpecWithActiveImportForSkippedWrapperSpec extends Specification implements GrailsUnitTest {
+}
+
+@Import(DisabledSharedImportWrapperConfiguration)
+class BaseSpecAndInterfaceImportsWithSkippedWrapperSpec extends BaseSpecWithActiveImportForSkippedWrapperSpec
+        implements SpecImportProvidingInterface {
+
+    void "active imports declared on a base spec and an implemented interface retain test ownership alongside a skipped wrapper"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource') instanceof InterfaceImportedMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
