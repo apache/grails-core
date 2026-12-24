@@ -415,7 +415,12 @@ public class PredicateGenerator {
      */
     private Predicate requireAssociationsOf(JpaQueryContext context, PersistentEntity entity, String property,
                                            Predicate predicate) {
-        String[] names = (property.startsWith("root.") ? property.substring("root.".length()) : property).split("\\.");
+        boolean rootQualified = property.startsWith("root.");
+        String[] names = (rootQualified ? property.substring("root.".length()) : property).split("\\.");
+        // an explicit alias with the name of an association is not that association
+        if (context.isExplicitAlias(names[0])) {
+            return predicate;
+        }
         PersistentEntity owner = entity;
         String path = null;
         Predicate required = predicate;
@@ -426,7 +431,10 @@ public class PredicateGenerator {
             }
             owner = association.getAssociatedEntity();
             path = path == null ? names[i] : path + "." + names[i];
-            if (context.isLeftForAlternatives(path)) {
+            // a root. identifier of an association is a test of the foreign key, which holds with no associated row
+            boolean foreignKey = rootQualified && i == names.length - 2 && owner.getIdentity() != null &&
+                    owner.getIdentity().getName().equals(names[i + 1]);
+            if (!foreignKey && context.isLeftForAlternatives(path)) {
                 required = requireAssociated(context, path, context.resolveAssociation(path), owner, required);
             }
         }

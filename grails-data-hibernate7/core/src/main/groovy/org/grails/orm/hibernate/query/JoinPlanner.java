@@ -265,6 +265,10 @@ final class JoinPlanner {
             String path = absolutePath(holder, scope);
             if (disjunctions > 0 && keepsAlternatives() && !startsAtAlias(holder)) {
                 declareInOr(path, scope);
+            } else if (name.length() < property.length()) {
+                // a root. property outside an or is joined as it is without the setting, which leaves a test of the
+                // identifier on the foreign key; it only requires the association that a block in an or left-joins
+                require(path, scope);
             } else {
                 target.mention(path);
                 require(path, scope);

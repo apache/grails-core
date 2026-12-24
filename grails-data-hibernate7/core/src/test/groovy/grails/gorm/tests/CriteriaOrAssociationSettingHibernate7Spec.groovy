@@ -101,6 +101,82 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
     }
 
     @Unroll
+    void 'an inner block keeps its join beside a block that names none, #order, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                assert OrTeam.createCriteria().list(block)*.name.sort() == ['Arsenal', 'Squad']
+                assert OrTeam.createCriteria().count(block) == 2
+                true
+            }
+        }
+
+        where:
+        [order, setting] << [['plain first', 'inner first'], [null, false, true]].combinations()
+        block = order == 'plain first' ?
+                { or { club { eq('name', 'Arsenal') }; club(0) { eq('name', 'Chelsea') }; eq('name', 'Unattached') } } :
+                { or { club(0) { eq('name', 'Chelsea') }; club { eq('name', 'Arsenal') }; eq('name', 'Unattached') } }
+    }
+
+    @Unroll
+    void 'an explicit alias with the name of an association is that alias in an or, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                new OrTeam(name: 'Sponsored', sponsor: new OrClub(name: 'Spurs').save(failOnError: true))
+                        .save(failOnError: true, flush: true)
+                datastore.currentSession.clear()
+                Closure block = {
+                    createAlias('sponsor', 'club', 0)
+                    or { club { eq('name', 'Arsenal') }; eq('club.name', 'Spurs') }
+                }
+                assert OrTeam.createCriteria().list(block)*.name == rows
+                assert OrTeam.createCriteria().count(block) == rows.size()
+                true
+            }
+        }
+
+        where:
+        setting || rows
+        null    || []
+        false   || []
+        true    || ['Sponsored']
+    }
+
+    @Unroll
+    void 'a null test of a root identifier is a test of the foreign key, #shape, with the setting #setting'() {
+        given:
+        start(setting)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                assert OrTeam.createCriteria().list(block)*.name.sort() == rows
+                assert OrTeam.createCriteria().count(block) == rows.size()
+                true
+            }
+        }
+
+        where:
+        [shape, setting] << [['outside an or', 'in an or'], [null, false, true]].combinations()
+        block = shape == 'outside an or' ?
+                { isNull('root.club.id') } :
+                { or { isNull('root.club.id'); eq('name', 'Arsenal') } }
+        rows = shape == 'outside an or' ? ['Empty', 'Unattached'] : ['Arsenal', 'Empty', 'Unattached']
+    }
+
+    @Unroll
     void 'a query after one that fails inside an or returns its own rows, through #api'() {
         given:
         start(true)
@@ -604,9 +680,11 @@ class OrClub {
 class OrTeam {
     String name
     OrClub club
+    OrClub sponsor
     static hasMany = [players: OrPlayer, tags: OrTag]
     static constraints = {
         club nullable: true
+        sponsor nullable: true
     }
 }
 
