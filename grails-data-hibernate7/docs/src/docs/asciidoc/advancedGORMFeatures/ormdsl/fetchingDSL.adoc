@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-fetchingDSL]]
-== Fetching Strategies
 
 GORM supports both lazy (default) and eager fetching for associations. You can control this per-property via the ORM DSL `mapping` block.
 
-=== Lazy Fetching (Default)
+===== Lazy Fetching (Default)
 
 By default, associations are loaded lazily — Hibernate issues a secondary query only when you first access the association:
 
@@ -34,7 +32,7 @@ class Author {
 }
 ----
 
-=== Eager Fetching
+===== Eager Fetching
 
 To eagerly load an association in the same query as the owning entity, use `fetch: 'join'`:
 
@@ -59,7 +57,7 @@ static mapping = {
 }
 ----
 
-=== Batch Fetching
+===== Batch Fetching
 
 Batch fetching is a performance optimisation that allows Hibernate to initialise multiple lazy proxies or collections in a single `SELECT`. Configure it with `batchSize`:
 
@@ -87,6 +85,6 @@ class Book {
 }
 ----
 
-=== Lazy vs. Eager — Recommendations
+===== Lazy vs. Eager — Recommendations
 
 TIP: Eager fetching avoids N+1 query problems but can return large result sets. Prefer lazy loading with explicit eager overrides (via named queries or `where` clauses with `.join()`) for fine-grained control.

@@ -604,6 +604,30 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results.first().players.size() == 3
     }
 
+    void 'a page of a static list that fetches the collection it sorts by holds the whole collection'() {
+        given:
+        saveSquad()
+
+        when: 'a static list pages through the teams, of which the squad is the fourth'
+        final listed = Team.list(max: 1, offset: 3, sort: 'players.name', fetch: [players: 'join'])
+
+        then: 'with and without the setting'
+        listed*.name == ['Squad']
+        Hibernate.isInitialized(listed.first().players)
+        listed.first().players*.name.sort() == ['Squad Player A', 'Squad Player B', 'Squad Player C']
+
+        when: 'a where query pages through the rows of the sort, of which the squad has the fourth to the sixth'
+        manager.session.clear()
+        final paged = Team.where {
+            name ==~ '%'
+        }.list(max: 2, offset: 3, sort: 'players.name', fetch: [players: 'join'])
+
+        then: 'with the setting, the collection holds the players of the rows of the page; without it, the collection is not fetched and loads all of them when read'
+        paged*.name.unique() == ['Squad']
+        Hibernate.isInitialized(paged.first().players) == leftJoinSort
+        paged.first().players*.name.sort() == (leftJoinSort ? ['Squad Player A', 'Squad Player B'] : ['Squad Player A', 'Squad Player B', 'Squad Player C'])
+    }
+
     void 'a sort by a property of a collection that is stored on the query does not fetch the collection'() {
         given:
         saveSquad()

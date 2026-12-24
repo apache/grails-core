@@ -32,10 +32,19 @@ Parameters:
       - prev
       - prev-snapshot
       - older
+      - apple
+      - pear
+      - banana
+      - cherry
+      - grape
     Description: Deployment slot. One environment stack is required for each slot.
   HostName:
     Type: String
     Description: Exact DNS hostname matched by the shared HTTPS listener rule.
+  AliasHostName:
+    Type: String
+    Default: ''
+    Description: Optional additional DNS hostname matched by the shared HTTPS listener rule (set at environment creation time; Elastic Beanstalk cannot edit shared ALB listener rules on an existing environment).
   CorsAllowedOrigin:
     Type: String
     Default: https://start.grails.org
@@ -76,6 +85,13 @@ Parameters:
     Type: String
     Default: https://start.grails.org/
     Description: Browser redirect target for the Forge UI.
+
+Conditions:
+  HasAliasHostName:
+    Fn::Not:
+      - Fn::Equals:
+          - Ref: AliasHostName
+          - ''
 
 Resources:
   Environment:
@@ -253,7 +269,10 @@ Resources:
         - Namespace: aws:elbv2:listenerrule:HostRule
           OptionName: HostHeaders
           Value:
-            Ref: HostName
+            Fn::If:
+              - HasAliasHostName
+              - Fn::Sub: ${HostName},${AliasHostName}
+              - Ref: HostName
         - Namespace: aws:elbv2:listenerrule:HostRule
           OptionName: Priority
           Value:

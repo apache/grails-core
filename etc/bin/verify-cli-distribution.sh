@@ -84,6 +84,40 @@ for FILE in "${REQUIRED_FILES[@]}"; do
   echo "✅ Found required file: $FILE"
 done
 
+# If LICENSE or NOTICE refer to a file in the licenses directory (for example
+# "See licenses/LICENSE-MIT.txt for the full license terms." or
+# "For details, see licenses/asm-license.txt."), that file must exist in the cli distribution
+# at the referenced path relative to the distribution root. A reference is licenses/, or
+# ./licenses/, where it does not go on from a longer path or a URL, so it is also found in
+# quotes or parentheses, and it runs to the next white space or the end of the line, less the
+# closing punctuation there: any of . , ; : ! ? ) ] } " ' ` * and >. Every other character,
+# such as an @ or a letter that is not ASCII, is part of the path, so a reference to a file
+# that the distribution lacks fails, rather than being taken for a shorter path that it has.
+# A reference that ends in / must be a directory, and any other must be a file. The text is
+# split into words first, so that a reference ends with its word, and read byte by byte
+# (LC_ALL=C), so that the check does not depend on the locale and matches verifyBundledLicenses.
+echo "Checking for referenced license files existence..."
+REFERENCE_PATTERN='(^|[^[:alnum:]_./+@-])(\./)?licenses/.*'
+CLOSING_PUNCTUATION=$'[]).,;:!?}"\'`*>]+$'
+MISSING_REFERENCED_LICENSES=()
+for META_FILE in LICENSE NOTICE; do
+  while IFS= read -r REFERENCED_LICENSE; do
+    [ -z "${REFERENCED_LICENSE}" ] && continue
+    if [[ "${REFERENCED_LICENSE}" == */ ]]; then FILE_TEST=-d; else FILE_TEST=-f; fi
+    if [ ! "${FILE_TEST}" "${SRC_DIR}/${REFERENCED_LICENSE}" ]; then
+      MISSING_REFERENCED_LICENSES+=("${META_FILE} references '${REFERENCED_LICENSE}' but ${REFERENCED_LICENSE} does not exist")
+    else
+      echo "✅ Found referenced license file: ${REFERENCED_LICENSE} (from ${META_FILE})"
+    fi
+  done < <(LC_ALL=C grep -oE '[^[:space:]]+' "${SRC_DIR}/${META_FILE}" | LC_ALL=C grep -oE "${REFERENCE_PATTERN}" |
+    LC_ALL=C grep -oE 'licenses/.*' | LC_ALL=C sed -E "s/${CLOSING_PUNCTUATION}//" | LC_ALL=C sort -u)
+done
+
+if ((${#MISSING_REFERENCED_LICENSES[@]})); then
+  printf '❌ %s\n' "${MISSING_REFERENCED_LICENSES[@]}"
+  exit 1
+fi
+
 export GRAILS_REPO_URL=https://repository.apache.org/content/groups/staging
 cd "${SRC_DIR}/bin"
 echo "Checking Shell CLI ..."
