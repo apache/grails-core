@@ -7397,6 +7397,94 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('opaqueOnly').getAnnotation(AutowireByName).targetTypeNames() == [] as String[]
     }
 
+    def "autowireByName() resolves sibling beans regardless of declaration order, synthesized Groovy property getters, and generic receivers"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.context.annotation.Configuration
+
+            @GrailsBeans
+            @Configuration
+            class OrderAndGenericReceiverBeans {
+                def beans = {
+                    bean('serviceBeforeSibling', ServiceApi).autowireByName() { maker().create() }
+                    bean('propertyGetterCall', ServiceApi).autowireByName() { new MakerHolder().getMaker().create() }
+                    bean('inheritedPropertyGetterCall', ServiceApi).autowireByName() { new SubMakerHolder().getMaker().create() }
+                    bean('genericHolderGetterCall', ServiceApi).autowireByName() { new GenericMakerHolder<ServiceMaker>().getMaker().create() }
+                    bean('genericHolderProperty', ServiceApi).autowireByName() { new GenericMakerHolder<ServiceMaker>().maker.create() }
+                    bean('typedListGet', ServiceApi).autowireByName() {
+                        List<ServiceMaker> makers = [new ServiceMaker()]
+                        makers.get(0).create()
+                    }
+                    bean('typedListSubscript', ServiceApi).autowireByName() {
+                        List<ServiceMaker> makers = [new ServiceMaker()]
+                        makers[0].create()
+                    }
+                    bean('inferredListGet', ServiceApi).autowireByName() {
+                        def makers = [new ServiceMaker()]
+                        makers.get(0).create()
+                    }
+                    bean('wildcardListGet', ServiceApi).autowireByName() {
+                        List<? extends ServiceMaker> makers = [new ServiceMaker()]
+                        makers.get(0).create()
+                    }
+                    bean('typedMapGet', ServiceApi).autowireByName() {
+                        Map<String, ServiceMaker> makers = [primary: new ServiceMaker()]
+                        makers.get('primary').create()
+                    }
+                    bean('optionalGet', ServiceApi).autowireByName() {
+                        Optional<ServiceMaker> opt = Optional.of(new ServiceMaker())
+                        opt.get().create()
+                    }
+                    bean('recursiveLocalAssignment', ServiceApi).autowireByName() {
+                        def x = new ServiceMaker()
+                        x = [x]
+                        new ServiceMaker().create()
+                    }
+                    bean('maker', ServiceMaker)
+                    bean('serviceAfterSibling', ServiceApi).autowireByName() { maker().create() }
+                }
+            }
+
+            interface ServiceApi { }
+
+            class ConcreteServiceImpl implements ServiceApi { }
+
+            class ServiceMaker {
+                ConcreteServiceImpl create() { new ConcreteServiceImpl() }
+            }
+
+            class MakerHolder {
+                ServiceMaker maker = new ServiceMaker()
+            }
+
+            class SubMakerHolder extends MakerHolder {
+            }
+
+            class GenericMakerHolder<T> {
+                T maker
+            }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+
+        then:
+        beans.getDeclaredMethod('serviceBeforeSibling').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('serviceAfterSibling').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('propertyGetterCall').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inheritedPropertyGetterCall').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('genericHolderGetterCall').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('genericHolderProperty').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedListSubscript').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inferredListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('wildcardListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedMapGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('optionalGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('recursiveLocalAssignment').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+    }
+
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {
         given:
         String source = '''

@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -343,16 +344,18 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         // statements must never change validity.
         List<MethodNode> preExistingMethods = new ArrayList<>(beanMethodHost.getMethods());
         List<FieldNode> preExistingFields = new ArrayList<>(beanMethodHost.getFields());
+        List<PendingAutowireByNameTargets> pendingAutowireByNameTargets = new ArrayList<>();
         for (Statement statement : statements) {
             if (!isBeanRootedStatement(statement)) {
-                processStatement(beanMethodHost, classNode, statement, source, usedNames);
+                processStatement(beanMethodHost, classNode, statement, source, usedNames, pendingAutowireByNameTargets);
             }
         }
         for (Statement statement : statements) {
             if (isBeanRootedStatement(statement)) {
-                processStatement(beanMethodHost, classNode, statement, source, usedNames);
+                processStatement(beanMethodHost, classNode, statement, source, usedNames, pendingAutowireByNameTargets);
             }
         }
+        resolvePendingAutowireByNameTargets(pendingAutowireByNameTargets);
         List<MethodNode> generatedMethods = generatedMembers(beanMethodHost, preExistingMethods);
         List<FieldNode> generatedFields = new ArrayList<>(beanMethodHost.getFields());
         generatedFields.removeAll(preExistingFields);
@@ -1052,7 +1055,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     private void processStatement(ClassNode classNode, ClassNode declaringClass, Statement statement,
-            SourceUnit source, Set<String> usedNames) {
+            SourceUnit source, Set<String> usedNames,
+            List<PendingAutowireByNameTargets> pendingAutowireByNameTargets) {
         if (!(statement instanceof ExpressionStatement) ||
                 !(((ExpressionStatement) statement).getExpression() instanceof MethodCallExpression)) {
             addError(statement, source, "Each 'beans' statement must be a bean(...), field(...), or method(...) call");
@@ -1126,7 +1130,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
 
         if (isBean) {
-            processBeanStatement(classNode, declaringClass, outerCall, baseCall, qualifierCalls, source, usedNames);
+            processBeanStatement(classNode, declaringClass, outerCall, baseCall, qualifierCalls,
+                    source, usedNames, pendingAutowireByNameTargets);
         }
         else if (GROUP_CALL.equals(rootName)) {
             processGroupStatement(classNode, declaringClass, outerCall, baseCall, qualifierCalls, source, usedNames);
@@ -1235,17 +1240,19 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
         Set<String> groupNames = existingMemberNames(group);
         List<MethodNode> preExisting = new ArrayList<>(group.getMethods());
+        List<PendingAutowireByNameTargets> groupPendingAutowireByNameTargets = new ArrayList<>();
         validateSharedBeanNames(statements, declaringClass, source);
         for (Statement statement : statements) {
             if (!isBeanRootedStatement(statement)) {
-                processStatement(group, declaringClass, statement, source, groupNames);
+                processStatement(group, declaringClass, statement, source, groupNames, groupPendingAutowireByNameTargets);
             }
         }
         for (Statement statement : statements) {
             if (isBeanRootedStatement(statement)) {
-                processStatement(group, declaringClass, statement, source, groupNames);
+                processStatement(group, declaringClass, statement, source, groupNames, groupPendingAutowireByNameTargets);
             }
         }
+        resolvePendingAutowireByNameTargets(groupPendingAutowireByNameTargets);
         List<MethodNode> generated = generatedMembers(group, preExisting);
         rejectUnproxiedSiblingBeanCalls(group, generated, source);
         rejectAnonymousClassReachingOutward(group, true, generated, source);
@@ -1317,7 +1324,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private void processBeanStatement(ClassNode classNode, ClassNode declaringClass,
             MethodCallExpression outerCall, MethodCallExpression baseCall,
-            List<MethodCallExpression> qualifierCalls, SourceUnit source, Set<String> usedNames) {
+            List<MethodCallExpression> qualifierCalls, SourceUnit source, Set<String> usedNames,
+            List<PendingAutowireByNameTargets> pendingAutowireByNameTargets) {
         // The factory closure is optional: bean(Type) with no body declares a bean that is just its
         // own no-argument construction, which is by far the most common shape and reads as noise
         // when spelled out as bean(Type) { new Type() }.
@@ -1454,14 +1462,45 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
         List<AnnotationNode> autowireByNameAnnotations = beanMethod.getAnnotations(AUTOWIRE_BY_NAME_TYPE);
         if (!autowireByNameAnnotations.isEmpty()) {
-            List<ClassNode> targetTypes = constructsBean ?
-                    List.of(constructedType) :
-                    concreteTargetTypesFromBody(factory, beanType, classNode, declaringClass);
-            attachAutowireByNameTargetTypes(autowireByNameAnnotations.get(0), beanType, targetTypes);
+            if (constructsBean) {
+                attachAutowireByNameTargetTypes(autowireByNameAnnotations.get(0), beanType, List.of(constructedType));
+            }
+            else {
+                // Defer factory-body target collection until every sibling bean method has been
+                // added to classNode so declaration order never affects AOT setter hints.
+                pendingAutowireByNameTargets.add(new PendingAutowireByNameTargets(
+                        autowireByNameAnnotations.get(0), beanType, factory, classNode, declaringClass));
+            }
             importAutowireByNameRegistrar(classNode);
         }
 
         classNode.addMethod(beanMethod);
+    }
+
+    private void resolvePendingAutowireByNameTargets(List<PendingAutowireByNameTargets> pending) {
+        for (PendingAutowireByNameTargets entry : pending) {
+            List<ClassNode> targetTypes = concreteTargetTypesFromBody(
+                    entry.factory, entry.beanType, entry.classNode, entry.declaringClass);
+            attachAutowireByNameTargetTypes(entry.annotation, entry.beanType, targetTypes);
+        }
+    }
+
+    private static final class PendingAutowireByNameTargets {
+
+        private final AnnotationNode annotation;
+        private final ClassNode beanType;
+        private final ClosureExpression factory;
+        private final ClassNode classNode;
+        private final ClassNode declaringClass;
+
+        private PendingAutowireByNameTargets(AnnotationNode annotation, ClassNode beanType,
+                ClosureExpression factory, ClassNode classNode, ClassNode declaringClass) {
+            this.annotation = annotation;
+            this.beanType = beanType;
+            this.factory = factory;
+            this.classNode = classNode;
+            this.declaringClass = declaringClass;
+        }
     }
 
     private static final String BEAN_FACTORY_POST_PROCESSOR = "org.springframework.beans.factory.config.BeanFactoryPostProcessor";
@@ -2276,15 +2315,21 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         return construction == null ? null : writtenType(construction);
     }
 
+    private static final int MAX_TYPE_SIGNATURE_DEPTH = 4;
+    private static final int MAX_LOCAL_TYPE_ITERATIONS = 8;
+
     /**
      * Collects concrete subtypes of {@code beanType} that are statically visible inside a factory
      * closure body for AOT setter-hint recording: direct constructions, calls to factory methods
-     * whose declared return type is a concrete subtype, typed locals/fields/properties, and explicit
-     * casts/coercions. Over-approximating across all control-flow paths (loops, {@code break},
-     * {@code switch} fallthrough, {@code try}/{@code catch}, and nested closures) covers statically
-     * visible implementation targets; opaque factory methods whose declared return type is only the
-     * interface or supertype still require explicit native reflection hints (for example
-     * {@code @RegisterReflectionForBinding} or a {@code RuntimeHintsRegistrar}).
+     * whose declared return type is a concrete subtype, synthesized Groovy property getters,
+     * generic receiver return types (such as {@code List<Maker>.get(0)}), typed locals/fields/
+     * properties, and explicit casts/coercions. Over-approximating across all control-flow paths
+     * (loops, {@code break}, {@code switch} fallthrough, {@code try}/{@code catch}, and nested
+     * closures) covers statically visible implementation targets; opaque factory methods whose
+     * declared return type is only the interface or supertype, or dynamic/complex expressions
+     * whose concrete subtype cannot be resolved statically, still require explicit native
+     * reflection hints (for example {@code @RegisterReflectionForBinding} or a
+     * {@code RuntimeHintsRegistrar}).
      */
     private List<ClassNode> concreteTargetTypesFromBody(ClosureExpression factory, ClassNode beanType,
             ClassNode classNode, ClassNode declaringClass) {
@@ -2292,7 +2337,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return List.of();
         }
         Map<ClassNode, ClassNode> collected = new LinkedHashMap<>();
-        Map<String, Set<ClassNode>> localTypes = collectLocalVariableTypes(factory.getCode(), classNode, declaringClass);
+        Map<String, Collection<ClassNode>> localTypes = collectLocalVariableTypes(factory.getCode(), classNode, declaringClass);
         factory.getCode().visit(new CodeVisitorSupport() {
             @Override
             public void visitBinaryExpression(BinaryExpression expression) {
@@ -2378,11 +2423,13 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         return new ArrayList<>(collected.values());
     }
 
-    private Map<String, Set<ClassNode>> collectLocalVariableTypes(Statement code, ClassNode classNode,
+    private Map<String, Collection<ClassNode>> collectLocalVariableTypes(Statement code, ClassNode classNode,
             ClassNode declaringClass) {
-        Map<String, Set<ClassNode>> localTypes = new LinkedHashMap<>();
+        Map<String, Map<String, ClassNode>> tracked = new LinkedHashMap<>();
+        Map<String, Collection<ClassNode>> view = new LinkedHashMap<>();
         boolean[] changed = new boolean[] { true };
-        while (changed[0]) {
+        int iterations = 0;
+        while (changed[0] && iterations++ < MAX_LOCAL_TYPE_ITERATIONS) {
             changed[0] = false;
             code.visit(new CodeVisitorSupport() {
                 @Override
@@ -2392,22 +2439,118 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                     if ((op == Types.EQUAL || op == Types.ELVIS_EQUAL) &&
                             expression.getLeftExpression() instanceof VariableExpression) {
                         VariableExpression target = (VariableExpression) expression.getLeftExpression();
-                        Set<ClassNode> bucket = localTypes.computeIfAbsent(target.getName(), k -> new LinkedHashSet<>());
-                        if (!target.isDynamicTyped() && target.getOriginType() != null &&
-                                bucket.add(target.getOriginType().redirect())) {
-                            changed[0] = true;
+                        Map<String, ClassNode> bucket = tracked.computeIfAbsent(target.getName(), k -> {
+                            Map<String, ClassNode> map = new LinkedHashMap<>();
+                            view.put(k, map.values());
+                            return map;
+                        });
+                        if (!target.isDynamicTyped() && target.getOriginType() != null) {
+                            String key = typeSignature(target.getOriginType(), MAX_TYPE_SIGNATURE_DEPTH);
+                            if (!bucket.containsKey(key)) {
+                                bucket.put(key, target.getOriginType());
+                                changed[0] = true;
+                            }
                         }
                         for (ClassNode rhsType : resolveExpressionTypes(
-                                expression.getRightExpression(), classNode, declaringClass, localTypes)) {
-                            if (rhsType != null && bucket.add(rhsType.redirect())) {
-                                changed[0] = true;
+                                expression.getRightExpression(), classNode, declaringClass, view)) {
+                            if (rhsType != null) {
+                                String key = typeSignature(rhsType, MAX_TYPE_SIGNATURE_DEPTH);
+                                if (!bucket.containsKey(key)) {
+                                    bucket.put(key, rhsType);
+                                    changed[0] = true;
+                                }
                             }
                         }
                     }
                 }
             });
         }
-        return localTypes;
+        return view;
+    }
+
+    private static void addType(Map<String, ClassNode> types, ClassNode type) {
+        if (type == null) {
+            return;
+        }
+        types.putIfAbsent(typeSignature(type, MAX_TYPE_SIGNATURE_DEPTH), type);
+    }
+
+    private static void addAllTypes(Map<String, ClassNode> types, Collection<ClassNode> candidates) {
+        for (ClassNode candidate : candidates) {
+            addType(types, candidate);
+        }
+    }
+
+    private static String typeSignature(ClassNode type, int depth) {
+        if (type == null) {
+            return "";
+        }
+        if (type.isArray()) {
+            return typeSignature(type.getComponentType(), depth) + "[]";
+        }
+        if (type.isGenericsPlaceHolder()) {
+            return "?" + type.getUnresolvedName();
+        }
+        StringBuilder signature = new StringBuilder(type.getName());
+        GenericsType[] generics = type.getGenericsTypes();
+        if (depth > 0 && generics != null && generics.length > 0 && hasConcreteGenericArgument(generics)) {
+            signature.append('<');
+            for (int i = 0; i < generics.length; i++) {
+                if (i > 0) {
+                    signature.append(',');
+                }
+                signature.append(genericsTypeSignature(generics[i], depth - 1));
+            }
+            signature.append('>');
+        }
+        return signature.toString();
+    }
+
+    private static boolean hasConcreteGenericArgument(GenericsType[] generics) {
+        for (GenericsType generic : generics) {
+            if (!generic.isPlaceholder()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String genericsTypeSignature(GenericsType generic, int depth) {
+        if (generic == null) {
+            return "";
+        }
+        if (generic.isWildcard()) {
+            ClassNode[] upperBounds = generic.getUpperBounds();
+            if (upperBounds != null && upperBounds.length > 0) {
+                return "? extends " + typeSignature(upperBounds[0], depth);
+            }
+            ClassNode lowerBound = generic.getLowerBound();
+            if (lowerBound != null) {
+                return "? super " + typeSignature(lowerBound, depth);
+            }
+            return "?";
+        }
+        return typeSignature(generic.getType(), depth);
+    }
+
+    private static int genericNestingDepth(ClassNode type) {
+        if (type == null || type.isGenericsPlaceHolder()) {
+            return 0;
+        }
+        if (type.isArray()) {
+            return genericNestingDepth(type.getComponentType());
+        }
+        GenericsType[] generics = type.getGenericsTypes();
+        if (generics == null || generics.length == 0 || !hasConcreteGenericArgument(generics)) {
+            return 0;
+        }
+        int maxChild = 0;
+        for (GenericsType generic : generics) {
+            if (generic != null && !generic.isPlaceholder() && !generic.isWildcard()) {
+                maxChild = Math.max(maxChild, genericNestingDepth(generic.getType()));
+            }
+        }
+        return 1 + maxChild;
     }
 
     private void addIfConcreteSubtype(Map<ClassNode, ClassNode> collected, ClassNode candidate, ClassNode beanType) {
@@ -2425,23 +2568,23 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
     }
 
-    private Set<ClassNode> resolveExpressionTypes(Expression expression, ClassNode classNode,
-            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+    private Collection<ClassNode> resolveExpressionTypes(Expression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
         if (expression == null) {
-            return Set.of();
+            return List.of();
         }
         if (expression instanceof ClassExpression) {
-            return Set.of(((ClassExpression) expression).getType());
+            return List.of(((ClassExpression) expression).getType());
         }
         if (expression instanceof ConstructorCallExpression) {
-            return Set.of(((ConstructorCallExpression) expression).getType());
+            return List.of(((ConstructorCallExpression) expression).getType());
         }
         if (expression instanceof CastExpression) {
-            return Set.of(((CastExpression) expression).getType());
+            return List.of(((CastExpression) expression).getType());
         }
         if (expression instanceof FieldExpression) {
             FieldNode field = ((FieldExpression) expression).getField();
-            return field != null ? Set.of(field.getType()) : Set.of();
+            return field != null ? List.of(field.getType()) : List.of();
         }
         if (expression instanceof VariableExpression) {
             return resolveVariableTypes((VariableExpression) expression, classNode, declaringClass, localTypes);
@@ -2462,47 +2605,91 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
         if (expression instanceof TernaryExpression) {
             TernaryExpression ternary = (TernaryExpression) expression;
-            Set<ClassNode> types = new LinkedHashSet<>();
-            types.addAll(resolveExpressionTypes(ternary.getTrueExpression(), classNode, declaringClass, localTypes));
-            types.addAll(resolveExpressionTypes(ternary.getFalseExpression(), classNode, declaringClass, localTypes));
-            return types;
+            Map<String, ClassNode> types = new LinkedHashMap<>();
+            addAllTypes(types, resolveExpressionTypes(ternary.getTrueExpression(), classNode, declaringClass, localTypes));
+            addAllTypes(types, resolveExpressionTypes(ternary.getFalseExpression(), classNode, declaringClass, localTypes));
+            return types.values();
+        }
+        if (expression instanceof ListExpression) {
+            Map<String, ClassNode> types = new LinkedHashMap<>();
+            for (Expression element : ((ListExpression) expression).getExpressions()) {
+                for (ClassNode elementType : resolveExpressionTypes(element, classNode, declaringClass, localTypes)) {
+                    if (elementType != null && !ClassHelper.isPrimitiveType(elementType) &&
+                            genericNestingDepth(elementType) < MAX_TYPE_SIGNATURE_DEPTH - 1) {
+                        addType(types, GenericsUtils.makeClassSafeWithGenerics(
+                                ClassHelper.LIST_TYPE, new GenericsType(elementType)));
+                    }
+                }
+            }
+            if (types.isEmpty()) {
+                addType(types, ClassHelper.LIST_TYPE);
+            }
+            return types.values();
+        }
+        if (expression instanceof MapExpression) {
+            Map<String, ClassNode> types = new LinkedHashMap<>();
+            for (MapEntryExpression entry : ((MapExpression) expression).getMapEntryExpressions()) {
+                for (ClassNode valueType : resolveExpressionTypes(
+                        entry.getValueExpression(), classNode, declaringClass, localTypes)) {
+                    if (valueType != null && !ClassHelper.isPrimitiveType(valueType) &&
+                            genericNestingDepth(valueType) < MAX_TYPE_SIGNATURE_DEPTH - 1) {
+                        addType(types, GenericsUtils.makeClassSafeWithGenerics(
+                                ClassHelper.MAP_TYPE,
+                                new GenericsType(ClassHelper.OBJECT_TYPE),
+                                new GenericsType(valueType)));
+                    }
+                }
+            }
+            if (types.isEmpty()) {
+                addType(types, ClassHelper.MAP_TYPE);
+            }
+            return types.values();
         }
         if (expression instanceof BinaryExpression &&
                 ((BinaryExpression) expression).getOperation().getType() == Types.LEFT_SQUARE_BRACKET) {
             return resolveSubscriptTypes((BinaryExpression) expression, classNode, declaringClass, localTypes);
         }
-        return Set.of();
+        return List.of();
     }
 
-    private Set<ClassNode> resolveSubscriptTypes(BinaryExpression expression, ClassNode classNode,
-            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
-        Set<ClassNode> types = new LinkedHashSet<>();
+    private Collection<ClassNode> resolveSubscriptTypes(BinaryExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
+        Map<String, ClassNode> types = new LinkedHashMap<>();
         for (ClassNode receiver : resolveExpressionTypes(
                 expression.getLeftExpression(), classNode, declaringClass, localTypes)) {
-            if (receiver != null && receiver.isArray() && receiver.getComponentType() != null) {
-                types.add(receiver.getComponentType());
+            if (receiver == null) {
+                continue;
+            }
+            if (receiver.isArray() && receiver.getComponentType() != null) {
+                addType(types, receiver.getComponentType());
+            }
+            else {
+                if (isSubtypeOf(receiver, ClassHelper.LIST_TYPE) || isSubtypeOf(receiver, ClassHelper.MAP_TYPE)) {
+                    addAllTypes(types, resolveMethodsReturnTypes(receiver, "get", 1, false));
+                }
+                addAllTypes(types, resolveMethodsReturnTypes(receiver, "getAt", 1, false));
             }
         }
-        return types;
+        return types.values();
     }
 
-    private Set<ClassNode> resolveVariableTypes(VariableExpression expression, ClassNode classNode,
-            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+    private Collection<ClassNode> resolveVariableTypes(VariableExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
         if (isThisExpression(expression)) {
-            return Set.of(classNode);
+            return List.of(classNode);
         }
-        Set<ClassNode> types = new LinkedHashSet<>();
+        Map<String, ClassNode> types = new LinkedHashMap<>();
         if (!expression.isDynamicTyped() && expression.getOriginType() != null) {
-            types.add(expression.getOriginType());
+            addType(types, expression.getOriginType());
         }
         Variable accessed = expression.getAccessedVariable();
         if (accessed != null && !(accessed instanceof DynamicVariable) && !accessed.isDynamicTyped() &&
                 accessed.getOriginType() != null) {
-            types.add(accessed.getOriginType());
+            addType(types, accessed.getOriginType());
         }
-        Set<ClassNode> tracked = localTypes.get(expression.getName());
+        Collection<ClassNode> tracked = localTypes.get(expression.getName());
         if (tracked != null) {
-            types.addAll(tracked);
+            addAllTypes(types, tracked);
         }
         if (accessed == null || accessed instanceof DynamicVariable ||
                 (accessed instanceof PropertyNode && accessed.isDynamicTyped())) {
@@ -2511,94 +2698,100 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 addMemberPropertyType(types, declaringClass, expression.getName(), true);
             }
         }
-        return types;
+        return types.values();
     }
 
-    private Set<ClassNode> resolveAttributeTypes(AttributeExpression expression, ClassNode classNode,
-            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+    private Collection<ClassNode> resolveAttributeTypes(AttributeExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
         String fieldName = expression.getPropertyAsString();
         if (fieldName == null || fieldName.isEmpty()) {
-            return Set.of();
+            return List.of();
         }
         boolean staticOnly = expression.getObjectExpression() instanceof ClassExpression;
-        Set<ClassNode> receivers = resolveExpressionTypes(
+        Collection<ClassNode> receivers = resolveExpressionTypes(
                 expression.getObjectExpression(), classNode, declaringClass, localTypes);
-        Set<ClassNode> types = new LinkedHashSet<>();
+        Map<String, ClassNode> types = new LinkedHashMap<>();
         for (ClassNode receiver : receivers) {
             if (receiver == null) {
                 continue;
             }
             FieldNode field = receiver.redirect().getField(fieldName);
             if (field != null && (!staticOnly || field.isStatic())) {
-                types.add(field.getType());
+                addType(types, resolveTypeWithReceiverGenerics(
+                        field.getType(), field.getDeclaringClass(), receiver));
             }
         }
-        return types;
+        return types.values();
     }
 
-    private Set<ClassNode> resolvePropertyTypes(PropertyExpression expression, ClassNode classNode,
-            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+    private Collection<ClassNode> resolvePropertyTypes(PropertyExpression expression, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
         String propName = expression.getPropertyAsString();
         if (propName == null) {
-            return Set.of();
+            return List.of();
         }
         boolean staticOnly = expression.getObjectExpression() instanceof ClassExpression;
-        Set<ClassNode> receivers = resolveExpressionTypes(
+        Collection<ClassNode> receivers = resolveExpressionTypes(
                 expression.getObjectExpression(), classNode, declaringClass, localTypes);
-        Set<ClassNode> types = new LinkedHashSet<>();
+        Map<String, ClassNode> types = new LinkedHashMap<>();
         for (ClassNode receiver : receivers) {
             addMemberPropertyType(types, receiver, propName, staticOnly);
         }
-        return types;
+        return types.values();
     }
 
-    private void addMemberPropertyType(Set<ClassNode> types, ClassNode owner, String propName, boolean staticOnly) {
+    private void addMemberPropertyType(Map<String, ClassNode> types, ClassNode owner,
+            String propName, boolean staticOnly) {
         if (owner == null || propName == null || propName.isEmpty()) {
             return;
         }
         ClassNode resolved = owner.redirect();
-        PropertyNode property = resolved.getProperty(propName);
-        if (property != null && (!staticOnly || property.isStatic())) {
-            types.add(property.getType());
+        for (ClassNode current = resolved; current != null; current = current.getSuperClass()) {
+            PropertyNode property = current.getProperty(propName);
+            if (property != null && (!staticOnly || property.isStatic())) {
+                addType(types, resolveTypeWithReceiverGenerics(
+                        property.getType(), property.getDeclaringClass(), owner));
+            }
         }
         FieldNode field = resolved.getField(propName);
         if (field != null && (!staticOnly || field.isStatic())) {
-            types.add(field.getType());
+            addType(types, resolveTypeWithReceiverGenerics(
+                    field.getType(), field.getDeclaringClass(), owner));
         }
         String getter = "get" + BeanUtils.capitalize(propName);
-        types.addAll(resolveMethodsReturnTypes(resolved, getter, 0, staticOnly));
+        addAllTypes(types, resolveMethodsReturnTypes(owner, getter, 0, staticOnly));
     }
 
-    private Set<ClassNode> resolveMethodCallReturnTypes(MethodCallExpression call, ClassNode classNode,
-            ClassNode declaringClass, Map<String, Set<ClassNode>> localTypes) {
+    private Collection<ClassNode> resolveMethodCallReturnTypes(MethodCallExpression call, ClassNode classNode,
+            ClassNode declaringClass, Map<String, Collection<ClassNode>> localTypes) {
         String methodName = call.getMethodAsString();
         if (methodName == null) {
-            return Set.of();
+            return List.of();
         }
         int argCount = argumentCount(call.getArguments());
         if (isSelfCall(call)) {
-            Set<ClassNode> results = new LinkedHashSet<>(
-                    resolveMethodsReturnTypes(classNode, methodName, argCount, false));
+            Map<String, ClassNode> results = new LinkedHashMap<>();
+            addAllTypes(results, resolveMethodsReturnTypes(classNode, methodName, argCount, false));
             if (!declaringClass.equals(classNode)) {
-                results.addAll(resolveMethodsReturnTypes(declaringClass, methodName, argCount, true));
+                addAllTypes(results, resolveMethodsReturnTypes(declaringClass, methodName, argCount, true));
             }
-            return results;
+            return results.values();
         }
         Expression objectExpression = call.getObjectExpression();
         if (objectExpression instanceof ClassExpression) {
             return resolveMethodsReturnTypes(((ClassExpression) objectExpression).getType(), methodName, argCount, true);
         }
-        Set<ClassNode> results = new LinkedHashSet<>();
+        Map<String, ClassNode> results = new LinkedHashMap<>();
         for (ClassNode receiver : resolveExpressionTypes(objectExpression, classNode, declaringClass, localTypes)) {
-            results.addAll(resolveMethodsReturnTypes(receiver, methodName, argCount, false));
+            addAllTypes(results, resolveMethodsReturnTypes(receiver, methodName, argCount, false));
         }
-        return results;
+        return results.values();
     }
 
-    private Set<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
+    private Collection<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
             int argCount, boolean staticOnly) {
         if (receiverType == null || methodName == null) {
-            return Set.of();
+            return List.of();
         }
         ClassNode resolved = receiverType.redirect();
         List<MethodNode> candidates = new ArrayList<>(resolved.getMethods(methodName));
@@ -2611,7 +2804,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 candidates.addAll(iface.redirect().getDeclaredMethods(methodName));
             }
         }
-        Set<ClassNode> results = new LinkedHashSet<>();
+        Map<String, ClassNode> results = new LinkedHashMap<>();
         for (MethodNode method : candidates) {
             if (staticOnly && !method.isStatic()) {
                 continue;
@@ -2622,10 +2815,84 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             ClassNode returnType = method.getReturnType();
             if (returnType != null && !ClassHelper.VOID_TYPE.equals(returnType) &&
                     !ClassHelper.void_WRAPPER_TYPE.equals(returnType)) {
-                results.add(returnType);
+                addType(results, resolveTypeWithReceiverGenerics(
+                        returnType, method.getDeclaringClass(), receiverType));
             }
         }
-        return results;
+        if (argCount <= 0) {
+            addSynthesizedGetterTypes(results, receiverType, methodName, staticOnly);
+        }
+        return results.values();
+    }
+
+    private void addSynthesizedGetterTypes(Map<String, ClassNode> results, ClassNode receiverType,
+            String methodName, boolean staticOnly) {
+        String propName = getterPropertyName(methodName);
+        if (propName == null) {
+            return;
+        }
+        boolean isBooleanGetter = methodName.startsWith("is");
+        String altPropName = methodName.startsWith("get") && methodName.length() > 4 &&
+                Character.isUpperCase(methodName.charAt(4)) ?
+                Character.toLowerCase(methodName.charAt(3)) + methodName.substring(4) : null;
+        for (ClassNode current = receiverType.redirect(); current != null; current = current.getSuperClass()) {
+            PropertyNode property = current.getProperty(propName);
+            if (property == null && altPropName != null) {
+                property = current.getProperty(altPropName);
+            }
+            if (property != null && (!staticOnly || property.isStatic())) {
+                ClassNode propType = property.getType();
+                if (!isBooleanGetter || ClassHelper.boolean_TYPE.equals(propType) ||
+                        ClassHelper.Boolean_TYPE.equals(propType)) {
+                    addType(results, resolveTypeWithReceiverGenerics(
+                            propType, property.getDeclaringClass(), receiverType));
+                }
+            }
+        }
+    }
+
+    private static String getterPropertyName(String methodName) {
+        if (methodName.length() > 3 && methodName.startsWith("get") &&
+                Character.isUpperCase(methodName.charAt(3))) {
+            return Introspector.decapitalize(methodName.substring(3));
+        }
+        if (methodName.length() > 2 && methodName.startsWith("is") &&
+                Character.isUpperCase(methodName.charAt(2))) {
+            return Introspector.decapitalize(methodName.substring(2));
+        }
+        return null;
+    }
+
+    private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
+            ClassNode receiverType) {
+        if (memberType == null || receiverType == null || declaringClass == null ||
+                !GenericsUtils.hasUnresolvedGenerics(memberType)) {
+            return memberType;
+        }
+        try {
+            ClassNode target = declaringClass.redirect();
+            if (!isSubtypeOf(receiverType, target)) {
+                return memberType;
+            }
+            GenericsType[] receiverParams = receiverType.redirect().getGenericsTypes();
+            if (receiverParams != null && receiverParams.length > 0 &&
+                    (receiverType.getGenericsTypes() == null || receiverType.getGenericsTypes().length == 0)) {
+                return memberType;
+            }
+            ClassNode parameterized = GenericsUtils.parameterizeType(receiverType, target);
+            if (parameterized == null) {
+                return memberType;
+            }
+            Map<String, ClassNode> spec = GenericsUtils.createGenericsSpec(parameterized);
+            if (spec == null || spec.isEmpty()) {
+                return memberType;
+            }
+            ClassNode resolved = GenericsUtils.correctToGenericsSpecRecurse(spec, memberType);
+            return resolved != null ? resolved : memberType;
+        }
+        catch (RuntimeException ignored) {
+            return memberType;
+        }
     }
 
     private int argumentCount(Expression arguments) {

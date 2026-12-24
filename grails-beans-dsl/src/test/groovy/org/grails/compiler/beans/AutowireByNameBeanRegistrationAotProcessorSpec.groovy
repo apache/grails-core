@@ -254,6 +254,96 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
         aotContext.close()
     }
 
+    void 'end-to-end @GrailsBeans autowireByName() registers setter hints regardless of sibling declaration order, Groovy property getters, or generic List receivers (#caseName)'() {
+        given:
+        String source = """
+            package com.example.aotorder.${caseName}
+
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.context.annotation.Configuration
+
+            @GrailsBeans
+            @Configuration
+            class OrderAwareByNameAotBeans {
+                def beans = {
+                    ${beansBody}
+                }
+            }
+
+            class Dependency { }
+
+            interface Api {
+                boolean isWired()
+            }
+
+            class Impl implements Api {
+                Dependency dependency
+
+                void setDependency(Dependency dependency) {
+                    this.dependency = dependency
+                }
+
+                @Override
+                boolean isWired() {
+                    dependency != null
+                }
+            }
+
+            class Maker {
+                Impl create() {
+                    new Impl()
+                }
+            }
+
+            class Holder {
+                Maker maker = new Maker()
+            }
+        """
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> configClass = loader.parseClass(source)
+        Class<?> implClass = loader.loadClass("com.example.aotorder.${caseName}.Impl")
+        AnnotationConfigApplicationContext runtimeContext = new AnnotationConfigApplicationContext()
+        runtimeContext.classLoader = loader
+        runtimeContext.register(configClass)
+        runtimeContext.refresh()
+
+        and:
+        AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+        aotContext.classLoader = loader
+        aotContext.register(configClass)
+        InMemoryGeneratedFiles files = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get("com.example.aotorder.${caseName}", 'OrderAot')), files)
+
+        when:
+        new ApplicationContextAotGenerator().processAheadOfTime(aotContext, generation)
+        generation.writeGeneratedContent()
+
+        then:
+        runtimeContext.getBean('service').isWired()
+        RuntimeHintsPredicates.reflection().onMethodInvocation(implClass, 'setDependency').test(generation.runtimeHints)
+
+        cleanup:
+        runtimeContext.close()
+        aotContext.close()
+
+        where:
+        caseName       | beansBody
+        'siblingAfter' | '''bean(Dependency)
+                            bean('service', Api).autowireByName() { maker().create() }
+                            bean(Maker)'''
+        'siblingBefore'| '''bean(Dependency)
+                            bean(Maker)
+                            bean('service', Api).autowireByName() { maker().create() }'''
+        'groovyGetter' | '''bean(Dependency)
+                            bean('service', Api).autowireByName() { new Holder().getMaker().create() }'''
+        'genericList'  | '''bean(Dependency)
+                            bean('service', Api).autowireByName() {
+                                List<Maker> makers = [new Maker()]
+                                makers.get(0).create()
+                            }'''
+    }
+
     def "an absent optional targetTypeName does not break by-name wiring or AOT hints for available implementations"() {
         given:
         def context = new AnnotationConfigApplicationContext()

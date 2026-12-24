@@ -199,11 +199,13 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * had no attribute for this since Spring Framework 7, so the bean definition is given the mode when
  * the class is processed. Spring resolves a factory method's parameters only when autowiring by
  * constructor, so such a bean's closure takes no parameters - a compile error. For native images,
- * concrete subtypes statically visible in the body (constructions, factory calls whose declared
- * return type is a concrete subtype, typed locals/fields/properties, or casts) receive setter
- * reflection hints automatically; if a factory returns an opaque interface or supertype, declare the
- * concrete bean type or supply a Spring reflection hint (such as
- * {@code @RegisterReflectionForBinding} or a {@code RuntimeHintsRegistrar}).</dd>
+ * automatic AST inspection records setter reflection hints for concrete subtypes statically visible
+ * in the body (such as constructions, direct or chained factory calls with concrete declared return
+ * types, typed locals/fields/properties, or casts); for opaque factories whose declared return type
+ * is only the interface or supertype, or for dynamic or complex receiver expressions whose concrete
+ * subtype cannot be inferred statically, declare the concrete bean type or supply a Spring
+ * reflection hint (such as {@code @RegisterReflectionForBinding} or a
+ * {@code RuntimeHintsRegistrar}).</dd>
  *
  * <dt>{@code .typeArguments(Type, ...)}</dt>
  * <dd>Type arguments for the declared type, where the construction does not already settle them.

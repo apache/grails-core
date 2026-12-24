@@ -483,6 +483,102 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
             loader?.close()
     }
 
+    void 'a @GrailsBeans autowireByName() registers setter hints regardless of sibling declaration order, Groovy property getters, or generic List receivers (#caseName)'() {
+        given:
+            String source = """
+                package example.orderhint.${caseName}
+
+                import grails.compiler.beans.GrailsBeans
+                import org.springframework.context.annotation.Configuration
+
+                class Dependency {
+                }
+
+                interface Api {
+                    boolean isWired()
+                }
+
+                class Impl implements Api {
+                    Dependency dependency
+
+                    void setDependency(Dependency dependency) {
+                        this.dependency = dependency
+                    }
+
+                    @Override
+                    boolean isWired() {
+                        dependency != null
+                    }
+                }
+
+                class Maker {
+                    Impl create() {
+                        new Impl()
+                    }
+                }
+
+                class Holder {
+                    Maker maker = new Maker()
+                }
+
+                @GrailsBeans
+                @Configuration
+                class OrderHintBeans {
+                    def beans = {
+                        ${beansBody}
+                    }
+                }
+            """
+            GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+            loader.parseClass(source)
+            Class<?> configClass = loader.loadClass("example.orderhint.${caseName}.OrderHintBeans")
+            Class<?> implClass = loader.loadClass("example.orderhint.${caseName}.Impl")
+            AnnotationConfigApplicationContext runtimeContext = new AnnotationConfigApplicationContext()
+            runtimeContext.classLoader = loader
+            runtimeContext.register(configClass)
+            runtimeContext.refresh()
+
+            AnnotationConfigApplicationContext aotContext = new AnnotationConfigApplicationContext()
+            aotContext.classLoader = loader
+            aotContext.register(configClass)
+            aotContext.refreshForAotProcessing(new RuntimeHints())
+
+        when:
+            boolean instantiatedBeforeAot = aotContext.beanFactory.containsSingleton('service')
+            def contribution = new BeanReflectionBeanFactoryInitializationAotProcessor()
+                    .processAheadOfTime(aotContext.beanFactory)
+            def generation = new DefaultGenerationContext(
+                    new NameGenerator(ClassName.get("example.orderhint.${caseName}", 'Hints')), new InMemoryGeneratedFiles())
+            contribution.applyTo(generation, Mock(BeanFactoryInitializationCode))
+            RuntimeHints hints = generation.runtimeHints
+
+        then:
+            !instantiatedBeforeAot
+            runtimeContext.getBean('service').isWired()
+            RuntimeHintsPredicates.reflection().onMethodInvocation(implClass, 'setDependency').test(hints)
+
+        cleanup:
+            runtimeContext?.close()
+            aotContext?.close()
+            loader?.close()
+
+        where:
+            caseName        | beansBody
+            'siblingAfter'  | '''bean(Dependency)
+                                bean('service', Api).autowireByName() { maker().create() }
+                                bean(Maker)'''
+            'siblingBefore' | '''bean(Dependency)
+                                bean(Maker)
+                                bean('service', Api).autowireByName() { maker().create() }'''
+            'groovyGetter'  | '''bean(Dependency)
+                                bean('service', Api).autowireByName() { new Holder().getMaker().create() }'''
+            'genericList'   | '''bean(Dependency)
+                                bean('service', Api).autowireByName() {
+                                    List<Maker> makers = [new Maker()]
+                                    makers.get(0).create()
+                                }'''
+    }
+
     static class FixtureRegistrar implements BeanRegistrar {
 
         @Override
