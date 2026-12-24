@@ -1047,6 +1047,21 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
+
+`merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
+
+An instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole have all of their properties written.
+
+Search the application for `merge` calls with arguments, and check these:
+
+- A call that only attaches an instance again, such as one kept in the HTTP session. If the instance was changed before, the changes are now written. Call `discard()` on it, or load it again, to keep the row as it is.
+- A call on a new instance with the id of a stored row. Where the class has `version false`, the row is now overwritten. With a version, the call is refused as before, unless the insert of that row is still pending in the session: then the newer values are written.
+- Changes of associated instances, such as the children of a detached parent, are still not written. `save(flush: true)` of the parent writes them.
+- An instance that the session already manages is returned as it is.
+
+GORM for Hibernate 5 only. No setting restores the old result.
+
 ## `length` on the id in `MappingBuilder.orm`
 
 With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.

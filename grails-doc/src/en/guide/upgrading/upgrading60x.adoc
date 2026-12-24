@@ -1646,6 +1646,7 @@ When the application runs in an embedded server, the Spring Security plugin now 
 * A load balancer or Kubernetes check that only tests whether the port is open passes while the plugin still answers with `503`. Point readiness checks at Spring Boot's `/actuator/health/readiness` instead, and give that URL a rule that allows anonymous access.
 * To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`. The requests received before the plugin has built the filter chains are then served without any security applied, as before, so only do this when nothing the application serves during startup needs to be secured.
 
+[[grails-7-0-19]]
 === Grails 7.0.19
 
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
@@ -1706,6 +1707,21 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
+==== GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
+
+`merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
+
+An instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole have all of their properties written.
+
+Search the application for `merge` calls with arguments, and check these:
+
+* A call that only attaches an instance again, such as one kept in the HTTP session. If the instance was changed before, the changes are now written. Call `discard()` on it, or load it again, to keep the row as it is.
+* A call on a new instance with the id of a stored row. Where the class has `version false`, the row is now overwritten. With a version, the call is refused as before, unless the insert of that row is still pending in the session: then the newer values are written.
+* Changes of associated instances, such as the children of a detached parent, are still not written. `save(flush: true)` of the parent writes them.
+* An instance that the session already manages is returned as it is.
+
+GORM for Hibernate 5 only. No setting restores the old result.
+
 ==== Bulk deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
@@ -1717,6 +1733,7 @@ To keep writing every matching row, as before, call `deleteAll()` or `updateAll(
 List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
+
 ==== JAXB 4.0.10 rejects a DOCTYPE and leaves a number that does not fit its type unset
 
 Grails 7.0.19 manages JAXB 4.0.10, `org.glassfish.jaxb:jaxb-runtime`, which unmarshals XML differently from 4.0.9 in
