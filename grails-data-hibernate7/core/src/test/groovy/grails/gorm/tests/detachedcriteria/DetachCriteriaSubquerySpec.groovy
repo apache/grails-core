@@ -366,17 +366,6 @@ class DetachCriteriaSubquerySpec extends HibernateGormDatastoreSpec {
         groupAssignment.save(flush: true)
     }
 
-}
-
-
-@Entity
-class User implements HibernateEntity<User> {
-    String email
-    static belongsTo = [organisation: Organisation]
-    static mapping = {
-        table 'T_USER'
-    }
-
     void "a criteria derived from a deferred one before its first execution reads the value when it first runs"() {
         given: 'two persisted rows'
         new Organisation(name: 'A').save(flush: true)
@@ -408,6 +397,18 @@ class User implements HibernateEntity<User> {
         lazy.list()*.name == ['A']
         lazy.max(1).list()*.name == ['A']
     }
+
+}
+
+
+@Entity
+class User implements HibernateEntity<User> {
+    String email
+    static belongsTo = [organisation: Organisation]
+    static mapping = {
+        table 'T_USER'
+    }
+
 }
 
 @Entity
