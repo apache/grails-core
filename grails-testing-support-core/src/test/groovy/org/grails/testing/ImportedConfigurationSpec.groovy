@@ -19,6 +19,7 @@
 package org.grails.testing
 
 import java.lang.annotation.ElementType
+import java.lang.annotation.Inherited
 import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
@@ -34,6 +35,7 @@ import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
@@ -1862,5 +1864,113 @@ class PropertySourceAndImportResourceOnSpecIgnoredSpec extends Specification imp
         applicationContext.getBean('verifiedSpecPropertyAndResourceMetadata').toString() == 'verified-property-and-resource-metadata'
         applicationContext.environment.getProperty('spec.ignored.property') == null
         !applicationContext.containsBean('fromSpecImportResource')
+    }
+}
+
+class InheritedRegistrarMarker {
+}
+
+class InheritedCountingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    private static int runs
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition definition = new RootBeanDefinition(InheritedRegistrarMarker)
+        definition.setAttribute('declaringClass', metadata.className)
+        registry.registerBeanDefinition("inheritedRegistrarMarker${++runs}".toString(), definition)
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Inherited
+@Import(InheritedCountingRegistrar)
+@interface EnableInheritedCountingRegistrar {
+
+    String label() default 'default'
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Inherited
+@Import([])
+@interface EnableInheritedAliasedImport {
+
+    @AliasFor(annotation = Import, attribute = 'value')
+    Class<?>[] value()
+}
+
+class InheritedMetadataReadingRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        Map<String, Object> attrs = importingClassMetadata.getAnnotationAttributes(EnableInheritedCountingRegistrar.name)
+        RootBeanDefinition definition = new RootBeanDefinition(StringBuilder)
+        definition.constructorArgumentValues.addGenericArgumentValue((attrs?.get('label') ?: 'missing').toString())
+        registry.registerBeanDefinition('inheritedAnnotationLabel', definition)
+    }
+}
+
+@EnableInheritedCountingRegistrar(label = 'from-base')
+abstract class BaseWithInheritedRegistrarSpec extends Specification implements GrailsUnitTest {
+}
+
+@EnableInheritedCountingRegistrar(label = 'from-base')
+abstract class ControlInheritedBaseConfiguration {
+}
+
+@Import(SelectedConfiguration)
+class ControlInheritedChildConfiguration extends ControlInheritedBaseConfiguration {
+}
+
+@Import([SelectedConfiguration, InheritedMetadataReadingRegistrar])
+class InheritedRegistrarRunsOnceSpec extends BaseWithInheritedRegistrarSpec {
+
+    void "a single @Inherited import annotation on a base spec runs its registrar once while callbacks on the child still see the inherited metadata"() {
+        given:
+        AnnotationConfigApplicationContext control = new AnnotationConfigApplicationContext(ControlInheritedChildConfiguration)
+
+        expect:
+        applicationContext.getBeanNamesForType(InheritedRegistrarMarker).length == 1
+        applicationContext.getBean(InheritedRegistrarMarker) != null
+        control.getBeanNamesForType(InheritedRegistrarMarker).length == 1
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        applicationContext.getBean('inheritedAnnotationLabel').toString() == 'from-base'
+
+        cleanup:
+        control.close()
+    }
+}
+
+class InheritedRegistrarWithoutChildImportSpec extends BaseWithInheritedRegistrarSpec {
+
+    void "a single @Inherited import annotation on a base spec runs its registrar once when the child spec declares no @Import"() {
+        expect:
+        applicationContext.getBeanNamesForType(InheritedRegistrarMarker).length == 1
+        applicationContext.getBean(InheritedRegistrarMarker) != null
+    }
+}
+
+@EnableInheritedCountingRegistrar(label = 'from-child')
+class ExplicitInheritedRegistrarOnBothClassesSpec extends BaseWithInheritedRegistrarSpec {
+
+    void "explicit @Inherited import declarations on both base and child specs each run their registrar independently"() {
+        expect:
+        applicationContext.getBeanNamesForType(InheritedRegistrarMarker).length == 2
+    }
+}
+
+@EnableInheritedAliasedImport(InheritedCountingRegistrar)
+abstract class BaseWithInheritedAliasedImportSpec extends Specification implements GrailsUnitTest {
+}
+
+@Import(SelectedConfiguration)
+class InheritedAliasedImportRunsOnceSpec extends BaseWithInheritedAliasedImportSpec {
+
+    void "an @Inherited composed annotation using @AliasFor on a base spec runs its registrar once"() {
+        expect:
+        applicationContext.getBeanNamesForType(InheritedRegistrarMarker).length == 1
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
     }
 }

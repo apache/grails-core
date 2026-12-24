@@ -70,8 +70,10 @@ import org.springframework.core.Ordered
 import org.springframework.core.SimpleAliasRegistry
 import org.springframework.core.annotation.MergedAnnotation
 import org.springframework.core.annotation.MergedAnnotationSelector
+import org.springframework.core.annotation.MergedAnnotationSelectors
 import org.springframework.core.annotation.MergedAnnotations
 import org.springframework.core.annotation.Order
+import org.springframework.core.annotation.RepeatableContainers
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.DefaultResourceLoader
@@ -1001,22 +1003,41 @@ class GrailsApplicationBuilder {
      * {@code @Import} declarations. Suppresses non-import structural discovery
      * ({@code @ComponentScan}, {@code @PropertySource}, {@code @ImportResource}, {@code @Bean}
      * methods, and interface default {@code @Bean} methods) when called directly by
-     * {@code ConfigurationClassParser}, while preserving the complete real importing metadata for
+     * {@code ConfigurationClassParser}, and limits {@code collectImports} to locally declared
+     * annotations so {@code @Inherited} declarations on a base spec are not visited on both the
+     * subclass and the base class, while preserving the complete real importing metadata for
      * {@code ImportSelector}, {@code ImportBeanDefinitionRegistrar}, {@code BeanRegistrar}, and
      * {@code ImportAware} callbacks.
      */
     private static class TestImportSourceMetadata extends DelegatingAnnotationMetadata {
 
         private final MergedAnnotations filteredAnnotations
+        private final MergedAnnotations directAnnotations
+        private final Set<String> declaredAnnotationTypes
 
         TestImportSourceMetadata(Class<?> declaringClass) {
             super(AnnotationMetadata.introspect(declaringClass))
             this.filteredAnnotations = new FilteredMergedAnnotations(delegate.annotations, SUPPRESSED_TEST_DISCOVERY_ANNOTATIONS)
+            this.directAnnotations = MergedAnnotations.from(
+                    declaringClass,
+                    MergedAnnotations.SearchStrategy.DIRECT,
+                    RepeatableContainers.none()
+            )
+            Set<String> declared = new LinkedHashSet<>()
+            for (Annotation annotation : declaringClass.declaredAnnotations) {
+                declared.add(annotation.annotationType().name)
+            }
+            this.declaredAnnotationTypes = Collections.unmodifiableSet(declared)
         }
 
         @Override
         String[] getInterfaceNames() {
             isDirectParserCall('processInterfaces') ? EMPTY_STRING_ARRAY : delegate.interfaceNames
+        }
+
+        @Override
+        Set<String> getAnnotationTypes() {
+            isDirectParserCall('collectImports') ? declaredAnnotationTypes : delegate.annotationTypes
         }
 
         @Override
@@ -1057,6 +1078,9 @@ class GrailsApplicationBuilder {
                     isDirectParserCall('doProcessConfigurationClass')) {
                 return null
             }
+            if (Import.name == annotationName && isDirectParserCall('collectImports')) {
+                return directImportAttributes(false)
+            }
             delegate.getAnnotationAttributes(annotationName)
         }
 
@@ -1066,7 +1090,18 @@ class GrailsApplicationBuilder {
                     isDirectParserCall('doProcessConfigurationClass')) {
                 return null
             }
+            if (Import.name == annotationName && isDirectParserCall('collectImports')) {
+                return directImportAttributes(classValuesAsString)
+            }
             delegate.getAnnotationAttributes(annotationName, classValuesAsString)
+        }
+
+        private Map<String, Object> directImportAttributes(boolean classValuesAsString) {
+            MergedAnnotation<Import> directImport = directAnnotations.get(
+                    Import, null, MergedAnnotationSelectors.firstDirectlyDeclared())
+            directImport.present
+                    ? directImport.asAnnotationAttributes(MergedAnnotation.Adapt.values(classValuesAsString, true))
+                    : null
         }
 
         @Override
