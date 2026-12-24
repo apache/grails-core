@@ -51,6 +51,7 @@ class NullValueEqualSpec extends HibernateGormDatastoreSpec {
         then:
         TestEntity.list().size() == 3
         TestEntity.countByAgeNotEqual(null) == 1
-        TestEntity.countByAgeNotEqual(11) == 2
+        // 'age != 11' is unknown for a null age, as in SQL and Hibernate 5
+        TestEntity.countByAgeNotEqual(11) == 0
     }
 }

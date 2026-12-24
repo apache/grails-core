@@ -2014,6 +2014,13 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## GORM for Hibernate 7: a not-equal comparison leaves out null rows
+
+From 8.0.3 `!=`, `ne(...)` and the `NotEqual` finders do not return the rows whose property is `null`, in a read as in `updateAll` and `deleteAll`, as Hibernate 5 and Grails 7 do. Before, `list()` and `count()` returned them and the bulk statements did not.
+
+- Search Hibernate 7 code for `!=`, `ne(...)` and `NotEqual` on properties that can be `null`.
+- To keep the rows with a `null`, add an explicit test: `Item.where { qty != 2 || qty == null }.list()` or `Item.createCriteria().list { or { ne('qty', 2); isNull('qty') } }`.
+
 # After the Upgrade
 
 ## Verification Checklist

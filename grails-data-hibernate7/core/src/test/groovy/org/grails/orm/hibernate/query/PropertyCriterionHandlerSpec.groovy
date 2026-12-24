@@ -32,7 +32,7 @@ class PropertyCriterionHandlerSpec extends CriterionHandlerSpecBase {
         form                           | criterion || expected
         'equals'                       | { new Query.Equals('qty', 2) } || ['apple']
         'equals ignoring case'         | { new EqualsIgnoreCase('name', 'banana') } || ['Banana']
-        'not equals, which keeps null' | { new Query.NotEquals('qty', 2) } || ['Banana', 'none']
+        'not equals' | { new Query.NotEquals('qty', 2) } || ['Banana']
         'not equals null'              | { new Query.NotEquals('qty', null) } || ['Banana', 'apple']
         'like'                         | { new Query.Like('name', 'app%') } || ['apple']
         'ilike'                        | { new Query.ILike('name', 'BAN%') } || ['Banana']
@@ -49,11 +49,6 @@ class PropertyCriterionHandlerSpec extends CriterionHandlerSpecBase {
         'size not equals'              | { new Query.SizeNotEquals('tags', 1) } || ['Banana', 'none']
         'size greater than'            | { new Query.SizeGreaterThan('tags', 0) } || ['apple']
         'size less than'               | { new Query.SizeLessThan('tags', 1) } || ['Banana', 'none']
-    }
-
-    void 'as the statement of an update, a property that is not equal to a value does not match null'() {
-        expect:
-        names(true) { CriterionContext context -> new PropertyCriterionHandler().handle(context, new Query.NotEquals('qty', 2)) } == ['Banana']
     }
 
     void 'a property that the entity does not have is refused'() {

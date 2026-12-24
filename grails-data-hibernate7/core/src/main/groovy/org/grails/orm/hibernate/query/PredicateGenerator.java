@@ -192,12 +192,11 @@ public class PredicateGenerator {
 
     /**
      * Sets whether the criteria compare as the statement of an update or a delete does, also in their subqueries: a
-     * property that is not equal to a value does not match a null, a comparison with {@code null}, such as a property
-     * that is equal, not equal, greater or less than {@code null}, and a {@code null} in a list of values match
-     * nothing, also where the criteria negate them, and a subquery without a projection selects its instances. In
-     * a query that lists instances, a property that is not equal to a value also matches when it is null, a property
-     * that is equal, greater or less than {@code null} is rejected, and a subquery without a projection selects the
-     * property that it is compared with.
+     * comparison with {@code null}, such as a property that is equal, not equal, greater or less than {@code null},
+     * and a {@code null} in a list of values match nothing, also where the criteria negate them, and a subquery
+     * without a projection selects its instances. In a query that lists instances, a property that is not equal to
+     * {@code null} is not null, a property that is equal, greater or less than {@code null} is rejected, and a
+     * subquery without a projection selects the property that it is compared with.
      */
     void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement;

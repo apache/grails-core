@@ -5651,3 +5651,18 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== Not-Equal Comparisons Leave Out Null Rows
+
+From Grails 8.0.3, a comparison that says a property is not equal to a value does not return the rows whose property is `null`, whichever way the query is run. On Hibernate 7 this restores the result of Hibernate 5 and of Grails 7, which always left them out; Hibernate 5 is not changed by this. `where { qty != 2 }`, `ne('qty', 2)` and `findAllByQtyNotEqual(2)` return the rows whose `qty` is something other than 2, as SQL does, where a `null` is neither equal nor not equal to 2. The same holds inside `||`.
+
+Before, the same where query returned the rows with a `null` when it was read with `list()` or `count()` and left them out when it ran as `updateAll` or `deleteAll`, so a query could select one set of rows to read and another to change. All the forms and operations now agree for a comparison with a value. A comparison with `null` is not covered: `ne('qty', null)` lists the rows whose `qty` is not `null` and `updateAll` and `deleteAll` match no row with it, as they did before; write `isNotNull('qty')` for the rows that have a value.
+
+An application on 8.0.2 or earlier that relied on the rows with a `null` being returned adds them back with an explicit test:
+
+[source,groovy]
+----
+Item.where { qty != 2 || qty == null }.list()
+Item.createCriteria().list { or { ne('qty', 2); isNull('qty') } }
+----
+

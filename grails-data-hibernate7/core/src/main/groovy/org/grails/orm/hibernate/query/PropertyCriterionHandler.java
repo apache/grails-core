@@ -244,10 +244,9 @@ class PropertyCriterionHandler implements InternalCriterionHandler<Query.Propert
             }
 
             creator.populateSubquery((JpaSubQuery) subquery);
-            return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
+            return criteriaBuilder.notEqual(propertyPath, subquery);
         }
-        Predicate notEqual = criteriaBuilder.notEqual(propertyPath, context.convertComparisonValue(pc.getProperty(), value, propertyPath));
-        return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
+        return criteriaBuilder.notEqual(propertyPath, context.convertComparisonValue(pc.getProperty(), value, propertyPath));
     }
 
     private static Predicate handleRLike(CriterionContext context, Expression<String> propertyPath, Query.RLike c) {
