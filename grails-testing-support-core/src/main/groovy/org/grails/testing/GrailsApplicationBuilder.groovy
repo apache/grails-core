@@ -1446,19 +1446,31 @@ class GrailsApplicationBuilder {
     }
 
     private static List<Class<?>> collectImportedClasses(MergedAnnotations annotations) {
-        List<Class<?>> imported = []
+        Set<Class<?>> imported = new LinkedHashSet<>()
         try {
             for (MergedAnnotation<Import> annotation : annotations.stream(Import).toList()) {
-                Class<?>[] values = annotation.getClassArray('value')
-                for (Class<?> value : values) {
+                for (Class<?> value : annotation.getClassArray('value')) {
                     imported.add(value)
+                }
+                // Spring's ConfigurationClassParser.collectImports visits each meta-annotation's
+                // own @Import before applying @AliasFor overrides on the root, so a composed
+                // annotation declaring @Import(DefaultConfig) with an @AliasFor value imports both.
+                MergedAnnotation<?> meta = annotation.metaSource
+                while (meta != null) {
+                    Import declared = meta.type.getDeclaredAnnotation(Import)
+                    if (declared != null) {
+                        for (Class<?> value : declared.value()) {
+                            imported.add(value)
+                        }
+                    }
+                    meta = meta.metaSource
                 }
             }
         }
         catch (TypeNotPresentException | LinkageError ignored) {
             return null
         }
-        imported
+        new ArrayList<>(imported)
     }
 
     private static List<Class<?>> declaredMemberClassesOf(Class<?> type) {
@@ -1478,6 +1490,14 @@ class GrailsApplicationBuilder {
         members
     }
 
+    /**
+     * Static reachability summary of Round-1 test {@code @Import} targets used to avoid marking
+     * definitions loaded solely through a non-test importer when a conditional test import is
+     * skipped. When any active test import is dynamic ({@code ImportSelector},
+     * {@code @ComponentScan}, or {@code @ImportResource}), {@code hasActiveOpaqueImport} is
+     * {@code true} and Round-1 bracket filtering falls back conservatively so dynamically selected
+     * test beans are never dropped.
+     */
     private static class ActiveTestImportAnalysis {
 
         private static final String SCOPED_PROXY_FACTORY_BEAN = 'org.springframework.aop.scope.ScopedProxyFactoryBean'
@@ -1511,16 +1531,10 @@ class GrailsApplicationBuilder {
             if (hasActiveRegistrar) {
                 return false
             }
-            if (definition.factoryMethodName == null && definition.beanClassName != null) {
-                if (activeConfigClassNames.contains(definition.beanClassName)) {
-                    return false
-                }
-                if (isActiveScopedProxy(definition, registry)) {
-                    return false
-                }
-                return true
-            }
-            false
+            !(definition.factoryMethodName == null &&
+                    definition.beanClassName != null &&
+                    activeConfigClassNames.contains(definition.beanClassName)) &&
+                    !isActiveScopedProxy(definition, registry)
         }
 
         private boolean isActiveScopedProxy(BeanDefinition definition, BeanDefinitionRegistry registry) {

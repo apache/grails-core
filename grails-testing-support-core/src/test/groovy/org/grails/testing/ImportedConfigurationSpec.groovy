@@ -2067,3 +2067,81 @@ class SkippedWrapperImportDoesNotClaimNestedSharedMessageSourceSpec extends Spec
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
+
+class FactoryMethodRegistrarMessageSource extends StaticMessageSource {
+
+    static FactoryMethodRegistrarMessageSource create() {
+        new FactoryMethodRegistrarMessageSource()
+    }
+}
+
+class FactoryMethodMessageSourceRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        RootBeanDefinition definition = new RootBeanDefinition(FactoryMethodRegistrarMessageSource)
+        definition.factoryMethodName = 'create'
+        registry.registerBeanDefinition('messageSource', definition)
+    }
+}
+
+@Configuration
+@Import(FactoryMethodMessageSourceRegistrar)
+class SharedFactoryMethodRegistrarConfiguration {
+}
+
+@Configuration
+@ConditionalOnBean(name = 'absentMarkerForDisabledImport')
+@Import(SharedFactoryMethodRegistrarConfiguration)
+class DisabledFactoryMethodRegistrarWrapperConfiguration {
+}
+
+@Import([DisabledFactoryMethodRegistrarWrapperConfiguration, SelectedConfiguration])
+class SkippedWrapperDoesNotClaimFactoryMethodRegistrarBeanSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedFactoryMethodRegistrarConfiguration)
+    static class NestedImporter {
+    }
+
+    void "a skipped wrapper does not claim a registrar factory-method bean loaded through a nested @Configuration"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class ComposedDefaultMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class ComposedDefaultImportConfiguration {
+
+    @Bean
+    ComposedDefaultMessageSource messageSource() {
+        new ComposedDefaultMessageSource()
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import(ComposedDefaultImportConfiguration)
+@interface EnableComposedWithNonEmptyDefaultImport {
+
+    @AliasFor(annotation = Import, attribute = 'value')
+    Class<?>[] value()
+}
+
+@EnableComposedWithNonEmptyDefaultImport(SelectedConfiguration)
+class ComposedAliasForWithNonEmptyDefaultImportSpec extends Specification implements GrailsUnitTest {
+
+    void "a composed @AliasFor annotation with a non-empty default @Import marks both the default and overridden configurations as test-declared"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource') instanceof ComposedDefaultMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
