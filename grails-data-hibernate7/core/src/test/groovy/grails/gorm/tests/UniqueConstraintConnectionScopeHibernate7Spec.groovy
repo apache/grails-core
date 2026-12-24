@@ -244,6 +244,56 @@ class UniqueConstraintConnectionScopeHibernate7Spec extends Specification {
         UnqScopeLookup.second.withNewTransaction { UnqScopeLookup.second.executeUpdate('delete from UnqScopeLookup') }
     }
 
+    void "after #entry whose validator #outcome, the block around it still reads and checks the second connection"() {
+        given: 'a lookup row and a taken name on the second connection only'
+        UnqScopeLookup.second.withNewTransaction {
+            new UnqScopeLookup(code: 'one').second.save(validate: false, flush: true)
+        }
+        UnqScopeChecked.second.withNewTransaction {
+            new UnqScopeChecked(name: 'taken').second.save(validate: false, flush: true)
+        }
+        UnqScopeChecked.outcome = outcome
+
+        when: 'the call runs inside a block of the second connection for both classes'
+        Long lookupAfter = null
+        Boolean takenAfter = null
+        Throwable failure = null
+        UnqScopeChecked.second.withNewSession {
+            UnqScopeLookup.second.withNewSession {
+                try {
+                    call.call(new UnqScopeChecked(name: 'a'))
+                }
+                catch (IllegalStateException e) {
+                    failure = e
+                }
+                UnqScopeChecked.outcome = 'accepts'
+                lookupAfter = UnqScopeLookup.count()
+                takenAfter = !new UnqScopeChecked(name: 'taken').validate()
+            }
+        }
+
+        then: 'the lookup and the unique check are on the second connection again'
+        (failure != null) == (outcome == 'throws')
+        lookupAfter == 1
+        takenAfter
+
+        cleanup:
+        UnqScopeChecked.outcome = 'accepts'
+        UnqScopeChecked.withNewTransaction { UnqScopeChecked.executeUpdate('delete from UnqScopeChecked') }
+        UnqScopeChecked.second.withNewTransaction { UnqScopeChecked.second.executeUpdate('delete from UnqScopeChecked') }
+        UnqScopeLookup.second.withNewTransaction { UnqScopeLookup.second.executeUpdate('delete from UnqScopeLookup') }
+
+        where:
+        [entry, outcome] << [
+                ['a save through the API of the default connection', 'a save that names the third connection', 'a validation'],
+                ['accepts', 'rejects', 'throws']].combinations()
+        call = [
+                'a save through the API of the default connection': { UnqScopeChecked c -> UnqScopeChecked.DEFAULT.withNewSession { UnqScopeChecked.DEFAULT.save(c) } },
+                'a save that names the third connection'          : { UnqScopeChecked c -> UnqScopeChecked.third.withNewSession { c.third.save() } },
+                'a validation'                                    : { UnqScopeChecked c -> c.validate() }
+        ][entry]
+    }
+
     void "a #entry of an author with a book titled taken, #where, inside #scope of the second connection for the book, is accepted: #accepted"() {
         expect: 'a cascaded book follows the connection of the save that names the default connection, not the block for its class'
         childScopedSave(entry, scope, where) == accepted
@@ -347,13 +397,17 @@ class UnqScopeLookup {
 class UnqScopeChecked {
 
     static Integer seen
+    static String outcome = 'accepts'
 
     String name
 
     static constraints = {
-        name(validator: { String value, UnqScopeChecked checked ->
+        name(unique: true, validator: { String value, UnqScopeChecked checked ->
             UnqScopeChecked.seen = UnqScopeLookup.count()
-            true
+            if (UnqScopeChecked.outcome == 'throws') {
+                throw new IllegalStateException('the validator failed')
+            }
+            UnqScopeChecked.outcome == 'accepts'
         })
     }
 
