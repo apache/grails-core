@@ -1974,3 +1974,96 @@ class InheritedAliasedImportRunsOnceSpec extends BaseWithInheritedAliasedImportS
         applicationContext.getBean('selectedGreeting').toString() == 'selected'
     }
 }
+
+class SharedNestedCustomMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class SharedNestedMessageSourceConfiguration {
+
+    @Bean
+    SharedNestedCustomMessageSource messageSource() {
+        new SharedNestedCustomMessageSource()
+    }
+}
+
+@Configuration
+class OnlyViaDisabledTestImportConfiguration {
+
+    @Bean
+    String onlyViaDisabledTestImport() {
+        'only-via-test'
+    }
+}
+
+@Configuration
+@ConditionalOnBean(name = 'absentMarkerForDisabledImport')
+@Import([SharedNestedMessageSourceConfiguration, OnlyViaDisabledTestImportConfiguration])
+class DisabledSharedImportWrapperConfiguration {
+}
+
+class NestedImportingSharedMessageSourceControlSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedNestedMessageSourceConfiguration)
+    static class NestedImporter {
+    }
+
+    void "a static nested @Configuration importing a custom messageSource keeps the harness StaticMessageSource"() {
+        expect:
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@ConditionalOnBean(name = 'absentMarkerForDisabledImport')
+@Import([SharedNestedMessageSourceConfiguration, OnlyViaDisabledTestImportConfiguration])
+class DisabledSpecImportDoesNotClaimNestedSharedMessageSourceSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedNestedMessageSourceConfiguration)
+    static class NestedImporter {
+    }
+
+    void "a skipped conditional spec @Import does not claim a shared configuration loaded through a nested @Configuration"() {
+        expect:
+        !applicationContext.containsBean('onlyViaDisabledTestImport')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@ConditionalOnMissingBean(name = 'absentMarkerForDisabledImport')
+@Import([SharedNestedMessageSourceConfiguration, OnlyViaDisabledTestImportConfiguration])
+class ActiveSpecImportClaimsNestedSharedMessageSourceSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedNestedMessageSourceConfiguration)
+    static class NestedImporter {
+    }
+
+    void "an active conditional spec @Import still claims a shared configuration's messageSource over the harness stand-in"() {
+        expect:
+        applicationContext.getBean('onlyViaDisabledTestImport') == 'only-via-test'
+        applicationContext.getBean('messageSource') instanceof SharedNestedCustomMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Import([DisabledSharedImportWrapperConfiguration, SelectedConfiguration])
+class SkippedWrapperImportDoesNotClaimNestedSharedMessageSourceSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedNestedMessageSourceConfiguration)
+    static class NestedImporter {
+    }
+
+    void "a skipped conditional imported wrapper does not claim a shared configuration loaded through a nested @Configuration while active sibling imports still apply"() {
+        expect:
+        !applicationContext.containsBean('onlyViaDisabledTestImport')
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}

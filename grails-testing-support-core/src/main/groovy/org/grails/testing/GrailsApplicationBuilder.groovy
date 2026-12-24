@@ -41,6 +41,7 @@ import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.BeanRegistryAdapter
@@ -60,6 +61,7 @@ import org.springframework.context.annotation.ConfigurationClassPostProcessor
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.context.annotation.ImportResource
+import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.annotation.PropertySource
 import org.springframework.context.annotation.PropertySources
 import org.springframework.context.support.ConversionServiceFactoryBean
@@ -1358,6 +1360,195 @@ class GrailsApplicationBuilder {
     static class AfterTestImports {
     }
 
+    private static boolean isTestImportMarkerBeanName(String name) {
+        name == BEFORE_TEST_IMPORTS_BEAN_NAME ||
+                name == TEST_IMPORTS_BEAN_NAME ||
+                name == AFTER_TEST_IMPORTS_BEAN_NAME ||
+                name.startsWith(ROUND_START_PREFIX) ||
+                name.startsWith(ROUND_END_PREFIX)
+    }
+
+    private static ActiveTestImportAnalysis analyzeActiveTestImports(BeanDefinitionRegistry registry) {
+        BeanDefinition testImportsDef = registry.getBeanDefinition(TEST_IMPORTS_BEAN_NAME)
+        if (!(testImportsDef instanceof AbstractBeanDefinition) || !((AbstractBeanDefinition) testImportsDef).hasBeanClass()) {
+            return null
+        }
+        Class<?> testClass = ((AbstractBeanDefinition) testImportsDef).beanClass
+        Set<String> registeredConfigClasses = new HashSet<>()
+        for (String name : registry.beanDefinitionNames) {
+            if (isTestImportMarkerBeanName(name)) {
+                continue
+            }
+            BeanDefinition definition = registry.getBeanDefinition(name)
+            if (definition.factoryMethodName == null && definition.beanClassName != null) {
+                registeredConfigClasses.add(definition.beanClassName)
+            }
+        }
+
+        Set<String> activeConfigClassNames = new LinkedHashSet<>()
+        Set<Class<?>> visitedActive = new LinkedHashSet<>()
+        Queue<Class<?>> activeQueue = new ArrayDeque<>()
+        boolean hasActiveOpaqueImport = false
+        boolean hasActiveRegistrar = false
+
+        visitedActive.add(testClass)
+        activeQueue.add(testClass)
+        while (!activeQueue.isEmpty()) {
+            Class<?> current = activeQueue.poll()
+            boolean isRootTest = current.is(testClass)
+            try {
+                MergedAnnotations annotations = MergedAnnotations.from(
+                        current, MergedAnnotations.SearchStrategy.TYPE_HIERARCHY)
+                if (!isRootTest && (annotations.isPresent(ComponentScan) ||
+                        annotations.isPresent(ComponentScans) ||
+                        annotations.isPresent(ImportResource))) {
+                    hasActiveOpaqueImport = true
+                }
+                List<Class<?>> importedTargets = collectImportedClasses(annotations)
+                if (importedTargets == null) {
+                    hasActiveOpaqueImport = true
+                } else {
+                    for (Class<?> target : importedTargets) {
+                        if (ImportSelector.isAssignableFrom(target)) {
+                            hasActiveOpaqueImport = true
+                        } else if (BeanRegistrar.isAssignableFrom(target) ||
+                                ImportBeanDefinitionRegistrar.isAssignableFrom(target)) {
+                            hasActiveRegistrar = true
+                        } else if (registeredConfigClasses.contains(target.name)) {
+                            activeConfigClassNames.add(target.name)
+                            if (visitedActive.add(target)) {
+                                activeQueue.add(target)
+                            }
+                        }
+                    }
+                }
+                if (!isRootTest && annotations.isPresent(Component)) {
+                    for (Class<?> member : declaredMemberClassesOf(current)) {
+                        if (registeredConfigClasses.contains(member.name)) {
+                            activeConfigClassNames.add(member.name)
+                            if (visitedActive.add(member)) {
+                                activeQueue.add(member)
+                            }
+                        }
+                    }
+                }
+            }
+            catch (TypeNotPresentException | LinkageError ignored) {
+                hasActiveOpaqueImport = true
+            }
+        }
+
+        new ActiveTestImportAnalysis(
+                activeConfigClassNames,
+                hasActiveOpaqueImport,
+                hasActiveRegistrar
+        )
+    }
+
+    private static List<Class<?>> collectImportedClasses(MergedAnnotations annotations) {
+        List<Class<?>> imported = []
+        try {
+            for (MergedAnnotation<Import> annotation : annotations.stream(Import).toList()) {
+                Class<?>[] values = annotation.getClassArray('value')
+                for (Class<?> value : values) {
+                    imported.add(value)
+                }
+            }
+        }
+        catch (TypeNotPresentException | LinkageError ignored) {
+            return null
+        }
+        imported
+    }
+
+    private static List<Class<?>> declaredMemberClassesOf(Class<?> type) {
+        List<Class<?>> members = []
+        for (Class<?> current = type;
+             current != null && current != Object && !current.name.startsWith('java.');
+             current = current.superclass) {
+            try {
+                for (Class<?> member : current.declaredClasses) {
+                    members.add(member)
+                }
+            }
+            catch (LinkageError ignored) {
+                // Skip member discovery when an optional nested class cannot be linked
+            }
+        }
+        members
+    }
+
+    private static class ActiveTestImportAnalysis {
+
+        private static final String SCOPED_PROXY_FACTORY_BEAN = 'org.springframework.aop.scope.ScopedProxyFactoryBean'
+
+        private final Set<String> activeConfigClassNames
+        private final boolean hasActiveOpaqueImport
+        private final boolean hasActiveRegistrar
+
+        ActiveTestImportAnalysis(
+                Set<String> activeConfigClassNames,
+                boolean hasActiveOpaqueImport,
+                boolean hasActiveRegistrar) {
+            this.activeConfigClassNames = activeConfigClassNames
+            this.hasActiveOpaqueImport = hasActiveOpaqueImport
+            this.hasActiveRegistrar = hasActiveRegistrar
+        }
+
+        boolean allTestImportsSkipped() {
+            !hasActiveOpaqueImport && !hasActiveRegistrar && activeConfigClassNames.isEmpty()
+        }
+
+        boolean isSkippedOnlyDefinition(BeanDefinition definition, BeanDefinitionRegistry registry) {
+            if (hasActiveOpaqueImport) {
+                return false
+            }
+            if (definition instanceof AnnotatedBeanDefinition &&
+                    ((AnnotatedBeanDefinition) definition).factoryMethodMetadata != null) {
+                String ownerClass = owningConfigurationClass((AnnotatedBeanDefinition) definition, registry)
+                return ownerClass != null && !activeConfigClassNames.contains(ownerClass)
+            }
+            if (hasActiveRegistrar) {
+                return false
+            }
+            if (definition.factoryMethodName == null && definition.beanClassName != null) {
+                if (activeConfigClassNames.contains(definition.beanClassName)) {
+                    return false
+                }
+                if (isActiveScopedProxy(definition, registry)) {
+                    return false
+                }
+                return true
+            }
+            false
+        }
+
+        private boolean isActiveScopedProxy(BeanDefinition definition, BeanDefinitionRegistry registry) {
+            if (definition.beanClassName != SCOPED_PROXY_FACTORY_BEAN) {
+                return false
+            }
+            Object targetBeanName = definition.propertyValues.get('targetBeanName')
+            if (!(targetBeanName instanceof String) || !registry.containsBeanDefinition((String) targetBeanName)) {
+                return false
+            }
+            BeanDefinition target = registry.getBeanDefinition((String) targetBeanName)
+            target.beanClassName != null && activeConfigClassNames.contains(target.beanClassName)
+        }
+
+        private static String owningConfigurationClass(
+                AnnotatedBeanDefinition definition, BeanDefinitionRegistry registry) {
+            String metadataClass = definition.metadata?.className
+            if (metadataClass != null) {
+                return metadataClass
+            }
+            String factoryName = definition.factoryBeanName
+            if (factoryName != null && registry.containsBeanDefinition(factoryName)) {
+                return registry.getBeanDefinition(factoryName).beanClassName
+            }
+            definition.beanClassName
+        }
+    }
+
     static class AfterTestImportsRegistrar implements ImportBeanDefinitionRegistrar {
 
         @Override
@@ -1372,10 +1563,24 @@ class GrailsApplicationBuilder {
             if (before == null) {
                 return
             }
+            int round = (Integer) (afterDefinition.getAttribute(CURRENT_ROUND_ATTRIBUTE) ?: 1)
+            ActiveTestImportAnalysis activeImports = null
+            if (round == 1) {
+                if (!registry.containsBeanDefinition(TEST_IMPORTS_BEAN_NAME)) {
+                    return
+                }
+                activeImports = analyzeActiveTestImports(registry)
+                if (activeImports != null && activeImports.allTestImportsSkipped()) {
+                    return
+                }
+            }
             boolean hasPotentialConfigurationCandidates = false
             for (String name : registry.beanDefinitionNames) {
                 BeanDefinition definition = registry.getBeanDefinition(name)
                 if (!before[name].is(definition)) {
+                    if (activeImports != null && activeImports.isSkippedOnlyDefinition(definition, registry)) {
+                        continue
+                    }
                     definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE)
                     if (definition.factoryMethodName == null && definition.beanClassName != null) {
                         hasPotentialConfigurationCandidates = true
@@ -1383,7 +1588,6 @@ class GrailsApplicationBuilder {
                 }
             }
             if (hasPotentialConfigurationCandidates) {
-                int round = (Integer) (afterDefinition.getAttribute(CURRENT_ROUND_ATTRIBUTE) ?: 1)
                 int nextRound = round + 1
                 String nextStartName = ROUND_START_PREFIX + nextRound
                 BeanDefinition nextStart = registry.containsBeanDefinition(nextStartName)
