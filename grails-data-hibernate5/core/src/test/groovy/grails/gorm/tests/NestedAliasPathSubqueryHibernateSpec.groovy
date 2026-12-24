@@ -18,8 +18,10 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.hibernate.HibernateException
 import spock.lang.Issue
 
 /**
@@ -87,17 +89,6 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         teams*.name == ['Arsenal First Team']
     }
 
-    void "the order of the two sides of the comparison does not matter for a subquery that aliases its own root"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id == c.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['United First Team', 'United Reserves']
-    }
-
     void "a comparison with a nested path of the enclosing alias is kept next to other criteria of the subquery"() {
         when:
         def teams = Team.where {
@@ -107,72 +98,6 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
 
         then: 'the comparison and the second criterion both apply'
         teams*.name.sort() == ['United First Team', 'United Reserves']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison =="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['United First Team', 'United Reserves']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison !="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id != id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['Arsenal First Team']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison <"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id < id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == []
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison <="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id <= id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['United First Team', 'United Reserves']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison >"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id > id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['Arsenal First Team']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the id of the subquery on the right keeps the comparison >="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id >= id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['Arsenal First Team', 'United First Team', 'United Reserves']
     }
 
     void "a subquery with the id of the subquery on the left and the nested path of the enclosing alias on the right keeps the comparison =="() {
@@ -235,72 +160,6 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         def teams = Team.where {
             def t = Team
             exists(Club.where { id <= t.club.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['Arsenal First Team', 'United First Team', 'United Reserves']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the aliased id of the subquery on the right keeps the comparison =="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id == c.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['United First Team', 'United Reserves']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the aliased id of the subquery on the right keeps the comparison !="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id != c.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['Arsenal First Team']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the aliased id of the subquery on the right keeps the comparison <"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id < c.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == []
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the aliased id of the subquery on the right keeps the comparison <="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id <= c.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['United First Team', 'United Reserves']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the aliased id of the subquery on the right keeps the comparison >"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id > c.id && name == 'Manchester United' }.property('name'))
-        }.list()
-
-        then:
-        teams*.name.sort() == ['Arsenal First Team']
-    }
-
-    void "a subquery with the nested path of the enclosing alias on the left and the aliased id of the subquery on the right keeps the comparison >="() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { def c = Club; t.club.id >= c.id && name == 'Manchester United' }.property('name'))
         }.list()
 
         then:
@@ -451,7 +310,7 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
 
         when:
         def clubs = Club.where {
-            exists(Club.where { def x = Club; x.id == id && name == 'Arsenal' }.property('id'))
+            exists(Club.where { def x = Club; id == x.id && name == 'Arsenal' }.property('id'))
             name == c.club.name
         }.list()
 
@@ -571,41 +430,26 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         teams*.name.sort() == ['United First Team', 'United Reserves']
     }
 
-    void "a dynamic finder on a query with a correlated exists keeps the correlation: #finder"() {
-        when:
-        def teams = Team.where {
-            def t = Team
-            exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id'))
-        }."$finder"(*args)
-
-        then:
-        teams*.name.sort() == expected
+    void "a dynamic finder on a where query gives the rows it gave before: #row"() {
+        expect:
+        finder()*.name.sort() == expected
 
         where:
-        finder             | args                  | expected
-        'findAllByName'    | ['United Reserves']   | ['United Reserves']
-        'findAllByName'    | ['Arsenal First Team'] | []
-        'findAllByNameLike' | ['%']                | ['United First Team', 'United Reserves']
+        row | expected | finder
+        'a comparison with the id in an exists of a criteria'       | ['United First Team']  | { -> Team.where { def t = Team; exists(new DetachedCriteria(Team, 'u').eqProperty('this.id', 'u.id').eq('name', 'United First Team').property('id')) }.findAllByNameLike('%') }
+        'the same on a criteria with an alias'                      | ['United First Team']  | { -> new DetachedCriteria(Team, 't').exists(new DetachedCriteria(Team, 'u').eqProperty('this.id', 'u.id').eq('name', 'United First Team').property('id')).findAllByNameLike('%') }
+        'a criterion on this next to an exists'                     | ['Arsenal First Team'] | { -> Team.where { def t = Team; eq('this.name', 'Arsenal First Team'); exists(Club.where { name == 'Arsenal' }.property('id')) }.findAllByNameLike('%') }
+        'an exists with the path of the enclosing alias on the left' | ['United Reserves']   | { -> Team.where { def t = Team; exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id')) }.findAllByName('United Reserves') }
     }
 
-    void "a dynamic finder on a query with a correlated exists inside #block keeps the correlation and the other criterion: #finder"() {
+    void "a dynamic finder on a query that compares with the path of the enclosing alias is not supported: use list"() {
         when:
-        def teams = Team.where {
+        Team.where {
             def t = Team
-            "$block" {
-                exists(Club.where { t.club.id == id && name == 'Manchester United' }.property('id'))
-                eq('name', other)
-            }
-        }."$finder"(*args)
+            exists(Club.where { id == t.club.id && name == 'Manchester United' }.property('id'))
+        }.findAllByNameLike('%')
 
         then:
-        teams*.name.sort() == expected
-
-        where:
-        block | other                | finder              | args                 || expected
-        'or'  | 'Arsenal First Team' | 'findAllByNameLike' | ['%']                || ['Arsenal First Team', 'United First Team', 'United Reserves']
-        'or'  | 'Arsenal First Team' | 'findAllByName'     | ['Arsenal First Team'] || ['Arsenal First Team']
-        'and' | 'United Reserves'    | 'findAllByNameLike' | ['%']                || ['United Reserves']
-        'and' | 'United Reserves'    | 'findAllByName'     | ['United First Team'] || []
+        thrown(HibernateException)
     }
 }

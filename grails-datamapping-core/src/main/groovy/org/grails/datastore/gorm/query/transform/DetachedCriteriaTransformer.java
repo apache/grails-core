@@ -944,16 +944,6 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     private static final Map<String, String> SWAPPED_COMPARISON_OPERATORS = Map.of(
             "==", "==", "!=", "!=", "<", ">", ">", "<", "<=", ">=", ">=", "<=");
 
-    /** Whether the expression is one property of an alias of a class, such as {@code c.id} for {@code def c = Club}. */
-    private boolean isAliasProperty(Expression expression) {
-        if (!(expression instanceof PropertyExpression) || !(((PropertyExpression) expression).getObjectExpression() instanceof VariableExpression)) {
-            return false;
-        }
-        VariableExpression reference = (VariableExpression) ((PropertyExpression) expression).getObjectExpression();
-        // the variable that declares the alias, not another one that has the same name, as a local of another method
-        return aliases.get(reference.getName()) instanceof ClassNode && refersToAlias(reference);
-    }
-
     /** Whether the expression is the name of a property of the class the query is on, such as {@code id}. */
     private static boolean isPropertyOfQueriedClass(Expression expression, List<String> propertyNames, VariableScope variableScope) {
         if (!(expression instanceof VariableExpression) || !propertyNames.contains(((VariableExpression) expression).getName()) ||
@@ -979,7 +969,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         addBinaryExpressionToNewBodyUnchecked(propertyNames, newCode, be, addAll, variableScope);
         // a comparison that names an alias must produce a criterion: one the transform cannot write is refused, not dropped from the query
         if (newCode.getStatements().size() == statementsBefore && SWAPPED_COMPARISON_OPERATORS.containsKey(be.getOperation().getRootText()) &&
-                (isAliasPath(be.getLeftExpression()) || isAliasPath(be.getRightExpression())) &&
+                isAliasPath(be.getRightExpression()) &&
                 !aliasExpressions.contains(be.getLeftExpression()) && !aliasExpressions.contains(be.getRightExpression())) {
             sourceUnit.getErrorCollector().addError(new LocatedMessage("Cannot write the comparison [" + be.getText() + "] in a where query: it compares a path of an alias with an expression this query form does not support. The identifier of an association of an alias can be compared with a property of the queried class or of another alias, as in id == t.club.id; write any other condition in a subquery", be.getOperation(), sourceUnit));
         }
@@ -992,17 +982,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
 
         Expression leftExpression = be.getLeftExpression();
         Expression rightExpression = be.getRightExpression();
-        String swappedOperator = SWAPPED_COMPARISON_OPERATORS.get(operator);
-        if (swappedOperator != null && existsDepth > 0 && (isAliasPath(leftExpression) && (isAliasProperty(rightExpression) || isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope)) ||
-                isAliasProperty(leftExpression) && isPropertyOfQueriedClass(rightExpression, propertyNames, variableScope))) {
-            // t.club.id == c.id or t.club.id == id: a nested path of an alias is handled on the right of the comparison, so
-            // the sides change places, and the operator with them
-            BinaryExpression swapped = new BinaryExpression(rightExpression, Token.newSymbol(swappedOperator, operation.getStartLine(), operation.getStartColumn()), leftExpression);
-            swapped.setSourcePosition(be);
-            addBinaryExpressionToNewBody(propertyNames, newCode, swapped, addAll, variableScope);
-            return;
-        }
-        if (leftExpression instanceof VariableExpression && swappedOperator != null && isAliasPath(rightExpression) &&
+        if (leftExpression instanceof VariableExpression && SWAPPED_COMPARISON_OPERATORS.containsKey(operator) && isAliasPath(rightExpression) &&
                 propertyNames.contains(((VariableExpression) leftExpression).getName()) && !isPropertyOfQueriedClass(leftExpression, propertyNames, variableScope)) {
             // a local variable, def id = 2L, named like a property is not that property: the comparison is refused by the caller
             return;

@@ -54,13 +54,11 @@ import org.grails.datastore.gorm.finders.MethodExpression.NotInList;
 import org.grails.datastore.gorm.finders.MethodExpression.Rlike;
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.mapping.core.Datastore;
-import org.grails.datastore.mapping.core.Session;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
-import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.reflect.NameUtils;
@@ -580,39 +578,6 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
             return FetchType.LAZY;
         }
         return FetchType.LAZY;
-    }
-
-    /**
-     * Creates the query of a finder. A where query that correlates an exists subquery to the alias of its class, such as
-     * {@code t.club.id}, needs that alias on the query the finder builds; any other query keeps the unaliased root, so a
-     * this-qualified restriction or a join of the root keeps its meaning.
-     */
-    static Query createQuery(Session session, DynamicFinderInvocation invocation) {
-        final Class<?> clazz = invocation.getJavaClass();
-        DetachedCriteria detachedCriteria = invocation.getDetachedCriteria();
-        if (session instanceof QueryAliasAwareSession && correlatesExistsToAlias(detachedCriteria)) {
-            return ((QueryAliasAwareSession) session).createQuery(clazz, detachedCriteria.getAlias());
-        }
-        return session.createQuery(clazz);
-    }
-
-    private static boolean correlatesExistsToAlias(DetachedCriteria detachedCriteria) {
-        if (detachedCriteria == null || detachedCriteria.getAlias() == null || !detachedCriteria.getFetchStrategies().isEmpty()) {
-            return false;
-        }
-        return holdsExists(detachedCriteria.getCriteria());
-    }
-
-    private static boolean holdsExists(List<?> criteria) {
-        for (Object criterion : criteria) {
-            if (criterion instanceof Query.Exists || criterion instanceof Query.NotExists) {
-                return true;
-            }
-            if (criterion instanceof Query.Junction && holdsExists(((Query.Junction) criterion).getCriteria())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
