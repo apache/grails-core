@@ -85,6 +85,7 @@ def contacts = Contact.createCriteria().list {
 ----
 
 Inside such a block `eq` and `in` are available. The query returns every `Contact` that has at least one matching value.
+Several restrictions in one block test the same value, so `eq('elements', ContactKind.EMAIL)` and `eq('elements', ContactKind.PHONE)` in one `kinds` block match no `Contact`.
 
 A domain property mapped with `fetch: 'join'` on a to-one association, for example `destination fetch: 'join'`, is also loaded in the same select by `findAll()`, `list()` and criteria queries, so reading it for each row does not run one extra query per row.
 
