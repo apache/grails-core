@@ -17,8 +17,6 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-=== Detached Criteria
-
 Detached Criteria are criteria queries that are not associated with any given database session/connection. Detached Criteria queries have many uses including allowing you to create common reusable criteria queries, execute subqueries and execute batch updates/deletes.
 
 ==== Building Detached Criteria Queries
@@ -32,7 +30,7 @@ import grails.gorm.*
 def criteria = new DetachedCriteria(Person)
 ----
 
-Once you have obtained a reference to a detached criteria instance you can execute <<querying-whereQueries,where>> queries or <<querying-criteria,criteria>> queries to build up the appropriate query. To build a normal criteria query you can use the `build` method:
+Once you have obtained a reference to a detached criteria instance you can execute <<whereQueries,where>> queries or <<criteria,criteria>> queries to build up the appropriate query. To build a normal criteria query you can use the `build` method:
 
 [source,groovy]
 ----
@@ -53,7 +51,7 @@ def bartQuery = criteria.build {
 }
 ----
 
-A detached criteria also accepts `sqlRestriction`, which restricts the results with a native SQL condition as in a <<querying-criteria,criteria>> query. A detached criteria does not know its database until it runs, so a number of `?` placeholders that differs from the number of values is reported when the query runs, by an exception whose cause is an `IllegalArgumentException`, and not when the criteria is built; the SQL is read in the syntax of the connection it runs on. `{alias}` stands for the table alias of the class of the detached criteria, also when the detached criteria is used as a subquery:
+A detached criteria also accepts `sqlRestriction`, which restricts the results with a native SQL condition as in a <<criteria,criteria>> query. A detached criteria does not know its database until it runs, so a number of `?` placeholders that differs from the number of values is reported when the query runs, by an exception whose cause is an `IllegalArgumentException`, and not when the criteria is built; the SQL is read in the syntax of the connection it runs on. `{alias}` stands for the table alias of the class of the detached criteria, also when the detached criteria is used as a subquery:
 
 [source,groovy]
 ----
