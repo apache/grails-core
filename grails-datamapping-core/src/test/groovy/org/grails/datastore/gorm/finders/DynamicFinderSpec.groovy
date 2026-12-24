@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.gorm.finders
 
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+
 import spock.lang.Specification
 
 /**
@@ -52,5 +54,28 @@ class DynamicFinderSpec extends Specification {
         "findBy" | "findByTitleAndAuthorAnd"       | 2
         "findBy" | "findByTitleOrAuthorOr"         | 2
         "findBy" | "findByTitleAndAuthorInListAnd" | 2
+    }
+
+    void "a single in-range expression keeps query options separate"() {
+        given:
+        def mappingContext = new KeyValueMappingContext('test')
+        mappingContext.addPersistentEntity(Person)
+        def finder = new FindAllByFinder(mappingContext)
+        def range = 18..30
+        def queryOptions = [sort: 'name']
+
+        when:
+        DynamicFinderInvocation invocation = finder.createFinderInvocation(
+                Person, 'findAllByAgeInRange', null, [range, queryOptions] as Object[])
+
+        then:
+        invocation.expressions*.arguments == [[range]]
+        invocation.arguments == [queryOptions] as Object[]
+    }
+
+    private static class Person {
+        Long id
+        Integer age
+        String name
     }
 }
