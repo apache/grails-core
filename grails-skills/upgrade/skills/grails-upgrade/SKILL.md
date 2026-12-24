@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 9.0 (release 9.0.0-M1). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the deprecated RxJava 1 and 2 modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
+description: "Upgrades a Grails application to Grails 9.0 (releases 9.0.0-M1 and 9.0.0). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the deprecated RxJava 1 and 2 modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
 license: Apache-2.0
 ---
 
@@ -30,12 +30,13 @@ Activate this skill when:
 - Fixing what Spring Boot 4.2 and Spring Framework 7.1 change: forwarded headers behind a reverse proxy, relative redirect locations, `TestRestTemplate`, the `instance` of a problem, `bootBuildImage`, HTTP server metrics, the RabbitMQ starter, and the Spring Security plugin's saved requests, Digest authentication and `fii.alwaysReauthenticate`.
 - Fixing GraphQL queries that fail with `MaxQueryDepthExceeded` or `MaxQueryFieldsExceeded`, or a schema that fails validation, in an application using `grails-data-graphql`.
 - Deciding whether an application keeps or excludes `grails-xml`.
-- Turning on `grails.web.rendering.json.spring`, `grails.converters.json.legacy: false`, `grails.databinding.json.jackson`, `grails.exceptionresolver.springHandlers` or `grails.controllers.responseBody`, and checking what changes.
+- Turning on `grails.web.rendering.json.spring`, `grails.converters.json.legacy: false`, `grails.databinding.json.jackson`, `grails.exceptionresolver.springHandlers`, `grails.controllers.responseBody` or `grails.mime.negotiation.spring`, and checking what changes.
 - Replacing `JSON.createNamedConfig(...)`, `JSON.use(...)` or marshallers that customize `respond` with Jackson serializers and the `NamedJsonConfigurationRegistry`.
 - Fixing web unit tests (`ControllerUnitTest`, `TagLibUnitTest`, `UrlMappingsUnitTest`, `JsonViewUnitTest`) that fail after the upgrade.
 - Porting code that uses RxGORM, `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava`, or `grails-events-rxjava2` to RxJava 3.
 - Replacing GPars (`grails-async-gpars`, `grails-events-gpars`, or direct `GParsPool` use) with Groovy's `groovy.concurrent` toolkit.
 - Fixing form input or request bodies decoded in the wrong charset, or moving `grails.filter.encoding` and `grails.filter.forceEncoding` to `spring.servlet.encoding`.
+- Finding upload limits left under `grails.controllers.upload`, which Grails 9 ignores, and moving them to `spring.servlet.multipart`.
 
 ## Which Parts Apply
 
@@ -69,6 +70,7 @@ Use the published Grails documentation as the source of truth before changing an
 | `https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes` | Spring Boot 4.2 changes |
 | `https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.1-Release-Notes` | Spring Framework 7.1 changes |
 | `https://github.com/graphql-java/graphql-java/releases/tag/v26.0` | graphql-java 26.0 breaking changes, for applications using the GraphQL plugin |
+| `https://docs.spring.io/spring-ai/reference/2.1/upgrade-notes.html` | Spring AI 2.0.2, 2.0.3 and 2.1.0 changes, for applications using Spring AI |
 | `https://github.com/ReactiveX/RxJava/wiki/What's-different-in-3.0` | RxJava 3 API differences, with the RxJava 1 to 2 differences it links to |
 
 # Grails 9.0.0-M1
@@ -81,6 +83,7 @@ Verify these before touching application code; `gradle.properties`, the Gradle w
 - Groovy moves from 5.x to 6.0, and Spock to the `groovy-6.0` variant. Do not pin `groovy-all` or Spock yourself; the Grails BOM manages both.
 - Spring Boot moves from 4.1 to 4.2 and Spring Framework from 7.0 to 7.1; the Grails BOM manages the exact versions. The managed versions that change include Spring Security 7.2, Spring Data 2026.1, Micrometer 1.18 and Reactor 2026.0. Spring Boot 4.2 renames configuration properties, so a Grails 8 application's Boot configuration needs review; see [Spring Boot 4.2 and Spring Framework 7.1](#spring-boot-42-and-spring-framework-71).
 - Applications using the GraphQL plugin (`grails-data-graphql`) move from graphql-java 25 to graphql-java 26, which Spring Boot 4.2 manages.
+- Applications using Spring AI (`grails-spring-ai`) move from Spring AI 2.0.1 to 2.1.0, the Spring Boot 4.2 line, which the Grails BOM manages. In the test environment `grails-testing-support-ai` also defaults the new `spring.ai.model.decision` selection to `none`.
 - Gradle 9.7 or later, the minimum Grails 8 already required. The requirements page of the guide names the Gradle version Grails 9 generates applications with.
 - RxGORM (`grails-datamapping-rx`) depends on `io.reactivex.rxjava3:rxjava`. The RxJava 1 artifact `io.reactivex:rxjava` is no longer transitively available through it.
 - Groovy source sets compile with invokedynamic by default; `grails { indy = false }` was the Grails 8 default and is now unset.
@@ -123,6 +126,7 @@ Grails 9 moves from Spring Boot 4.1 and Spring Framework 7.0, which Grails 8 use
 - **Nested `@Configuration` classes in tests.** The Spring TestContext Framework now adds a static nested `@Configuration` class of a test's superclasses and enclosing classes to the test's application context, where it ignored such a class unless its class hierarchy declared `@ContextConfiguration`. Grails 8 already logs a warning for each one it ignores, so a test run on Grails 8 shows the affected tests. Remove the `@Configuration` annotation, or move the class to a top-level class, if the test should not load it.
 - **`bootBuildImage` builds on Ubuntu 26.04.** The default builder is `paketobuildpacks/ubuntu-resolute-builder`, in place of `paketobuildpacks/builder-noble-java-tiny`, and images are based on Ubuntu 26.04 instead of 24.04. With no `builder` configured, the run image is `paketobuildpacks/ubuntu-resolute-run-tiny:latest`, which still has no shell; with one configured, it is the run image of the builder, which for `ubuntu-resolute-builder` has a shell. The builder no longer pins the version of the run image, so set both `builder` and `runImage` to specific versions for repeatable images, or set `builder` to `paketobuildpacks/builder-noble-java-tiny` to keep the previous one.
 - **An exception an action throws is recorded as an error on the HTTP server observation.** When an error view answered, as the `"500"(view: '/error')` mapping of a generated application does, `http.server.requests` tagged the 500 with `error` and `exception` values of `none`, and tracing did not see a failure. A `500` mapping to a controller tagged it with `GrailsWrappedRuntimeException` and with the `uri` of that controller. Both now report the exception the action threw, an `Error` such as a failed `assert` included, and the route of the action, and the span of the request is marked as failed. These requests were already counted with `outcome=SERVER_ERROR`, but an alert that counts a non-`none` `error` value sees more server errors than before, and a dashboard that reads the `uri` of an error controller finds those failures under the routes of the actions. A client error is not recorded, and neither is a failure inside `g:include`. After a forward to an error controller, the `jakarta.servlet.error.exception` request attribute holds the exception the action threw rather than a `GrailsWrappedRuntimeException`, for a filter that reads it once the chain has returned; inside the error controller it still holds the wrapper. The route is now set before the Grails interceptors run, so a request an interceptor's `before()` stops by returning `false`, to render a 403 or to redirect, is reported under the route of the action, where it was reported with a `uri` of `UNKNOWN`, or `REDIRECTION` for a redirect; a dashboard or alert keyed on those `uri` values sees those requests move.
+- **On Undertow, a request reads as its own dispatch again once a forward returns.** Undertow left a request reading as a forward once a forward to a path had returned, so Spring Framework 7.1's observation filter took an asynchronous request that had forwarded, for example to an error controller, for a plain one and reported its failure twice. `grails-undertow` now restores the dispatcher type when the forward returns, as Tomcat and Jetty do: a filter that reads `getDispatcherType()` once its chain has returned sees `REQUEST` or `ASYNC` rather than `FORWARD`.
 - **`http.server.requests.active` is no longer registered by default.** Spring Boot 4.2 makes this long task timer opt-in. A dashboard or alert that reads it sets `management.metrics.observations.include-active-long-task-timer` to `true`, which replaces `management.metrics.observations.ignored-meters`.
 - **`spring-boot-starter-amqp` no longer means RabbitMQ.** It is now the starter for generic AMQP 1.0. An application that uses RabbitMQ through `spring-boot-starter-amqp` or `spring-boot-starter-amqp-test` changes to `spring-boot-starter-rabbitmq` or `spring-boot-starter-rabbitmq-test`, and any import of `org.springframework.boot.amqp.autoconfigure` to `org.springframework.boot.rabbitmq.autoconfigure`. RabbitMQ over AMQP 1.0 has `spring-boot-starter-amqp-rabbitmq`.
 - **The Spring Security plugin no longer saves the requests browsers send on their own.** A denied request for `/apple-touch-icon.png`, `/manifest.json` or the `/.well-known/appspecific/com.chrome.devtools.json` that Chrome DevTools sends used to be saved, so a login redirected to it instead of to the page the user asked for. The plugin now ignores these paths, with `grails.plugin.springsecurity.requestCache.ignoredPatterns`. An application that secures a page at one of these paths and wants a login to return to it leaves the path out of that list.
@@ -245,6 +249,7 @@ XML conversion, XML request-body binding, and the XML, Atom, HAL XML and Vnd.Err
 | `grails.web.rendering.xml.spring` | XML that `respond` writes for ordinary beans | `false` | unchanged until Grails 11 removes legacy XML conversion |
 | `grails.exceptionresolver.springHandlers` | Exceptions actions throw, resolved by Spring MVC `@ExceptionHandler` methods | `false` | `true` in Grails 10 |
 | `grails.controllers.responseBody` | The values of actions annotated `@ResponseBody`, written by Spring MVC as the body | `false` | `true` in Grails 10 |
+| `grails.mime.negotiation.spring` | `request.format`, `response.format`, `withFormat` and the format `respond` writes in, resolved with Spring MVC's content negotiation manager | `false` | `true` in Grails 10 |
 
 - Grails 10 changes the three JSON settings together, so that `respond`, `render ... as JSON`, `request.JSON` and data binding write and read JSON with the same mapper. Test them together. At the least, set `grails.converters.json.legacy: false` and `grails.databinding.json.jackson: true` together, or `request.JSON` and data binding accept different JSON.
 - Grails 9 logs a warning while a legacy path is used: once when the legacy `respond` path renders, at startup for `JsonSlurper` request binding, and at startup while `grails.converters.json.legacy` is unset. Setting `grails.converters.json.legacy` to either value turns its warning off.
@@ -440,6 +445,17 @@ The Grails HAL JSON renderers remain available through explicit renderer registr
 - A renderer or binding source creator registered for an interface of `java.lang.Class`, such as `Serializable`, no longer matches every class.
 - The MIME types and the `grails.mime.use.accept.header` and `grails.mime.disable.accept.header.*` settings live in the application context instead of static fields. Remove test code that reset those fields or called `HttpServletResponseExtension.loadMimeTypeConfig`, and set the settings in a spec's `doWithConfig`, since they are read once for each application context. A subclass of `DefaultAcceptHeaderParser` that overrode `createMimeTypeAndAddToList` must take the requested `MimeType` now.
 
+### Opt Into Spring MVC Content Negotiation for Grails Formats
+
+With `grails.mime.negotiation.spring: true`, which Grails 10 makes the default, Grails formats are resolved with Spring MVC's content negotiation manager, and the `format` parameter, URL extensions and the `grails.mime` `Accept` settings also decide what Spring MVC writes for an action. Before turning it on, check these in functional tests:
+
+- `Accept: */*, application/json` is `json`, where it is `all` without the setting: a more specific type comes ahead of a wildcard of equal quality. A `+xml` type still comes ahead of the XML type of equal quality, and now also ahead of a `text/xml` listed without `application/xml`, which the Grails rules leave first: `Accept: text/xml, application/atom+xml` is `atom`, where it is `xml` without the setting, and `text/xml, application/xhtml+xml` is `html` rather than `xml`.
+- A type with the `+json` or `+xml` suffix that no configured type names, such as `application/merge-patch+json`, is the `json` or `xml` format, in `Accept` and in `Content-Type`, so data binding reads such a body as JSON.
+- A request that accepts no configured type, such as `Accept: image/png` alone, or whose `Accept` header Spring cannot read, has no format: `response.format` and `response.mimeType` are `null`, `respond` answers `406` and `withFormat` runs its `*` block, or none. Make code that reads them allow for `null`.
+- A format parameter or URL extension no type is configured for is not acceptable, where it was answered in the first configured format. A format only Spring MVC's content negotiation manager maps, such as one `spring.mvc.contentnegotiation.media-types` adds, one Spring MVC registers for the types its message converters support, or a data format Grails registers with it written in another case (`?format=JSON`, `?format=HAL`), still decides what Spring MVC writes for an action, such as a `ResponseEntity`, but `respond` answers it with `406`. `?format=all` leaves the format to the `Accept` header.
+- A `ResponseEntity`, `ProblemDetail` or other value Spring MVC writes for an action follows the URL extension and the format parameter: `/book/show/1.json` is JSON whatever the `Accept` header says, and a map at `/book/show/1.html` answers `406`.
+- A wildcard such as `text/*` selects the first `withFormat` block, or the first format of the action, with a type compatible with it.
+
 ## Web Unit Tests
 
 - `ControllerUnitTest`, `TagLibUnitTest` and the other web test traits always include the `restResponder` plugin, even when a spec overrides `getIncludePlugins()`. They also register JSON conversion beans with Boot's Jackson configuration, Spring MVC's message converters, the `mvcContentNegotiationManager` and `requestMappingHandlerAdapter` beans unless the spec declares beans of those names, and the `grails-xml` beans when that module is on the test classpath. Update specs that assert on the beans of their context.
@@ -612,6 +628,88 @@ The command line parser of the `grails` tool and of `runCommand`, which applicat
 - The text inside a pair of double quotes is trimmed: `" a "` reaches the command as `a`, where it used to be ` a `.
 - `--name=` gives an empty `name` (it threw `ArrayIndexOutOfBoundsException`), a lone `"` argument is passed on (it threw `StringIndexOutOfBoundsException`), and an option's value is everything after the first `=`: `--filter=status=active` gives `status=active`, where it gave `status`. Remove workarounds for these.
 
+## A Sort by an Alias That the Query Does Not Define Is Rejected
+
+With GORM for Hibernate 5 and Hibernate 7, a sort whose path starts with a name that is neither a property of the queried class nor an alias that the query defines throws `IllegalArgumentException: Invalid sort property`. Hibernate 5 ignored it; Hibernate 7 either ignored it or failed inconsistently. This applies to where queries, detached criteria, static list, dynamic finders, example queries and criteria sorts. Stored sorts are validated for `count()` and `get()` too, even though a count does not order its result. An empty example rejects an invalid sort; with a valid sort Hibernate 7 still returns `null`.
+
+- Check dotted sort paths, including those from request parameters, against properties or aliases defined by the same query.
+- Remove the sort or declare its alias, as in `Book.where { def a = author; a.name ==~ 'S%' }.list(sort: 'a.name')`.
+- Prefer an association path such as `author.name` when optional filters change the aliases available. Check the count query too when it shares a table's sort parameter.
+
+## Cache Annotations Use `grailsCacheManager`
+
+The cache annotations and `GrailsCacheAdminService` cache with the bean named `grailsCacheManager`, or the bean with that alias, like the cache tags. Grails 8 injected them a cache manager by type, so a cache manager of the application's own marked primary or with a `@Priority` took them from `grailsCacheManager`; now no other cache manager is taken or created for them.
+
+- Search for `CacheManager` beans the application defines, marked primary or with a `@Priority`, and for `grails.cache.enabled: false`. Where the cached methods should keep caching with such a cache manager, name it `grailsCacheManager` or register that alias; declaring `@Qualifier("grailsCacheManager")` on its `@Bean` method or class does not select it. With caching enabled it replaces the plugin's and must implement `GrailsCacheManager`.
+- Without a `grailsCacheManager`, as with `grails.cache.enabled: false`, the annotated methods run uncached, where Grails 8 used the only or primary cache manager, such as Spring Security's `cacheUsers` one.
+- A `grailsCacheManager` created from a bean with cached methods no longer starts; create it from that bean's dependencies.
+- Plugins compiled against Grails 8 keep the Grails 8.0.1 behaviour until they are compiled against Grails 9.
+
+## Pages Are Compiled Again Only for Changes They Can See
+
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member normally leaves the pages up to date. `generateScaffoldedViews` also compares application classes by ABI and tracks namespace declarations separately. Libraries supplied by other projects in the build are compared by ABI unless the build detects compile-time code in a project library or the application's classes, the project's `ast` source set has nonempty output, or an `application.groovy` file exists. An empty `ast` source set alone does not enable full content comparison. External libraries, the whole output of the `ast` source set and files other than classes in the application's classes directories are compared by content. All application classes are compared by content when `grails-app/conf/application.groovy` exists.
+
+- Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
+- A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content when both `projectClasses` and `projectLibraries` are empty. Setting either collection enables ABI comparison for its entries, subject to the content checks described above.
+
+# Grails 9.0.0
+
+## The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
+
+With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, so `list`, `findWhere`, `findAllWhere`, dynamic finders, criteria queries (including `order('author.name')`), where queries and detached criteria return and count the books without an author. That is what `grails.gorm.leftJoinAssociationSort: true` selected; Grails 8.1 and 9.0.0-M1 turned it on by default, and Grails 8.0 had it off. The setting is removed, and a value configured for it is ignored.
+
+- Remove `grails.gorm.leftJoinAssociationSort` from `application.yml` and `application.groovy`. An application that set it to `false`, and one coming from Grails 8.0 that did not set it, now gets the instances without the association.
+- Search for `sort:` arguments, `.sort(` calls and `order(` calls whose property contains a `.`. Where the instances without the association must stay out, add a criterion that the association is not `null`, such as `Book.where { author != null }.list(sort: 'author.name')`, or request an inner join, such as `fetch: [author: JoinType.INNER]`.
+- Where those instances come first or last depends on how the database sorts nulls, so a paged list, `first` or a `findBy` finder with such a sort can now return one of them.
+- With GORM for Hibernate 5, a sort by a property of a collection keeps the instances whose collection is empty, and fetches the sorted collection when the query asks for it. On a page of a query other than a static `list`, with `max` or `offset`, a `'join'` fetch of the sorted collection holds only the elements on that page; request `JoinType.LEFT` for it, or leave the fetch out, to load the whole collection when it is first read. A static `list` is the exception, and a left join does not change what it returns. With `max`, as in `Author.list(max: 10, sort: 'books.title', fetch: [books: 'join'])`, it pages through the authors and fetches all of their books, unless the books are a bag (a `Collection`) and the sort also names another collection: the bag is then loaded after the query, and `max` and `totalCount` go through the rows of the join of the sort. With an `offset` and no `max`, it counts rows of the join, not authors, so it can skip some of the books of an author and return the rest.
+- With GORM for Hibernate 7, a sort by a collection still joins it with an inner join, unless the query fetches the collection (`'join'` or `JoinType.LEFT`), whose left join the sort then uses. Such a query that sorts by an association of the elements, such as `books.publisher.name`, joins that association with a left join too, so it also returns the authors without books, and a static `list` with a `'join'` fetch keeps the books without a publisher in the collection. Grails 8.1 did the same by default; Grails 8.0 left both out.
+
+## Leftover `grails.controllers.upload` Properties Are Ignored
+
+Grails 8 failed at startup when the configuration defined a property under `grails.controllers.upload`, with instructions to move it to `spring.servlet.multipart`. That check is removed: such a property no longer stops the application, and it has no effect. Uploads are limited by `spring.servlet.multipart`, by default 1MB per file and 10MB per request.
+
+- Search `application.yml`, `application.groovy`, system properties and other external configuration for `grails.controllers.upload`, and environment variables for `GRAILS_CONTROLLERS_UPLOAD_`.
+- Move each value to `spring.servlet.multipart`, such as `maxFileSize` and `maxRequestSize`, and remove the old property. Nothing reports one that is left behind; its limit is simply not applied.
+
+## Subqueries in MongoDB where queries
+
+- `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
+- A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
+- `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
+
+## MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
+
+With `grails-testing-support-mongodb`, the integration tests run against a container the library starts, even when a MongoDB listens on `localhost:27017`, which Grails 8 used instead; the new `mongodbUseRunningServer` system property, `false` by default, has them use that server. They use the database of the application's configuration: the library points a configured `grails.mongodb.url`, also one in a file that `grails.config.locations` names, at the server the tests use and keeps its database, without the URL's hosts, credentials and options, unless the URL names the MongoDB on `localhost:27017` that the tests use. With `mongodbUseRunningServer`, the `@Integration` specifications, and those that extend one, fail when nothing listens on `localhost:27017`; when the container cannot be started, a specification that extends one now fails too, where Grails 8 failed only the annotated ones. Grails 8 used the database `myDb` in a container, a URL that a `grails.config.locations` file set even when it started a container, and the configured URL unchanged when MongoDB was already running. The library no longer sets the `grails.mongodb.url` and `spring.data.mongodb.uri` system properties, and `StartMongoGrailsIntegrationExtension.connectionString` names the server without a database.
+
+- If the integration tests are to keep using a MongoDB on `localhost:27017`, such as where Docker is not available, set `systemProperty('mongodbUseRunningServer', 'true')` on the `integrationTest` task. If the `test` environment uses the database of an environment whose data matters, such as `development`, give the `test` environment a database of its own first.
+- Search the integration tests for `myDb`, `System.getProperty('grails.mongodb.url')` and `StartMongoGrailsIntegrationExtension.connectionString`, and read the database and URL from the application's configuration instead.
+- Search for `spring.data.mongodb.uri`: an application that reads it itself sets it in the configuration of its `test` environment.
+- Integration tests whose `grails.mongodb.url` names another server, while a MongoDB listens on `localhost:27017`, now run against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
+
+## Spring Security Core: a request without a certificate reaches the login form with X.509
+
+- **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
+  - Search for tests and clients that expect a 403 for a request without a certificate, and for `useX509` in the configuration.
+  - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
+  - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
+  - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
+## A Scaffolded Controller With a Namespace Prefers the Scaffolded Template of Its Namespace
+
+`grails.scaffolding.enableNamespaceViewDefaults`, added in Grails 7.1.0, is now `true` by default. A scaffolded controller with a namespace that has no view in its namespace renders the scaffolded template of its namespace, when there is one, rather than the view of the same name outside the namespace: for an `EventController` with `static namespace = 'admin'`, `src/main/templates/scaffolding/admin/index.gsp` rather than `grails-app/views/event/index.gsp`, unless `grails-app/views/admin/event/index.gsp` exists. Grails 8 rendered the view outside the namespace by default.
+
+- Search for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep a view outside the namespace, copy the view into the namespace's views directory (`grails-app/views/admin/event/`) or remove the namespace's template.
+- A view in the namespace still wins, a controller without a namespace is not affected, and one with no template of its namespace still renders the view outside the namespace.
+- `grails.scaffolding.enableNamespaceViewDefaults: false` keeps the Grails 8 resolution and logs a startup warning; Grails 10 removes the setting.
+- A template override plugin's own `ScaffoldingViewResolver` registered as `jspViewResolver` follows the setting too, unless the plugin sets `enableNamespaceViewDefaults` on it; in Grails 8 it ignored the setting:
+
+  ```groovy
+  jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
+      bean.lazyInit = true
+      bean.parent = 'abstractViewResolver'
+  }
+  ```
+
 # After the Upgrade
 
 ## Verification Checklist
@@ -647,6 +745,7 @@ The command line parser of the `grails` tool and of `runCommand`, which applicat
 - [ ] `@ControllerAdvice` beans meant only for Spring MVC controllers are scoped, and no Grails controller that renders views carries `@ResponseBody` or `@RestController`
 - [ ] No plain superclass of a domain class refers to the generated `id` or `version` in `@CompileStatic` code, `@ToString` or `@EqualsAndHashCode`
 - [ ] No configuration sets `grails.filter.encoding` or `grails.filter.forceEncoding`
+- [ ] No configuration sets a property under `grails.controllers.upload`; its upload limits are set under `spring.servlet.multipart`
 - [ ] Clients that send a charset other than UTF-8 still work now that UTF-8 decoding is forced, or `spring.servlet.encoding.force-request: false` is set
 - [ ] No application filter that reads request parameters is registered at `Ordered.HIGHEST_PRECEDENCE`
 - [ ] No filter is ordered from `GrailsFilters.CHARACTER_ENCODING_FILTER`, which is deprecated

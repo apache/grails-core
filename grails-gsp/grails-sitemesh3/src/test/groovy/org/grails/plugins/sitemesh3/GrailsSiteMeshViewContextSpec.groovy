@@ -20,6 +20,8 @@ package org.grails.plugins.sitemesh3
 
 import java.util.Locale
 
+import jakarta.servlet.ServletException
+
 import org.sitemesh.content.ContentProcessor
 import org.sitemesh.webapp.contentfilter.ResponseMetaData
 
@@ -30,6 +32,8 @@ import org.springframework.web.servlet.View
 import org.springframework.web.servlet.ViewResolver
 
 import spock.lang.Specification
+
+import org.grails.web.util.WebUtils
 
 class GrailsSiteMeshViewContextSpec extends Specification {
 
@@ -127,5 +131,43 @@ class GrailsSiteMeshViewContextSpec extends Specification {
 
         then:
         1 * view.render([:], request, response)
+    }
+
+    void "dispatch marks active layout resolution during resolveViewName and restores it before render"() {
+        given:
+        Object attributeDuringResolve = null
+        Object attributeDuringRender = null
+        View view = Mock(View) {
+            render(_, request, response) >> {
+                attributeDuringRender = request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE)
+            }
+        }
+        viewResolver.resolveViewName('/event/main', Locale.ENGLISH) >> {
+            attributeDuringResolve = request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE)
+            return view
+        }
+
+        when:
+        newContext().dispatch(request, response, '/event/main')
+
+        then:
+        attributeDuringResolve == Boolean.TRUE
+        attributeDuringRender == null
+        request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE) == null
+    }
+
+    void "dispatch restores prior RESOLVING_LAYOUT_ATTRIBUTE even when resolveViewName throws"() {
+        given:
+        request.setAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE, 'outer')
+        viewResolver.resolveViewName('/event/main', Locale.ENGLISH) >> {
+            throw new IllegalStateException('boom')
+        }
+
+        when:
+        newContext().dispatch(request, response, '/event/main')
+
+        then:
+        thrown(ServletException)
+        request.getAttribute(WebUtils.RESOLVING_LAYOUT_ATTRIBUTE) == 'outer'
     }
 }

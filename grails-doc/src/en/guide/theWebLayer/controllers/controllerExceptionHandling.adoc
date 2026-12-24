@@ -175,7 +175,7 @@ Content-Type: application/problem+json
 
 The Grails exception resolver and the application's error page still resolve an exception for:
 
-* A client that prefers HTML: a request whose format, from its URL or its `Accept` header, is `html`, or, where Grails resolves any format, as for a browser under `grails.mime.disable.accept.header.userAgents`, whose first concrete `Accept` type is HTML. A client that accepts any type, such as `curl`, gets the problem.
+* A client that prefers HTML: a request whose format, from its URL or its `Accept` header, is `html`, or, where Grails resolves any format, as for a browser under `grails.mime.disable.accept.header.userAgents`, whose first concrete `Accept` type is HTML. That type also decides for such a browser ahead of a default content type the application configures Spring MVC with. A client that accepts any type, such as `curl`, gets the problem, unless that default is HTML.
 * An exception that a URL mapping names, or whose root cause it names, such as `"500"(controller: 'errors', action: 'denied', exception: AccessDeniedException)`. A `"500"` mapping without an `exception` is the error page of the clients that prefer HTML, and does not apply to the others.
 
 An exception a view throws while it renders is not one an action throws, and goes to the error page for every client, and an action that a page includes with `<g:include>` is left to the Grails exception resolver too, so that a problem is not written into the page.

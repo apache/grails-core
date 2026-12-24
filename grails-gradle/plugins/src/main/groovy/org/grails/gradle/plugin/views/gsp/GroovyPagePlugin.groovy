@@ -22,6 +22,10 @@ import groovy.transform.CompileStatic
 
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ArtifactView
+import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.plugins.BasePlugin
 import org.gradle.api.tasks.util.PatternFilterable
 import org.gradle.api.file.CopySpec
@@ -206,6 +210,23 @@ class GroovyPagePlugin implements Plugin<Project> {
         SourceSet mainSourceSet = SourceSets.findMainSourceSet(project)
         SourceSetOutput output = mainSourceSet?.output
         FileCollection classesDirs = resolveClassesDirs(output, project)
+        // The project's AST transformations, which a plugin's build compiles in a source set of their
+        // own and copies, with that source set's resources, into the main classes directory. The whole
+        // output rather than its classes: the resources register the transformations, and the extension
+        // modules a page is type checked with, and the ABI the main classes are compared by leaves them
+        // out. Looked up when the pages are compiled, as the source set is added by a plugin that may be
+        // applied after this one.
+        FileCollection astTransformationClasses = project.files {
+            SourceSets.findSourceSet(project, 'ast')?.output ?: []
+        }
+        // The libraries other projects of the build supply, its plugins among them, which change as often as
+        // the project itself does. The same files the compile classpath has for them, so the task finds
+        // them on its classpath.
+        FileCollection projectLibraries = project.files(project.configurations.named('compileClasspath').map { Configuration compileClasspath ->
+            compileClasspath.incoming.artifactView { ArtifactView.ViewConfiguration view ->
+                view.componentFilter { ComponentIdentifier component -> component instanceof ProjectComponentIdentifier }
+            }.files
+        })
         Provider<Directory> destDir = project.layout.buildDirectory.dir('gsp-classes/main')
         Provider<Directory> webappDestDir = project.layout.buildDirectory.dir('gsp-classes/webapp')
 
@@ -384,6 +405,9 @@ class GroovyPagePlugin implements Plugin<Project> {
             it.source = project.layout.projectDirectory.dir('grails-app/views')
             it.serverpath.set(VIEWS_SERVER_PATH)
             it.classpath = allClasspath
+            it.projectClasses.from(classesDirs)
+            it.projectLibraries.from(projectLibraries)
+            it.astTransformationClasses.from(astTransformationClasses)
             it.javaLauncher.convention(launcher)
             it.compileStatic.set(false)
             it.compileStaticStrict.set(false)
@@ -405,6 +429,9 @@ class GroovyPagePlugin implements Plugin<Project> {
             it.tmpDirPath = getTmpDirPath(project)
             it.serverpath.set('/')
             it.classpath = allClasspath
+            it.projectClasses.from(classesDirs)
+            it.projectLibraries.from(projectLibraries)
+            it.astTransformationClasses.from(astTransformationClasses)
             it.javaLauncher.convention(launcher)
             it.compileStatic.set(false)
             it.compileStaticStrict.set(false)

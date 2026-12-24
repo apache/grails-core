@@ -46,6 +46,7 @@ upgrading:
   upgrading60x: Upgrading from Grails 5 to Grails 6
   upgrading50x: Upgrading from Grails 4 to Grails 5
   upgrading40x: Upgrading from Grails 3.3.x to Grails 4
+  compatibilitySettings: Compatibility Settings
 conf:
   title: Configuration
   config:
@@ -68,6 +69,7 @@ conf:
       customizing: Customizing the Application Class
       applicationLifeCycle: The Application LifeCycle
   environments: Environments
+  micronaut: Micronaut Integration
   dataSource:
     title: The DataSource
     dataSourcesAndEnvironments: DataSources and Environments
@@ -177,6 +179,11 @@ theWebLayer:
     includingTemplatesInPlugins: Including Templates in Plugins
     fieldsPerformance: Performance
     fieldsScaffolding: Scaffolding
+    scaffoldingMarkupRenderer:
+      title: Scaffolding Markup Renderer
+      scaffoldingMarkupRendererDefinitions: Definitions
+      scaffoldingMarkupRendererUsage: Usage
+      scaffoldingMarkupRendererExtending: Extending
   gson:
     title: JSON Views
     jsonInstallation: Installation
@@ -310,6 +317,7 @@ testing:
   unitTesting:
     title: Unit Testing
     installation: Installation
+    unitTestingCommonFunctionality: Common Functionality
     upgradingMixin: Upgrading From The Mixin Framework
     unitTestingControllers: Unit Testing Controllers
     unitTestingDomainClasses: Unit Testing Domain Classes

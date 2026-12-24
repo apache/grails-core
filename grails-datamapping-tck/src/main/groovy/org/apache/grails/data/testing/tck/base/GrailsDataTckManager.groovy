@@ -109,6 +109,24 @@ abstract class GrailsDataTckManager {
         false
     }
 
+    /**
+     * Whether a "not equal" comparison matches the rows that have no value for the property.
+     * The answer is a native property of the store, because nothing in the documentation defines
+     * {@code !=} for a null: a SQL database leaves those rows out, MongoDB returns them.
+     */
+    boolean notEqualMatchesNullRows() {
+        true
+    }
+
+    /**
+     * Whether the store runs queries that join associations: a restriction through a nested association
+     * path and explicit left joins. MongoDB rejects join queries and the simple in-memory datastore has no
+     * join support, so a store has to say that it supports them for those specs to run.
+     */
+    boolean supportsJoinQueries() {
+        false
+    }
+
     void setupMultiDataSource(Class... domainClasses) {
         // noop - override in implementations that support multiple datasources
     }

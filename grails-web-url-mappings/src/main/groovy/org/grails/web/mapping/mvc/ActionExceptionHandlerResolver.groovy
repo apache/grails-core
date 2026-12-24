@@ -26,18 +26,18 @@ import jakarta.servlet.ServletException
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 
-import io.micrometer.observation.Observation
-
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 import org.springframework.core.Ordered
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
-import org.springframework.http.server.observation.ServerRequestObservationContext
 import org.springframework.web.ErrorResponse
 import org.springframework.web.HttpMediaTypeNotAcceptableException
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.ContentNegotiationStrategy
+import org.springframework.web.accept.HeaderContentNegotiationStrategy
+import org.springframework.web.accept.ParameterContentNegotiationStrategy
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException
 import org.springframework.web.filter.ServerHttpObservationFilter
@@ -56,6 +56,7 @@ import grails.web.mapping.UrlMappingsHolder
 import grails.web.mime.MimeType
 import grails.web.mime.MimeTypeResolver
 import org.grails.exceptions.ExceptionUtils
+import org.grails.web.errors.ServerErrorObservation
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.servlet.mvc.exceptions.GrailsMVCException
 import org.grails.web.util.GrailsApplicationAttributes
@@ -80,16 +81,14 @@ import org.grails.web.util.WebUtils
 @Slf4j
 class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordered, ApplicationContextAware {
 
-    /**
-     * Where {@link ServerHttpObservationFilter} keeps the observation of a request. The filter only offers its context,
-     * which cannot tell the handlers of an error, and a registry cannot be relied on to find it, because a filter can be
-     * built with a registry the application does not know. A public way to get it is requested in
-     * <a href="https://github.com/spring-projects/spring-framework/issues/37658">spring-framework#37658</a>.
-     */
-    private static final String SERVER_OBSERVATION_ATTRIBUTE = ServerHttpObservationFilter.name + '.observation'
-
     /** The name of the bean Spring MVC's content negotiation manager is. */
     private static final String MVC_CONTENT_NEGOTIATION_MANAGER = 'mvcContentNegotiationManager'
+
+    /** The parameter a request names its format with. */
+    private static final String FORMAT_PARAMETER = 'format'
+
+    /** Reads the {@code Accept} header as the client sent it. */
+    private static final HeaderContentNegotiationStrategy ACCEPT_HEADER = new HeaderContentNegotiationStrategy()
 
     /** Logs a client that went away while a problem was written, in a category of its own, as Spring MVC does. */
     private static final DisconnectedClientHelper DISCONNECTED_CLIENTS =
@@ -221,23 +220,66 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
      * Whether the application's error page is what the client asks for: the format Grails resolves for the response,
      * from a {@code format} parameter or the {@code Accept} header, or else, where that is any format, as for a browser
      * whose {@code Accept} header {@code grails.mime.disable.accept.header.userAgents} disregards, whether the first
-     * concrete type of the {@code Accept} header is HTML, as Spring MVC decides to render a problem as a view.
+     * concrete type of the {@code Accept} header is HTML, as Spring MVC decides to render a problem as a view. With
+     * {@code grails.mime.negotiation.spring} Spring MVC's content negotiation manager disregards the header of such a
+     * browser too, so the header is then read as the client sent it, also ahead of the application's default content
+     * type, which Grails resolves the format from where the header is disregarded.
      */
     private boolean prefersHtml(HttpServletRequest request) {
         GrailsWebRequest webRequest = GrailsWebRequest.lookup(request)
         MimeType format = webRequest != null ? applicationContext.getBeanProvider(MimeTypeResolver).getIfAvailable()
                 ?.resolveResponseMimeType(webRequest) : null
-        if (format != null && format.extension != MimeType.ALL.extension) {
-            return format.extension == MimeType.HTML.extension
-        }
+        boolean formatResolved = format != null && format.extension != MimeType.ALL.extension
+        boolean htmlFormat = formatResolved && format.extension == MimeType.HTML.extension
+        List<MediaType> resolved
+        MediaType disregarded
         try {
-            MediaType first = contentNegotiationManager().resolveMediaTypes(new ServletWebRequest(request))
-                    .find { MediaType type -> type.concrete }
-            return first != null && MediaType.TEXT_HTML.isCompatibleWith(first)
+            ServletWebRequest servletWebRequest = new ServletWebRequest(request)
+            ContentNegotiationManager manager = contentNegotiationManager()
+            resolved = manager.resolveMediaTypes(servletWebRequest)
+            disregarded = firstConcreteType(disregardedAcceptHeader(manager, servletWebRequest))
         }
         catch (HttpMediaTypeNotAcceptableException ignored) {
-            return false
+            return htmlFormat
         }
+        if (formatResolved && (disregarded == null || !isNegotiated(format, request))) {
+            return htmlFormat
+        }
+        MediaType first = disregarded != null ? disregarded : firstConcreteType(resolved)
+        return first != null && MediaType.TEXT_HTML.isCompatibleWith(first)
+    }
+
+    /**
+     * Whether a format is the one Grails negotiated for the request, as from the application's default content type, rather
+     * than one {@code withFormat} selected.
+     */
+    private static boolean isNegotiated(MimeType format, HttpServletRequest request) {
+        MimeType[] negotiated = (MimeType[]) request.getAttribute(GrailsApplicationAttributes.RESPONSE_FORMATS)
+        return negotiated && negotiated[0].extension == format.extension
+    }
+
+    /**
+     * The media types of the {@code Accept} header as the client sent it, where the manager reads the header but resolves
+     * any type from it, unless a strategy ahead of it, such as one that reads a parameter, resolves the request; any type
+     * otherwise. The {@code format} parameter is not read again, since Grails reads it ahead of Spring MVC's strategies.
+     */
+    private static List<MediaType> disregardedAcceptHeader(ContentNegotiationManager manager, ServletWebRequest request) {
+        for (ContentNegotiationStrategy strategy in manager.strategies) {
+            if (strategy instanceof ParameterContentNegotiationStrategy && strategy.parameterName == FORMAT_PARAMETER) {
+                continue
+            }
+            if (strategy.resolveMediaTypes(request) != ContentNegotiationStrategy.MEDIA_TYPE_ALL_LIST) {
+                break
+            }
+            if (strategy instanceof HeaderContentNegotiationStrategy) {
+                return ACCEPT_HEADER.resolveMediaTypes(request)
+            }
+        }
+        return ContentNegotiationStrategy.MEDIA_TYPE_ALL_LIST
+    }
+
+    private static MediaType firstConcreteType(List<MediaType> mediaTypes) {
+        return mediaTypes.find { MediaType type -> type.concrete }
     }
 
     private ContentNegotiationManager contentNegotiationManager() {
@@ -277,20 +319,9 @@ class ActionExceptionHandlerResolver implements HandlerExceptionResolver, Ordere
         return failure
     }
 
-    /**
-     * As Spring MVC records an exception it translates to a server error, which the observation would not see otherwise.
-     * Only the observation tells its handlers, one of which marks the span.
-     */
+    /** As Spring MVC records an exception it translates to a server error, which the observation would not see otherwise. */
     private static void recordServerError(HttpServletRequest request, Throwable ex) {
-        Object observation = request.getAttribute(SERVER_OBSERVATION_ATTRIBUTE)
-        if (observation instanceof Observation) {
-            ((Observation) observation).error(ex)
-        }
-        else {
-            ServerHttpObservationFilter.findObservationContext(request).ifPresent { ServerRequestObservationContext context ->
-                context.error = ex
-            }
-        }
+        ServerErrorObservation.recordServerError(request, ex)
     }
 
     /** The action as a handler method: the controller that handles the request, and its method of the action. */

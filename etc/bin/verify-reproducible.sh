@@ -60,11 +60,11 @@ fi
 killall -e java || true
 
 cd grails-gradle
-./gradlew publishToMavenLocal --rerun-tasks -PskipTests --no-build-cache --no-daemon
+./gradlew publishToMavenLocal --rerun-tasks -PskipTests --no-build-cache --no-configuration-cache --no-daemon
 cd ..
-./gradlew publishToMavenLocal --rerun-tasks -PskipTests --no-build-cache --no-daemon
+./gradlew publishToMavenLocal --rerun-tasks -PskipTests --no-build-cache --no-configuration-cache --no-daemon
 cd grails-forge
-./gradlew publishToMavenLocal --rerun-tasks -PskipTests --no-build-cache --no-daemon
+./gradlew publishToMavenLocal --rerun-tasks -PskipTests --no-build-cache --no-configuration-cache --no-daemon
 cd ..
 
 echo "Generating Checksums for Built Jars"
