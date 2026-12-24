@@ -345,14 +345,17 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         List<MethodNode> preExistingMethods = new ArrayList<>(beanMethodHost.getMethods());
         List<FieldNode> preExistingFields = new ArrayList<>(beanMethodHost.getFields());
         List<PendingAutowireByNameTargets> pendingAutowireByNameTargets = new ArrayList<>();
+        List<PendingMemberDump> pendingGroupDumps = new ArrayList<>();
         for (Statement statement : statements) {
             if (!isBeanRootedStatement(statement)) {
-                processStatement(beanMethodHost, classNode, statement, source, usedNames, pendingAutowireByNameTargets);
+                processStatement(beanMethodHost, classNode, statement, source, usedNames,
+                        pendingAutowireByNameTargets, pendingGroupDumps);
             }
         }
         for (Statement statement : statements) {
             if (isBeanRootedStatement(statement)) {
-                processStatement(beanMethodHost, classNode, statement, source, usedNames, pendingAutowireByNameTargets);
+                processStatement(beanMethodHost, classNode, statement, source, usedNames,
+                        pendingAutowireByNameTargets, pendingGroupDumps);
             }
         }
         resolvePendingAutowireByNameTargets(pendingAutowireByNameTargets);
@@ -365,6 +368,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             // class share a home, so this$0 is never retyped and an unqualified reference resolves as
             // it reads.
             rejectAnonymousClassReachingOutward(beanMethodHost, isUnitTest, generatedMethods, source);
+        }
+        for (PendingMemberDump groupDump : pendingGroupDumps) {
+            dumpGeneratedMembers(groupDump.host, groupDump.methods, groupDump.fields, source);
         }
         dumpGeneratedMembers(beanMethodHost, generatedMethods, generatedFields, source);
 
@@ -1056,7 +1062,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private void processStatement(ClassNode classNode, ClassNode declaringClass, Statement statement,
             SourceUnit source, Set<String> usedNames,
-            List<PendingAutowireByNameTargets> pendingAutowireByNameTargets) {
+            List<PendingAutowireByNameTargets> pendingAutowireByNameTargets,
+            List<PendingMemberDump> pendingGroupDumps) {
         if (!(statement instanceof ExpressionStatement) ||
                 !(((ExpressionStatement) statement).getExpression() instanceof MethodCallExpression)) {
             addError(statement, source, "Each 'beans' statement must be a bean(...), field(...), or method(...) call");
@@ -1134,7 +1141,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                     source, usedNames, pendingAutowireByNameTargets);
         }
         else if (GROUP_CALL.equals(rootName)) {
-            processGroupStatement(classNode, declaringClass, outerCall, baseCall, qualifierCalls, source, usedNames);
+            processGroupStatement(classNode, declaringClass, outerCall, baseCall, qualifierCalls,
+                    source, usedNames, pendingAutowireByNameTargets, pendingGroupDumps);
         }
         else if (FIELD_CALL.equals(rootName)) {
             processFieldStatement(classNode, declaringClass, baseCall, qualifierCalls, source, usedNames);
@@ -1162,7 +1170,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
      */
     private void processGroupStatement(ClassNode classNode, ClassNode declaringClass, MethodCallExpression outerCall,
             MethodCallExpression baseCall, List<MethodCallExpression> qualifierCalls, SourceUnit source,
-            Set<String> usedNames) {
+            Set<String> usedNames, List<PendingAutowireByNameTargets> pendingAutowireByNameTargets,
+            List<PendingMemberDump> pendingGroupDumps) {
         List<Expression> closureCallArgs = flatten(outerCall.getArguments());
         if (closureCallArgs.isEmpty() || !(closureCallArgs.get(closureCallArgs.size() - 1) instanceof ClosureExpression)) {
             addError(outerCall, source, "group(...) must end with a body closure: group(\"name\") { ... }");
@@ -1240,23 +1249,23 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
         Set<String> groupNames = existingMemberNames(group);
         List<MethodNode> preExisting = new ArrayList<>(group.getMethods());
-        List<PendingAutowireByNameTargets> groupPendingAutowireByNameTargets = new ArrayList<>();
         validateSharedBeanNames(statements, declaringClass, source);
         for (Statement statement : statements) {
             if (!isBeanRootedStatement(statement)) {
-                processStatement(group, declaringClass, statement, source, groupNames, groupPendingAutowireByNameTargets);
+                processStatement(group, declaringClass, statement, source, groupNames,
+                        pendingAutowireByNameTargets, pendingGroupDumps);
             }
         }
         for (Statement statement : statements) {
             if (isBeanRootedStatement(statement)) {
-                processStatement(group, declaringClass, statement, source, groupNames, groupPendingAutowireByNameTargets);
+                processStatement(group, declaringClass, statement, source, groupNames,
+                        pendingAutowireByNameTargets, pendingGroupDumps);
             }
         }
-        resolvePendingAutowireByNameTargets(groupPendingAutowireByNameTargets);
         List<MethodNode> generated = generatedMembers(group, preExisting);
         rejectUnproxiedSiblingBeanCalls(group, generated, source);
         rejectAnonymousClassReachingOutward(group, true, generated, source);
-        dumpGeneratedMembers(group, generated, new ArrayList<>(group.getFields()), source);
+        pendingGroupDumps.add(new PendingMemberDump(group, generated, new ArrayList<>(group.getFields())));
 
         // The group is compiled as its own class, so it needs the host's static-compilation
         // treatment in its own right - otherwise its bodies are dynamic inside a @CompileStatic file.
@@ -1482,6 +1491,19 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             List<ClassNode> targetTypes = concreteTargetTypesFromBody(
                     entry.factory, entry.beanType, entry.classNode, entry.declaringClass);
             attachAutowireByNameTargetTypes(entry.annotation, entry.beanType, targetTypes);
+        }
+    }
+
+    private static final class PendingMemberDump {
+
+        private final ClassNode host;
+        private final List<MethodNode> methods;
+        private final List<FieldNode> fields;
+
+        private PendingMemberDump(ClassNode host, List<MethodNode> methods, List<FieldNode> fields) {
+            this.host = host;
+            this.methods = methods;
+            this.fields = fields;
         }
     }
 
@@ -2316,7 +2338,6 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     private static final int MAX_TYPE_SIGNATURE_DEPTH = 4;
-    private static final int MAX_LOCAL_TYPE_ITERATIONS = 8;
 
     /**
      * Collects concrete subtypes of {@code beanType} that are statically visible inside a factory
@@ -2428,8 +2449,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         Map<String, Map<String, ClassNode>> tracked = new LinkedHashMap<>();
         Map<String, Collection<ClassNode>> view = new LinkedHashMap<>();
         boolean[] changed = new boolean[] { true };
-        int iterations = 0;
-        while (changed[0] && iterations++ < MAX_LOCAL_TYPE_ITERATIONS) {
+        // Generic container wrapping is bounded by MAX_TYPE_SIGNATURE_DEPTH so this fixed-point
+        // loop converges over a finite set of type signatures even for arbitrary assignment chains.
+        while (changed[0]) {
             changed[0] = false;
             code.visit(new CodeVisitorSupport() {
                 @Override
@@ -2760,6 +2782,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
         String getter = "get" + BeanUtils.capitalize(propName);
         addAllTypes(types, resolveMethodsReturnTypes(owner, getter, 0, staticOnly));
+        if (!staticOnly && isSubtypeOf(owner, ClassHelper.MAP_TYPE)) {
+            addAllTypes(types, resolveMethodsReturnTypes(owner, "get", 1, false));
+        }
     }
 
     private Collection<ClassNode> resolveMethodCallReturnTypes(MethodCallExpression call, ClassNode classNode,
@@ -2772,7 +2797,11 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (isSelfCall(call)) {
             Map<String, ClassNode> results = new LinkedHashMap<>();
             addAllTypes(results, resolveMethodsReturnTypes(classNode, methodName, argCount, false));
-            if (!declaringClass.equals(classNode)) {
+            ClassNode outerClass = classNode.getOuterClass();
+            if (outerClass != null && !outerClass.equals(classNode)) {
+                addAllTypes(results, resolveMethodsReturnTypes(outerClass, methodName, argCount, true));
+            }
+            if (!declaringClass.equals(classNode) && !declaringClass.equals(outerClass)) {
                 addAllTypes(results, resolveMethodsReturnTypes(declaringClass, methodName, argCount, true));
             }
             return results.values();

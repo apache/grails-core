@@ -7432,15 +7432,42 @@ class GrailsBeansASTTransformationSpec extends Specification {
                         Map<String, ServiceMaker> makers = [primary: new ServiceMaker()]
                         makers.get('primary').create()
                     }
+                    bean('typedMapProperty', ServiceApi).autowireByName() {
+                        Map<String, ServiceMaker> makers = [primary: new ServiceMaker()]
+                        makers.primary.create()
+                    }
                     bean('optionalGet', ServiceApi).autowireByName() {
                         Optional<ServiceMaker> opt = Optional.of(new ServiceMaker())
                         opt.get().create()
+                    }
+                    bean('longReverseChain', ServiceApi).autowireByName() {
+                        def v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10
+                        for (int i = 0; i < 12; i++) {
+                            v0 = v1
+                            v1 = v2
+                            v2 = v3
+                            v3 = v4
+                            v4 = v5
+                            v5 = v6
+                            v6 = v7
+                            v7 = v8
+                            v8 = v9
+                            v9 = v10
+                            v10 = new ServiceMaker()
+                        }
+                        v0.create()
                     }
                     bean('recursiveLocalAssignment', ServiceApi).autowireByName() {
                         def x = new ServiceMaker()
                         x = [x]
                         new ServiceMaker().create()
                     }
+                    group('groupedService') {
+                        bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
+                            staticMaker().create()
+                        }
+                    }
+                    bean('staticMaker', ServiceMaker).staticMethod()
                     bean('maker', ServiceMaker)
                     bean('serviceAfterSibling', ServiceApi).autowireByName() { maker().create() }
                 }
@@ -7468,6 +7495,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
 
         when:
         Class<?> beans = compile(source)
+        Class<?> groupClass = beans.classLoader.loadClass('OrderAndGenericReceiverBeans$GroupedServiceConfiguration')
 
         then:
         beans.getDeclaredMethod('serviceBeforeSibling').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
@@ -7481,8 +7509,11 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('inferredListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('wildcardListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('typedMapGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedMapProperty').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('optionalGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('longReverseChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('recursiveLocalAssignment').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {
