@@ -36,6 +36,18 @@ public class Near extends MethodExpression {
     }
 
     @Override
+    public int getArgumentsConsumed(Object[] arguments) {
+        int argumentsConsumed = getArgumentsRequired();
+        if (arguments.length > argumentsConsumed) {
+            Object optionalDistance = arguments[argumentsConsumed];
+            if (optionalDistance instanceof Number || optionalDistance instanceof Distance) {
+                argumentsConsumed++;
+            }
+        }
+        return argumentsConsumed;
+    }
+
+    @Override
     public Criterion createCriterion() {
         MongoQuery.Near near = new MongoQuery.Near(propertyName, arguments[0]);
 
