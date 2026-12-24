@@ -73,6 +73,13 @@ public class BasicCollectionElementBinder {
             Collection collection = property.getCollection();
             BasicValue element = simpleValueColumnBinder.bindSimpleValue(
                     metadataBuildingContext, collection.getCollectionTable(), typeName, columnName, true);
+            PropertyConfig elementConfig = property.getHibernateMappedForm();
+            if (elementConfig != null) {
+                Column elementColumn = simpleValueColumnFetcher.getColumnForSimpleValue(element);
+                if (elementColumn != null) {
+                    TextElementColumn.bind(elementColumn, typeName);
+                }
+            }
             property.getColumnConfigOptional().ifPresent(columnConfig -> {
                 Column column = simpleValueColumnFetcher.getColumnForSimpleValue(element);
                 final PropertyConfig mappedForm = property.getHibernateMappedForm();

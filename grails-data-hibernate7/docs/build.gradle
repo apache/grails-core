@@ -57,6 +57,8 @@ dependencies {
 tasks.register('asciidoctor', ConvertAsciidocTask) { ConvertAsciidocTask it ->
     it.sourceDir = layout.projectDirectory.dir('src/docs/asciidoc')
     it.outputDir = layout.buildDirectory.dir('asciidoc/manual')
+    // The other files are the sections index.adoc includes, so they are not converted to pages of their own
+    it.includes = ['index.adoc']
     it.attributes = [
             'experimental'              : 'true',
             'compat-mode'               : 'true',
