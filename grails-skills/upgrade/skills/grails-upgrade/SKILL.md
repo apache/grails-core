@@ -1752,14 +1752,6 @@ A where query, a detached criteria or a dynamic finder that requests a left join
 - An association is joined once for all the entries that sort by it. `find` and `findAll` with an example, `findWhere` and `findAllWhere` failed with `duplicate association path` for such a sort and now work.
 - Sorting by two properties of the same collection returns fewer duplicate rows. A book with three chapters occurs three times for `Book.list(sort: ['chapters.title': 'asc', 'chapters.id': 'asc'])`, rather than nine times. Update assertions that relied on the repeated joins. No compatibility setting restores them.
 
-## GORM for Hibernate 7: setting for an association block inside `or`
-
-An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an instance without the association is left out before the other branch can match it. That is unchanged by default. As of 8.0.2, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it.
-
-- Nothing needs to change to keep the previous results of such queries.
-- Search the criteria closures for an association block or a dotted property inside `or`, and where queries for `||` over an association. If the application expects the instances without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a criterion on a dotted property in an `or`, such as `eq('author.name', name)`, keeps those instances for the other branches too. A block or a dotted property in a `not` still requires the association, also inside an `or`, as do a block that names an alias and a dotted property that starts at one. A join type given to a block in an `or`, such as `author(1) { }`, is not covered by the setting: a criteria query applies it whatever the setting says, and a detached criteria ignores it, with the setting as without it; an association that another block in the same `or` names a join type for is joined as it is without the setting, also for the blocks that name none.
-- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The release that makes `true` the default is not decided yet.
-
 ## GORM for Hibernate 5: setting for a sort by an association
 
 A sort by a property of an association, such as `Book.list(sort: 'author.name')`, joins the association with an inner join, so it leaves out the instances whose association is `null`, and `count` and the `totalCount` of a paged list do not count them. That is unchanged by default. 8.0.1, and 7.0.18 on the 7.0.x line, add the `grails.gorm.leftJoinAssociationSort` setting, default `false`. Set to `true`, the association is joined with a left join and the sort keeps those instances.
@@ -2021,6 +2013,14 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - `JsonSlurper` returns a `BigInteger` for a JSON integer outside the range of a `long`. With Groovy 5.1.4, which Grails 8.0.1 and 8.0.2 manage, the default parser returned a `Long` with a different value, without an error: `9223372036854775808` was read as `-9223372036854775808`. Integers in the range of a `long` are read as before.
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
+
+## GORM for Hibernate 7: setting for an association block inside `or`
+
+An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an instance without the association is left out before the other branch can match it. That is unchanged by default. As of 8.0.3, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it.
+
+- Nothing needs to change to keep the previous results of such queries.
+- Search the criteria closures for an association block or a dotted property inside `or`, and where queries for `||` over an association. If the application expects the instances without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a criterion on a dotted property in an `or`, such as `eq('author.name', name)`, keeps those instances for the other branches too. A block or a dotted property in a `not` still requires the association, also inside an `or`, as do a block that names an alias and a dotted property that starts at one. A join type given to a block in an `or`, such as `author(1) { }`, is not covered by the setting: a criteria query applies it whatever the setting says, and a detached criteria ignores it, with the setting as without it; an association that another block in the same `or` names a join type for is joined as it is without the setting, also for the blocks that name none.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The release that makes `true` the default is not decided yet.
 
 # After the Upgrade
 

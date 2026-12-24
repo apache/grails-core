@@ -26,8 +26,8 @@ This page lists every such setting. The upgrade notes of the release that adds a
 | Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default (planned) | Removed in
 
 | `grails.gorm.leftJoinAssociationInOr`
-| With `true`, an association block that is a branch of an `or`, a criterion on a dotted property in an `or`, and a where query with `\|\|` over an association, keep the instances whose association is `null` or empty for the other branches. With `false`, the association is joined with an inner join, which leaves those instances out. Applies to GORM for Hibernate 7. Grails 8.2.0 is planned to turn it on by default. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-8-0-2[Grails 8.0.2].
-| 8.0.2
+| With `true`, an association block that is a branch of an `or`, a criterion on a dotted property in an `or`, and a where query with `\|\|` over an association, keep the instances whose association is `null` or empty for the other branches. With `false`, the association is joined with an inner join, which leaves those instances out. Applies to GORM for Hibernate 7. Grails 8.2.0 is planned to turn it on by default. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-8-0-3[Grails 8.0.3].
+| 8.0.3
 | `false`
 | `false`
 | `false`

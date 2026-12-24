@@ -5553,20 +5553,6 @@ As of Grails 8.0.2, in the permissive mode, which is the default, an object that
 * To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
 * With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
 
-==== A setting keeps the instances without an association in an `or` with Hibernate 7
-
-An association block written inside `or { }`, such as `or { author { eq('name', 'Stephen King') }; eq('title', 'Anonymous') }`, joins the association with an inner join, so it leaves out a book without an author before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Book.where { author.name == 'Stephen King' || title == 'Anonymous' }`, does the same. That is unchanged by default. As of Grails 8.0.2, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it; see link:upgrading.html#compatibilitySettings[Compatibility Settings].
-
-With `grails.gorm.leftJoinAssociationInOr: true`:
-
-* The block is a left join, as the criteria guide describes the `or`, and the instances without the association are found by the other branches. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks and dotted properties inside `or`, and for where queries with `||` over an association.
-* A block still requires an associated entity that matches it: a null test in the block does not match an instance without the association. A block that names a join type, as in `author(1) { isNull('name') }`, is not covered by the setting. A criteria query applies the join type of a block in an `or` whatever the setting says, as of 8.0.1, because its builder evaluates the closure of the `or` itself, and a criteria query has one join for an association, so the join type of one of its blocks is the type of the others too, as it is outside an `or`; the block of a self-referencing association in an `or`, such as `manager { }` on an `Employee`, is a left join in a criteria query whatever the setting says too. A detached criteria ignores the join type of such a block, with the setting as without it, and an association that another block in the same `or` names a join type for is joined as it is without the setting, also for the blocks that name none.
-* A block outside an `or`, a block without criteria, a block that names an alias, as in `author('a') { }`, and the only branch of an `or` require the association as before, also when they are nested in another block. So does a block in a `not` that is not inside an `or`, also when the `not` holds more than one criterion: only an `or`, such as the one in `not { or { ... } }`, keeps the instances without it. A nested block without criteria, or one that names an alias, also requires the associations of the blocks around it, so the other branches lose the instances without those too.
-* A dotted property through an association inside an embedded value, such as `eq('address.country.name', 'US')`, is not covered: it requires the association, as with the setting unset.
-* A criterion on a dotted property in an `or`, such as `eq('author.name', 'Stephen King')`, is handled like a block: the instances without the association are found by the other branches, and the criterion itself requires the association, so `isNull('author.name')` does not match a book without an author. Outside an `or` it requires the association as before. A dotted property that starts at an alias, such as `eq('a.name', 'Stephen King')` after `createAlias('author', 'a')`, requires the association as before.
-* A block or a dotted property in a `not` inside an `or` requires the association, as it does outside the `or`, so the `or` returns nothing that none of its branches returns. An `or` inside a `not` keeps the instances without the association.
-* As before, `count` and `totalCount` count a row for each matching element of a collection, so they can exceed the number of instances that the list returns.
-
 ==== A GSP error names the line of the page it is on
 
 The line that an error in a GSP names was wrong for many pages. As of Grails 8.0.2 it is the line of the page:
@@ -5601,6 +5587,7 @@ As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()`
 ** on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
 * No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.
 
+[[grails-8-0-3]]
 === Grails 8.0.3
 
 ==== Log4j 2.25.6 serializes log events and messages in a new form
@@ -5665,3 +5652,17 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== A setting keeps the instances without an association in an `or` with Hibernate 7
+
+An association block written inside `or { }`, such as `or { author { eq('name', 'Stephen King') }; eq('title', 'Anonymous') }`, joins the association with an inner join, so it leaves out a book without an author before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Book.where { author.name == 'Stephen King' || title == 'Anonymous' }`, does the same. That is unchanged by default. As of Grails 8.0.3, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it; see link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+With `grails.gorm.leftJoinAssociationInOr: true`:
+
+* The block is a left join, as the criteria guide describes the `or`, and the instances without the association are found by the other branches. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks and dotted properties inside `or`, and for where queries with `||` over an association.
+* A block still requires an associated entity that matches it: a null test in the block does not match an instance without the association. A block that names a join type, as in `author(1) { isNull('name') }`, is not covered by the setting. A criteria query applies the join type of a block in an `or` whatever the setting says, as of 8.0.1, because its builder evaluates the closure of the `or` itself, and a criteria query has one join for an association, so the join type of one of its blocks is the type of the others too, as it is outside an `or`; the block of a self-referencing association in an `or`, such as `manager { }` on an `Employee`, is a left join in a criteria query whatever the setting says too. A detached criteria ignores the join type of such a block, with the setting as without it, and an association that another block in the same `or` names a join type for is joined as it is without the setting, also for the blocks that name none.
+* A block outside an `or`, a block without criteria, a block that names an alias, as in `author('a') { }`, and the only branch of an `or` require the association as before, also when they are nested in another block. So does a block in a `not` that is not inside an `or`, also when the `not` holds more than one criterion: only an `or`, such as the one in `not { or { ... } }`, keeps the instances without it. A nested block without criteria, or one that names an alias, also requires the associations of the blocks around it, so the other branches lose the instances without those too.
+* A dotted property through an association inside an embedded value, such as `eq('address.country.name', 'US')`, is not covered: it requires the association, as with the setting unset.
+* A criterion on a dotted property in an `or`, such as `eq('author.name', 'Stephen King')`, is handled like a block: the instances without the association are found by the other branches, and the criterion itself requires the association, so `isNull('author.name')` does not match a book without an author. Outside an `or` it requires the association as before. A dotted property that starts at an alias, such as `eq('a.name', 'Stephen King')` after `createAlias('author', 'a')`, requires the association as before.
+* A block or a dotted property in a `not` inside an `or` requires the association, as it does outside the `or`, so the `or` returns nothing that none of its branches returns. An `or` inside a `not` keeps the instances without the association.
+* As before, `count` and `totalCount` count a row for each matching element of a collection, so they can exceed the number of instances that the list returns.

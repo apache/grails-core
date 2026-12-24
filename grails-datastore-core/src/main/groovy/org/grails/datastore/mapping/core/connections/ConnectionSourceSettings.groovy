@@ -100,7 +100,7 @@ class ConnectionSourceSettings implements Settings {
      * joined with an inner join, which leaves those instances out. GORM for Hibernate 7 reads a criterion on a
      * dotted property in an or in the same way.
      *
-     * @since 8.0.2
+     * @since 8.0.3
      */
     boolean leftJoinAssociationInOr = false
 

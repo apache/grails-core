@@ -83,7 +83,7 @@ public class HibernateMappingContext extends AbstractMappingContext {
     /**
      * @return Whether an association block that is a branch of an or joins the association with a left join,
      * as the <code>grails.gorm.leftJoinAssociationInOr</code> setting requests
-     * @since 8.0.2
+     * @since 8.0.3
      */
     public boolean isLeftJoinAssociationInOr() {
         return leftJoinAssociationInOr;
