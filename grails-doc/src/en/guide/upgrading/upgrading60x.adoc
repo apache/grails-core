@@ -1638,6 +1638,14 @@ A line of a page ends with a line feed. A carriage return by itself ends no line
 
 A test that asserts the line of a GSP error asserts the line of the page instead.
 
+==== The Spring Security plugin responds with 503 until the application has started
+
+When the application runs in an embedded server, the Spring Security plugin now answers every request, including requests for static resources, with `503 Service Unavailable` until the application has started, that is, until every plugin has been initialized and the `BootStrap` classes have run. Previously the requests that the server received before the plugin had built its filter chains were served without any security applied. See the Requests that arrive before startup section of the Spring Security plugin's <<core-filters,Filters>> documentation.
+
+* Requests the application sends to itself from `BootStrap` get the `503`. Send them from an `ApplicationRunner` or a listener for `ApplicationReadyEvent` instead.
+* A load balancer or Kubernetes check that only tests whether the port is open passes while the plugin still answers with `503`. Point readiness checks at Spring Boot's `/actuator/health/readiness` instead, and give that URL a rule that allows anonymous access.
+* To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`. The requests received before the plugin has built the filter chains are then served without any security applied, as before, so only do this when nothing the application serves during startup needs to be secured.
+
 [[grails-7-0-19]]
 === Grails 7.0.19
 
