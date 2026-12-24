@@ -833,7 +833,8 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return true
         }
         ClassLoader loader = source?.classLoader ?: GlobalGrailsClassInjectorTransformation.classLoader
-        if (currentPackage && classExists(currentPackage + '.' + simpleName, module, loader)) {
+        String samePackageName = currentPackage ? currentPackage + '.' + simpleName : simpleName
+        if (classExists(samePackageName, module, loader)) {
             return false
         }
         if (module != null && !module.starImports.isEmpty()) {

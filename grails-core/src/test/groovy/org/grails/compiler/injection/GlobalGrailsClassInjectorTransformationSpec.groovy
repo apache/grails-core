@@ -1012,6 +1012,32 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             samePkgError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
             samePkgError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
             samePkgError.message.contains("Declare it with the beans DSL instead: bean('inheritedNested', SharedNested[]) { ... }.")
+
+        when: "a default-package sibling Date source exists in the same compilation unit"
+            def defaultPkgDate = new File(tempDir, 'src/test/groovy/Date.groovy')
+            defaultPkgDate.text = 'class Date { }\n'
+            def defaultPkgSpec = new File(tempDir, 'src/test/groovy/DefaultPkgShadowSpec.groovy')
+            defaultPkgSpec.text = '''
+                class DefaultPkgShadowSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        dates(java.util.Date[])
+                        multilineDate(
+                            java.util.
+                                Date,
+                            1L
+                        )
+                    }
+                }
+            '''
+            def defaultPkgCu = unitTestCompilation(defaultPkgSpec)
+            defaultPkgCu.addSource(defaultPkgDate)
+            defaultPkgCu.compile(Phases.CANONICALIZATION)
+
+        then: "default-package sibling Date prevents shortening java.util.Date"
+            MultipleCompilationErrorsException defaultPkgError = thrown(MultipleCompilationErrorsException)
+            defaultPkgError.errorCollector.errorCount == 2
+            defaultPkgError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
+            defaultPkgError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
     }
 
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
