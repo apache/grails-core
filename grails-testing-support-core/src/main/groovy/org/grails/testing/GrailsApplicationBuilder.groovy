@@ -1447,20 +1447,25 @@ class GrailsApplicationBuilder {
 
     private static List<Class<?>> collectImportedClasses(MergedAnnotations annotations) {
         Set<Class<?>> imported = new LinkedHashSet<>()
+        Set<Class<?>> visitedMetaTypes = new HashSet<>()
         try {
             for (MergedAnnotation<Import> annotation : annotations.stream(Import).toList()) {
                 for (Class<?> value : annotation.getClassArray('value')) {
                     imported.add(value)
                 }
-                // Spring's ConfigurationClassParser.collectImports visits each meta-annotation's
-                // own @Import before applying @AliasFor overrides on the root, so a composed
-                // annotation declaring @Import(DefaultConfig) with an @AliasFor value imports both.
+                // Spring's ConfigurationClassParser.collectImports visits each meta-annotation in
+                // the composition chain independently before applying root @AliasFor overrides, so
+                // collect the merged @Import attributes at every intermediate meta-annotation level.
                 MergedAnnotation<?> meta = annotation.metaSource
                 while (meta != null) {
-                    Import declared = meta.type.getDeclaredAnnotation(Import)
-                    if (declared != null) {
-                        for (Class<?> value : declared.value()) {
-                            imported.add(value)
+                    Class<?> metaType = meta.type
+                    if (visitedMetaTypes.add(metaType)) {
+                        MergedAnnotations metaAnnotations = MergedAnnotations.from(
+                                metaType, MergedAnnotations.SearchStrategy.DIRECT, RepeatableContainers.none())
+                        for (MergedAnnotation<Import> metaImport : metaAnnotations.stream(Import).toList()) {
+                            for (Class<?> value : metaImport.getClassArray('value')) {
+                                imported.add(value)
+                            }
                         }
                     }
                     meta = meta.metaSource
@@ -1496,7 +1501,11 @@ class GrailsApplicationBuilder {
      * skipped. When any active test import is dynamic ({@code ImportSelector},
      * {@code @ComponentScan}, or {@code @ImportResource}), {@code hasActiveOpaqueImport} is
      * {@code true} and Round-1 bracket filtering falls back conservatively so dynamically selected
-     * test beans are never dropped.
+     * test beans are never dropped. Similarly, when an active test import registers a
+     * {@code BeanRegistrar} or {@code ImportBeanDefinitionRegistrar} ({@code hasActiveRegistrar}),
+     * {@code @Bean} factory-method definitions are still filtered by their owning configuration
+     * class while programmatic definitions without {@code @Bean} metadata fall back conservatively
+     * because Spring's {@code BeanDefinitionRegistry} does not record which registrar created them.
      */
     private static class ActiveTestImportAnalysis {
 
@@ -1546,6 +1555,11 @@ class GrailsApplicationBuilder {
                 return false
             }
             BeanDefinition target = registry.getBeanDefinition((String) targetBeanName)
+            if (target instanceof AnnotatedBeanDefinition &&
+                    ((AnnotatedBeanDefinition) target).factoryMethodMetadata != null) {
+                String ownerClass = owningConfigurationClass((AnnotatedBeanDefinition) target, registry)
+                return ownerClass != null && activeConfigClassNames.contains(ownerClass)
+            }
             target.beanClassName != null && activeConfigClassNames.contains(target.beanClassName)
         }
 

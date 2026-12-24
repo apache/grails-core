@@ -50,6 +50,8 @@ import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.annotation.Profile
 import org.springframework.context.annotation.PropertySource
 import org.springframework.context.annotation.PropertySources
+import org.springframework.context.annotation.Scope
+import org.springframework.context.annotation.ScopedProxyMode
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
@@ -2142,6 +2144,161 @@ class ComposedAliasForWithNonEmptyDefaultImportSpec extends Specification implem
         applicationContext.getBean('selectedGreeting').toString() == 'selected'
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
         applicationContext.getBean('messageSource') instanceof ComposedDefaultMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class MultiLevelIntermediateMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class MultiLevelIntermediateImportConfiguration {
+
+    @Bean
+    MultiLevelIntermediateMessageSource messageSource() {
+        new MultiLevelIntermediateMessageSource()
+    }
+}
+
+@Configuration
+class MultiLevelBaseImportConfiguration {
+
+    @Bean
+    String multiLevelBaseBean() {
+        'from-level-1'
+    }
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@Import(MultiLevelBaseImportConfiguration)
+@interface EnableMultiLevelImportLevel1 {
+
+    @AliasFor(annotation = Import, attribute = 'value')
+    Class<?>[] value() default []
+}
+
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+@EnableMultiLevelImportLevel1(MultiLevelIntermediateImportConfiguration)
+@interface EnableMultiLevelImportLevel2 {
+
+    @AliasFor(annotation = EnableMultiLevelImportLevel1, attribute = 'value')
+    Class<?>[] value() default []
+}
+
+@EnableMultiLevelImportLevel2(SelectedConfiguration)
+class MultiLevelComposedAliasForImportSpec extends Specification implements GrailsUnitTest {
+
+    void "a three-level composed @AliasFor import chain marks base, intermediate, and root imported configurations as test-declared"() {
+        expect:
+        applicationContext.getBean('multiLevelBaseBean') == 'from-level-1'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'multiLevelBaseBean')
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource') instanceof MultiLevelIntermediateMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class ScopedProxyActiveMessageSource extends StaticMessageSource {
+}
+
+class ScopedProxySkippedMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+class ScopedProxyConfigClassImportConfiguration {
+
+    @Bean
+    String scopedConfigClassBean() {
+        'from-scoped-config-class'
+    }
+}
+
+@Configuration
+class ScopedProxyBeanMethodImportConfiguration {
+
+    @Bean
+    @Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+    ScopedProxyActiveMessageSource messageSource() {
+        new ScopedProxyActiveMessageSource()
+    }
+}
+
+@Configuration
+class SharedScopedProxyMessageSourceConfiguration {
+
+    @Bean
+    @Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+    ScopedProxySkippedMessageSource messageSource() {
+        new ScopedProxySkippedMessageSource()
+    }
+}
+
+@Configuration
+@ConditionalOnBean(name = 'absentMarkerForDisabledImport')
+@Import(SharedScopedProxyMessageSourceConfiguration)
+class DisabledScopedProxyWrapperConfiguration {
+}
+
+@Import([ScopedProxyConfigClassImportConfiguration, ScopedProxyBeanMethodImportConfiguration, DisabledSharedImportWrapperConfiguration])
+class ActiveScopedProxyImportSpec extends Specification implements GrailsUnitTest {
+
+    void "scoped-proxy @Configuration and @Bean imports are marked test-declared alongside a skipped wrapper"() {
+        expect:
+        applicationContext.getBean('scopedConfigClassBean') == 'from-scoped-config-class'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'scopedConfigClassBean')
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, ScopedProxyConfigClassImportConfiguration.name)
+        applicationContext.getBean('messageSource') instanceof ScopedProxyActiveMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Import([DisabledScopedProxyWrapperConfiguration, SelectedConfiguration])
+class SkippedScopedProxyWrapperDoesNotClaimNestedBeanSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedScopedProxyMessageSourceConfiguration)
+    static class NestedImporter {
+    }
+
+    void "a skipped wrapper does not claim a scoped-proxy @Bean loaded through a nested @Configuration"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class DynamicallySelectedMessageSource extends StaticMessageSource {
+}
+
+@Configuration
+class DynamicallySelectedMessageSourceConfiguration {
+
+    @Bean
+    DynamicallySelectedMessageSource messageSource() {
+        new DynamicallySelectedMessageSource()
+    }
+}
+
+class ActiveMessageSourceImportSelector implements ImportSelector {
+
+    @Override
+    String[] selectImports(AnnotationMetadata importingClassMetadata) {
+        [DynamicallySelectedMessageSourceConfiguration.name] as String[]
+    }
+}
+
+@Import([ActiveMessageSourceImportSelector, DisabledSharedImportWrapperConfiguration])
+class ActiveImportSelectorFallbackWithSkippedWrapperSpec extends Specification implements GrailsUnitTest {
+
+    void "an active ImportSelector alongside a skipped wrapper still marks its dynamically selected beans as test-declared"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof DynamicallySelectedMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
