@@ -156,6 +156,8 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @SuppressWarnings("PMD.AvoidFieldNameMatchingMethodName")
     private boolean distinct = false;
     private CriteriaMethodInvoker criteriaMethodInvoker;
+    /** The session holder that this builder bound, until it closes it; another holder bound later is not its own. */
+    private SessionHolder ownedSessionHolder;
 
     @SuppressWarnings({"rawtypes", "PMD.CloseResource"})
     public HibernateCriteriaBuilder(Class targetClass, SessionFactory sessionFactory, HibernateDatastore datastore) {
@@ -168,7 +170,8 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         } else {
             this.participate = false;
             var session = sessionFactory.openSession();
-            TransactionSynchronizationManager.bindResource(sessionFactory, new SessionHolder(session));
+            this.ownedSessionHolder = new SessionHolder(session);
+            TransactionSynchronizationManager.bindResource(sessionFactory, ownedSessionHolder);
         }
         HibernateSession session = (HibernateSession) datastore.connect();
         hibernateQuery = new HibernateQuery(
@@ -1632,7 +1635,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * failure. A session of the caller that the builder only participates in is left as it is.
      */
     void closeSessionAfterFailure() {
-        if (!participate && TransactionSynchronizationManager.hasResource(sessionFactory)) {
+        if (ownsBoundSession()) {
             closeSession();
         }
     }
@@ -1645,14 +1648,18 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
 
     /** Closes the session if it is copen */
     public void closeSession() {
-        if (!participate) {
-            SessionHolder sessionHolder =
-                    (SessionHolder) TransactionSynchronizationManager.unbindResource(sessionFactory);
-            if (sessionHolder.getSession().isOpen()) {
-                sessionHolder.getSession().close();
+        if (ownsBoundSession()) {
+            TransactionSynchronizationManager.unbindResource(sessionFactory);
+            if (ownedSessionHolder.getSession().isOpen()) {
+                ownedSessionHolder.getSession().close();
             }
+            ownedSessionHolder = null;
         }
         hibernateQuery.getSession().disconnect();
+    }
+
+    private boolean ownsBoundSession() {
+        return ownedSessionHolder != null && TransactionSynchronizationManager.getResource(sessionFactory) == ownedSessionHolder;
     }
 
     public int getDefaultFlushMode() {

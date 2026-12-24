@@ -119,4 +119,23 @@ class HibernateQuerySettingsSpec extends Specification {
         'timeout'   | '0.5'
         'timeout'   | '3000000000'
     }
+
+    void "arguments change only the settings that they set"() {
+        given:
+        HibernateQuerySettings settings = HibernateQuerySettings.from([fetchSize: 5, timeout: 7, readOnly: true])
+
+        when:
+        HibernateQuerySettings changed = settings.with([timeout: 9, fetchSize: null, readOnly: null])
+
+        then: 'a null leaves the setting as it was'
+        changed.fetchSize() == 5
+        changed.timeout() == 9
+        changed.readOnly()
+
+        and:
+        settings.timeout() == 7
+        settings.with(null) == settings
+        !settings.with([readOnly: false]).readOnly()
+    }
+
 }

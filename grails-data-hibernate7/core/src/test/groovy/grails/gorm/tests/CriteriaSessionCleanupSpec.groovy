@@ -126,6 +126,36 @@ class CriteriaSessionCleanupSpec extends HibernateGormDatastoreSpec {
         bound.session.isOpen()
         CscPerson.count() == 2
     }
+
+    void "a builder used again inside a new session leaves that session bound and open when the call fails"() {
+        expect:
+        withNoSessionBound {
+            def criteria = CscPerson.createCriteria()
+            criteria.list { gt('age', 18) }
+            CscPerson.withNewSession { session ->
+                try {
+                    criteria.list { throw new IllegalStateException('failed') }
+                } catch (IllegalStateException expected) {
+                    assert expected.message == 'failed'
+                }
+                assert session.isOpen()
+                assert TransactionSynchronizationManager.hasResource(sessionFactory())
+            }
+        }
+    }
+
+    void "an error from a criteria closure leaves no session bound"() {
+        expect:
+        withNoSessionBound {
+            try {
+                CscPerson.createCriteria().list { throw new AssertionError((Object) 'failed') }
+            } catch (AssertionError expected) {
+                assert expected.message == 'failed'
+            }
+            assert !TransactionSynchronizationManager.hasResource(sessionFactory())
+        }
+    }
+
 }
 
 @Entity

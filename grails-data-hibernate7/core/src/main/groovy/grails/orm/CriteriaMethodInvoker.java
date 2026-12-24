@@ -120,7 +120,7 @@ public class CriteriaMethodInvoker {
         }
         try {
             return runCriteria(method, args);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             // the session the builder opened is closed when the call throws, as it is when the call returns
             builder.closeSessionAfterFailure();
             throw e;
@@ -213,6 +213,9 @@ public class CriteriaMethodInvoker {
             } else {
                 result = hibernateQuery.list();
             }
+        } else if (Integer.valueOf(1).equals(hibernateQuery.getMax())) {
+            // one row cannot be several, and the query for a single instance does not join two collections that repeat each other
+            result = Hibernate.unproxy(hibernateQuery.singleResult());
         } else {
             // a criteria get is the one row that matches: null for none, and an exception for several
             List<?> rows = hibernateQuery.list();

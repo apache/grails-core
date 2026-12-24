@@ -66,6 +66,23 @@ record HibernateQuerySettings(Integer fetchSize, Integer timeout, Boolean readOn
                         null);
     }
 
+    /**
+     * Returns these settings changed by the settings that the arguments of a criteria query set. An argument that is
+     * absent or {@code null} leaves its setting as it is, a {@code readOnly} too, so that the default of the session stands.
+     *
+     * @param args the arguments, may be {@code null}
+     */
+    HibernateQuerySettings with(Map<?, ?> args) {
+        HibernateQuerySettings given = from(args);
+        // from() reads a readOnly of null as false, which is what an HQL query does with it
+        boolean readOnlyGiven = given.readOnly != null && args.get(HibernateQueryArgument.READ_ONLY.value()) != null;
+        return new HibernateQuerySettings(
+                given.fetchSize != null ? given.fetchSize : fetchSize,
+                given.timeout != null ? given.timeout : timeout,
+                readOnlyGiven ? given.readOnly : readOnly,
+                given.flushMode != null ? given.flushMode : flushMode);
+    }
+
     private static Integer toInteger(String argument, Object value) {
         try {
             // exact: a fraction, a value outside the range of an int and a value that is not finite are not whole numbers,
