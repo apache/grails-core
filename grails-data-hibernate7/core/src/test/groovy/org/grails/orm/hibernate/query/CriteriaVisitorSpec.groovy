@@ -114,29 +114,6 @@ class CriteriaVisitorSpec extends Specification {
              'leave Negation', 'leave Disjunction', 'property c.name', 'leave Conjunction']
     }
 
-    def 'a junction is left even when a visitor throws while its criteria are visited'() {
-        given:
-        def events = []
-        def visitor = new CriteriaVisitor() {
-            @Override
-            void leave(Query.Junction junction) {
-                events << 'leave'
-            }
-
-            @Override
-            void property(String property) {
-                throw new IllegalStateException('stop')
-            }
-        }
-
-        when:
-        CriteriaVisitor.walk([new Query.Disjunction([new Query.Equals('a', 'x')])], visitor)
-
-        then:
-        thrown(IllegalStateException)
-        events == ['leave']
-    }
-
     def 'a block is reported and its criteria are left to the visitor of the block'() {
         given:
         def block = Mock(DetachedAssociationCriteria)

@@ -39,7 +39,8 @@ class DetachedAssociationCriteria<T> extends DetachedCriteria<T> implements Crit
 
     /**
      * The join type given to the block, as in {@code club(1) { }}, or {@code null} when it names none. Unlike
-     * {@code join(String, JoinType)} it belongs to this block alone and asks for no fetch.
+     * {@code join(String, JoinType)} it belongs to this block alone and asks for no fetch. It is set by the criteria
+     * DSL and read by the datastore; an application does not set it.
      *
      * @since 8.0.2
      */

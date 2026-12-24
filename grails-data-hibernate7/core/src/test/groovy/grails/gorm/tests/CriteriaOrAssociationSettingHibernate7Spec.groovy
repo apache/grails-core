@@ -101,6 +101,37 @@ class CriteriaOrAssociationSettingHibernate7Spec extends Specification {
     }
 
     @Unroll
+    void 'a query after one that fails inside an or returns its own rows, through #api'() {
+        given:
+        start(true)
+
+        expect:
+        OrTeam.withNewSession {
+            OrTeam.withTransaction {
+                createTeams()
+                datastore.currentSession.clear()
+                Closure failing = { or { club { eq('name', 'Arsenal') }; eq('noSuchProperty', 'x') } }
+                Exception failure = null
+                try {
+                    query.call(failing)
+                }
+                catch (Exception e) {
+                    failure = e
+                }
+                assert failure != null
+                assert query.call(BLOCKS['a to-one association'])*.name.sort() == ROWS['a to-one association'][1]
+                true
+            }
+        }
+
+        where:
+        api << ['a criteria query', 'a detached criteria']
+        query = api == 'a criteria query' ?
+                { Closure block -> OrTeam.createCriteria().list(block) } :
+                { Closure block -> new DetachedCriteria(OrTeam).build(block).list() }
+    }
+
+    @Unroll
     void 'a where query with || over #shape, with the setting #setting'() {
         given:
         start(setting)

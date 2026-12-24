@@ -323,7 +323,8 @@ public class HibernateDatastore extends AbstractDatastore
             }
 
             if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.gorm.leftJoinAssociationInOr", Boolean.class))) {
-                LOG.warn("grails.gorm.leftJoinAssociationInOr is explicitly false. Grails 9 removes this compatibility setting; " +
+                LOG.warn("grails.gorm.leftJoinAssociationInOr is explicitly false. Grails 8.2 is planned to turn it on by default " +
+                        "and Grails 9 removes this compatibility setting; " +
                         "enable it and review the results of association blocks in an or before upgrading.");
             }
 
