@@ -1650,7 +1650,7 @@ When the application runs in an embedded server, the Spring Security plugin now 
 
 ==== A where query held by a static field is on the class it names
 
-As of Grails 7.0.19, a `where` or `whereLazy` query on another domain class that a static field or static property of a domain class holds, such as `static recent = Author.where { name == 'x' }` in `Book`, queries `Author`. It queried `Book`, the class that holds it, and failed to compile when `Book` lacked a property that the query names. To query `Book` as before, name it: `Book.where { ... }`.
+As of Grails 7.0.19, a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class that a static field or static property of a domain class holds, such as `static recent = Author.where { name == 'x' }` in `Book`, queries `Author`. It queried `Book`, the class that holds it, and could fail to compile when `Book` lacked a property that the query names. To query `Book` as before, name it: `Book.where { ... }`. In a chain, as in `Author.where { name == 'x' }.where { age > 3 }`, a held query still queries `Book`, as before; write such a chain in a method.
 
 A call to `find`, `findAll` or `where` with a closure on a class that is not a domain class, held by such a field or property, is left as written. It became a query on the class that holds it.
 

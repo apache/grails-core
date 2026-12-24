@@ -1049,8 +1049,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 ## A where query held by a static field is on the class it names
 
-- Search domain classes for a static field or static property that holds a `where` or `whereLazy` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`.
-- Search such fields and properties for a `find`, `findAll` or `where` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
+- Search domain classes for a static field or static property that holds a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`. A chain of such calls in a field or property still queries `Book`; write it in a method.
 
 ## `length` on the id in `MappingBuilder.orm`
 
