@@ -73,7 +73,7 @@ class QueryArgumentsPropagationSpec extends HibernateGormDatastoreSpec {
         fetch(route, [(argument): null]).size() == 3
 
         where:
-        [route, argument] << [['where.list', 'findAll closure', 'withCriteria'], ['timeout', 'fetchSize', 'readOnly', 'flushMode']].combinations()
+        [route, argument] << [['where.list', 'findAll closure', 'withCriteria', 'createCriteria'], ['timeout', 'fetchSize', 'readOnly', 'flushMode']].combinations()
     }
 
     @Unroll
@@ -98,6 +98,8 @@ class QueryArgumentsPropagationSpec extends HibernateGormDatastoreSpec {
                 return QueryArgsEntity.where { amount > 0 }.list(args)
             case 'findAll closure':
                 return QueryArgsEntity.findAll(args) { amount > 0 }
+            case 'createCriteria':
+                return QueryArgsEntity.createCriteria().list(args) { gt('amount', 0) }
             default:
                 return QueryArgsEntity.withCriteria(args) { gt('amount', 0) }
         }
