@@ -1662,6 +1662,10 @@ A direction that is missing, `null` or empty is ascending, as before. A controll
 params.order = params.order?.toLowerCase() in ['asc', 'desc'] ? params.order : 'asc'
 ----
 
+==== Indexed access to lazy GORM query results
+
+On a lazy query result list, `get(index)` now returns the row at the requested zero-based index even when that row has not yet been read. For example, if a MongoDB query returns Ann, Bob and Cat in that order, calling `get(1)` on the fresh list used to return Ann; it now returns Bob, just as it does after reading the whole list. To request Ann, use `get(0)`. No compatibility setting is needed.
+
 ==== Saving a detached MongoDB instance with an assigned identifier
 
 With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:

@@ -1081,6 +1081,10 @@ Search the application for `merge` calls with arguments, and check these:
 
 GORM for Hibernate 5 only. No setting restores the old result.
 
+## Indexed access to lazy GORM query results
+
+- Check calls to `get(index)` on lazy query result lists, such as those returned by MongoDB finders. On a fresh list, `get(1)` could return the first row; it now returns the second, as it already did on a fully read list. If the application needs the first row, use `get(0)`. There is no compatibility setting.
+
 ## A detached MongoDB instance with an assigned id is updated
 
 - With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or an unacknowledged write concern behaves as before.
