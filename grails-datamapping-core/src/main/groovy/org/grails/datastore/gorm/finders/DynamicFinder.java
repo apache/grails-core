@@ -368,7 +368,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
             totalRequiredArguments += requiredArguments;
             Object[] soloArgs = new Object[requiredArguments];
             System.arraycopy(arguments, 0, soloArgs, 0, requiredArguments);
-            solo = getInitializedExpression(solo, arguments);
+            solo = getInitializedExpression(solo, soloArgs);
             PersistentEntity persistentEntity = mappingContext.getPersistentEntity(clazz.getName());
             try {
                 solo.convertArguments(persistentEntity);
