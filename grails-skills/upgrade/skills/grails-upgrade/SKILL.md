@@ -2014,6 +2014,14 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## GORM for Hibernate 7: setting for an association block inside `or`
+
+An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an instance without the association is left out before the other branch can match it. That is unchanged by default. As of 8.0.3, GORM for Hibernate 7 reads the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it.
+
+- Nothing needs to change to keep the previous results of such queries.
+- Search the criteria closures for an association block or a dotted property inside `or`, and where queries for `||` over an association. If the application expects the instances without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a criterion on a dotted property in an `or`, such as `eq('author.name', name)`, keeps those instances for the other branches too. A block or a dotted property in a `not` still requires the association, also inside an `or`, as do a block that names an alias and a dotted property that starts at one. A join type given to a block in an `or`, such as `author(1) { }`, is not covered by the setting: a criteria query applies it whatever the setting says, and a detached criteria ignores it, with the setting as without it; an association that another block in the same `or` names a join type for is joined as it is without the setting, also for the blocks that name none.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The release that makes `true` the default is not decided yet.
+
 # After the Upgrade
 
 ## Verification Checklist
