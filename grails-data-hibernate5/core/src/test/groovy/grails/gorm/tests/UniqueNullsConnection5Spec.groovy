@@ -111,11 +111,74 @@ class UniqueNullsConnection5Spec extends Specification {
         'closed' | true
     }
 
+    void 'validation through an initialized parent proxy uses the #child.simpleName mapping'() {
+        given:
+        HibernateDatastore products = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+                'dataSource.url': 'jdbc:h2:mem:uniqueNullProxy',
+                'dataSource.dbCreate': 'create-drop',
+                'grails.gorm.default.mapping': { uniqueNulls parentReading }
+        ]), ProductOwner, RegionalProduct, StrictProduct, OptionalProduct)
+        def ownerId = ProductOwner.withTransaction {
+            child.newInstance(name: name, region: region).save(flush: true, failOnError: true)
+            def product = child.newInstance(name: 'B', region: region).save(flush: true, failOnError: true)
+            new ProductOwner(product: product).save(flush: true, failOnError: true).id
+        }
+
+        expect:
+        ProductOwner.withNewSession { session ->
+            def owner = ProductOwner.get(ownerId)
+            def proxy = owner.product
+            assert proxy instanceof org.hibernate.proxy.HibernateProxy
+            org.hibernate.Hibernate.initialize(proxy)
+            def product = org.hibernate.Hibernate.unproxy(proxy)
+            assert product.class == child
+            product.name = name
+            assert owner.product.is(proxy)
+            assert owner.validate() == valid
+            assert owner.errors.hasFieldErrors('product.name') == !valid
+            child.newInstance(name: name, region: region).validate() == valid
+        }
+
+        cleanup:
+        products?.close()
+
+        where:
+        parentReading | child           | name | region || valid
+        'skip'        | StrictProduct   | 'A'  | null   || false
+        'value'       | OptionalProduct | null | 'US'   || true
+    }
+
     private static long millisToValidate() {
         long start = System.currentTimeMillis()
         new UnqPooled(language: 'fr', country: null).validate()
         System.currentTimeMillis() - start
     }
+}
+
+@Entity
+class ProductOwner {
+    RegionalProduct product
+    static mapping = { product cascadeValidate: 'default' }
+}
+
+@Entity
+abstract class RegionalProduct {
+    String name
+    String region
+    static constraints = {
+        name nullable: true, unique: 'region'
+        region nullable: true
+    }
+}
+
+@Entity
+class StrictProduct extends RegionalProduct {
+    static mapping = { uniqueNulls 'value' }
+}
+
+@Entity
+class OptionalProduct extends RegionalProduct {
+    static mapping = { uniqueNulls 'skip' }
 }
 
 @Entity

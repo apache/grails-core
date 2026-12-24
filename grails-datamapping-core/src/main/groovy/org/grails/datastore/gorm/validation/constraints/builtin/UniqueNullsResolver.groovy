@@ -19,16 +19,17 @@
 
 package org.grails.datastore.gorm.validation.constraints.builtin
 
-import java.util.function.Function
-
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
+import groovy.transform.TupleConstructor
 
+import grails.gorm.MultiTenant
 import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.mapping.config.Entity
 import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.core.Datastore
+import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundException
 
@@ -42,30 +43,37 @@ class UniqueNullsResolver {
 
     private final Class<?> owningClass
     private final UniqueNulls declared
-    private final Function<Class<?>, Datastore> datastores
 
     UniqueNullsResolver(Class<?> owningClass, UniqueNulls declared) {
-        this(owningClass, declared, { Class<?> type -> GormRegistry.findDatastore(type) } as Function<Class<?>, Datastore>)
-    }
-
-    UniqueNullsResolver(Class<?> owningClass, UniqueNulls declared, Function<Class<?>, Datastore> datastores) {
         this.owningClass = owningClass
         this.declared = declared
-        this.datastores = datastores
     }
 
-    /**
-     * @param target The object being validated
-     * @return What to do with the nulls of its key. {@link UniqueNulls#DATABASE} is answered by the datastore of the
-     *         owning class.
-     */
-    NullKeyStrategy strategyFor(Object target) {
-        UniqueNulls selected = selectedFor(target)
-        if (selected != UniqueNulls.DATABASE) {
-            return NullKeyStrategy.of(selected)
+    /** Keep the database reading and its lookup on the same connection for this validation only. */
+    @TupleConstructor
+    static class Reading {
+        final NullKeyStrategy strategy
+        final String connection
+    }
+
+    Reading resolve(Object target) {
+        if (declared != null && declared != UniqueNulls.DATABASE) {
+            return new Reading(NullKeyStrategy.of(declared), null)
         }
         Datastore datastore = datastoreOf(owningClass)
-        datastore != null ? datastore.databaseNullKeyStrategy : NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        UniqueNulls selected = declared ?: mappedNulls(datastore, target) ?: UniqueNulls.WILDCARD
+        if (selected != UniqueNulls.DATABASE) {
+            return new Reading(NullKeyStrategy.of(selected), null)
+        }
+        // A tenant qualifier need not be a data source. Leave tenant routing to the tenant context.
+        if (datastore != null && GormRegistry.insideConnectionScope() && !MultiTenant.isAssignableFrom(owningClass)) {
+            String connection = GormRegistry.findStaticApi(owningClass)?.qualifier
+            if (connection && connection != ConnectionSource.DEFAULT) {
+                Datastore scoped = GormRegistry.findDatastore(owningClass, connection)
+                return new Reading(scoped.databaseNullKeyStrategy, connection)
+            }
+        }
+        new Reading(datastore?.databaseNullKeyStrategy ?: NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL, null)
     }
 
     /**
@@ -73,20 +81,16 @@ class UniqueNullsResolver {
      * an association uses the constraints of the declared type while a subclass can map another reading. A constraint
      * that names its option does not look a datastore up.
      */
-    private UniqueNulls selectedFor(Object target) {
-        if (declared != null) {
-            return declared
-        }
-        Datastore datastore = datastoreOf(owningClass)
+    private UniqueNulls mappedNulls(Datastore datastore, Object target) {
         if (datastore == null) {
-            return UniqueNulls.WILDCARD
+            return null
         }
-        Class<?> targetClass = datastore.mappingContext.proxyHandler.getProxiedClass(target)
-        mappedNulls(datastoreOf(targetClass), targetClass) ?: UniqueNulls.WILDCARD
-    }
-
-    private static UniqueNulls mappedNulls(Datastore datastore, Class<?> entityClass) {
-        PersistentEntity entity = datastore?.mappingContext?.getPersistentEntity(entityClass.name)
+        def handler = datastore.mappingContext.proxyHandler
+        if (handler.isProxy(target) && handler.isInitialized(target)) {
+            target = handler.unwrap(target)
+        }
+        Class<?> targetClass = handler.getProxiedClass(target)
+        PersistentEntity entity = datastoreOf(targetClass)?.mappingContext?.getPersistentEntity(targetClass.name)
         Object mappedForm = entity?.mapping?.mappedForm
         return mappedForm instanceof Entity ? ((Entity) mappedForm).uniqueNulls : null
     }
@@ -97,7 +101,7 @@ class UniqueNullsResolver {
      */
     private Datastore datastoreOf(Class<?> entityClass) {
         try {
-            return datastores.apply(entityClass)
+            return GormRegistry.findDatastore(entityClass)
         }
         catch (IllegalStateException | IllegalArgumentException | TenantNotFoundException ignored) {
             return null

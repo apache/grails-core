@@ -457,9 +457,17 @@ class HibernateMappingBuilderTests {
     @Test
     void testUniqueGroupThatIsEmptyLeavesThePropertyNotUnique() {
         [[] as String[], []].each { group ->
-            def mapping = new HibernateMappingBuilder("Foo").evaluate { name unique: group }
+            def mapping = new HibernateMappingBuilder('Foo').evaluate {
+                name unique: group
+                alias column: 'other_name'
+                alias unique: group
+                code unique: true
+                code unique: group
+            }
 
             assertFalse mapping.getPropertyConfig('name').unique
+            assertFalse mapping.getPropertyConfig('alias').unique
+            assertTrue mapping.getPropertyConfig('code').unique
         }
     }
 

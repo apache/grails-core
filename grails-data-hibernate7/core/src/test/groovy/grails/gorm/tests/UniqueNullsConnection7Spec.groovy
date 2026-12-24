@@ -111,10 +111,51 @@ class UniqueNullsConnection7Spec extends Specification {
         'closed' | true
     }
 
+    void 'database nulls follow the #auditing connection mode and look up the row there'() {
+        given:
+        HibernateDatastore named = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+                'dataSources.lookup.url': "jdbc:h2:mem:lookup;MODE=${lookup}".toString(),
+                'dataSources.auditing.url': "jdbc:h2:mem:auditing;MODE=${auditing}".toString(),
+                'hibernate.hbm2ddl.auto': 'create-drop'
+        ]), NamedTranslation)
+        NamedTranslation.auditing.withTransaction {
+            new NamedTranslation(language: 'en').auditing.save(validate: false, flush: true)
+        }
+
+        expect:
+        NamedTranslation.lookup.withTransaction { NamedTranslation.lookup.count() } == 0
+        NamedTranslation.auditing.withTransaction {
+            assert NamedTranslation.auditing.count() == 1
+            def duplicate = new NamedTranslation(language: 'en')
+            assert duplicate.validate() == valid
+            assert duplicate.errors.hasFieldErrors('language') == !valid
+            new NamedTranslation(language: 'fr').validate()
+        }
+
+        cleanup:
+        named?.close()
+
+        where:
+        lookup    | auditing  || valid
+        'REGULAR' | 'Oracle'  || false
+        'Oracle'  | 'REGULAR' || true
+    }
+
     private static long millisToValidate() {
         long start = System.currentTimeMillis()
         new UnqPooled(language: 'fr', country: null).validate()
         System.currentTimeMillis() - start
+    }
+}
+
+@Entity
+class NamedTranslation {
+    String language
+    String country
+    static mapping = { datasources(['lookup', 'auditing']) }
+    static constraints = {
+        language unique: [group: 'country', nulls: 'database']
+        country nullable: true
     }
 }
 

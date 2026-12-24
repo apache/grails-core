@@ -73,7 +73,7 @@ A property of the key can be `null`: a `country` that is optional in `language u
 |Reading |A `null` in the key
 
 |`database`
-|Is read the way the unique index of the database does: `skip` where the index treats `null` values as distinct, `value` where it compares them. The validation and the index then agree.
+|Is read the way the unique index of the database does: `skip` where the index treats `null` values as distinct, `value` where it compares them. When you validate a key containing a `null` inside a named transaction, such as `Translation.auditing.withTransaction { ... }`, the `database` reading and duplicate check use that connection.
 
 |`skip`
 |Is never a duplicate, as in a SQL unique predicate: `('en', null)` twice is valid, and the lookup is not made.

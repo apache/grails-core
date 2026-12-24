@@ -50,6 +50,10 @@ class UniqueNullsSpec extends Specification {
             NullsKeyValue,
             NullsKeyFollowing,
             NullsKeyDefault,
+            ArrayKeySource,
+            ImportedArrayKey,
+            ImportedMapKey,
+            MapKeySource,
             NullsFolderWildcard,
             NullsFolderSkip,
             NullsFolderValue,
@@ -86,6 +90,23 @@ class UniqueNullsSpec extends Specification {
         'skip'     | NullsKeySkip      || [true, false, false, false, false, false]
         'value'    | NullsKeyValue     || [true, true, false, true, true, false]
         'database' | NullsKeyFollowing || [true, true, false, true, false, false]
+    }
+
+    void '#domain.simpleName retains the group and null policy when validating a composite key'() {
+        given:
+        domain.newInstance(language: 'en', country: 'US').save(flush: true, failOnError: true)
+
+        expect:
+        domain.newInstance(language: 'en', country: null).validate()
+        domain.newInstance(language: 'en', country: 'GB').validate()
+
+        and:
+        def duplicate = domain.newInstance(language: 'en', country: 'US')
+        !duplicate.validate()
+        duplicate.errors.getFieldError('language').code == 'unique'
+
+        where:
+        domain << [ArrayKeySource, ImportedArrayKey, MapKeySource, ImportedMapKey]
     }
 
     void 'a nullable unique property without a group allows multiple nulls by default, wildcard, and rejects under value'() {
@@ -333,6 +354,42 @@ class UniqueNullsSpec extends Specification {
     }
 
     private static final List<List> PROBES = [['en', 'US'], ['en', null], ['en', 'FR'], [null, 'US'], [null, null], ['fr', null]]
+}
+
+@Entity
+class ArrayKeySource {
+    String language
+    String country
+    static mapping = { uniqueNulls 'skip' }
+    static constraints = {
+        language unique: (['country'] as String[])
+        country nullable: true
+    }
+}
+
+@Entity
+class ImportedArrayKey {
+    String language
+    String country
+    static mapping = { uniqueNulls 'skip' }
+    static constraints = { importFrom ArrayKeySource }
+}
+
+@Entity
+class MapKeySource {
+    String language
+    String country
+    static constraints = {
+        language unique: [group: 'country', nulls: 'skip']
+        country nullable: true
+    }
+}
+
+@Entity
+class ImportedMapKey {
+    String language
+    String country
+    static constraints = { importFrom MapKeySource }
 }
 
 @Entity

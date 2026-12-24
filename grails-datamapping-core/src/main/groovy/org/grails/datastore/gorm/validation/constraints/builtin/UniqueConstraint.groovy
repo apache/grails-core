@@ -26,7 +26,6 @@ import org.springframework.validation.Errors
 
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormRegistry
-import org.grails.datastore.mapping.config.NullKeyStrategy
 import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
@@ -106,7 +105,8 @@ class UniqueConstraint extends AbstractConstraint {
             UniqueNulls.of(options.get(NULLS))
             return options
         }
-        return isGroup(constraintParameter)
+        // importFrom recreates the constraint from this parameter. Keep the group, not just its presence.
+        return isGroup(constraintParameter) ? (constraintParameter ?: true) : false
     }
 
     /**
@@ -129,10 +129,10 @@ class UniqueConstraint extends AbstractConstraint {
     protected void processValidate(Object target, Object propertyValue, Errors errors) {
         // a null constrained value is not a value to be unique, unless nulls are values; this is decided before the
         // entity is looked at, as the constraint did when a null value never reached it
-        NullKeyStrategy strategy = null
+        UniqueNullsResolver.Reading reading = null
         if (propertyValue == null) {
-            strategy = resolver.strategyFor(target)
-            if (!strategy.matchesNull()) {
+            reading = resolver.resolve(target)
+            if (!reading.strategy.matchesNull()) {
                 return
             }
         }
@@ -204,9 +204,13 @@ class UniqueConstraint extends AbstractConstraint {
 
         Map<String, Object> conditions = key
         if (key.containsValue(null)) {
-            conditions = UniqueKey.conditions(strategy ?: resolver.strategyFor(target), constraintPropertyName, key)
+            reading = reading ?: resolver.resolve(target)
+            conditions = UniqueKey.conditions(reading.strategy, constraintPropertyName, key)
             if (conditions == null) {
                 return
+            }
+            if (reading.connection != null) {
+                detachedCriteria = detachedCriteria.withConnection(reading.connection)
             }
         }
 
