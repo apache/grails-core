@@ -41,7 +41,7 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         manager.registerDomainClasses(RlikeFoo)
     }
 
-    @IgnoreIf({ data.db in ['DB2', 'SQL Server'] && System.getProperty('os.arch') in ['aarch64', 'arm64'] && System.getProperty('grails.test.amd64.emulation') != 'true' })
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
     void "test rlike works with #db"() {
         given:
         DatabaseContainers.start(container)
@@ -88,12 +88,10 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         "SQL Server" | sqlServer  || 0
     }
 
-    @IgnoreIf({ data.db in ['DB2', 'SQL Server'] && System.getProperty('os.arch') in ['aarch64', 'arm64'] && System.getProperty('grails.test.amd64.emulation') != 'true' })
+    @IgnoreIf({ DatabaseContainers.cannotRun(data.db) })
     void "test rlike on #db matches #expected of Alice, alice and bob for the pattern #pattern"() {
         given:
-        if (container != null && !container.isRunning()) {
-            container.start()
-        }
+        DatabaseContainers.start(container)
         manager.destroy()
         manager.grailsConfig = [
                 'dataSource.url'                     : container?.jdbcUrl ?: "jdbc:h2:mem:rlikeCaseDB;LOCK_TIMEOUT=10000",
@@ -126,12 +124,10 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         "SQL Server" | sqlServer | 'al%'    || ['Alice', 'alice']
     }
 
-    @IgnoreIf({ System.getProperty('os.arch') in ['aarch64', 'arm64'] && System.getProperty('grails.test.amd64.emulation') != 'true' })
+    @IgnoreIf({ DatabaseContainers.cannotRun('SQL Server') })
     void "a negated rlike on SQL Server leaves out a row whose name is null, as a negated like does"() {
         given:
-        if (!sqlServer.isRunning()) {
-            sqlServer.start()
-        }
+        DatabaseContainers.start(sqlServer)
         manager.destroy()
         manager.grailsConfig = [
                 'dataSource.url'                     : sqlServer.jdbcUrl,
