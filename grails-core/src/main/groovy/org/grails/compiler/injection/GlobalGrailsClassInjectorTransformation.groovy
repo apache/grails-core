@@ -833,14 +833,14 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return true
         }
         ClassLoader loader = source?.classLoader ?: GlobalGrailsClassInjectorTransformation.classLoader
-        if (currentPackage && canLoadClass(currentPackage + '.' + simpleName, loader)) {
+        if (currentPackage && classExists(currentPackage + '.' + simpleName, module, loader)) {
             return false
         }
         if (module != null && !module.starImports.isEmpty()) {
             List<String> starMatches = []
             for (ImportNode star : module.starImports) {
                 String candidate = star.packageName + simpleName
-                if (candidate == target.name || canLoadClass(candidate, loader)) {
+                if (candidate == target.name || classExists(candidate, module, loader)) {
                     starMatches.add(candidate)
                 }
             }
@@ -854,11 +854,15 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         for (String defaultPrefix : ResolveVisitor.DEFAULT_IMPORTS) {
             String candidate = defaultPrefix + simpleName
-            if (candidate == target.name || canLoadClass(candidate, loader)) {
+            if (candidate == target.name || classExists(candidate, module, loader)) {
                 return candidate == target.name
             }
         }
         false
+    }
+
+    private static boolean classExists(String className, @Nullable ModuleNode module, @Nullable ClassLoader loader) {
+        module?.unit?.getClass(className) != null || canLoadClass(className, loader)
     }
 
     private static @Nullable ClassNode findVisibleInnerClass(ClassNode classNode, String simpleName) {
@@ -874,6 +878,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     private static @Nullable ClassNode findInnerClassInHierarchy(
             ClassNode current, String simpleName, Set<String> visited) {
+        current = current?.redirect()
         if (current == null || !visited.add(current.name)) {
             return null
         }

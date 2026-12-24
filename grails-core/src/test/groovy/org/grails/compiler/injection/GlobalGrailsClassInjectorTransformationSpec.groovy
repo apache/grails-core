@@ -936,6 +936,84 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             generated.getMethod('aliasedNested', [] as Parameter[]).returnType.name == 'samepkg.PrecompiledOuter$AliasedTarget'
     }
 
+    void "a bean builder definition detects shadowing classes and interface nested types across other sources in the same compilation unit"() {
+        given: "shadowing Date classes and an interface with a nested type compiled in the same CompilationUnit"
+            def otherDate = new File(tempDir, 'src/test/groovy/otherpkg/Date.groovy')
+            otherDate.parentFile.mkdirs()
+            otherDate.text = '''
+                package otherpkg
+                class Date { }
+            '''
+            def samePkgDate = new File(tempDir, 'src/test/groovy/samepkg/Date.groovy')
+            samePkgDate.parentFile.mkdirs()
+            samePkgDate.text = '''
+                package samepkg
+                class Date { }
+            '''
+            def nestedIface = new File(tempDir, 'src/test/groovy/samepkg/HasNestedTarget.groovy')
+            nestedIface.text = '''
+                package samepkg
+                interface HasNestedTarget {
+                    static class SharedNested { }
+                }
+            '''
+            def starImportSpec = new File(tempDir, 'src/test/groovy/StarShadowSpec.groovy')
+            starImportSpec.text = '''
+                import otherpkg.*
+
+                class StarShadowSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        dates(java.util.Date[])
+                        multilineDate(
+                            java.util.
+                                Date,
+                            1L
+                        )
+                    }
+                }
+            '''
+            def samePkgSpec = new File(tempDir, 'src/test/groovy/samepkg/SamePkgShadowSpec.groovy')
+            samePkgSpec.text = '''
+                package samepkg
+
+                class SamePkgShadowSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest, HasNestedTarget {
+                    def beans = {
+                        dates(java.util.Date[])
+                        multilineDate(
+                            java.util.
+                                Date,
+                            1L
+                        )
+                        inheritedNested(SharedNested[])
+                    }
+                }
+            '''
+
+        when:
+            def starCu = unitTestCompilation(starImportSpec)
+            starCu.addSource(otherDate)
+            starCu.compile(Phases.CANONICALIZATION)
+
+        then: "star-imported sibling source Date prevents shortening java.util.Date"
+            MultipleCompilationErrorsException starError = thrown(MultipleCompilationErrorsException)
+            starError.errorCollector.errorCount == 2
+            starError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
+            starError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
+
+        when:
+            def samePkgCu = unitTestCompilation(samePkgSpec)
+            samePkgCu.addSource(samePkgDate)
+            samePkgCu.addSource(nestedIface)
+            samePkgCu.compile(Phases.CANONICALIZATION)
+
+        then: "same-package sibling source Date prevents shortening java.util.Date, while same-unit interface nested type resolves cleanly"
+            MultipleCompilationErrorsException samePkgError = thrown(MultipleCompilationErrorsException)
+            samePkgError.errorCollector.errorCount == 3
+            samePkgError.message.contains("Declare it with the beans DSL instead: bean('dates', java.util.Date[]) { ... }.")
+            samePkgError.message.contains("Declare it with the beans DSL instead: bean('multilineDate') { new java.util.Date(1L) }.")
+            samePkgError.message.contains("Declare it with the beans DSL instead: bean('inheritedNested', SharedNested[]) { ... }.")
+    }
+
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
         given:
             def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')
