@@ -2514,7 +2514,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return depth > 0 ? typeSignature(type.getComponentType(), depth - 1) + "[]" : "[]";
         }
         if (type.isGenericsPlaceHolder()) {
-            return "?" + type.getUnresolvedName();
+            return "?" + type.getUnresolvedName() + ":" + type.redirect().getName();
         }
         StringBuilder signature = new StringBuilder(type.getName());
         GenericsType[] generics = type.getGenericsTypes();
@@ -2927,6 +2927,23 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                     }
                 }
             }
+            else {
+                for (ClassNode owner = target; owner != null; owner = owner.getOuterClass()) {
+                    GenericsType[] ownerParams = owner.getGenericsTypes();
+                    if (ownerParams == null) {
+                        continue;
+                    }
+                    for (GenericsType ownerParam : ownerParams) {
+                        ClassNode[] upperBounds = ownerParam.getUpperBounds();
+                        ClassNode bound = upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null ?
+                                upperBounds[0] : ClassHelper.OBJECT_TYPE;
+                        if (GenericsUtils.hasUnresolvedGenerics(bound)) {
+                            bound = GenericsUtils.nonGeneric(bound);
+                        }
+                        spec.putIfAbsent(ownerParam.getName(), bound);
+                    }
+                }
+            }
             GenericsType[] methodParams = method != null ? method.getGenericsTypes() : null;
             if (methodParams != null && methodParams.length > 0) {
                 Map<String, ClassNode> boundSpec = new LinkedHashMap<>(spec);
@@ -2943,6 +2960,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                             if (resolvedBound != null) {
                                 bound = resolvedBound;
                             }
+                        }
+                        if (GenericsUtils.hasUnresolvedGenerics(bound)) {
+                            bound = GenericsUtils.nonGeneric(bound);
                         }
                     }
                     spec.put(methodParam.getName(), bound);

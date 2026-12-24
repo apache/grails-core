@@ -7479,6 +7479,28 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('methodGenericBoundByClassParam', ServiceApi).autowireByName() {
                         new GenericMethodRepo<ServiceMaker>().makeMaker().create()
                     }
+                    bean('declaredListHelperGet', ServiceApi).autowireByName() {
+                        List<ServiceMaker> makers = opaqueMakers()
+                        makers.get(0).create()
+                    }
+                    bean('declaredWildcardListHelperGet', ServiceApi).autowireByName() {
+                        List<? extends ServiceMaker> makers = opaqueWildcardMakers()
+                        makers.get(0).create()
+                    }
+                    bean('declaredMapHelperProperty', ServiceApi).autowireByName() {
+                        Map<String, ServiceMaker> makers = opaqueMakerMap()
+                        makers.primary.create()
+                    }
+                    bean('rawBoundedHoldersTernary', ServiceApi).autowireByName() {
+                        (System.currentTimeMillis() > 0 ? new RawHolderA() : new RawHolderB()).maker.create()
+                    }
+                    bean('rawRepoGenericMethod', ServiceApi).autowireByName() {
+                        new RawBoundedMethodRepo().find('key').create()
+                    }
+                    bean('fBoundedGenericMethod', ServiceApi).autowireByName() {
+                        new FBoundedRepo().selfBound()
+                        new ServiceMaker().create()
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7488,6 +7510,10 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('maker', ServiceMaker)
                     bean('serviceAfterSibling', ServiceApi).autowireByName() { maker().create() }
                 }
+
+                List<ServiceMaker> opaqueMakers() { Collections.emptyList() }
+                List<? extends ServiceMaker> opaqueWildcardMakers() { Collections.emptyList() }
+                Map<String, ServiceMaker> opaqueMakerMap() { Collections.emptyMap() }
             }
 
             interface ServiceApi { }
@@ -7521,6 +7547,26 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <T> T identity(T value) { value }
                 <R extends T> R makeMaker() { new ServiceMaker() as R }
             }
+
+            class OtherServiceMaker {
+                OtherServiceImpl create() { new OtherServiceImpl() }
+            }
+
+            class RawHolderA<T extends ServiceMaker> {
+                T maker
+            }
+
+            class RawHolderB<T extends OtherServiceMaker> {
+                T maker
+            }
+
+            class RawBoundedMethodRepo<T extends ServiceMaker> {
+                <R> T find(R key) { new ServiceMaker() as T }
+            }
+
+            class FBoundedRepo<T extends Comparable<T>> {
+                <U extends Comparable<U>> U selfBound() { null }
+            }
         '''
 
         when:
@@ -7548,6 +7594,12 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('shadowedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('unboundedShadowedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['OtherServiceImpl'] as String[]
         beans.getDeclaredMethod('methodGenericBoundByClassParam').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('declaredListHelperGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('declaredWildcardListHelperGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('declaredMapHelperProperty').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('rawBoundedHoldersTernary').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
+        beans.getDeclaredMethod('rawRepoGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('fBoundedGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 
