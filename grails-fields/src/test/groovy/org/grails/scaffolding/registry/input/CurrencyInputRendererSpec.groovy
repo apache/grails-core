@@ -71,6 +71,22 @@ class CurrencyInputRendererSpec extends ClosureCaptureSpecification {
         renderer.defaultOption == Currency.getInstance("USD")
     }
 
+    void "test default option uses the Unicode currency override for the default locale"() {
+        given:
+        Locale.default = Locale.forLanguageTag("en-u-cu-usd")
+
+        expect:
+        renderer.defaultOption == Currency.getInstance("USD")
+    }
+
+    void "test default option is null when the default locale currency cannot be resolved"() {
+        given:
+        Locale.default = new Locale.Builder().setRegion("ZZ").build()
+
+        expect:
+        renderer.defaultOption == null
+    }
+
     void "test render with a default locale that has no country"() {
         given:
         Locale.default = Locale.ENGLISH

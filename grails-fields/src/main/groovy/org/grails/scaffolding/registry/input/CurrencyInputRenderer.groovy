@@ -53,8 +53,11 @@ class CurrencyInputRenderer implements MapToSelectInputRenderer<Currency> {
     }
 
     Currency getDefaultOption() {
-        Locale locale = Locale.default
-        locale.country.length() == 2 ? Currency.getInstance(locale) : null
+        try {
+            return Currency.getInstance(Locale.default)
+        } catch (IllegalArgumentException ignored) {
+            return null
+        }
     }
 
     @Override
