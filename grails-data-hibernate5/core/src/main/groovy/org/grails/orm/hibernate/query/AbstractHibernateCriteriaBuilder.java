@@ -78,6 +78,7 @@ import org.hibernate.type.Type;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
+import org.springframework.core.convert.support.DefaultConversionService;
 
 import org.grails.datastore.gorm.GormEnhancer;
 import org.grails.datastore.mapping.core.Datastore;
@@ -187,7 +188,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected int aliasCount;
     protected boolean paginationEnabledList = false;
     protected List<Order> orderEntries;
-    protected ConversionService conversionService;
+    protected ConversionService conversionService = DefaultConversionService.getSharedInstance();
     protected int defaultFlushMode;
     protected AbstractHibernateDatastore datastore;
 
@@ -215,7 +216,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     }
 
     public void setConversionService(ConversionService conversionService) {
-        this.conversionService = conversionService;
+        this.conversionService = conversionService != null ? conversionService : DefaultConversionService.getSharedInstance();
     }
 
     /**
