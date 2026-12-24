@@ -5651,3 +5651,9 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== With Hibernate 7, `rlike` runs on SQL Server
+
+SQL Server has no regular expression operator that Grails uses, so `rlike` falls back to `like` there. With Hibernate 7 such a query threw `Incorrect syntax near '='`. It now runs, `%` and `_` are its wildcards, and a row whose value is null is left out of a negated `rlike`, as it is of a negated `like`.
+
+The declarations for Sybase ASE and Db2 for z/OS are not changed and are not tested on a server, so an `rlike` query can still fail there.
