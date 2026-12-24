@@ -64,6 +64,34 @@ class QueryArgumentsPropagationSpec extends HibernateGormDatastoreSpec {
         'withCriteria'       | false
     }
 
+    @Unroll
+    void "a null #argument leaves the default through #route"() {
+        given:
+        seed()
+
+        expect:
+        fetch(route, [(argument): null]).size() == 3
+
+        where:
+        [route, argument] << [['where.list', 'findAll closure', 'withCriteria'], ['timeout', 'fetchSize', 'readOnly', 'flushMode']].combinations()
+    }
+
+    @Unroll
+    void "readOnly: null in a read only session loads what an omitted readOnly loads, through #route"() {
+        given:
+        seed()
+        QueryArgsEntity.withSession { Session s -> s.defaultReadOnly = true }
+
+        expect:
+        fetch(route, [readOnly: null]).every { isReadOnly(it) }
+
+        cleanup:
+        QueryArgsEntity.withSession { Session s -> s.defaultReadOnly = false }
+
+        where:
+        route << ['where.list', 'findAll closure', 'withCriteria']
+    }
+
     private List<QueryArgsEntity> fetch(String route, Map args) {
         switch (route) {
             case 'where.list':

@@ -32,6 +32,18 @@ class HibernateQuerySettingsSpec extends Specification {
         args << [null, [:]]
     }
 
+    void "a null #key is left unset"() {
+        when:
+        HibernateQuerySettings settings = HibernateQuerySettings.from([(key): null])
+
+        then:
+        settings.fetchSize() == null
+        settings.timeout() == null
+
+        where:
+        key << ['fetchSize', 'timeout']
+    }
+
     void "arguments that are not query settings leave every setting unset"() {
         when:
         HibernateQuerySettings settings = HibernateQuerySettings.from([max: 5, offset: 1, sort: 'name', cache: true])

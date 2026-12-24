@@ -1209,7 +1209,8 @@ public class HibernateQuery extends Query implements QueryArgumentsAware {
         if (settings.timeout() != null) {
             this.timeout = settings.timeout();
         }
-        if (settings.readOnly() != null) {
+        // a readOnly of null leaves the default of the session, as an omitted one does
+        if (settings.readOnly() != null && arguments.get(HibernateQueryArgument.READ_ONLY.value()) != null) {
             this.readOnly = settings.readOnly();
         }
         if (settings.flushMode() != null) {

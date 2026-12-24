@@ -28,7 +28,8 @@ import org.hibernate.query.QueryFlushMode;
  *
  * <p>Both query paths, HQL ({@link HqlQueryMethods}) and criteria ({@link HibernateQuery}), read the
  * arguments through this one type so a setting cannot be honoured by one path and dropped by the other.
- * A setting that is absent from the map is {@code null}, meaning "leave the Hibernate default".</p>
+ * A setting that is absent from the map is {@code null}, meaning "leave the Hibernate default". So is a
+ * {@code fetchSize} or a {@code timeout} whose value is {@code null}.</p>
  *
  * @param fetchSize the JDBC fetch size, or {@code null}
  * @param timeout the query timeout in seconds, or {@code null}
@@ -57,8 +58,8 @@ record HibernateQuerySettings(Integer fetchSize, Integer timeout, Boolean readOn
         String readOnlyKey = HibernateQueryArgument.READ_ONLY.value();
         String flushModeKey = HibernateQueryArgument.FLUSH_MODE.value();
         return new HibernateQuerySettings(
-                args.containsKey(fetchSizeKey) ? toInteger(fetchSizeKey, args.get(fetchSizeKey)) : null,
-                args.containsKey(timeoutKey) ? toInteger(timeoutKey, args.get(timeoutKey)) : null,
+                args.get(fetchSizeKey) != null ? toInteger(fetchSizeKey, args.get(fetchSizeKey)) : null,
+                args.get(timeoutKey) != null ? toInteger(timeoutKey, args.get(timeoutKey)) : null,
                 args.containsKey(readOnlyKey) ? HqlQueryMethods.toBoolean(args.get(readOnlyKey)) : null,
                 args.containsKey(flushModeKey) ?
                         GrailsQueryFlushMode.mapToHibernateQueryFlushMode(args.get(flushModeKey)) :
