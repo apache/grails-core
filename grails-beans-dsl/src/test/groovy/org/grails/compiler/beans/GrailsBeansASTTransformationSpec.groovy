@@ -7462,6 +7462,23 @@ class GrailsBeansASTTransformationSpec extends Specification {
                         x = [x]
                         new ServiceMaker().create()
                     }
+                    bean('recursiveArrayWrapping', ServiceApi).autowireByName() {
+                        def box = new ArrayWrappingBox<String>()
+                        box = box.wrap()
+                        new ServiceMaker().create()
+                    }
+                    bean('boundedMethodGeneric', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<String>().makeConcrete()
+                    }
+                    bean('shadowedMethodGeneric', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<String>().makeShadowed()
+                    }
+                    bean('unboundedShadowedMethodGeneric', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<ConcreteServiceImpl>().identity(new OtherServiceImpl())
+                    }
+                    bean('methodGenericBoundByClassParam', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<ServiceMaker>().makeMaker().create()
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7491,6 +7508,19 @@ class GrailsBeansASTTransformationSpec extends Specification {
             class GenericMakerHolder<T> {
                 T maker
             }
+
+            class ArrayWrappingBox<T> {
+                ArrayWrappingBox<T[]> wrap() { new ArrayWrappingBox<T[]>() }
+            }
+
+            class OtherServiceImpl implements ServiceApi { }
+
+            class GenericMethodRepo<T> {
+                <R extends ConcreteServiceImpl> R makeConcrete() { new ConcreteServiceImpl() as R }
+                <T extends ConcreteServiceImpl> T makeShadowed() { new ConcreteServiceImpl() as T }
+                <T> T identity(T value) { value }
+                <R extends T> R makeMaker() { new ServiceMaker() as R }
+            }
         '''
 
         when:
@@ -7513,6 +7543,11 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('optionalGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('longReverseChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('recursiveLocalAssignment').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('recursiveArrayWrapping').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('boundedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('shadowedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('unboundedShadowedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['OtherServiceImpl'] as String[]
+        beans.getDeclaredMethod('methodGenericBoundByClassParam').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 

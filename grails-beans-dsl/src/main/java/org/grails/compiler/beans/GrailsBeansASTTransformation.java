@@ -2338,6 +2338,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     private static final int MAX_TYPE_SIGNATURE_DEPTH = 4;
+    private static final int MAX_LOCAL_VARIABLE_TYPES = 64;
 
     /**
      * Collects concrete subtypes of {@code beanType} that are statically visible inside a factory
@@ -2449,8 +2450,9 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         Map<String, Map<String, ClassNode>> tracked = new LinkedHashMap<>();
         Map<String, Collection<ClassNode>> view = new LinkedHashMap<>();
         boolean[] changed = new boolean[] { true };
-        // Generic container wrapping is bounded by MAX_TYPE_SIGNATURE_DEPTH so this fixed-point
-        // loop converges over a finite set of type signatures even for arbitrary assignment chains.
+        // Generic container wrapping and array nesting are bounded by MAX_TYPE_SIGNATURE_DEPTH
+        // and each local variable tracks at most MAX_LOCAL_VARIABLE_TYPES signatures so this
+        // fixed-point loop always terminates even for cyclic generic/array assignments.
         while (changed[0]) {
             changed[0] = false;
             code.visit(new CodeVisitorSupport() {
@@ -2466,7 +2468,8 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                             view.put(k, map.values());
                             return map;
                         });
-                        if (!target.isDynamicTyped() && target.getOriginType() != null) {
+                        if (!target.isDynamicTyped() && target.getOriginType() != null &&
+                                bucket.size() < MAX_LOCAL_VARIABLE_TYPES) {
                             String key = typeSignature(target.getOriginType(), MAX_TYPE_SIGNATURE_DEPTH);
                             if (!bucket.containsKey(key)) {
                                 bucket.put(key, target.getOriginType());
@@ -2475,7 +2478,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                         }
                         for (ClassNode rhsType : resolveExpressionTypes(
                                 expression.getRightExpression(), classNode, declaringClass, view)) {
-                            if (rhsType != null) {
+                            if (rhsType != null && bucket.size() < MAX_LOCAL_VARIABLE_TYPES) {
                                 String key = typeSignature(rhsType, MAX_TYPE_SIGNATURE_DEPTH);
                                 if (!bucket.containsKey(key)) {
                                     bucket.put(key, rhsType);
@@ -2508,7 +2511,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return "";
         }
         if (type.isArray()) {
-            return typeSignature(type.getComponentType(), depth) + "[]";
+            return depth > 0 ? typeSignature(type.getComponentType(), depth - 1) + "[]" : "[]";
         }
         if (type.isGenericsPlaceHolder()) {
             return "?" + type.getUnresolvedName();
@@ -2542,13 +2545,16 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return "";
         }
         if (generic.isWildcard()) {
+            if (depth <= 0) {
+                return "?";
+            }
             ClassNode[] upperBounds = generic.getUpperBounds();
             if (upperBounds != null && upperBounds.length > 0) {
-                return "? extends " + typeSignature(upperBounds[0], depth);
+                return "? extends " + typeSignature(upperBounds[0], depth - 1);
             }
             ClassNode lowerBound = generic.getLowerBound();
             if (lowerBound != null) {
-                return "? super " + typeSignature(lowerBound, depth);
+                return "? super " + typeSignature(lowerBound, depth - 1);
             }
             return "?";
         }
@@ -2560,7 +2566,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return 0;
         }
         if (type.isArray()) {
-            return genericNestingDepth(type.getComponentType());
+            return 1 + genericNestingDepth(type.getComponentType());
         }
         GenericsType[] generics = type.getGenericsTypes();
         if (generics == null || generics.length == 0 || !hasConcreteGenericArgument(generics)) {
@@ -2845,7 +2851,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             if (returnType != null && !ClassHelper.VOID_TYPE.equals(returnType) &&
                     !ClassHelper.void_WRAPPER_TYPE.equals(returnType)) {
                 addType(results, resolveTypeWithReceiverGenerics(
-                        returnType, method.getDeclaringClass(), receiverType));
+                        returnType, method.getDeclaringClass(), receiverType, method));
             }
         }
         if (argCount <= 0) {
@@ -2894,6 +2900,11 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
             ClassNode receiverType) {
+        return resolveTypeWithReceiverGenerics(memberType, declaringClass, receiverType, null);
+    }
+
+    private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
+            ClassNode receiverType, MethodNode method) {
         if (memberType == null || receiverType == null || declaringClass == null ||
                 !GenericsUtils.hasUnresolvedGenerics(memberType)) {
             return memberType;
@@ -2903,17 +2914,42 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             if (!isSubtypeOf(receiverType, target)) {
                 return memberType;
             }
+            Map<String, ClassNode> spec = new LinkedHashMap<>();
             GenericsType[] receiverParams = receiverType.redirect().getGenericsTypes();
-            if (receiverParams != null && receiverParams.length > 0 &&
-                    (receiverType.getGenericsTypes() == null || receiverType.getGenericsTypes().length == 0)) {
-                return memberType;
+            boolean rawReceiver = receiverParams != null && receiverParams.length > 0 &&
+                    (receiverType.getGenericsTypes() == null || receiverType.getGenericsTypes().length == 0);
+            if (!rawReceiver) {
+                ClassNode parameterized = GenericsUtils.parameterizeType(receiverType, target);
+                if (parameterized != null) {
+                    Map<String, ClassNode> receiverSpec = GenericsUtils.createGenericsSpec(parameterized);
+                    if (receiverSpec != null) {
+                        spec.putAll(receiverSpec);
+                    }
+                }
             }
-            ClassNode parameterized = GenericsUtils.parameterizeType(receiverType, target);
-            if (parameterized == null) {
-                return memberType;
+            GenericsType[] methodParams = method != null ? method.getGenericsTypes() : null;
+            if (methodParams != null && methodParams.length > 0) {
+                Map<String, ClassNode> boundSpec = new LinkedHashMap<>(spec);
+                for (GenericsType methodParam : methodParams) {
+                    boundSpec.remove(methodParam.getName());
+                }
+                for (GenericsType methodParam : methodParams) {
+                    ClassNode bound = ClassHelper.OBJECT_TYPE;
+                    ClassNode[] upperBounds = methodParam.getUpperBounds();
+                    if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null) {
+                        bound = upperBounds[0];
+                        if (!boundSpec.isEmpty() && GenericsUtils.hasUnresolvedGenerics(bound)) {
+                            ClassNode resolvedBound = GenericsUtils.correctToGenericsSpecRecurse(boundSpec, bound);
+                            if (resolvedBound != null) {
+                                bound = resolvedBound;
+                            }
+                        }
+                    }
+                    spec.put(methodParam.getName(), bound);
+                    boundSpec.put(methodParam.getName(), bound);
+                }
             }
-            Map<String, ClassNode> spec = GenericsUtils.createGenericsSpec(parameterized);
-            if (spec == null || spec.isEmpty()) {
+            if (spec.isEmpty()) {
                 return memberType;
             }
             ClassNode resolved = GenericsUtils.correctToGenericsSpecRecurse(spec, memberType);
