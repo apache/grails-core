@@ -845,6 +845,97 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             e.message.contains("Declare it with the beans DSL instead: bean('cutoff') { new Date(1L) }.")
     }
 
+    void "a bean builder definition referencing precompiled same-package and JDK nested types preserves enclosing qualifiers"() {
+        given: "a nested type compiled beforehand into bytecode so ClassNode.outerClass is null"
+            def precompiledDir = new File(tempDir, 'build/classes/groovy/precompiled')
+            def precompiledSource = new File(tempDir, 'src/precompiled/groovy/samepkg/PrecompiledOuter.groovy')
+            precompiledSource.parentFile.mkdirs()
+            precompiledSource.text = '''
+                package samepkg
+                class PrecompiledOuter {
+                    static class Nested {
+                        final String label
+                        Nested(String label) { this.label = label }
+                    }
+                    static class AliasedTarget {
+                        final String label
+                        AliasedTarget(String label) { this.label = label }
+                    }
+                }
+            '''
+            def precompileCu = new CompilationUnit(new CompilerConfiguration(targetDirectory: precompiledDir))
+            precompileCu.addSource(precompiledSource)
+            precompileCu.compile(Phases.OUTPUT)
+
+            def trait = new File(tempDir, 'src/test/groovy/org/grails/testing/GrailsUnitTest.groovy')
+            trait.parentFile.mkdirs()
+            trait.text = 'package org.grails.testing\ninterface GrailsUnitTest { }\n'
+            def spec = new File(tempDir, 'src/test/groovy/samepkg/PrecompiledNestedSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                package samepkg
+                import static samepkg.PrecompiledOuter.AliasedTarget as AliasedNested
+
+                class PrecompiledNestedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        entries(java.util.Map.Entry[])
+                        nestedArray(PrecompiledOuter.Nested[])
+                        multilineNested(
+                            PrecompiledOuter.
+                                Nested,
+                            'ok'
+                        )
+                        aliasedNested(AliasedNested, 'hi')
+                        aliasedNestedArray(AliasedNested[])
+                    }
+                }
+            '''
+            def config = new CompilerConfiguration(targetDirectory: new File(tempDir, 'build/classes/groovy/test'))
+            config.classpathList = [precompiledDir.absolutePath]
+
+        when:
+            def failingCu = new CompilationUnit(config)
+            failingCu.addSource(trait)
+            failingCu.addSource(spec)
+            failingCu.compile(Phases.CANONICALIZATION)
+
+        then: "precompiled nested types never collapse to an uncompilable bare Nested name"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 5
+            e.message.contains("Declare it with the beans DSL instead: bean('entries', Map.Entry[]) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('nestedArray', PrecompiledOuter.Nested[]) { ... }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('multilineNested') { new PrecompiledOuter.Nested('ok') }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('aliasedNested') { new AliasedNested('hi') }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('aliasedNestedArray', AliasedNested[]) { ... }.")
+
+        when: "compiling the exact extracted suggestions against the same precompiled classpath"
+            List<String> extracted = (e.message =~ /Declare it with the beans DSL instead: ([^\n]+?)\. A bean's closure/)
+                    .collect { List<String> groups -> groups[1] }
+                    .findAll { String declaration -> !declaration.endsWith('{ ... }') }
+            def migrated = new File(tempDir, 'src/test/groovy/samepkg/MigratedPrecompiledNestedSpec.groovy')
+            migrated.text = """
+                package samepkg
+                import static samepkg.PrecompiledOuter.AliasedTarget as AliasedNested
+
+                class MigratedPrecompiledNestedSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        ${extracted.join('\n                        ')}
+                    }
+                }
+            """
+            def migratedCu = new CompilationUnit(config)
+            migratedCu.addSource(trait)
+            migratedCu.addSource(migrated)
+            migratedCu.compile(Phases.CANONICALIZATION)
+            ClassNode generated = migratedCu.AST.getClass('samepkg.MigratedPrecompiledNestedSpec$BeansConfiguration')
+
+        then:
+            extracted.size() == 2
+            generated != null
+            generated.getMethod('multilineNested', [] as Parameter[]).returnType.name == 'samepkg.PrecompiledOuter$Nested'
+            generated.getMethod('aliasedNested', [] as Parameter[]).returnType.name == 'samepkg.PrecompiledOuter$AliasedTarget'
+    }
+
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
         given:
             def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')

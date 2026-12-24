@@ -670,11 +670,44 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return simpleTypeName(resolved.componentType) + '[]'
         }
         String name = resolved.nameWithoutPackage
-        ClassNode outer = resolved.outerClass
+        ClassNode outer = outerClassOf(resolved)
         if (outer != null && name.startsWith(outer.nameWithoutPackage + '$')) {
             return name.substring(outer.nameWithoutPackage.length() + 1)
         }
         name.tokenize('$').last()
+    }
+
+    private static boolean isNestedClass(ClassNode type) {
+        if (type.outerClass != null) {
+            return true
+        }
+        if (type.isResolved()) {
+            try {
+                return type.typeClass.enclosingClass != null
+            }
+            catch (LinkageError ignored) {
+                return type.nameWithoutPackage.contains('$')
+            }
+        }
+        type.nameWithoutPackage.contains('$')
+    }
+
+    private static @Nullable ClassNode outerClassOf(ClassNode type) {
+        if (type.outerClass != null) {
+            return type.outerClass.redirect()
+        }
+        if (type.isResolved()) {
+            try {
+                Class<?> enclosing = type.typeClass.enclosingClass
+                if (enclosing != null) {
+                    return ClassHelper.make(enclosing).redirect()
+                }
+            }
+            catch (LinkageError ignored) {
+                // Ignore optional unresolvable enclosing types
+            }
+        }
+        null
     }
 
     private static String resolveTypeName(ClassExpression typeExpression, ClassNode classNode, SourceUnit source) {
@@ -728,7 +761,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return imported.type?.name == target.name
         }
         ImportNode staticImported = module.staticImports[name]
-        if (staticImported != null && target.outerClass != null) {
+        if (staticImported != null && isNestedClass(target)) {
             return staticImported.type?.name + '$' + staticImported.fieldName == target.name
         }
         false
@@ -748,7 +781,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             if (aliasImport != null) {
                 return aliasImport.alias
             }
-            if (resolved.outerClass != null) {
+            if (isNestedClass(resolved)) {
                 ImportNode staticAlias = module.staticImports.values().find { ImportNode imp ->
                     imp.type?.name + '$' + imp.fieldName == resolved.name
                 }
@@ -757,8 +790,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 }
             }
         }
-        if (resolved.outerClass != null) {
-            return resolveTypeNameFromAst(resolved.outerClass.redirect(), classNode, source) + '.' + simpleName
+        ClassNode outer = outerClassOf(resolved)
+        if (outer != null) {
+            return resolveTypeNameFromAst(outer, classNode, source) + '.' + simpleName
         }
         resolved.name.replace('$', '.')
     }
@@ -777,11 +811,11 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             }
             ImportNode staticExplicit = module.staticImports[simpleName]
             if (staticExplicit != null) {
-                return target.outerClass != null &&
+                return isNestedClass(target) &&
                         staticExplicit.type?.name + '$' + staticExplicit.fieldName == target.name
             }
         }
-        if (target.outerClass != null) {
+        if (isNestedClass(target)) {
             return false
         }
         if (module != null) {
