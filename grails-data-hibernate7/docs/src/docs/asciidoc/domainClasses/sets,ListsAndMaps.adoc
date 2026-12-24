@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[domainClasses-setsListsAndMaps]]
-== Sets, Lists and Maps
 
 By default `hasMany` creates a `java.util.Set` collection (unordered, no duplicates). GORM also supports `List` and `Map` collection types.
 
-=== Sets (Default)
+==== Sets (Default)
 
 [source,groovy]
 ----
@@ -30,7 +28,7 @@ class Author {
 }
 ----
 
-=== Lists (Ordered)
+==== Lists (Ordered)
 
 Declare the collection property as a `List` to use a positional, ordered collection. GORM adds an `index` column to the join table:
 
@@ -50,7 +48,7 @@ author.books[0]     // <1>
 ----
 <1> Access by position — Hibernate maintains the order using an `idx` column in the join table.
 
-=== Maps (Key-Value)
+==== Maps (Key-Value)
 
 Declare the collection property as a `Map` to store key-value pairs. The key is typically a `String`:
 
@@ -70,7 +68,7 @@ author.books['grailsInAction']      // <1>
 ----
 <1> Access by key.
 
-=== Sorting Sets
+==== Sorting Sets
 
 For `Set`-based collections, define a default sort order in the `mapping` block:
 

@@ -44,9 +44,7 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
     @IgnoreIf({ data.db in ['DB2', 'SQL Server'] && System.getProperty('os.arch') in ['aarch64', 'arm64'] && System.getProperty('grails.test.amd64.emulation') != 'true' })
     void "test rlike works with #db"() {
         given:
-        if (container != null && !container.isRunning()) {
-            container.start()
-        }
+        DatabaseContainers.start(container)
 
         // Reconfigure manager for this specific database
         manager.destroy() // Ensure a completely fresh state for each DB

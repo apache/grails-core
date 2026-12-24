@@ -93,7 +93,6 @@ class AliasRulesScenariosSpec extends Specification {
         clubs*.name == ['c1']
     }
 
-    @PendingFeature(reason = 'order(Query.Order) does not resolve an alias-qualified path until #16890 reaches 8.0.x')
     void "an order by an alias-qualified path sorts by that alias through both overloads"() {
         when:
         List<QsClub> byString = QsClub.createCriteria().list {

@@ -158,7 +158,7 @@ class MongoConnectionSourceSettingsSpec extends Specification {
                 host: 'mycompany', port: 1234, username: 'foo', password: 'bar', databaseName: 'mydb')
 
         expect:
-        settings.url.toString() == 'mongodb://foo:bar@mycompany:1234/mydb'
+        settings.url.connectionString == 'mongodb://foo:bar@mycompany:1234/mydb'
     }
 
     void "test getUrl omits credentials when only one of username/password is set"() {

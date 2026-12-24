@@ -60,7 +60,7 @@ export SOURCE_DATE_EPOCH=$(cat "${SOURCE_DIR}/BUILD_DATE")
 
 echo "Building the documentation distribution from source ..."
 cd "${SOURCE_DIR}"
-./gradlew :grails-doc:dist --no-build-cache --no-daemon
+./gradlew :grails-doc:dist --no-build-cache --no-configuration-cache --no-daemon
 
 BUILT_ZIP="${SOURCE_DIR}/grails-doc/build/distributions/${DOCS_ZIP}"
 if cmp -s "${DOWNLOAD_LOCATION}/${DOCS_ZIP}" "${BUILT_ZIP}"; then

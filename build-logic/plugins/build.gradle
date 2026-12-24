@@ -35,6 +35,7 @@ project.layout.projectDirectory.file('../../gradle.properties').asFile.withInput
 }
 
 dependencies {
+    implementation project(':grails-docs-core')
     // Gradle plugins are declared by their implementation artifact, not by their plugin marker
     // (<id>:<id>.gradle.plugin). A marker is a POM-only module, so Gradle also requests a jar for it
     // that does not exist, and a proxy repository answers that miss from upstream, not from its cache.
@@ -66,10 +67,10 @@ tasks.named('test') {
     // ConfigurationMetadataPluginSpec compiles its fixtures against the versions the framework ships with
     systemProperty('fixture.groovy.version', bomDependencyVersions['groovy.version'])
     systemProperty('fixture.spring-boot.version', gradleBomDependencyVersions['spring-boot.version'])
-    // HibernateTestConfigAmd64FlagSpec applies the shared Hibernate test configurations of the framework to a fixture project, so a change
-    // to one of them must run it again and not take its result from the build cache
-    inputs.files(fileTree(dir: file('../../gradle'), include: 'hibernate*-test-config.gradle'))
-            .withPropertyName('sharedHibernateTestConfigurations')
+    // SharedTestConfigSpec applies these files of the root build to its fixtures
+    inputs.files(layout.projectDirectory.files(
+            '../../gradle/test-config.gradle', '../../gradle/hibernate7-test-config.gradle', '../../gradle.properties'))
+            .withPropertyName('sharedTestConfig')
             .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
@@ -86,6 +87,10 @@ gradlePlugin {
         register('sbomPlugin') {
             id = 'org.apache.grails.buildsrc.sbom'
             implementationClass = 'org.apache.grails.buildsrc.SbomPlugin'
+        }
+        register('grailsBomPlugin') {
+            id = 'org.apache.grails.buildsrc.bom-conventions'
+            implementationClass = 'org.apache.grails.buildsrc.GrailsBomPlugin'
         }
         register('sharedPropertyPlugin') {
             id = 'org.apache.grails.buildsrc.properties'
