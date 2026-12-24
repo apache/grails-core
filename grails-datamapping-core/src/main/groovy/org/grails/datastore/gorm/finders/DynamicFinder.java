@@ -365,9 +365,10 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 throw new MissingMethodException(methodName, clazz, arguments);
             }
 
-            totalRequiredArguments += requiredArguments;
-            Object[] soloArgs = new Object[requiredArguments];
-            System.arraycopy(arguments, 0, soloArgs, 0, requiredArguments);
+            final int consumedArguments = solo.getArgumentsConsumed(arguments);
+            totalRequiredArguments += consumedArguments;
+            Object[] soloArgs = new Object[consumedArguments];
+            System.arraycopy(arguments, 0, soloArgs, 0, consumedArguments);
             solo = getInitializedExpression(solo, soloArgs);
             PersistentEntity persistentEntity = mappingContext.getPersistentEntity(clazz.getName());
             try {
@@ -699,6 +700,11 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 @Override
                 public int getArgumentsRequired() {
                     return finalMe.getArgumentsRequired();
+                }
+
+                @Override
+                public int getArgumentsConsumed(Object[] arguments) {
+                    return finalMe.getArgumentsConsumed(arguments);
                 }
 
                 @Override
