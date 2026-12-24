@@ -22,6 +22,10 @@ env:
   DIST_NAME: apache-grails
   # to prevent throttling of the github api, include the github token in an environment variable since the build will check for it
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # A release is built without the configuration cache: with it, Gradle runs the tasks of one project
+  # concurrently, and a jar whose content depends on the order of two such tasks is not reproducible.
+  # The verification scripts in etc/bin build the same way (--no-configuration-cache).
+  GRADLE_OPTS: '-Dorg.gradle.configuration-cache=false'
   GRAILS_PUBLISH_RELEASE: 'true'
   PROJECT_DESC: >
     Grails is a powerful Groovy-based web application framework for the JVM,
@@ -139,7 +143,7 @@ jobs:
           echo "Generated checksum for grails wrapper ZIP:"
           cat ${DIST_NAME}-wrapper-${VERSION}-bin.zip.sha512
       - name: "📤 Upload grails-wrapper ZIP"
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.TAG }}
           files: |
@@ -164,7 +168,7 @@ jobs:
           echo "Generated checksum for grails cli ZIP:"
           cat ${DIST_NAME}-${VERSION}-bin.zip.sha512
       - name: "📤 Upload grails-cli ZIP"
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.TAG }}
           files: |
@@ -189,7 +193,7 @@ jobs:
           echo "Generated checksum for grails docs ZIP:"
           cat ${DIST_NAME}-${VERSION}-docs.zip.sha512
       - name: "📤 Upload grails-doc ZIP"
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.TAG }}
           files: |
@@ -280,7 +284,7 @@ jobs:
       - name: "🏷️ Store the git tags the documentation was built with"
         run: cp grails-doc/build/git-tags.txt build/GIT_TAGS.txt
       - name: "📤 Upload build date, checksums, published artifact and git tag files"
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.TAG }}
           files: |
@@ -385,7 +389,7 @@ jobs:
       - name: "📦 Create source distribution checksum"
         run: sha512sum ${DIST_NAME}-${VERSION}-src.zip > ${DIST_NAME}-${VERSION}-src.zip.sha512
       - name: "🚀 Upload ZIP and Signature to GitHub Release"
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.TAG }}
           files: |
@@ -525,7 +529,7 @@ jobs:
           cd dev-repo
           svn info ${VERSION} > DIST_SVN_REVISION.txt
       - name: "📤 Upload Distribution SVN revision"
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.TAG }}
           files: dev-repo/DIST_SVN_REVISION.txt
@@ -634,8 +638,8 @@ jobs:
         run: |
           echo "::group::Manual Grails Forge deployment"
           echo "Deploy Forge via https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml"
-          echo "Use workflow from the release tag ${TAG}; the deployed version comes from that ref."
-          echo "Choose slot latest, next, prev, or older."
+          echo "Use workflow from the default branch (or any branch with the updated workflow) and set ref=${TAG}."
+          echo "Leave slot=auto (handles patches, new lines, and GA promotions to latest automatically), or pick an explicit slot."
           echo "::endgroup::"
   docs:
     environment: docs
@@ -849,7 +853,7 @@ jobs:
           echo "::group::Deploy the new SNAPSHOT to Forge - MANUAL"
           echo "After the Close Release PR is merged, deploy the new SNAPSHOT to Forge via:"
           echo "https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml"
-          echo "Use workflow from the snapshot branch. Slot: snapshot."
+          echo "Use workflow from the snapshot branch with slot=auto (automatically replaces that minor line's snapshot slot or picks an empty/oldest fruit slot)."
           echo "::endgroup::"
       - name: "🌎 MANUAL - Add version to the Grails Website"
         run: |

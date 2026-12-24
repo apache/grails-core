@@ -908,7 +908,7 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
         criteria.@orders = new ArrayList(this.orders)
         criteria.defaultMax = defaultMax
         criteria.defaultOffset = defaultOffset
-        criteria.@fetchStrategies = new HashMap<>(this.fetchStrategies)
+        criteria.@fetchStrategies = new LinkedHashMap<>(this.fetchStrategies)
         criteria.@joinTypes = new HashMap<>(this.joinTypes)
         criteria.@supersededJoinTypes = new HashMap<>(this.supersededJoinTypes)
         criteria.@junctions = new ArrayList(this.junctions)

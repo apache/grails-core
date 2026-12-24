@@ -19,15 +19,16 @@
 
 package grails.gorm.tests
 
-
+import grails.gorm.annotation.Entity
 import org.apache.grails.data.neo4j.core.Neo4jGormDatastoreSpec
+
 /**
  * @author graemerocher
  */
 class LikeQuerySpec extends Neo4jGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(Pet)
+        manager.registerDomainClasses(Pet, IndexedPet)
     }
 
     void "Test for like query"() {
@@ -63,6 +64,43 @@ class LikeQuerySpec extends Neo4jGormDatastoreSpec {
         '*'     | ['*']
         '**'    | ['**']
         '.*'    | []
+        '%'     | ['*', '**', '***', 'bar', 'baz', 'foo', 'foobar']
+        '%%'    | ['*', '**', '***', 'bar', 'baz', 'foo', 'foobar']
+    }
+
+    void "like #search on an indexed property sees what the current transaction created and changed"() {
+        given: 'committed pets'
+        new IndexedPet(name: 'Old').save(flush: true, failOnError: true)
+        new IndexedPet(name: 'Oda').save(flush: true, failOnError: true)
+        new IndexedPet(name: '').save(flush: true, failOnError: true)
+        manager.session.transaction.commit()
+        manager.session.clear()
+
+        and: 'a pet created and a pet renamed in a transaction that is still open'
+        manager.session.beginTransaction()
+        new IndexedPet(name: 'Ada').save(flush: true, failOnError: true)
+        IndexedPet renamed = IndexedPet.findByName('Old')
+        renamed.name = 'Olda'
+        renamed.save(flush: true, failOnError: true)
+
+        expect:
+        IndexedPet.findAllByNameLike(search)*.name.sort() == expected
+        IndexedPet.findAllByNameLike(search, [sort: 'name'])*.name == expected
+        IndexedPet.countByNameLike(search) == expected.size()
+
+        and: 'a negated like finds the others'
+        IndexedPet.withCriteria { not { like('name', search) } }*.name.sort() == ['', 'Ada', 'Oda', 'Olda'] - expected
+
+        where:
+        search | expected
+        '%'    | ['', 'Ada', 'Oda', 'Olda']
+        '%%'   | ['', 'Ada', 'Oda', 'Olda']
+        '%da'  | ['Ada', 'Oda', 'Olda']
+        '%ld'  | []
+        '%d%'  | ['Ada', 'Oda', 'Olda']
+        '%ld%' | ['Olda']
+        'O%'   | ['Oda', 'Olda']
+        'O%a'  | ['Oda', 'Olda']
     }
 
     void "Test for ilike query"() {
@@ -96,6 +134,8 @@ class LikeQuerySpec extends Neo4jGormDatastoreSpec {
         '*'     | ['*']
         '**'    | ['**']
         '.*'    | []
+        '%'     | ['*', '**', '***', 'Bar', 'Baz', 'Foo', 'Foobar']
+        '%%'    | ['*', '**', '***', 'Bar', 'Baz', 'Foo', 'Foobar']
     }
 
 
@@ -124,5 +164,15 @@ class LikeQuerySpec extends Neo4jGormDatastoreSpec {
         'f.o'   | ['foo']
         '.*foo'  | ['foo']
         'foo.*'  | ['foo', 'foobar']
+    }
+}
+
+@Entity
+class IndexedPet {
+
+    String name
+
+    static mapping = {
+        name(index: true)
     }
 }

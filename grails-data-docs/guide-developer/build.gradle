@@ -35,6 +35,8 @@ def asciidoctorAttributes = [
 tasks.register('asciidoctor', ConvertAsciidocTask) { ConvertAsciidocTask it ->
     it.sourceDir = project.layout.projectDirectory.dir('src/main/docs')
     it.outputDir = project.layout.buildDirectory.dir('docs')
+    // The other files are the sections index.adoc includes, so they are not converted to pages of their own
+    it.includes = ['index.adoc']
     it.attributes = asciidoctorAttributes
 }
 

@@ -58,7 +58,8 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
                                       AssociationSortMappedAuthor, AssociationSortMappedBook, AssociationSortEagerAuthor, AssociationSortEagerBook,
                                       AssociationSortMappedPublisher, AssociationSortMappedAward, AssociationSortMappedNode, AssociationSortMappedLeaf,
                                       AssociationSortVenue, AssociationSortGround, AssociationSortMappedSquad, AssociationSortMappedMember,
-                                      AssociationSortMappedSetSquad, AssociationSortMappedSetMember)
+                                      AssociationSortMappedSetSquad, AssociationSortMappedSetMember,
+                                      AssociationSortOwner, AssociationSortScore)
     }
 
     void setup() {
@@ -1500,6 +1501,97 @@ class AssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManag
         'findWhere'                        | { Team.findWhere([name: 'Squad'], [sort: 'players.name']) }
         'a criteria query with pagination' | { Team.createCriteria().list(sort: 'players.name', max: 2) { eq('name', 'Squad') }.first() }
     }
+
+    /**
+     * The rows that this pull request adds to the Hibernate 7 specification of the same name, with the values that
+     * Hibernate 5 returns, with and without the {@code grails.gorm.leftJoinAssociationSort} setting: the list has a row
+     * for each score of an owner and the owner without a score, and its total counts those rows, where Hibernate 7
+     * returns each owner once and counts 3. The owners are saved by the feature, not by the setup.
+     */
+    void 'a collection fetch and sort count roots once using #form'() {
+        given:
+        saveOwners()
+        new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when:
+        final results = query.call()
+
+        then:
+        results*.name.sort() == ['Ann', 'Ann', 'Bob', 'Bob', 'Empty'] // Hibernate 7: ['Ann', 'Bob', 'Empty']
+        results.totalCount == 5 // Hibernate 7: 3
+
+        where:
+        form             | query
+        'fetch argument' | { AssociationSortOwner.createCriteria().list(max: 10, sort: 'scores.score', fetch: [scores: JoinType.LEFT]) {} }
+        'join call'      | { AssociationSortOwner.createCriteria().list(max: 10, sort: 'scores.score') { join('scores', JoinType.LEFT) } }
+        'order call'     | { AssociationSortOwner.createCriteria().list(max: 10, fetch: [scores: JoinType.LEFT]) { order('scores.score') } }
+    }
+
+    /**
+     * The row that this pull request changes in the Hibernate 7 specification of the same name, with the values that
+     * Hibernate 5 returns. Without the {@code grails.gorm.leftJoinAssociationSort} setting the fetch mode does not
+     * fetch the scores, the sort joins them with an inner join, so the owner without a score is left out, and the list
+     * has a row for each score, which the total counts: 4. With the setting the scores are fetched with the left join
+     * of the sort, and the list has a row for each score and the owner without one: 5. Hibernate 7 fetches the scores
+     * with a left join in both specifications, lists each owner once and counts 3.
+     */
+    void 'every owner of a criteria query that fetches the collection it is sorted by with a fetch mode is on a page of #max that its total reaches'() {
+        given:
+        saveOwners()
+        new AssociationSortOwner(name: 'Empty').save(failOnError: true, flush: true)
+        manager.session.clear()
+
+        when: 'the pages that a pager asks for, which stops at the total'
+        final query = { int offset ->
+            AssociationSortOwner.createCriteria().list(max: max, offset: offset) {
+                fetchMode('scores', FetchMode.JOIN)
+                order('scores.score')
+                order('name')
+            }
+        }
+        final first = query.call(0)
+        final rows = []
+        for (int offset = 0; offset < first.totalCount; offset += max) {
+            rows.addAll(query.call(offset)*.name)
+        }
+
+        then: 'every page has a row for each score that the sort joins, and the total counts those rows'
+        first.collect { Hibernate.isInitialized(it.scores) }.unique() == [leftJoinSort] // Hibernate 7: [true]
+        first.totalCount == (leftJoinSort ? 5 : 4) // Hibernate 7: 3
+        rows == (leftJoinSort ? ['Empty', 'Ann', 'Bob', 'Ann', 'Bob'] : ['Ann', 'Bob', 'Ann', 'Bob']) // Hibernate 7: ['Empty', 'Ann', 'Bob']
+
+        where:
+        max << [10, 2]
+    }
+
+    /**
+     * The owners that the setup of the Hibernate 7 specification saves: Ann with the scores 1 and 9, and Bob with 9
+     * and 1.
+     */
+    private void saveOwners() {
+        [Ann: [1, 9], Bob: [9, 1]].each { ownerName, scores ->
+            final owner = new AssociationSortOwner(name: ownerName)
+            owner.addToScores(round: 'first', score: scores[0])
+            owner.addToScores(round: 'second', score: scores[1])
+            owner.save(failOnError: true)
+        }
+        manager.session.flush()
+        manager.session.clear()
+    }
+}
+
+@Entity
+class AssociationSortOwner {
+    String name
+    static hasMany = [scores: AssociationSortScore]
+}
+
+@Entity
+class AssociationSortScore {
+    String round
+    Integer score
+    static belongsTo = [owner: AssociationSortOwner]
 }
 
 @Entity

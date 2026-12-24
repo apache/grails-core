@@ -21,9 +21,11 @@ package org.grails.cli.profile.commands
 import grails.build.logging.GrailsConsole
 import org.grails.cli.profile.Feature
 import org.grails.cli.profile.Profile
+import org.grails.cli.profile.repository.StaticJarProfileRepository
 import org.spockframework.util.StringMessagePrintStream
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.TempDir
 import spock.util.environment.RestoreSystemProperties
 
 /**
@@ -36,6 +38,9 @@ class CreateAppCommandSpec extends Specification {
     StringPrintStream sps
 
     PrintStream originalOut
+
+    @TempDir
+    File tempDir
 
     void setup() {
         System.setProperty("spring.output.ansi.enabled", "never")
@@ -170,6 +175,62 @@ class CreateAppCommandSpec extends Specification {
         then:
         def e = thrown(IllegalArgumentException)
         e.message == 'Remote GRAILS_REPO_URL repositories must use HTTPS: http://localhost/releases'
+    }
+
+    void 'create-app with the web profile keeps the Grails Data plugin off the buildscript classpath'() {
+        given: 'the web profile and the base profile it extends, loaded from their jars as GrailsCli loads them'
+        final profiles = System.getProperty('grails.test.profiles')
+                .split(File.pathSeparator)
+                .collect { new File(it).toURI().toURL() } as URL[]
+        final command = new CreateAppCommand(profileRepository: new StaticJarProfileRepository(CreateAppCommand.classLoader, profiles))
+
+        when: 'an application is created with the default features of the web profile'
+        final created = command.handle(new CreateAppCommand.CreateAppCommandObject(
+                appName: 'demo',
+                baseDir: tempDir,
+                profileName: 'web',
+                grailsVersion: '8.0.0',
+                console: GrailsConsole.instance
+        ))
+        final buildGradle = new File(tempDir, 'demo/build.gradle').text
+        final buildscript = buildGradle.find(/(?ms)^buildscript \{.*?^\}/)
+
+        then: 'the Hibernate 5 plugin is a dependency of the application'
+        created
+        buildGradle.contains('implementation "org.apache.grails:grails-data-hibernate5"')
+
+        and: 'the buildscript classpath has the Grails Gradle plugins, but not the Hibernate 5 plugin'
+        buildscript.contains('classpath "org.apache.grails:grails-gradle-plugins"')
+        !buildscript.contains('grails-data-hibernate5')
+    }
+
+    void "test evaluateFeatures - unknown feature names"() {
+        given:
+        Feature bar = Mock(Feature) {
+            2 * getName() >> "bar"
+        }
+        Feature baz = Mock(Feature) {
+            2 * getName() >> "baz"
+        }
+        Profile profile = Mock(Profile) {
+            1 * getName() >> "web"
+            2 * getFeatures() >> [bar, baz]
+            1 * getRequiredFeatures() >> []
+        }
+
+        when:
+        Iterable<Feature> features = new CreateAppCommand().evaluateFeatures(profile, requested)
+
+        then:
+        features.size() == 1
+        features[0] == bar
+        sps.toString() == expectedOutput
+
+        where:
+        requested   | expectedOutput
+        ['', 'bar'] | "Warning |\nFeature  does not exist in the profile web!\n"
+        ['x', 'bar'] | "Warning |\nFeature x does not exist in the profile web!\n"
+        ['b', 'bar'] | "Warning |\nFeature b does not exist in the profile web! Possible solutions: bar, baz\n"
     }
 
     class StringPrintStream extends StringMessagePrintStream {
