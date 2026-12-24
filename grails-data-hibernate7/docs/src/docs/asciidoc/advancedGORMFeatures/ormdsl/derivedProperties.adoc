@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-derivedProperties]]
-== Derived Properties
 
 A derived property is a read-only property whose value is computed by a SQL formula rather than stored in a dedicated column.
 
-=== Defining a Derived Property
+===== Defining a Derived Property
 
 Use the `formula` option in the `mapping` block:
 
@@ -43,7 +41,7 @@ class Order {
 <1> `tax` and `total` have no corresponding columns in the table.
 <2> The formula is a raw SQL expression evaluated by the database.
 
-=== Reading Derived Values
+===== Reading Derived Values
 
 Derived properties are populated when an entity is loaded:
 
@@ -55,7 +53,7 @@ println order.tax   // value computed by the database formula
 
 WARNING: Derived properties are read-only. Setting them in Groovy code does not affect the database value — the formula always takes precedence when reloading.
 
-=== Column-Level Formulas (Read/Write Expressions)
+===== Column-Level Formulas (Read/Write Expressions)
 
 For finer control over individual column values, use `read` and `write` expressions on a regular property:
 

@@ -25,10 +25,75 @@ import org.testcontainers.containers.GenericContainer
 import org.testcontainers.shaded.org.awaitility.core.ConditionTimeoutException
 
 import spock.lang.Specification
+import spock.util.environment.RestoreSystemProperties
 
 class DatabaseContainersSpec extends Specification {
 
     private static final String IMAGE = 'registry.example/db:1'
+
+    void 'the build passes postgresContainerVersion to the test JVM, and the Postgres image carries it'() {
+        given:
+        final String version = System.getProperty(DatabaseContainers.POSTGRES_VERSION_PROPERTY)
+
+        expect:
+        version
+        DatabaseContainers.postgresImage == "postgres:${version}"
+    }
+
+    void 'the Postgres image follows the tag it is given'() {
+        expect:
+        DatabaseContainers.postgresImageFor('17') == 'postgres:17'
+        DatabaseContainers.postgresImageFor('16-bookworm') == 'postgres:16-bookworm'
+    }
+
+    void 'a Postgres image without a tag names the system property to set'() {
+        when:
+        DatabaseContainers.postgresImageFor(version)
+
+        then:
+        final e = thrown(IllegalStateException)
+        e.message.contains('postgresContainerVersion')
+
+        where:
+        version << [null, '', '  ']
+    }
+
+    @RestoreSystemProperties
+    void 'without postgresContainerVersion the containers load, and only a Postgres row fails'() {
+        given:
+        System.clearProperty(DatabaseContainers.POSTGRES_VERSION_PROPERTY)
+        final GenericContainer mysql = Mock()
+        final URL[] classpath = System.getProperty('java.class.path').split(File.pathSeparator).collect {
+            new File(it).toURI().toURL()
+        } as URL[]
+        final loader = new URLClassLoader(classpath, ClassLoader.platformClassLoader)
+
+        when: 'the class is loaded afresh, as a spec run outside Gradle loads it, and a spec reads its containers'
+        // var: the closure below captures it, and the feature has a cleanup block
+        var containers = Class.forName(DatabaseContainers.name, true, loader)
+        ['POSTGRES', 'MYSQL', 'MARIADB', 'ORACLE', 'DB2'].each { containers."$it" }
+
+        then:
+        noExceptionThrown()
+
+        when: 'a row of another database starts its container'
+        DatabaseContainers.start(mysql)
+
+        then:
+        1 * mysql.isRunning() >> false
+        1 * mysql.start()
+
+        when: 'a Postgres row starts its container, which no spec has started in that class'
+        containers.start(containers.POSTGRES)
+
+        then:
+        final e = thrown(IllegalStateException)
+        e.message.contains('postgresContainerVersion')
+        !containers.POSTGRES.running
+
+        cleanup:
+        loader.close()
+    }
 
     void 'a row without a container, or with one that is running, starts nothing'() {
         given:
