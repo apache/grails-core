@@ -182,7 +182,7 @@ public class GrailsHibernateQueryUtils {
             if (property instanceof ToOne && !(property instanceof Embedded) && !explicitFetches.contains(property.getName()) &&
                     property.getMapping() != null && property.getMapping().getMappedForm() instanceof PropertyConfig &&
                     ((PropertyConfig) property.getMapping().getMappedForm()).getFetchMode() == FetchMode.JOIN) {
-                queryRoot.fetch(property.getName(), JoinType.LEFT);
+                getOrCreateFetch(queryRoot, property.getName(), JoinType.LEFT);
             }
         }
     }
