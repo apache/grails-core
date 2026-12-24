@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.cfg.domainbinding.generator
 
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
+import grails.gorm.tests.DatabaseContainers
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
 import org.grails.orm.hibernate.cfg.HibernateSimpleIdentity
@@ -46,7 +47,7 @@ import spock.lang.Unroll
 @Requires({ isDockerAvailable() })
 class GrailsSequenceGeneratorEnumSpec extends HibernateGormDatastoreSpec {
 
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16")
+    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer(DatabaseContainers.postgresImage)
 
     @Override
     void setupSpec() {

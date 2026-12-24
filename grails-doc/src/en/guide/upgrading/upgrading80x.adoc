@@ -883,8 +883,8 @@ A GORM datastore implementation outside the Grails repository whose transaction 
 * **GORM for MongoDB builds its indexes when the datastore starts, not when it is created.**
 Creating a `MongoDatastore` no longer connects to MongoDB or builds the declared indexes, whichever constructor creates it, including one given an application's own `MongoClient`. In an application Spring starts the datastore before `BootStrap` runs, so nothing changes there; code that creates a `MongoDatastore` itself and expects its indexes once the constructor returns has to call `start()`, although the first GORM query or save on a datastore nothing has started also starts it. See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] in the GORM for MongoDB guide.
 
-* **GORM for MongoDB rejects Map criterion values that contain `$` keys.**
-`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. MongoDB interprets such a value document as an operator expression rather than as a value. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead.
+* **GORM for MongoDB rejects criterion values that carry MongoDB operator keys.**
+`findWhere`, `findAllWhere`, criteria queries, the `where` DSL and dynamic finders now throw `InvalidDataAccessResourceUsageException` when a `Map` passed as a criterion value contains a key starting with `$` at any level, on any property type including enums. This closes a MongoDB operator injection through nested request parameters such as `?token.$ne=x`. Maps without such keys are still sent as literal subdocument comparisons, so exact matches on `Map` properties, dotted paths and array elements are unchanged, and geospatial criteria are exempt. Code that deliberately passed an operator document through a criteria value should use the native `find(Bson)` API instead. See the security guide section on NoSQL operator injection.
 
 * **GORM for MongoDB no longer ends the index build on a `unique` index over duplicate values.**
 A declared `unique` index that could not be built because documents already shared a value ended the index build with a `DuplicateKeyException`: the indexes declared after it were not built, and with the default synchronous build the application did not start. It is now counted as a failed declaration like any other index the server refuses, logged at `ERROR`, and the build goes on; the application starts without that index. Remove the duplicates and build the index again to create it. See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] in the GORM for MongoDB guide.
@@ -2270,11 +2270,11 @@ changes still requires an update.
 
 ==== 38. jQuery Webjar Upgraded to 4.0.0
 
-The jQuery webjar managed by the `grails-bom` (`org.webjars.npm:jquery`) moves from 3.7.1 to 4.0.0.
+The jQuery webjar managed by the `grails-bom` (`org.webjars.npm:jquery`) moves from 3.7.1 to 4.0.0, and to 4.1.0 in Grails 8.0.2.
 jQuery 4 is a major release: it drops Internet Explorer and other legacy browsers and removes long-deprecated utilities such as `jQuery.trim`, `jQuery.type`, `jQuery.isArray`, `jQuery.isFunction`, `jQuery.proxy`, and `jQuery.isWindow`.
 See the https://jquery.com/upgrade-guide/4.0/[jQuery 4.0 Upgrade Guide] for the complete list of changes.
 
-Because the version is managed by the BOM, any application that references the jQuery webjar without an explicit version picks up 4.0.0 automatically once it adopts the Grails 8 BOM.
+Because the version is managed by the BOM, any application that references the jQuery webjar without an explicit version picks up jQuery 4 automatically once it adopts the Grails 8 BOM.
 This includes the generated create-app welcome page, whose assets have been verified against 4.0.0.
 
 If your application's own JavaScript relies on the removed APIs, migrate those call sites.
@@ -2912,7 +2912,11 @@ class's ABI, so the difference survived even Gradle's compile-classpath normaliz
 downstream of a jar containing precompiled GSPs missed the build cache.
 
 Grails 8 records a `SOURCE_CHECKSUM` of the page source instead, for pages compiled at build time and at
-runtime alike. Identical sources now compile to identical bytes on every machine.
+runtime alike. A source modification time alone no longer changes the precompiled page's bytes.
+`SOURCE_CHECKSUM` is initialized at class loading time, so a checksum change alone leaves the generated
+class's ABI unchanged. Downstream compilation tasks using ABI-based classpath normalization can therefore
+reuse cached results when the generated API is unchanged. Edits to page directives can still change the
+ABI, and tasks that fingerprint the full classpath can still miss the cache.
 
 Runtime reloading, described in
 <<makingChangesToADeployedApplication,Making Changes to a Deployed Application>>, is unaffected: a page is
@@ -4775,6 +4779,49 @@ for template renders:
 Objects passed with `bean` or `collection` are not part of `model`. See
 link:theWebLayer.html#definingInterceptors[Defining Interceptors].
 
+==== 85. GORM for MongoDB Stores a `String` id as an ObjectId
+
+The default of `grails.mongodb.stringIds.defaultStoredAs` changed from `string` to `objectid`. A domain class
+that declares `String id` without a `storedAs` of its own in its `mapping` now persists `_id` as a BSON
+`ObjectId`. By default, Grails 7 wrote it as a BSON `String`.
+
+Application code is unaffected: the `id` property is still the 24-character hex `String`, and `get`,
+`findAllByIdInList`, updates and deletes still accept hex strings. What changes is the BSON type that is written
+to and matched in the database, so new documents get an `ObjectId` `_id`.
+
+This is a data-compatibility change. Documents that Grails 7 saved with a BSON `String` `_id` are no longer matched
+by id lookups. An application whose collections already hold such documents either keeps the previous default:
+
+[source,yaml]
+.application.yml
+----
+grails:
+    mongodb:
+        stringIds:
+            defaultStoredAs: string
+----
+
+or migrates the stored `_id` values to `ObjectId`. Because `_id` is immutable, each document has to be inserted
+again under the converted id rather than updated in place.
+
+A `storedAs` in the `mapping` of a domain class always wins over the global setting. A domain class keyed by a
+natural string value, such as a slug, an email address or a UUID, which is not valid ObjectId hex, should keep its
+`_id` a `String` explicitly:
+
+[source,groovy]
+----
+class UserProfile {
+    String id   // e.g. "jsmith@example.com"
+
+    static mapping = {
+        id generator: 'assigned', storedAs: String
+    }
+}
+----
+
+See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] and
+link:{mongodb5Guide}index.html#idGeneration[Identity Generation] in the GORM for MongoDB guide.
+
 [[grails-8-0-1]]
 === Grails 8.0.1
 
@@ -4859,7 +4906,7 @@ See xref:commandLine#gradleConfigurationCache[Using the Gradle Configuration Cac
 
 ==== Grails Data Plugins Leave the Buildscript Classpath
 
-Builds generated by earlier versions of Grails Forge placed the Grails Data plugin on the Gradle `buildscript` classpath, next to the Grails Gradle plugins, and in `buildSrc` when the build used one:
+Builds generated by earlier versions of Grails Forge or of `grails create-app` placed the Grails Data plugin on the Gradle `buildscript` classpath, next to the Grails Gradle plugins, and in `buildSrc` when the build used one:
 
 [source,groovy]
 .build.gradle (before)
@@ -4895,15 +4942,15 @@ The same applies to `grails-data-hibernate7` and to any other Grails module that
 
 ==== Only Tenants.withoutId runs without a tenant with DISCRIMINATOR multi-tenancy
 
-With `DISCRIMINATOR` multi-tenancy, only `Tenants.withoutId` and `@WithoutTenant` run without a tenant. A tenant id of `default` is a tenant id like any other, whether a `TenantResolver` returns it or it is passed to `Tenants.withId`. Queries return the instances of the tenant `default`, and a saved instance gets the tenant id `default`.
+With `DISCRIMINATOR` multi-tenancy, only `Tenants.withoutId` and `@WithoutTenant` run without a tenant. A tenant id of `default` is a tenant id like any other, whether a `TenantResolver` returns it or it is passed to `Tenants.withId`. Queries return the instances of the tenant `default`, and a saved instance gets the tenant id `default`. Before, a resolver that returned `default` turned tenant isolation off, and request input can lead a resolver to that value, for example `SubDomainTenantResolver` for the host `default.example.com`. See the security guide section on tenant isolation.
 
 * Code that relied on a resolver returning `default` to work with every tenant has to run inside `Tenants.withoutId` or in a method annotated with `@WithoutTenant`. Examples are `SubDomainTenantResolver` on `localhost` during development, and `new FixedTenantResolver()`.
 * With GORM for MongoDB, GORM for Neo4j and GORM's in-memory datastore, queries inside `Tenants.withoutId` still return only the instances of the tenant `default`. There, `Tenants.withoutId` only lets a saved instance keep the tenant id that is set on it.
-* With a numeric tenant id, a resolver that returns `default` now fails, as it does with GORM for Hibernate. Inside `Tenants.withoutId`, GORM for MongoDB, GORM for Neo4j and GORM's in-memory datastore still use `0` for a numeric tenant id.
+* With a numeric tenant id, a resolver that returns `default` now fails, as it does with GORM for Hibernate. Before, GORM for MongoDB, GORM for Neo4j and the in-memory datastore read and wrote the tenant `0` for it. Inside `Tenants.withoutId`, GORM for MongoDB, GORM for Neo4j and GORM's in-memory datastore still use `0` for a numeric tenant id.
 * Inside `Tenants.withoutId`, `Tenants.currentId()` returns `default`, and `Tenants.withCurrent` and `@CurrentTenant` keep running without a tenant. `Tenants.isWithoutId(datastore)` tells whether the current code runs without a tenant id for a datastore, and `Tenants.isWithoutId()` does so for the default datastore. Unlike in Grails 7.0.x, `Tenants.isWithoutId()` looks up that datastore, as `Tenants.currentId()` does, so it throws an `IllegalStateException` when GORM isn't initialized or more than one GORM implementation is configured. Use `Tenants.isWithoutId(datastore)` there.
-* GORM for Hibernate also restricts a collection of a multi-tenant entity to the current tenant when it is loaded lazily or fetched by join, also when it is a many-to-many collection or a query fetches it by join through another association, and `load` and `proxy` of a multi-tenant entity run a query, as `get` does. Like `get`, they return `null` when no instance is found, instead of a proxy that fails when it is used. A collection of a multi-tenant entity that is mapped with `fetch: 'join'` is loaded eagerly with a select of its own instead, and loading one lazily without a current tenant, outside `Tenants.withoutId`, throws `TenantNotFoundException`.
+* GORM for Hibernate also restricts a collection of a multi-tenant entity to the current tenant when it is loaded lazily or fetched by join, also when it is a many-to-many collection or a query fetches it by join through another association, and `load` and `proxy` of a multi-tenant entity run a query, as `get` does. Like `get`, they return `null` when no instance is found, instead of a proxy that fails when it is used. A collection of a multi-tenant entity that is mapped with `fetch: 'join'` is loaded eagerly with a select of its own instead, and loading one lazily without a current tenant, outside `Tenants.withoutId`, throws `TenantNotFoundException`. Before, such a collection could hold the instances of other tenants, and `load` and `proxy` could return one.
 * Before a query on an entity that isn't multi-tenant but has a collection of a multi-tenant entity, directly or through its associations, GORM for Hibernate now calls the `TenantResolver` and activates the filter for the current tenant, so that a collection the query fetches by join is restricted. When there is no current tenant, because the resolver throws a `TenantNotFoundException` or returns `null`, such a query runs as before. Any other exception from the resolver fails the query. A query that the resolver runs on an entity that isn't multi-tenant while GORM resolves the tenant does not call the resolver again. A query on a multi-tenant entity does, so a resolver must not run one.
-* A `TenantResolver` that returns `null` now causes a `TenantNotFoundException`, as a resolver that finds no tenant does, in every multi-tenancy mode.
+* A `TenantResolver` that returns `null` now causes a `TenantNotFoundException`, as a resolver that finds no tenant does, in every multi-tenancy mode. Before, GORM for MongoDB, GORM for Neo4j and the in-memory datastore returned the instances of every tenant, and a saved instance kept a tenant id that was set on it.
 * The `DATABASE` and `SCHEMA` modes are otherwise unchanged.
 
 ==== Lookups by id are restricted to the current tenant with DISCRIMINATOR multi-tenancy
@@ -5048,7 +5095,7 @@ As of Grails 8.0.1, with `grails.plugin.springsecurity.rest.token.storage.jwt.us
 
 ==== A setting makes a sort by an association to a single instance keep every instance with Hibernate 7
 
-With GORM for Hibernate 7, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, read the property through the association path, which Hibernate joins with an inner join. The sort therefore leaves out the instances whose association is `null`. That is unchanged by default. As of Grails 8.0.1, the `grails.gorm.leftJoinAssociationSort` setting, which GORM for Hibernate 5 reads as well, makes a sort by an association to a single instance join the association with a left join, so that such a sort no longer changes which instances a query returns. The setting does not change a sort by a collection, which is described below. To enable it:
+With GORM for Hibernate 7, a sort by a property of an association, such as `Book.list(sort: 'author.name')`, read the property through the association path, which Hibernate joins with an inner join. The sort therefore leaves out the instances whose association is `null`. That is unchanged by default. As of Grails 8.0.1, the `grails.gorm.leftJoinAssociationSort` setting, which GORM for Hibernate 5 reads as well, makes a sort by an association to a single instance join the association with a left join, so that such a sort no longer changes which instances a query returns. The setting changes a sort by a collection only where the query fetches the collection and sorts by an association of its elements, as described below. To enable it:
 
 [source,yaml]
 ----
@@ -5065,10 +5112,10 @@ A sort inside an association block also uses the join type requested for its ful
 * A query that has criteria on the association still joins it for those criteria, with an inner join by default, and the sort uses that join. A join type that a where query, a detached criteria or a dynamic finder requests for the association, as `fetch: [author: JoinType.INNER]` does, is used for the sort as well. So is the left join of a fetch mode, with or without the setting: a sort by an association that a where query, a detached criteria, a dynamic finder or a criteria query fetches with `'join'` or `'eager'`, as in `Book.where { ... }.list(sort: 'author.name', fetch: [author: 'join'])`, or with `join('author')`, now returns the books without an author, as a static `list` with such a fetch already did. GORM for Hibernate 5 leaves them out while the setting is disabled. To leave them out as before, request `fetch: [author: JoinType.INNER]` or `join('author', JoinType.INNER)`, or, with the setting disabled, leave the fetch out.
 * With the setting disabled, `count` on a sorted where query and the `totalCount` of sorted criteria, detached-criteria and static `list` pages now retain the sort's inner joins. They therefore leave out roots without those associations, as the list does; previously they counted those roots too. With the setting enabled, the left joins keep them. A sort through a collection counts a row for each element of the collection, as described below. The count omits the SQL `ORDER BY`, but keeps the joins that affect its rows. Remove the sort from a separate count query to count roots without that sort restriction. `findWhere` and `findAllWhere` now apply their `sort` argument, as they do with Hibernate 5. They ignored it, so `findWhere` returned any of the matching instances. With a sort by a property of an association they leave out the instances without it unless the setting is enabled, like every other sorted query.
 * An inner join that a query requests for an association to a single instance, with `join('author', JoinType.INNER)` or `fetch: [author: JoinType.INNER]`, now also applies to `count()`, to the `totalCount` of a paged list and to a query with projections. They counted or returned the instances without the association, which the list itself leaves out. To count those instances as before, request the join only for the query that lists them.
-* A sort by a property of a collection, such as `sort: 'tags.name'`, works as it does with Hibernate 5 without the setting. It joins the collection with an inner join, with or without the setting, and leaves out the instances whose collection is empty; with Hibernate 5, the setting keeps them. `list` and a criteria query return an instance once for each element of its collection, as with Hibernate 5. A where query, a detached criteria and a dynamic finder return an instance once from the rows that they read; they returned it once for each element. `max` and `offset` page through the rows of the elements, and `count` and the `totalCount` of a paged list count those rows, so a page of a where query can hold fewer instances than its total counts: for two authors with two books each, `Author.where { name ==~ '%' }.list(max: 10, sort: 'books.title')` returns the two authors and a `totalCount` of 4. An association after the collection on the sort path, as in `sort: 'books.publisher.name'`, is joined with an inner join as well, with or without the setting, so a book without a publisher has no row; with Hibernate 5, the setting keeps its row. A query that fetches a collection, as `fetch: [tags: 'join']`, `join('tags')` or a join type requested for the collection do, also one behind an association to a single instance, such as `fetch: ['author.books': 'join']`, returns each instance once, and `count` and the `totalCount` count the instances. When the criteria of the query join a collection as well, with `createAlias`, an association block or a criterion on a property of the collection, `count` and the `totalCount` count the rows of those joins, which the pages go through, as on 8.0.0. Next to `join` of the same collection, as in `join('members'); createAlias('members', 'm', 1); order('m.badge.name')`, they count the rows of the alias as well, as the `totalCount` does with Hibernate 5, where 8.0.0 counted fewer: 2 where this gives 3, for a team with two members and a team with one. A bag that the join of another collection would multiply is loaded after such a query instead, as described for requested join types below, so the query pages through and counts the rows of the other collection. A query that fetches the collection it sorts by with `'join'` or `'eager'`, as in `Author.where { name ==~ '%' }.list(sort: 'books.title', fetch: [books: 'join'])`, sorts through the left join of that fetch, so it also returns the instances whose collection is empty, with or without the setting. For paging without repeated instances, sort by a property of the queried class or of a to-one association instead. `Book.list(sort: 'tags.name')` failed with a `PathException` and now works.
+* A sort by a property of a collection, such as `sort: 'tags.name'`, works as it does with Hibernate 5 without the setting. It joins the collection with an inner join, with or without the setting, and leaves out the instances whose collection is empty; with Hibernate 5, the setting keeps them. `list` and a criteria query return an instance once for each element of its collection, as with Hibernate 5. A where query, a detached criteria and a dynamic finder return an instance once from the rows that they read; they returned it once for each element. `max` and `offset` page through the rows of the elements, and `count` and the `totalCount` of a paged list count those rows, so a page of a where query can hold fewer instances than its total counts: for two authors with two books each, `Author.where { name ==~ '%' }.list(max: 10, sort: 'books.title')` returns the two authors and a `totalCount` of 4. An association after the collection on the sort path, as in `sort: 'books.publisher.name'`, is joined with an inner join as well, so a book without a publisher has no row; with Hibernate 5, the setting keeps its row. A query that fetches a collection, as `fetch: [tags: 'join']`, `join('tags')` or a join type requested for the collection do, also one behind an association to a single instance, such as `fetch: ['author.books': 'join']`, returns each instance once, and `count` and the `totalCount` count the instances. When the criteria of the query join a collection as well, with `createAlias`, an association block or a criterion on a property of the collection, `count` and the `totalCount` count the rows of those joins, which the pages go through, as on 8.0.0. Next to `join` of the same collection, as in `join('members'); createAlias('members', 'm', 1); order('m.badge.name')`, they count the rows of the alias as well, as the `totalCount` does with Hibernate 5, where 8.0.0 counted fewer: 2 where this gives 3, for a team with two members and a team with one. A bag that the join of another collection would multiply is loaded after such a query instead, as described for requested join types below, so the query pages through and counts the rows of the other collection. A query that fetches the collection it sorts by with `'join'`, `'eager'` or `JoinType.LEFT`, as in `Author.where { name ==~ '%' }.list(sort: 'books.title', fetch: [books: 'join'])`, sorts through the left join of that fetch, so it also returns the instances whose collection is empty, with or without the setting. When such a query sorts by an association of the elements, as with `sort: 'books.publisher.name'`, that association is joined with an inner join, which leaves those instances out, unless the setting is enabled: the association is then joined with a left join, and the query keeps them. For paging without repeated instances, sort by a property of the queried class or of a to-one association instead. `Book.list(sort: 'tags.name')` failed with a `PathException` and now works.
 * An `order` inside an association block of a criteria query, such as `author { order('name') }`, now sorts the query by that property of the association, through the join of the block, as with Hibernate 5. It was ignored. This also applies inside `and`, `or` and `not`, and the order keeps its place among the orders of the query. The block of a collection, as in `books { order('title') }`, fetches the collection, so such a query returns each instance once, as on 8.0.0, where Hibernate 5 returns it once for each element. An order in a block that names no property of the association now fails with an `IllegalArgumentException`, as it does outside a block. In a query that selects distinct values of a property, grouped values or aggregates, such as a query with a `distinct`, `groupProperty` or `max` projection, most databases reject an order by a value that the query does not select, so such a query with an order in a block now fails at the database, as with Hibernate 5. Both orders were ignored. Remove such an order to get the previous result.
 * A query that selects a property of an association with `property`, `distinct` or `groupProperty` and sorts by the same property is ordered by the selected value, as before, and so still returns only the instances that have the association. The same holds for a query that selects the association itself and sorts by one of its properties, such as `distinct('author')` with `order('author.name')`.
-* The criteria builder now evaluates the closure of `and`, `or` and `not` itself, as it evaluates every other closure of a criteria query, so an association block inside one of them joins its association as a block outside it does. A join type given to such a block, as in `or { author(1) { ... } }` for a left join, was ignored and is now applied. Without a join type, such a block still joins its association with an inner join, except the block of a self-referencing association, such as `or { manager { ... } }` on an `Employee` with a `manager`: it is now joined with a left join, as it is outside a junction and as with Hibernate 5, so the criteria of the junction can match the instances whose association is `null`. For example, `Employee.withCriteria { or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } }` now also returns Ann when she has no manager, where 8.0.0 left her out. To keep the inner join, give the block the join type `0`, as in `manager(0) { ... }`. A join type that the query requests for the association, before or after the junction, as with `join('manager', JoinType.INNER)` or `createAlias('manager', 'm', 0)`, still applies to a block inside the junction, as with Hibernate 5. For a block inside another block, that is the join type that the query requests for the path of the block, as `join('team.club', JoinType.LEFT)` does for the `club` block of `Player.withCriteria { or { team { club(0) { eq('name', 'Arsenal') } }; eq('name', 'u1') } }`. It also takes the place of a join type that the block gives, as on 8.0.0 and with Hibernate 5, so `join('club', JoinType.LEFT); or { club(0) { eq('name', 'Arsenal') }; isNull('club') }` keeps the left join and returns the teams without a club. Unlike a block outside a junction, such a block does not fetch its association, as on 8.0.0, so `or { books { ... }; tags { ... } }` can restrict by two collections that are bags.
+* The criteria builder now evaluates the closure of `and`, `or` and `not` itself, as it evaluates every other closure of a criteria query, so an association block inside one of them joins its association as a block outside it does. A join type given to such a block, as in `or { author(1) { ... } }` for a left join, was ignored and is now applied. Without a join type, such a block still joins its association with an inner join, except the block of a self-referencing association, such as `or { manager { ... } }` on an `Employee` with a `manager`: it is now joined with a left join, as it is outside a junction and as with Hibernate 5, so the criteria of the junction can match the instances whose association is `null`. For example, `Employee.withCriteria { or { manager { eq('name', 'Ann') }; eq('name', 'Ann') } }` now also returns Ann when she has no manager, where 8.0.0 left her out. To keep the inner join, give the block the join type `0`, as in `manager(0) { ... }`. A block that names an alias, as in `or { manager('m') { ... } }`, keeps the inner join of 8.0.0. A join type that the query requests for the association, before or after the junction, as with `join('manager', JoinType.INNER)` or `createAlias('manager', 'm', 0)`, still applies to a block inside the junction, as with Hibernate 5. For a block inside another block, that is the join type that the query requests for the path of the block, as `join('team.club', JoinType.LEFT)` does for the `club` block of `Player.withCriteria { or { team { club(0) { eq('name', 'Arsenal') } }; eq('name', 'u1') } }`. It also takes the place of a join type that the block gives, as on 8.0.0 and with Hibernate 5, so `join('club', JoinType.LEFT); or { club(0) { eq('name', 'Arsenal') }; isNull('club') }` keeps the left join and returns the teams without a club. Every block of an association uses one join, so the join type of a block inside a junction is also the join type of a later block of the association that names no join type, as with Hibernate 5: after `or { club(1) { eq('name', 'Arsenal') }; eq('name', 'u1') }`, a `club { isNull('name') }` block also matches the teams without a club, where 8.0.0 matched no team. To require the club there as before, leave the join type out of the block inside the junction, or put the block that names no join type before the junction: a block before the junction that names no join type keeps its join, as on 8.0.0 and with Hibernate 5, so `club { isNull('name') }; or { club(1) { eq('name', 'Arsenal') }; eq('name', 'u1') }` still requires a club, and the join type of the block inside the junction is not applied. It is not applied next to a criterion on a dotted property through the association either, such as `isNull('club.name')` before or after the junction, which requires the club as on 8.0.0; request the join type for the query, with `join('club', JoinType.LEFT)`, to have such a criterion match the teams without a club. Unlike a block outside a junction, such a block does not fetch its association, as on 8.0.0, so `or { books { ... }; tags { ... } }` can restrict by two collections that are bags.
 
 ==== A join type requested for an association is always applied with Hibernate 7
 
@@ -5090,7 +5137,7 @@ Data service methods named like dynamic finders, such as `findByTitle`, `findAll
 * In a criteria query, a join requested inside an association block is relative to that block: `team { join('club', JoinType.INNER) }` applies to `team.club`, as with Hibernate 5. A join type requested inside an association block of a where query or a detached criteria is still ignored, as with Hibernate 5. An explicitly requested join type is kept when a subsequent block of that association uses its default type, so placing `join('author', JoinType.LEFT)` before or after `author { ... }` has the same result.
 * Bulk operations honor join types requested inside subqueries. They select matching root identifiers using the same join restrictions and tenant filters as a select query, then modify those identifiers in batches. Deletes through a join table use that filtered identifier selection as well, so an owner with only another tenant's elements is not deleted. Each batch is a statement of its own, so a database that checks a foreign key when a statement ends, such as PostgreSQL, refuses a `deleteAll` with a join type requested through a join table when more than 500 of the instances refer to each other in a ring, where the delete removed them in one statement before. To delete them as before, do not request the join type.
 * Static `list` can fetch a nested collection together with its owner, for example `Player.list(fetch: ['team.players': 'join'], max: 2)`. A requested bag fetch that would be multiplied by another collection join is initialized separately before the result is returned. This preserves complete bag contents without repeated elements, but can issue one extra query per root and deferred collection. Such a `list` lists each instance once, as with Hibernate 5, also when it sorts by another collection, as in `Team.list(max: 2, sort: 'trophies.name', fetch: [members: 'join'])`: `max` and `offset` then page through the rows of the join of the sort and `totalCount` counts those rows, so a two-row page can hold a single instance. 8.0.0 paged through the instances there and held each element of the bag once for each element of the sorted collection. With a join type in the `fetch` argument, as in `Team.list(max: 2, sort: 'trophies.name', fetch: [members: JoinType.LEFT])`, 8.0.0 listed the instance once for each row of the sort instead: with a team A that has two trophies and a team B that has one, the pages were `[A, A]` and `[B]`, and the list without `max` held A, A and B. Such a list now lists each instance once. The existing restriction on fetching two bags together remains.
-* A query that fetches a collection and sorts by an association of its elements, such as `Team.createCriteria().list { join('players'); order('players.contract.name') }`, now loads the collection after the query, so it holds all of its elements. The inner join of the sort left the players without a contract out of the fetched collection. The same holds for `join` with a join type, for a detached criteria and a where query, for a dynamic finder with `fetch: [players: 'join']`, for the `fetch` argument of a criteria `list`, and for a static `list` whose `fetch` argument has a join type or fetches a collection declared as `Collection`. The query still returns only the teams with a player that has a contract, and the total of a page counts those teams. `max` and `offset` page through those teams as well, as when the query fetched the collection: the query reads the rows of all of them and the page is taken from the teams, so such a page is not limited in SQL. The same holds when the list fetches a longer path through the collection, as with `fetch: ['players.agent': JoinType.LEFT]`. This can issue one query per returned instance. A `scroll` with a left join of the collection, as in `join('players', JoinType.LEFT)`, still fetches it with the query, as before, so the collection of an instance that it returns holds only the elements with the association, also with a left join of a longer path through the collection, as in `join('players.agent', JoinType.LEFT)`, as with Hibernate 5, where 8.0.0 left that collection to be read. A `scroll` whose `join` of the collection, or of a longer path through it, has no join type or an inner join leaves the collection to be read, so it holds all of its elements, as with Hibernate 5; 8.0.0 fetched it for `join('players')` and held only the elements with the association. A static `list` that fetches a `Set` or a `List` with `'join'` or `'eager'` and sorts in this way is unchanged: its collection still holds only the elements with the association. To get the complete collection there, give the `fetch` argument a join type, as in `Team.list(sort: 'players.contract.name', fetch: [players: JoinType.LEFT])`.
+* A query that fetches a collection and sorts by an association of its elements, such as `Team.createCriteria().list { join('players'); order('players.contract.name') }`, now loads the collection after the query, so it holds all of its elements. The inner join of the sort left the players without a contract out of the fetched collection. The same holds for `join` with a join type, for a detached criteria and a where query, for a dynamic finder with `fetch: [players: 'join']`, for the `fetch` argument of a criteria `list`, and for a static `list` whose `fetch` argument has a join type or fetches a collection declared as `Collection`. The query still returns only the teams with a player that has a contract, and the total of a page counts those teams. `max` and `offset` page through those teams as well, as when the query fetched the collection: the query reads the rows of all of them and the page is taken from the teams, so such a page is not limited in SQL. The same holds when the list fetches a longer path through the collection, as with `fetch: ['players.agent': JoinType.LEFT]`. This can issue one query per returned instance. A `scroll` with a left join of the collection, as in `join('players', JoinType.LEFT)`, still fetches it with the query, as before, so the collection of an instance that it returns holds only the elements with the association, also with a left join of a longer path through the collection, as in `join('players.agent', JoinType.LEFT)`, as with Hibernate 5, where 8.0.0 left that collection to be read. A `scroll` whose `join` of the collection, or of a longer path through it, has no join type or an inner join leaves the collection to be read, so it holds all of its elements, as with Hibernate 5; 8.0.0 fetched it for `join('players')` and held only the elements with the association. A static `list` that fetches a `Set` or a `List` with `'join'` or `'eager'` and sorts in this way is unchanged: its collection still holds only the elements with the association, unless the setting is enabled, whose left join of the association keeps every element. To get the complete collection there, give the `fetch` argument a join type, as in `Team.list(sort: 'players.contract.name', fetch: [players: JoinType.LEFT])`.
 * `findWhere` and `findAllWhere` with a join type in the `fetch` argument and without a `sort` still apply an entity graph given as the `jakarta.persistence.loadgraph` or `jakarta.persistence.fetchgraph` hint. The graph can be given as text as well. When the graph names a collection, also in a subgraph, next to a collection that the `fetch` argument fetches, and one of the two is declared as `Collection`, or is a `List` that Hibernate maps as a bag, as with `@Bag`, the collection of the `fetch` argument is loaded after the query, which can issue one query per returned instance. A call with a `sort` applies no entity graph, as 8.0.0 applied none to a sorted call and as with Hibernate 5, which applies none to `findWhere` and `findAllWhere`: the associations that the graph names are left to be read, a bag that the graph names holds each element once, and the pages are those of the call without the graph. A graph that itself names two such collections still fails with a `MultipleBagFetchException`, as before.
 * A call on a named connection, such as `Book.secondary.list(fetch: [author: JoinType.INNER])`, keeps that connection when applying the requested join. This also holds for `findWhere`, `findAllWhere`, paged totals, and a `list` that fetches a nested association or a bag next to a sort. These calls could previously read the default connection instead.
 * `findWhere` and `findAllWhere` with a `sort` hand a `fetchSize` argument of zero or less to the JDBC driver, as they do without a sort and as with Hibernate 5. They left it out. The driver reads some of these values, as MySQL streams the rows for `Integer.MIN_VALUE`, and rejects others, as H2 rejects a negative fetch size. Remove a fetch size that is not positive from such a call to keep the former result. Such a `fetchSize` also takes the place of a positive `org.hibernate.fetchSize` hint, with and without a join type in the `fetch` argument, as with Hibernate 5, which reads no fetch size hint there, so `fetchSize: 0` with the hint `10` runs with the default fetch size of the driver, where 8.0.0 used 10.
@@ -5263,8 +5310,9 @@ This widens what users can do: a user with the role on the left now also has the
 `request.JSON`, `JSON.parse` and the `JSONObject` and `JSONArray` constructors that take a `String` no longer convert an
 unquoted value of more than 1,000 characters to a number. Such a value is kept as a `String`, as a value that isn't a
 number is. Previously it was converted to a number, usually a `BigInteger` or a `BigDecimal`. An application that reads
-numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. Numbers of up to
-1,000 characters are converted as before.
+numbers that long can convert the `String` with `new BigDecimal(value)` or `new BigInteger(value)`. The conversion
+takes time that grows with the square of the length, so limit the length of a value from a request before converting
+it. Numbers of up to 1,000 characters are converted as before.
 
 ==== A text of more than 1,000 characters is not bound to a BigDecimal, BigInteger or Number property
 
@@ -5417,3 +5465,189 @@ again, and the property is passed on as it is without the configuration cache. G
 configuration, now takes effect on the first run instead of when the configuration is next calculated.
 * No compatibility setting is needed: the properties are passed on as the plugin passes them without the configuration
 cache and as Grails 7 passes them. To keep the earlier result, leave the property out of the command.
+
+==== The `@info.app.*@` tokens get the version that the build script sets, however early `processResources` is realized
+
+`processResources` replaces the `@info.app.name@`, `@info.app.version@` and `@info.app.grailsVersion@` tokens in the
+resources, such as `application.yml`. It read the name and version of the project when the task was configured, which
+is when the build first realizes it. A build script that realized the task before it set `version`, for example with
+`tasks.withType(ProcessResources) { ... }` or `tasks.named('processResources').get()` above `version = '1.2.3'`, got
+`unspecified` as `info.app.version`, and so as the version of `grailsApplication.metadata`, with and without the
+configuration cache.
+
+As of Grails 8.0.1 `processResources` reads the tokens when it runs, so it gets the version that the build script sets,
+however early the build realizes the task. The values of the tokens are still the inputs of the task, under the same
+names.
+
+* A build that sets `version` in `gradle.properties`, as a generated application does, or before it realizes
+`processResources`, gets the same values as before.
+* No compatibility setting is needed: `unspecified` is the version of a build that sets none, and the token now gets
+the version that the build sets.
+
+==== The database cleanup settings given to Gradle reach the tests
+
+The guide turns on the cleanup report and the placement check of `@DatabaseCleanup` with
+`./gradlew integrationTest -Dgrails.testing.cleanup.debug=true -Dgrails.testing.cleanup.validate=true`. The Grails
+Gradle plugin passes a `grails.` system property given to Gradle on to the tests without that prefix, here as
+`testing.cleanup.debug` and `testing.cleanup.validate`, but the cleanup read only the full names, so the command printed
+no report and checked nothing. As of Grails 8.0.1 the cleanup also reads the names without the prefix, when the tests
+do not get the property under its full name.
+
+* With `-Dgrails.testing.cleanup.validate=true` given to Gradle, a specification that has `@DatabaseCleanup` on a method
+that is not a feature method, such as `setup()` or `cleanupSpec()`, and not on its class, now fails with an
+`IllegalStateException` that names the method. Previously it ran, and the annotation on that method had no effect.
+Move the annotation to the feature methods that need the cleanup, or to the class.
+* With `-Dgrails.testing.cleanup.debug=true` given to Gradle, the tests now print the cleanup report after each cleanup.
+* A property that the tests get under its full name decides, as before, whatever is given to Gradle: one that a test
+task sets with `systemProperty('grails.testing.cleanup.validate', 'false')`, or one given to an IDE's test runner as a
+JVM option. To keep the earlier result, leave the property out of the Gradle command, or set it to `false` on the test
+task.
+* With the validation on, a feature method annotated with `@DatabaseCleanup` is now accepted. The check compared the
+names of the features with the names of the methods that Spock generates for them, so it rejected every annotated
+feature method, also when the validation was turned on under the full name.
+
+No compatibility setting is needed to keep the earlier result: the two properties already turn the report and the check
+on and off, and a test task that sets one to `false` under its full name keeps it off.
+
+==== An incremental compile keeps every artefact of a plugin in `grails-plugin.xml`
+
+When a plugin is compiled incrementally, in an IDE or with Gradle's incremental Groovy compilation, or when a module
+with more than one plugin descriptor is built, Grails updates the `META-INF/grails-plugin.xml` that an earlier
+compilation wrote. That update could leave artefacts out. An artefact compiled after a descriptor that was written
+without any artefacts was not added, because the descriptor had no `<resources>` element to add it to. When one update
+added several artefacts, every entry it wrote named the last of them, so the others were missing. Grails registers the
+artefacts that the `<resource>` elements list, so such an artefact was not registered at runtime until a clean build.
+
+As of Grails 8.0.1 the update lists every artefact, as a clean build does. It also writes list values such as
+`loadAfter` and the layout as a clean build writes them, and keeps elements, attributes and namespace declarations
+that were added to the descriptor by hand.
+
+* A plugin built from clean is unaffected.
+* A build that cleaned the plugin to get all of its artefacts registered no longer needs to.
+* No setting keeps the earlier result, which differed from a clean build of the same sources.
+
+==== The Spring Security plugin responds with 503 until the application has started
+
+When the application runs in an embedded server, the Spring Security plugin now answers every request, including requests for static resources, with `503 Service Unavailable` until the application has started, that is, until every plugin has been initialized and the `BootStrap` classes have run. Previously the requests that the server received before the plugin had built its filter chains were served without any security applied. See the Requests that arrive before startup section of the Spring Security plugin's <<core-filters,Filters>> documentation.
+
+* Requests the application sends to itself from `BootStrap` get the `503`. Send them from an `ApplicationRunner` or a listener for `ApplicationReadyEvent` instead.
+* A load balancer or Kubernetes check that only tests whether the port is open passes while the plugin still answers with `503`. Point readiness checks at Spring Boot's `/actuator/health/readiness` instead, and give that URL a rule that allows anonymous access.
+* To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`. The requests received before the plugin has built the filter chains are then served without any security applied, as before, so only do this when nothing the application serves during startup needs to be secured.
+
+[[grails-8-0-2]]
+=== Grails 8.0.2
+
+==== Subqueries in MongoDB where queries
+
+MongoDB now runs a subquery used on the right of a comparison or in `inList` / `notIn`, including aggregate subqueries such as `Person.where { age > avg(age) }`. It previously compared the subquery object instead of its result. `deleteAll()` and `updateAll()` now select the same rows as the corresponding read; in particular, `where { age != max(age) }.deleteAll()` previously deleted every row.
+
+Comparisons and membership follow SQL null semantics, also under negation: a comparison against an empty subquery matches no rows, and a comparison with a non-null subquery result leaves out documents without a value for the property. Unsupported subquery forms fail with `InvalidDataAccessResourceUsageException`. A subquery uses its own connection; use `withConnection` when it should run on a named connection. See link:../ref/Domain%20Classes/where.html[where] for the supported forms and limitations.
+
+==== A nested object is bound by its own white list in the permissive mode
+
+As of Grails 8.0.2, in the permissive mode, which is the default, an object that is bound as a property of another object is bound by its own generated white list again, as it was in Grails 7. In Grails 8.0.0 and 8.0.1 every key of the nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection.
+
+* The properties that the white list of the nested class leaves out, such as the `dateCreated` and `lastUpdated` of a domain class, are no longer bound from the nested value. A client that sends back the JSON it was given, with those keys in it, no longer overwrites them.
+* A key that names a property with a getter and no setter is ignored. In Grails 8.0.0 and 8.0.1 it left a `Cannot set read-only property` binding error on the nested object, so that a later `validate()` or `save()` of the owner could fail.
+* An `include` list entry of `item.*` no longer binds every key of the nested value. It binds what the white list of the nested class allows, as naming `item` does.
+* To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
+* With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
+
+==== A GSP error names the line of the page it is on
+
+The line that an error in a GSP names was wrong for many pages. As of Grails 8.0.2 it is the line of the page:
+
+* An expression, a tag or a scriptlet on the last line of a page that does not end with a line break was reported on line 1. It is reported on the last line.
+* What follows a `<%-- --%>` or `%{-- --}%` comment could be reported on an earlier line than it is on, also after a comment of one line, and by more the longer the comments before it are. It is reported where it is.
+* After an expression, a scriptlet or a tag attribute that spans several lines, an error the compiler finds and the line a stack trace is mapped to were later than the line they are on, by the line breaks inside it. They are on their line. An error inside a scriptlet or an expression of several lines, and the line a stack trace inside a scriptlet is mapped to, are the line of the page the code is on, not the line the scriptlet or the expression starts on. This holds for a `%{ }%` scriptlet too, whose line breaks still end no statement, except after a `/` or the word `assert` in its code, also in a string or a quoted name such as `m.'assert'` (a name that only contains assert, such as `assertValid`, does not count): up to the end of the scriptlet, or to a line break of HTML in it such as `<br>`, they are the line that `/` or `assert` is on. An error on the line after one whose code ends with a backslash is reported on the line of the backslash.
+* In a page whose generated class has more than 1,000 lines, an error could be reported on a line that is not its own, and an error near the end of such a page on line 1. They are right for a page of any length.
+* What is only found where the page ends, such as a tag or a block that is never closed, was reported on line 1 for a page that ends with a line break. It is reported on the last line of the page.
+* An expression that is never closed, `${` without its `}`, was reported on the line the text in front of it starts on. It is reported on the line the expression starts on.
+* A bracket that closes nothing in an expression, as in `${a]}`, failed with an `EmptyStackException`. It is a compile error that names its line.
+
+This is the line in the message of a `GroovyPagesException` and of a `GrailsTagException` (`on line [12]`, `[/book/show.gsp:12]`) and what their `getLineNumber()` returns. What a page renders is not changed. A precompiled page carries these lines, as arguments in its class and in the table of lines beside it, so the compiled pages of an application differ from those of earlier versions for the same source; they are compiled again when the application is built.
+
+A line of a page ends with a line feed. A carriage return by itself ends no line of a page, so a page that has carriage returns and no line feeds is one line, and every error in it is on line 1.
+
+A test that asserts the line of a GSP error asserts the line of the page instead.
+
+==== Work That Outlives Its Request Runs Outside a Request Once the Request Has Completed
+
+Since Grails 8.0.0, work started during a request, such as a `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request, which Grails 7 gave only to the tasks of `WebPromises`. Work that outlived the request kept it after the container had recycled the request, so code in it that finds the request through `GrailsWebRequest.lookup()` failed, with Tomcat with `IllegalStateException: The request object has been recycled and is no longer associated with this facade`. Binding a `Map` to a domain class, as `new Book(title: 'Grails')` does, recorded that exception as a binding error.
+
+As of Grails 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()` returns `null` in such work once the container is done with the request, as in Grails 7, so data binding and other code that finds the request through it behave as they do outside a request. Work that only starts after that runs without a web request.
+
+* Work that runs while the request is live, or while its asynchronous processing is in progress, still has the request.
+* With a promise factory that the application adds, such as RxJava's, a task or a callback of a `WebPromises` promise takes the web request only when it runs, so one that runs once the request has been recycled still fails before its code runs, as in 8.0.0 and 8.0.1.
+* The request and the response themselves, and what the work took from them, can still not be used once the request has completed. Neither can the web request that `RequestContextHolder` holds, which stays bound until the work ends.
+* The Mail plugin finds the request through `lookup()` when it renders a view, so in such work it renders as outside a request once the request has completed, as in Grails 7: in the default locale unless the mail sets one with `locale`, and a relative view path fails with `IllegalArgumentException`, which the default event bus only logs, so a mail that a subscriber sends is lost. In 8.0.0 and 8.0.1 it read the locale and the controller through the web request that `RequestContextHolder` holds, which failed with Tomcat and Jetty. Undertow clears the attributes of a request when it completes it, so there a relative view path failed as it does now, but the mail was rendered in the locale of the request's `Accept-Language` header rather than in the default locale. Where such a mail relies on the locale or the controller of the request, take the locale while the request is live and pass it with `locale(...)`, and use an absolute view path.
+* A workaround that drops the request at the start of such work, such as `RequestContextHolder.resetRequestAttributes()` in a task or a subscriber, is no longer needed for code that finds the request through `lookup()`, such as data binding and the views of the Mail plugin. Keep it for work that keeps its web request as in 8.0.0 and 8.0.1, as Grails cannot tell that the request it was started during has completed:
+** work of standalone `WebPromises` when the async plugin is not active;
+** work started during a request whose asynchronous processing ends with `complete()` rather than with a dispatch: on Jetty, processing started by a controller's `startAsync()` or by the servlet API's `request.startAsync()`, and on Tomcat, processing started by `request.startAsync()` that completes before the dispatch that started it returns;
+** on Jetty, work started during a request that sends an error, or that an exception ends, that no error page answers.
+* No setting keeps the earlier result: the web request that `lookup()` returned could no longer reach its request.
+
+=== Grails 8.0.3
+
+==== Log4j 2.25.6 serializes log events and messages in a new form
+
+Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the `serialVersionUID` of `ParameterizedMessage`, `ObjectArrayMessage` and `SortedArrayStringMap`, the map that holds the data of a `MapMessage` such as `StringMapMessage` and the context data of a `Log4jLogEvent`. An object serialized by Log4j 2.25.5 or earlier that contains any of these classes cannot be deserialized by 2.25.6, and one serialized by 2.25.6 cannot be deserialized by 2.25.5 or earlier (failing with an `InvalidClassException`). This includes every `Log4jLogEvent`, whatever its message. A `SimpleMessage` or an `ObjectMessage` serialized on its own is read by both versions.
+
+Logging with the default setup of a Grails application is not affected on its own: it logs with Logback, and has only `log4j-api` and `log4j-to-slf4j` from Log4j, which pass log calls to SLF4J and serialize nothing. However, an application is affected if its resolved Log4j version crosses between 2.25.5 (or earlier) and 2.25.6 and it uses Java serialization for affected classes in either of two ways:
+
+* with `log4j-core` on its classpath (for example through `spring-boot-starter-log4j2`), by serializing log events with the deprecated `SerializedLayout` (such as a `SocketAppender` sending events to another JVM) or writing `LogEvent` instances with an `ObjectOutputStream`, or
+* regardless of the logging backend (including with only `log4j-api` on the classpath), by directly serializing affected `log4j-api` types such as `ParameterizedMessage`, `ObjectArrayMessage`, `MapMessage` (including `StringMapMessage`) or `SortedArrayStringMap` with an `ObjectOutputStream` to a file, a database, a cache, a message queue or a socket.
+
+An affected application has to:
+
+* upgrade the applications that serialize affected events or messages together with those that deserialize them, since neither version reads the form of the other,
+* let the applications that deserialize them process the affected events and messages that are still queued, or delete those, before it upgrades, and
+* read stored serialized graphs containing affected classes that it still needs with Log4j 2.25.5 or earlier before it upgrades, for example to write them out with a text or JSON layout.
+
+==== Jackson 2.23 and 3.3 reject overlong UTF-8 in JSON
+
+Grails 8.0.3 manages Jackson 2.23.1 and Jackson 3.3.1, which fail on JSON bytes that encode a character in more bytes than UTF-8 allows, such as `C0 AF` for `/`, or that encode a code point above `U+10FFFF`. Jackson 2.22.4 and 3.2.4, which Grails 8.0.1 and 8.0.2 manage, read them in a string value without an error. In a property name, Jackson 2.22.4 read them too, and Jackson 3.2.4 already failed with a `StreamReadException`. This affects only JSON that an application reads with Jackson, with a mapper of its own, the `JsonMapper` that Spring Boot configures, or through a library. Grails binds JSON requests with a parser of its own.
+
+Jackson 3 throws a `StreamReadException`, also when a `JsonMapper` reads a string with such bytes into a property of a bean. Jackson 2 throws a `JsonParseException`. When an `ObjectMapper` of Jackson 2 reads a string with such bytes into a property of a bean, it wraps the `JsonParseException` in a `JsonMappingException`, as it already did for other invalid UTF-8. A `catch` of `JsonProcessingException` covers both Jackson 2 exceptions.
+
+==== Jackson 3.3 writes a `null` that `NON_DEFAULT` on a class left out
+
+With `@JsonInclude(JsonInclude.Include.NON_DEFAULT)` on a class, Jackson leaves out a property whose value is the one it has in an instance made with the default constructor. When that value is not `null` and the property is `null`, Jackson 3.3.1, which Grails 8.0.3 manages, writes the property as `null`, as Jackson 2 does. Jackson 3.2.4, which Grails 8.0.1 and 8.0.2 manage, left it out. For a class with `String name = "x"` and `int count = 5`, an instance whose `name` is `null` is written as `{"name":null}`, where Jackson 3.2.4 wrote `{}`. `NON_DEFAULT` on a property, or as the default inclusion of a `JsonMapper`, writes the same as before. This affects only JSON that an application writes with Jackson 3; the JSON converters and JSON views of Grails do not use Jackson.
+
+==== The MongoDB driver hides credentials and options in `ConnectionString.toString()`
+
+Grails 8.0.3 manages the MongoDB Java driver 5.16.0. Since driver 5.15.0, `ConnectionString.toString()` replaces the user name, the password and the value of each option with `<hidden>`, and writes the names of the options in lower case: for `mongodb://user:secret@db.example.com/app?authSource=admin` it returns `mongodb://<hidden>:<hidden>@db.example.com/app?authsource=<hidden>`. Driver 5.12.0, which Grails 8.0.1 and 8.0.2 manage, returned the string as it was given. GORM passes the `ConnectionString` itself to the driver, so its connections are not affected. An application that turns a `ConnectionString` into a string to connect with, or to pass to another client, gets the string as it was given from `getConnectionString()`.
+
+==== `length` on the id in `MappingBuilder.orm` sizes the id column with Hibernate 5
+
+As of Grails 8.0.3, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.
+
+==== With SCHEMA multi-tenancy and Hibernate 5, a tenant schema that cannot map an association fails with a message that names the schema
+
+As of Grails 8.0.3, with GORM for Hibernate 5 and `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map, such as an entity that is not `MultiTenant` and declares no datasource, fails with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out (issue https://github.com/apache/grails-core/issues/14345[#14345]). Before, the message named the table and the class and not the schema.
+
+The exception is still Hibernate's `MappingException`, at startup and from `addTenantForSchema`, with the original as its cause, so no code has to change. No application that started on 8.0.2 stops starting, and none that failed starts. A `hasOne` keeps the message of Hibernate, `persistent class not known`. Make the target `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
+
+==== Bulk deleteAll and updateAll reject max and offset with Hibernate 5
+
+With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
+
+To keep writing every matching row, as before, call `deleteAll()` or `updateAll(Map)` on the query before `max` or `offset` are applied to it; a criteria cannot drop them once they are set. To limit the rows written, select the ids first, with the limit on that query, and delete or update by id:
+
+[source,groovy]
+----
+List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
+Person.where { id in ids }.deleteAll()
+----
+
+==== `JsonSlurper` reads an integer beyond the range of a `long` as a `BigInteger`
+
+Grails 8.0.3 manages Groovy 5.1.5, whose `JsonSlurper` returns a `BigInteger` for a JSON integer below `-9223372036854775808` or above `9223372036854775807`. With Groovy 5.1.4, which Grails 8.0.1 and 8.0.2 manage, the default parser returned a `Long` with a different value, without an error: `9223372036854775808` was read as `-9223372036854775808`. Integers in the range of a `long` are read as before.
+
+Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a command object, so the binding of such an integer changes too:
+
+* A `Long` property is not bound and gets a `typeMismatch` error. It was bound to the different value, without an error.
+* A `BigInteger`, `BigDecimal`, `Double` or `String` property is bound to the value that was sent, a `Double` to its precision. It was bound to the different value.
+* A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
+
+Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.

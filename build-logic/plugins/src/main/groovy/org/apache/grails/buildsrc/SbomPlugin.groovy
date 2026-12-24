@@ -81,6 +81,10 @@ class SbomPlugin implements Plugin<Project> {
                     id : 'CC0-1.0',
                     url: 'https://creativecommons.org/publicdomain/zero/1.0/'
             ],
+            'CDDL-1.0'    : [
+                    id : 'CDDL-1.0',
+                    url: 'https://opensource.org/license/cddl-1-0/'
+            ],
             'MIT'         : [
                     id : 'MIT',
                     url: 'https://opensource.org/license/mit/'
@@ -110,7 +114,8 @@ class SbomPlugin implements Plugin<Project> {
             'pkg:maven/com.oracle.coherence.ce/coherence-bom@25.03.1?type=pom': 'UPL-1.0', // does not have map based on license id
             'pkg:maven/com.oracle.coherence.ce/coherence-bom@25.03.2?type=pom': 'UPL-1.0', // does not have map based on license id
             'pkg:maven/com.oracle.coherence.ce/coherence-bom@22.06.2?type=pom': 'UPL-1.0', // does not have map based on license id
-            'pkg:maven/jline/jline@2.14.6?type=jar'                           : 'BSD-2-Clause', // maps incorrectly because of https://github.com/CycloneDX/cyclonedx-core-java/issues/205
+            'pkg:maven/javax.annotation/javax.annotation-api@1.3.2?type=jar'  : 'CDDL-1.0', // "CDDL + GPLv2 with classpath exception" has no SPDX id, so the sbom had no license
+            'pkg:maven/jline/jline@2.14.6?type=jar'                           : 'BSD-3-Clause', // maps incorrectly because of https://github.com/CycloneDX/cyclonedx-core-java/issues/205
             'pkg:maven/opensymphony/sitemesh@2.6.0?type=jar'                  : 'OpenSymphony', // custom license approved by legal LEGAL-707
             'pkg:maven/org.antlr/antlr4-runtime@4.7.2?type=jar'               : 'BSD-3-Clause', // maps incorrectly because of https://github.com/CycloneDX/cyclonedx-core-java/issues/205
             // mongo-java-server declares only "The BSD License" so it maps to BSD-4-Clause for the same
@@ -326,9 +331,10 @@ class SbomPlugin implements Plugin<Project> {
                         // components[*]
                         def comps = (bom instanceof Map && bom.components instanceof List) ? bom.components : []
                         comps.each { c ->
-                            // .licenses => choose a license that is compatible with ASF policy if multiple licensed
-                            if (c instanceof Map && c.licenses instanceof List && !(c.licenses as List).empty) {
-                                def chosen = pickLicense(logger, projectName, sbomComponent.get(), c['bom-ref'] as String, c.licenses as List)
+                            // .licenses => choose a license that is compatible with ASF policy if multiple licensed,
+                            // or apply the license mapping to a dependency whose license cyclonedx could not read
+                            if (c instanceof Map && ((c.licenses instanceof List && !(c.licenses as List).empty) || LICENSE_MAPPING.containsKey(c['bom-ref'] as String))) {
+                                def chosen = pickLicense(logger, projectName, sbomComponent.get(), c['bom-ref'] as String, (c.licenses ?: []) as List)
                                 if (chosen != null) {
                                     c.licenses = [chosen]
                                 }
