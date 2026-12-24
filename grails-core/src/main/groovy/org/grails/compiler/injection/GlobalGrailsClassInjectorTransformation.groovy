@@ -53,6 +53,7 @@ import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.ast.stmt.Statement
+import org.codehaus.groovy.control.CompilationFailedException
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.ResolveVisitor
 import org.codehaus.groovy.control.SourceUnit
@@ -650,7 +651,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         } else if (!constructorArguments.isEmpty() && !type.isArray() &&
                 renderedArguments.every { String rendered -> rendered != null }) {
             declaration = "bean('${name}') { new ${typeName}(${renderedArguments.join(', ')}) }"
-        } else if (type != null && constructorArguments.isEmpty()) {
+        } else if (type != null && !type.isArray() && constructorArguments.isEmpty()) {
             declaration = Introspector.decapitalize(simpleName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
         } else {
             declaration = "bean('${name}', ${typeName}) { ... }"
@@ -665,6 +666,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     private static String simpleTypeName(ClassNode type) {
         ClassNode resolved = type.redirect()
+        if (resolved.isArray()) {
+            return simpleTypeName(resolved.componentType) + '[]'
+        }
         String name = resolved.nameWithoutPackage
         ClassNode outer = resolved.outerClass
         if (outer != null && name.startsWith(outer.nameWithoutPackage + '$')) {
@@ -675,6 +679,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     private static String resolveTypeName(ClassExpression typeExpression, ClassNode classNode, SourceUnit source) {
         ClassNode resolved = typeExpression.type.redirect()
+        if (resolved.isArray()) {
+            return resolveTypeNameFromAst(resolved, classNode, source)
+        }
         String written = writtenTypeReference(typeExpression, source)
         if (written != null) {
             String canonicalName = resolved.name.replace('$', '.')
@@ -728,6 +735,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     }
 
     private static String resolveTypeNameFromAst(ClassNode resolved, ClassNode classNode, SourceUnit source) {
+        if (resolved.isArray()) {
+            return resolveTypeNameFromAst(resolved.componentType.redirect(), classNode, source) + '[]'
+        }
         String simpleName = simpleTypeName(resolved)
         if (shortNameResolvesTo(resolved, classNode, source)) {
             return simpleName
@@ -873,7 +883,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             Class.forName(className, false, loader)
             return true
         }
-        catch (ClassNotFoundException | LinkageError ignored) {
+        catch (ClassNotFoundException | LinkageError | CompilationFailedException ignored) {
             return false
         }
     }
