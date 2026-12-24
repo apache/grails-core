@@ -20,10 +20,16 @@ package org.grails.orm.hibernate.query;
 
 import java.io.ObjectStreamException;
 import java.io.Serializable;
+import java.util.Collections;
 import java.util.List;
 
+import org.springframework.context.ApplicationEventPublisher;
+
+import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.event.PostQueryEvent;
+import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.orm.hibernate.GrailsHibernateTemplate;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 
@@ -37,12 +43,18 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
     private final GrailsHibernatePersistentEntity entity;
     private final int max;
     private final int offset;
+    // the count of the list of a static list, see countHqlOf
+    private final String countHql;
+    // the template that counts the total of a criteria query, see getTotalCount
+    private final transient GrailsHibernateTemplate template;
 
     public HibernatePagedResultList(HibernateQuery query) {
         super(query);
         this.entity = query.getEntity();
         this.max = resolveMax(query);
         this.offset = resolveOffset(query);
+        this.countHql = null;
+        this.template = null;
     }
 
     public HibernatePagedResultList(Query query) {
@@ -50,6 +62,8 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.entity = (GrailsHibernatePersistentEntity) query.getEntity();
         this.max = resolveMax(query);
         this.offset = resolveOffset(query);
+        this.countHql = countHqlOf(entity, query);
+        this.template = null;
     }
 
     public HibernatePagedResultList(GrailsHibernateTemplate template, GrailsHibernatePersistentEntity entity, Query query) {
@@ -57,6 +71,8 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.entity = entity;
         this.max = resolveMax(query);
         this.offset = resolveOffset(query);
+        this.countHql = countHqlOf(entity, query);
+        this.template = template;
     }
 
     public HibernatePagedResultList(GrailsHibernateTemplate template, PersistentEntity entity, Query query) {
@@ -70,6 +86,8 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
         this.offset = offset;
         this.totalCount = totalCount;
         this.resultList = resultList;
+        this.countHql = null;
+        this.template = null;
     }
 
     public GrailsHibernatePersistentEntity getEntity() {
@@ -92,6 +110,25 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
             Query query = getQuery();
             if (query == null) {
                 totalCount = 0;
+            } else if (query instanceof SelectHqlQuery hqlQuery) {
+                // The listeners of a query prepare the session for it, as the one that enables the filter of a
+                // multi-tenant entity does. The total can be read in another session than the list was, or
+                // for another tenant, so the count announces itself as the list did.
+                Datastore datastore = hqlQuery.getSession().getDatastore();
+                ApplicationEventPublisher publisher = datastore.getApplicationEventPublisher();
+                if (publisher != null) {
+                    publisher.publishEvent(new PreQueryEvent(datastore, hqlQuery));
+                }
+                Object result = ((GrailsHibernateTemplate) hqlQuery.getHibernateTemplate()).execute(session ->
+                        session.createSelectionQuery(countHql, Long.class).getSingleResult());
+                // a listener can replace the result of the count, as for the count of any other page
+                if (publisher != null) {
+                    PostQueryEvent postQueryEvent = new PostQueryEvent(datastore, hqlQuery, Collections.singletonList(result));
+                    publisher.publishEvent(postQueryEvent);
+                    List<?> results = postQueryEvent.getResults();
+                    result = results.isEmpty() ? null : results.get(0);
+                }
+                totalCount = result == null ? 0 : ((Number) result).intValue();
             } else {
                 Object clonedQuery = query.clone();
                 if (!(clonedQuery instanceof Query)) {
@@ -102,7 +139,10 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
                     newQuery.max(-1);
                     newQuery.clearOrders();
                     newQuery.projections().count();
-                    Number result = (Number) newQuery.singleResult();
+                    // in the template that the page was given, which flushes the session for the count as it does
+                    // for the count of the HQL query of a static list
+                    Number result = template != null ?
+                            (Number) template.execute(session -> newQuery.singleResult()) : (Number) newQuery.singleResult();
                     totalCount = result == null ? 0 : result.intValue();
                 }
             }
@@ -112,6 +152,16 @@ public class HibernatePagedResultList extends grails.gorm.PagedResultList {
 
     private Object writeReplace() throws ObjectStreamException {
         return new SerializationProxy(max, offset, getTotalCount(), resultList);
+    }
+
+    /**
+     * The count of a static list, which lists with HQL; cloning it as a criteria query loses its sort and fetch joins.
+     * It is built with the list, from the same sort and fetch arguments, so a map of them that changes after the call
+     * changes neither the list nor its total.
+     */
+    private static String countHqlOf(GrailsHibernatePersistentEntity entity, Query query) {
+        return query instanceof SelectHqlQuery hqlQuery ?
+                new HqlListQueryBuilder(entity, hqlQuery.queryContext.settings().settings()).buildCountHql() : null;
     }
 
     private static int resolveMax(Query query) {

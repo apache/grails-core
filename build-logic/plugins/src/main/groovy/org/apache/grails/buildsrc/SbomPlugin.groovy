@@ -81,6 +81,10 @@ class SbomPlugin implements Plugin<Project> {
                     id : 'CC0-1.0',
                     url: 'https://creativecommons.org/publicdomain/zero/1.0/'
             ],
+            'CDDL-1.0'    : [
+                    id : 'CDDL-1.0',
+                    url: 'https://opensource.org/license/cddl-1-0/'
+            ],
             'MIT'         : [
                     id : 'MIT',
                     url: 'https://opensource.org/license/mit/'
@@ -103,10 +107,15 @@ class SbomPlugin implements Plugin<Project> {
     ]
 
     private static Map<String, String> LICENSE_MAPPING = [
+            // antlr 2.7.7, which Hibernate 5 pulls in, declares only "BSD License" and links to
+            // https://www.antlr.org/license.html, which has three numbered clauses and no advertising clause.
+            // cyclonedx-core-java 13 maps the name to BSD-4-Clause, as it does for mongo-java-server below.
+            'pkg:maven/antlr/antlr@2.7.7?type=jar'                            : 'BSD-3-Clause',
             'pkg:maven/com.oracle.coherence.ce/coherence-bom@25.03.1?type=pom': 'UPL-1.0', // does not have map based on license id
             'pkg:maven/com.oracle.coherence.ce/coherence-bom@25.03.2?type=pom': 'UPL-1.0', // does not have map based on license id
             'pkg:maven/com.oracle.coherence.ce/coherence-bom@22.06.2?type=pom': 'UPL-1.0', // does not have map based on license id
-            'pkg:maven/jline/jline@2.14.6?type=jar'                           : 'BSD-2-Clause', // maps incorrectly because of https://github.com/CycloneDX/cyclonedx-core-java/issues/205
+            'pkg:maven/javax.annotation/javax.annotation-api@1.3.2?type=jar'  : 'CDDL-1.0', // "CDDL + GPLv2 with classpath exception" has no SPDX id, so the sbom had no license
+            'pkg:maven/jline/jline@2.14.6?type=jar'                           : 'BSD-3-Clause', // maps incorrectly because of https://github.com/CycloneDX/cyclonedx-core-java/issues/205
             'pkg:maven/opensymphony/sitemesh@2.6.0?type=jar'                  : 'OpenSymphony', // custom license approved by legal LEGAL-707
             'pkg:maven/org.antlr/antlr4-runtime@4.7.2?type=jar'               : 'BSD-3-Clause', // maps incorrectly because of https://github.com/CycloneDX/cyclonedx-core-java/issues/205
             // mongo-java-server declares only "The BSD License" so it maps to BSD-4-Clause for the same
@@ -131,11 +140,19 @@ class SbomPlugin implements Plugin<Project> {
             'pkg:maven/org.jline/jline-terminal-jni@3.30.16?type=jar'          : 'BSD-3-Clause',
             'pkg:maven/org.jruby/jzlib@1.1.5?type=jar'                        : 'BSD-3-Clause', // https://web.archive.org/web/20240822213507/http://www.jcraft.com/jzlib/LICENSE.txt shows it's a 3 clause
             'pkg:maven/org.liquibase.ext/liquibase-hibernate5@4.27.0?type=jar': 'Apache-2.0', // maps incorrectly because of https://github.com/liquibase/liquibase/issues/2445 & the base pom does not define a license
-            'pkg:maven/org.json/json@20251224?type=jar'                       : 'Public-Domain', // required due to jedis, https://issues.apache.org/jira/browse/LEGAL-666 approves this usage
+            'pkg:maven/org.json/json@20260814?type=jar'                       : 'Public-Domain', // required due to jedis, https://issues.apache.org/jira/browse/LEGAL-666 approves this usage
             // Bouncy Castle Licence is the MIT license (https://www.bouncycastle.org/licence.html); pulled in transitively by the CAS client
             'pkg:maven/org.bouncycastle/bcpkix-jdk18on@1.84?type=jar'         : 'MIT',
             'pkg:maven/org.bouncycastle/bcprov-jdk18on@1.84?type=jar'         : 'MIT',
             'pkg:maven/org.bouncycastle/bcutil-jdk18on@1.84?type=jar'         : 'MIT',
+    ]
+
+    // cyclonedx-core-java gives a license only its name when it cannot tell the SPDX id from the POM. These names
+    // say which license they are, so the id is looked up and the license checked against PREFERRED_LICENSES and
+    // LICENSE_EXCEPTIONS like one that comes with its id.
+    private static Map<String, String> LICENSE_IDS_BY_NAME = [
+            // hibernate-core-jakarta and hibernate-commons-annotations of Hibernate 5
+            'GNU Library General Public License v2.1 or later': 'LGPL-2.1-or-later',
     ]
 
     // we don't distribute these so these licenses are considered acceptable, but we still prefer ASF licenses.
@@ -143,27 +160,27 @@ class SbomPlugin implements Plugin<Project> {
     // this list will need to be updated anytime we change versions so we can revise the licenses
     private static Map<String, LinkedHashMap<String, String>> LICENSE_EXCEPTIONS = [
             'grails-data-hibernate5-core'       : [
-                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
-                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
             ],
             'grails-data-hibernate5'            : [
-                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
-                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
             ],
             'grails-data-hibernate5-spring-boot': [
-                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
-                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
             ],
             'grails-data-hibernate5-spring-orm' : [
-                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
-                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
             ],
             'grails-data-hibernate5-dbmigration': [
                     'pkg:maven/javax.xml.bind/jaxb-api@2.3.1?type=jar': 'CDDL-1.1', // api export
             ],
             'grails-data-hibernate5-dbmigration-cli': [
-                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
-                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-only', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate.common/hibernate-commons-annotations@5.1.2.Final?type=jar': 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
+                    'pkg:maven/org.hibernate/hibernate-core-jakarta@5.6.15.Final?type=jar'             : 'LGPL-2.1-or-later', // hibernate 5 is LGPL, we are migrating to ASF license in hibernate 7
             ],
             'grails-data-hibernate7-dbmigration-core': [
                     'pkg:maven/javax.xml.bind/jaxb-api@2.3.1?type=jar': 'CDDL-1.1', // api export
@@ -314,9 +331,10 @@ class SbomPlugin implements Plugin<Project> {
                         // components[*]
                         def comps = (bom instanceof Map && bom.components instanceof List) ? bom.components : []
                         comps.each { c ->
-                            // .licenses => choose a license that is compatible with ASF policy if multiple licensed
-                            if (c instanceof Map && c.licenses instanceof List && !(c.licenses as List).empty) {
-                                def chosen = pickLicense(logger, projectName, sbomComponent.get(), c['bom-ref'] as String, c.licenses as List)
+                            // .licenses => choose a license that is compatible with ASF policy if multiple licensed,
+                            // or apply the license mapping to a dependency whose license cyclonedx could not read
+                            if (c instanceof Map && ((c.licenses instanceof List && !(c.licenses as List).empty) || LICENSE_MAPPING.containsKey(c['bom-ref'] as String))) {
+                                def chosen = pickLicense(logger, projectName, sbomComponent.get(), c['bom-ref'] as String, (c.licenses ?: []) as List)
                                 if (chosen != null) {
                                     c.licenses = [chosen]
                                 }
@@ -485,7 +503,8 @@ class SbomPlugin implements Plugin<Project> {
                 throw new GradleException("Cannot find license information for id ${licenseId} to use for bomRef ${bomRef} in ${sbomComponent}")
             }
 
-            return licenseBlock
+            // each entry of a component's licenses holds its license under the key license
+            return [license: licenseBlock]
         }
 
         if (!(licenseChoices instanceof List) || licenseChoices.isEmpty()) {
@@ -499,7 +518,7 @@ class SbomPlugin implements Plugin<Project> {
         }
 
         def defaultLicense = licenseChoices[0] // pick the first one found
-        def defaultLicenseId = defaultLicense.license.id as String
+        def defaultLicenseId = (defaultLicense.license?.id ?: LICENSE_IDS_BY_NAME[defaultLicense.license?.name]) as String
         if (defaultLicenseId == null) {
             throw new GradleException("Could not determine License id for dependency: ${bomRef} in ${sbomComponent} for value ${defaultLicense}")
         }
@@ -513,6 +532,10 @@ class SbomPlugin implements Plugin<Project> {
             }
         }
 
+        if (!defaultLicense.license.id) {
+            // record the id that was looked up by the license name
+            return [license: [id: defaultLicenseId, url: defaultLicense.license.url]]
+        }
         return defaultLicense
     }
 

@@ -25,6 +25,8 @@ import org.gradle.work.DisableCachingByDefault
 
 import javax.inject.Inject
 
+import org.grails.gradle.plugin.core.GrailsSystemPropertiesValueSource
+
 /**
  *
  *
@@ -39,6 +41,9 @@ abstract class ApplicationContextCommandTask extends JavaExec {
     ApplicationContextCommandTask() {
         mainClass.set('grails.ui.command.GrailsApplicationContextCommandRunner')
         dependsOn('classes', 'findMainClass')
+        // Obtained only so that the configuration cache is not reused when a grails. property is added. The values
+        // still come from System.properties.
+        project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
         systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
     }
 
