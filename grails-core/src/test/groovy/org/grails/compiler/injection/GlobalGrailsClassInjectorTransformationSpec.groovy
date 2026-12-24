@@ -725,6 +725,107 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             e.message.contains("bean('byteCounter', Counter) { ... }")
     }
 
+    void "a bean builder definition retains qualified, aliased, and nested type references so compiling the suggestion keeps the exact bean type"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/QualifiedTypesSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                import java.sql.Time as SqlTime
+
+                class OuterHolder {
+                    static class NestedTarget {
+                        final String label
+                        NestedTarget(String label) { this.label = label }
+                    }
+                }
+
+                class QualifiedTypesSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        cutoff(java.sql.Date, 1L)
+                        sqlDate(java.sql.Date)
+                        date(java.sql.Date)
+                        scheduled(SqlTime, 2L)
+                        sqlTime(SqlTime)
+                        time(SqlTime)
+                        nested(OuterHolder.NestedTarget, 'ok')
+                        multilineCutoff(
+                            java.sql.
+                                Date,
+                            3L
+                        )
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 8
+            e.message.contains("Declare it with the beans DSL instead: bean('cutoff') { new java.sql.Date(1L) }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('sqlDate', java.sql.Date).")
+            e.message.contains("Declare it with the beans DSL instead: bean(java.sql.Date).")
+            e.message.contains("Declare it with the beans DSL instead: bean('scheduled') { new SqlTime(2L) }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('sqlTime', SqlTime).")
+            e.message.contains("Declare it with the beans DSL instead: bean(SqlTime).")
+            e.message.contains("Declare it with the beans DSL instead: bean('nested') { new OuterHolder.NestedTarget('ok') }.")
+            e.message.contains("Declare it with the beans DSL instead: bean('multilineCutoff') { new java.sql.Date(3L) }.")
+
+        when: "compiling the suggested beans DSL declarations in the same lexical scope"
+            def migrated = new File(tempDir, 'src/test/groovy/MigratedQualifiedTypesSpec.groovy')
+            migrated.text = '''
+                import java.sql.Time as SqlTime
+
+                class MigratedOuterHolder {
+                    static class NestedTarget {
+                        final String label
+                        NestedTarget(String label) { this.label = label }
+                    }
+                }
+
+                class MigratedQualifiedTypesSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        bean('cutoff') { new java.sql.Date(1L) }
+                        bean('scheduled') { new SqlTime(2L) }
+                        bean('nested') { new MigratedOuterHolder.NestedTarget('ok') }
+                    }
+                }
+            '''
+            def cu = unitTestCompilation(migrated)
+            cu.compile(Phases.CANONICALIZATION)
+            ClassNode config = cu.AST.getClass('MigratedQualifiedTypesSpec$BeansConfiguration')
+
+        then: "every compiled bean method keeps the exact declared type rather than falling back to java.util.Date"
+            config != null
+            config.getMethod('cutoff', [] as Parameter[]).returnType.name == 'java.sql.Date'
+            config.getMethod('scheduled', [] as Parameter[]).returnType.name == 'java.sql.Time'
+            config.getMethod('nested', [] as Parameter[]).returnType.name == 'MigratedOuterHolder$NestedTarget'
+    }
+
+    void "a bean builder definition with an explicit import of a shadowed name keeps the short type name"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/ExplicitDateImportSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = '''
+                import java.sql.Date
+
+                class ExplicitDateImportSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        cutoff(Date, 1L)
+                    }
+                }
+            '''
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.errorCollector.errorCount == 1
+            e.message.contains("Declare it with the beans DSL instead: bean('cutoff') { new Date(1L) }.")
+    }
+
     void "a bean builder definition with no type is recognised by the ref(...) in its body"() {
         given:
             def spec = new File(tempDir, 'src/test/groovy/RefOnlySpec.groovy')

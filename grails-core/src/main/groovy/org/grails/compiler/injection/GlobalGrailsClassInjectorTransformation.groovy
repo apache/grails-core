@@ -21,6 +21,7 @@ package org.grails.compiler.injection
 import java.beans.Introspector
 import java.lang.reflect.Modifier
 import java.nio.charset.StandardCharsets
+import java.util.regex.Pattern
 
 import javax.xml.parsers.ParserConfigurationException
 
@@ -38,6 +39,9 @@ import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
+import org.codehaus.groovy.ast.ImportNode
+import org.codehaus.groovy.ast.InnerClassNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -50,6 +54,7 @@ import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.ast.stmt.Statement
 import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.ResolveVisitor
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.ASTTransformation
 import org.codehaus.groovy.transform.GroovyASTTransformation
@@ -107,6 +112,12 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     private static final ClassNode GRAILS_BEANS_ANNOTATION = ClassHelper.make('grails.compiler.beans.GrailsBeans')
     private static final Set<String> BEANS_DSL_ROOT_CALLS = ['bean', 'field', 'method', 'group'].toSet()
     private static final String BEAN_BUILDER_REFERENCE_CALL = 'ref'
+    private static final Pattern TYPE_REFERENCE_PATTERN =
+            Pattern.compile('[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*')
+    private static final Map<String, String> DEFAULT_IMPORTED_CLASSES = [
+            BigDecimal: 'java.math.BigDecimal',
+            BigInteger: 'java.math.BigInteger'
+    ]
 
     private static final AntPathMatcher ANT_PATH_MATCHER = new AntPathMatcher()
 
@@ -441,7 +452,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         Statement stray = statements.find { Statement statement -> !isBeansDslStatement(statement) }
         if (stray != null) {
-            if (!GrailsBeansASTTransformation.isUnitTest(classNode) || !reportBeanBuilderStatements(statements, source)) {
+            if (!GrailsBeansASTTransformation.isUnitTest(classNode) || !reportBeanBuilderStatements(statements, classNode, source)) {
                 reportStrayBeansStatement(statements, stray, source)
             }
             return
@@ -546,12 +557,12 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      *
      * @return whether any statement was reported
      */
-    private static boolean reportBeanBuilderStatements(List<Statement> statements, SourceUnit source) {
+    private static boolean reportBeanBuilderStatements(List<Statement> statements, ClassNode classNode, SourceUnit source) {
         boolean reported = false
         for (Statement statement : statements) {
             MethodCallExpression definition = beanBuilderDefinition(statement)
             if (definition != null) {
-                GrailsASTUtils.error(source, statement, beanBuilderMessage(definition), false)
+                GrailsASTUtils.error(source, statement, beanBuilderMessage(definition, classNode, source), false)
                 reported = true
             }
         }
@@ -601,8 +612,12 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         arguments && arguments[0] instanceof MapExpression ? arguments.drop(1) : arguments
     }
 
+    private static @Nullable ClassExpression beanTypeExpression(List<Expression> arguments) {
+        arguments && arguments[0] instanceof ClassExpression ? (ClassExpression) arguments[0] : null
+    }
+
     private static @Nullable ClassNode beanType(List<Expression> arguments) {
-        arguments && arguments[0] instanceof ClassExpression ? arguments[0].type : null
+        beanTypeExpression(arguments)?.type
     }
 
     private static boolean looksUpBean(ClosureExpression closure) {
@@ -617,12 +632,14 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
      * The type is left out where the beans DSL infers it: from the name, for {@code bean(Type)}, and from
      * the construction a body ends in.
      */
-    private static String beanBuilderMessage(MethodCallExpression definition) {
+    private static String beanBuilderMessage(MethodCallExpression definition, ClassNode classNode, SourceUnit source) {
         String name = definition.methodAsString
         MapExpression named = namedArguments(definition)
         List<Expression> arguments = positionalArguments(definition)
-        ClassNode type = beanType(arguments)
-        String typeName = type == null ? '<type>' : type.nameWithoutPackage.tokenize('$').last()
+        ClassExpression typeExpression = beanTypeExpression(arguments)
+        ClassNode type = typeExpression?.type
+        String simpleName = type == null ? '<type>' : simpleTypeName(type)
+        String typeName = typeExpression == null ? '<type>' : resolveTypeName(typeExpression, classNode, source)
         List<Expression> constructorArguments = type == null ? [] : arguments.drop(1)
         String declaration
         List<String> renderedArguments = constructorArguments.collect { Expression argument ->
@@ -630,10 +647,11 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         if (named != null) {
             declaration = "bean('${name}', ${typeName}) { ... }"
-        } else if (!constructorArguments.isEmpty() && renderedArguments.every { String rendered -> rendered != null }) {
+        } else if (!constructorArguments.isEmpty() && !type.isArray() &&
+                renderedArguments.every { String rendered -> rendered != null }) {
             declaration = "bean('${name}') { new ${typeName}(${renderedArguments.join(', ')}) }"
         } else if (type != null && constructorArguments.isEmpty()) {
-            declaration = Introspector.decapitalize(typeName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
+            declaration = Introspector.decapitalize(simpleName) == name ? "bean(${typeName})" : "bean('${name}', ${typeName})"
         } else {
             declaration = "bean('${name}', ${typeName}) { ... }"
         }
@@ -643,6 +661,221 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
                 'it needs as a typed closure parameter in place of ref(...); .autowireByName() fills its properties ' +
                 'by name instead, as a Grails service is wired. ' +
                 "If this 'beans' property is not the beans DSL at all, rename it."
+    }
+
+    private static String simpleTypeName(ClassNode type) {
+        ClassNode resolved = type.redirect()
+        String name = resolved.nameWithoutPackage
+        ClassNode outer = resolved.outerClass
+        if (outer != null && name.startsWith(outer.nameWithoutPackage + '$')) {
+            return name.substring(outer.nameWithoutPackage.length() + 1)
+        }
+        name.tokenize('$').last()
+    }
+
+    private static String resolveTypeName(ClassExpression typeExpression, ClassNode classNode, SourceUnit source) {
+        ClassNode resolved = typeExpression.type.redirect()
+        String written = writtenTypeReference(typeExpression, source)
+        if (written != null) {
+            String canonicalName = resolved.name.replace('$', '.')
+            if (written.contains('.')) {
+                if (canonicalName == written || canonicalName.endsWith('.' + written)) {
+                    return written
+                }
+            } else if (explicitImportResolvesTo(written, resolved, source?.AST) ||
+                    (written == simpleTypeName(resolved) && shortNameResolvesTo(resolved, classNode, source))) {
+                return written
+            }
+        }
+        resolveTypeNameFromAst(resolved, classNode, source)
+    }
+
+    private static @Nullable String writtenTypeReference(ClassExpression typeExpression, SourceUnit source) {
+        if (source?.source == null || typeExpression.lineNumber <= 0 || typeExpression.columnNumber <= 0 ||
+                typeExpression.lastLineNumber != typeExpression.lineNumber ||
+                typeExpression.lastColumnNumber <= typeExpression.columnNumber) {
+            return null
+        }
+        String line = source.source.getLine(typeExpression.lineNumber, null)
+        if (line == null) {
+            return null
+        }
+        int start = typeExpression.columnNumber - 1
+        int end = Math.min(typeExpression.lastColumnNumber - 1, line.length())
+        if (start < 0 || start >= end) {
+            return null
+        }
+        String snippet = line.substring(start, end).trim()
+        if (snippet.endsWith('.class')) {
+            snippet = snippet.substring(0, snippet.length() - '.class'.length()).trim()
+        }
+        TYPE_REFERENCE_PATTERN.matcher(snippet).matches() ? snippet : null
+    }
+
+    private static boolean explicitImportResolvesTo(String name, ClassNode target, @Nullable ModuleNode module) {
+        if (module == null) {
+            return false
+        }
+        ImportNode imported = module.getImport(name)
+        if (imported != null) {
+            return imported.type?.name == target.name
+        }
+        ImportNode staticImported = module.staticImports[name]
+        if (staticImported != null && target.outerClass != null) {
+            return staticImported.type?.name + '$' + staticImported.fieldName == target.name
+        }
+        false
+    }
+
+    private static String resolveTypeNameFromAst(ClassNode resolved, ClassNode classNode, SourceUnit source) {
+        String simpleName = simpleTypeName(resolved)
+        if (shortNameResolvesTo(resolved, classNode, source)) {
+            return simpleName
+        }
+        ModuleNode module = source?.AST
+        if (module != null) {
+            ImportNode aliasImport = module.imports.find { ImportNode imp -> imp.type?.name == resolved.name }
+            if (aliasImport != null) {
+                return aliasImport.alias
+            }
+            if (resolved.outerClass != null) {
+                ImportNode staticAlias = module.staticImports.values().find { ImportNode imp ->
+                    imp.type?.name + '$' + imp.fieldName == resolved.name
+                }
+                if (staticAlias != null) {
+                    return staticAlias.alias
+                }
+            }
+        }
+        if (resolved.outerClass != null) {
+            return resolveTypeNameFromAst(resolved.outerClass.redirect(), classNode, source) + '.' + simpleName
+        }
+        resolved.name.replace('$', '.')
+    }
+
+    private static boolean shortNameResolvesTo(ClassNode target, ClassNode classNode, SourceUnit source) {
+        String simpleName = simpleTypeName(target)
+        ClassNode visibleInner = findVisibleInnerClass(classNode, simpleName)
+        if (visibleInner != null) {
+            return visibleInner.name == target.name
+        }
+        ModuleNode module = source?.AST
+        if (module != null) {
+            ImportNode explicit = module.getImport(simpleName)
+            if (explicit != null) {
+                return explicit.type?.name == target.name
+            }
+            ImportNode staticExplicit = module.staticImports[simpleName]
+            if (staticExplicit != null) {
+                return target.outerClass != null &&
+                        staticExplicit.type?.name + '$' + staticExplicit.fieldName == target.name
+            }
+        }
+        if (target.outerClass != null) {
+            return false
+        }
+        if (module != null) {
+            ClassNode sameUnitTopLevel = module.classes.find { ClassNode declared ->
+                declared.outerClass == null && declared.nameWithoutPackage == simpleName
+            }
+            if (sameUnitTopLevel != null) {
+                return sameUnitTopLevel.name == target.name
+            }
+        }
+        String currentPackage = module?.packageName
+                ? module.packageName.substring(0, module.packageName.length() - 1) : ''
+        String targetPackage = target.packageName ?: ''
+        if (targetPackage == currentPackage) {
+            return true
+        }
+        ClassLoader loader = source?.classLoader ?: GlobalGrailsClassInjectorTransformation.classLoader
+        if (currentPackage && canLoadClass(currentPackage + '.' + simpleName, loader)) {
+            return false
+        }
+        if (module != null && !module.starImports.isEmpty()) {
+            List<String> starMatches = []
+            for (ImportNode star : module.starImports) {
+                String candidate = star.packageName + simpleName
+                if (candidate == target.name || canLoadClass(candidate, loader)) {
+                    starMatches.add(candidate)
+                }
+            }
+            if (!starMatches.isEmpty()) {
+                return starMatches.size() == 1 && starMatches[0] == target.name
+            }
+        }
+        String defaultClass = DEFAULT_IMPORTED_CLASSES[simpleName]
+        if (defaultClass != null) {
+            return defaultClass == target.name
+        }
+        for (String defaultPrefix : ResolveVisitor.DEFAULT_IMPORTS) {
+            String candidate = defaultPrefix + simpleName
+            if (candidate == target.name || canLoadClass(candidate, loader)) {
+                return candidate == target.name
+            }
+        }
+        false
+    }
+
+    private static @Nullable ClassNode findVisibleInnerClass(ClassNode classNode, String simpleName) {
+        Set<String> visited = new HashSet<>()
+        for (ClassNode outer = classNode; outer != null; outer = outer.outerClass) {
+            ClassNode found = findInnerClassInHierarchy(outer, simpleName, visited)
+            if (found != null) {
+                return found
+            }
+        }
+        null
+    }
+
+    private static @Nullable ClassNode findInnerClassInHierarchy(
+            ClassNode current, String simpleName, Set<String> visited) {
+        if (current == null || !visited.add(current.name)) {
+            return null
+        }
+        Iterator<InnerClassNode> innerIterator = current.innerClasses
+        while (innerIterator.hasNext()) {
+            InnerClassNode inner = innerIterator.next()
+            if (simpleTypeName(inner) == simpleName) {
+                return inner
+            }
+        }
+        if (current.isResolved()) {
+            try {
+                for (Class<?> declared : current.typeClass.declaredClasses) {
+                    if (declared.simpleName == simpleName) {
+                        return ClassHelper.make(declared)
+                    }
+                }
+            }
+            catch (LinkageError ignored) {
+                // Ignore optional unresolvable nested types
+            }
+        }
+        ClassNode fromSuper = findInnerClassInHierarchy(current.superClass, simpleName, visited)
+        if (fromSuper != null) {
+            return fromSuper
+        }
+        for (ClassNode iface : current.interfaces) {
+            ClassNode fromIface = findInnerClassInHierarchy(iface, simpleName, visited)
+            if (fromIface != null) {
+                return fromIface
+            }
+        }
+        null
+    }
+
+    private static boolean canLoadClass(String className, @Nullable ClassLoader loader) {
+        if (loader == null) {
+            return false
+        }
+        try {
+            Class.forName(className, false, loader)
+            return true
+        }
+        catch (ClassNotFoundException | LinkageError ignored) {
+            return false
+        }
     }
 
     private static @Nullable String renderConstant(ConstantExpression constant) {
