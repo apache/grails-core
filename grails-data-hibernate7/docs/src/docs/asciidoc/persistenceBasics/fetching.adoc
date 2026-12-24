@@ -16,14 +16,12 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics-fetching]]
-== Fetching
 
 Controlling how and when associated data is loaded is critical for application performance.
 
-See xref:ormdsl-fetchingDSL[Fetching Strategies] for full configuration details.
+See xref:fetchingDSL[Fetching Strategies] for full configuration details.
 
-=== Default: Lazy Loading
+==== Default: Lazy Loading
 
 Associations are loaded lazily by default — Hibernate does not query associated data until you access it:
 
@@ -33,7 +31,7 @@ def author = Author.get(1)      // SELECT * FROM author WHERE id=1
 author.books.size()             // SELECT * FROM book WHERE author_id=1 (triggered now)
 ----
 
-=== N+1 Problem
+==== N+1 Problem
 
 Loading a list of authors and accessing their books triggers one query per author:
 
@@ -45,7 +43,7 @@ Author.list().each { author ->
 ----
 <1> N additional queries for N authors — the N+1 problem.
 
-=== Solution: Eager Fetching with Join
+==== Solution: Eager Fetching with Join
 
 [source,groovy]
 ----
@@ -60,7 +58,7 @@ static mapping = {
 }
 ----
 
-=== Batch Fetching
+==== Batch Fetching
 
 A lighter alternative to `join` — fetch collections in batches to reduce query count without a cartesian product:
 

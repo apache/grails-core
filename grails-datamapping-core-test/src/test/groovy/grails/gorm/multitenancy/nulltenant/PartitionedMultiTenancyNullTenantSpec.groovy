@@ -31,6 +31,11 @@ import org.grails.datastore.mapping.multitenancy.TenantResolver
 import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundException
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 
+/**
+ * A tenant resolver that returns {@code null}, as one that reads the tenant from the logged-in user does for an
+ * anonymous request, resolves no current tenant. Queries and saves then fail as they do for a resolver that finds no
+ * tenant, instead of ignoring the tenant.
+ */
 class PartitionedMultiTenancyNullTenantSpec extends Specification {
 
     @Shared
@@ -56,7 +61,7 @@ class PartitionedMultiTenancyNullTenantSpec extends Specification {
         thrown(TenantNotFoundException)
     }
 
-    void 'a query without a current tenant fails'() {
+    void 'a query without a current tenant fails instead of returning the instances of every tenant'() {
         when:
         Ticket.withNewSession { Ticket.list() }
 
@@ -64,7 +69,7 @@ class PartitionedMultiTenancyNullTenantSpec extends Specification {
         thrown(TenantNotFoundException)
     }
 
-    void 'a save without a current tenant fails'() {
+    void 'a save without a current tenant fails instead of keeping the tenant id it was given'() {
         when:
         Ticket.withNewSession { new Ticket(number: 'N-1', tenantId: 'alice').save(flush: true) }
 
