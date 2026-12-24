@@ -148,6 +148,62 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         }
     }
 
+    @Unroll
+    void "a call that locks the rows does not add the mapped fetch join, so the lock stays on the flights alone: #args"() {
+        when: 'a locking query selects only from the table of the entity, as it does without the mapping'
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.list(args + [lock: true]) }
+
+        then: 'the association is not fetched with the rows'
+        flights.size() == expected
+        flights.every { !Hibernate.isInitialized(it.destination) }
+
+        where:
+        args                                 | expected
+        [:]                                  | 3
+        [max: 2, sort: 'number']             | 2
+        [max: 2, offset: 1, sort: 'number']  | 2
+    }
+
+    void "findAll with lock keeps the association of the mapping out of the statement"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.findAll([lock: true]) }
+
+        then:
+        flights.size() == 3
+        flights.every { !Hibernate.isInitialized(it.destination) }
+    }
+
+    @Unroll
+    void "the rows of a #route with lock #lock and #detail are locked as asked and the mapped fetch join follows the lock"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { readFlights(route, args + [lock: lock]) }
+
+        then: 'the association of the mapping is fetched with the rows unless the rows are locked'
+        flights.size() == expected
+        flights.every { Hibernate.isInitialized(it.destination) == !lock }
+
+        where:
+        route     | lock  | detail          | args                                 || expected
+        'list'    | false | 'no paging'     | [:]                                  || 3
+        'list'    | false | 'a page'        | [max: 2, sort: 'number']             || 2
+        'findAll' | false | 'no paging'     | [:]                                  || 3
+        'findAll' | true  | 'no paging'     | [:]                                  || 3
+    }
+
+    void "a locking list that names another association to fetch with a join still fetches that one"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.list([lock: true, fetch: [origin: 'join']]) }
+
+        then: 'the argument of the call is honoured, the mapped association is left out'
+        flights.size() == 3
+        flights.every { Hibernate.isInitialized(it.origin) }
+        flights.every { !Hibernate.isInitialized(it.destination) }
+    }
+
+    private static List readFlights(String route, Map args) {
+        route == 'list' ? FjFlight.list(args) : FjFlight.findAll(args)
+    }
+
     void "an association without fetch join stays lazy"() {
         when:
         long before = statements()
