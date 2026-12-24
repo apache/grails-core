@@ -1404,7 +1404,7 @@ class GrailsApplicationBuilder {
                         annotations.isPresent(ImportResource))) {
                     hasActiveOpaqueImport = true
                 }
-                List<Class<?>> importedTargets = collectImportedClasses(annotations)
+                List<Class<?>> importedTargets = collectImportedClasses(current)
                 if (importedTargets == null) {
                     hasActiveOpaqueImport = true
                 } else {
@@ -1445,37 +1445,47 @@ class GrailsApplicationBuilder {
         )
     }
 
-    private static List<Class<?>> collectImportedClasses(MergedAnnotations annotations) {
+    private static List<Class<?>> collectImportedClasses(Class<?> rootClass) {
         Set<Class<?>> imported = new LinkedHashSet<>()
-        Set<Class<?>> visitedMetaTypes = new HashSet<>()
+        Set<Class<?>> visited = new HashSet<>()
         try {
-            for (MergedAnnotation<Import> annotation : annotations.stream(Import).toList()) {
-                for (Class<?> value : annotation.getClassArray('value')) {
-                    imported.add(value)
-                }
-                // Spring's ConfigurationClassParser.collectImports visits each meta-annotation in
-                // the composition chain independently before applying root @AliasFor overrides, so
-                // collect the merged @Import attributes at every intermediate meta-annotation level.
-                MergedAnnotation<?> meta = annotation.metaSource
-                while (meta != null) {
-                    Class<?> metaType = meta.type
-                    if (visitedMetaTypes.add(metaType)) {
-                        MergedAnnotations metaAnnotations = MergedAnnotations.from(
-                                metaType, MergedAnnotations.SearchStrategy.DIRECT, RepeatableContainers.none())
-                        for (MergedAnnotation<Import> metaImport : metaAnnotations.stream(Import).toList()) {
-                            for (Class<?> value : metaImport.getClassArray('value')) {
-                                imported.add(value)
-                            }
-                        }
-                    }
-                    meta = meta.metaSource
-                }
+            for (Class<?> current = rootClass;
+                 current != null && current != Object && !current.name.startsWith('java.');
+                 current = current.superclass) {
+                collectImportsFromSource(current, imported, visited)
             }
         }
         catch (TypeNotPresentException | LinkageError ignored) {
             return null
         }
         new ArrayList<>(imported)
+    }
+
+    // Mirrors Spring's ConfigurationClassParser.collectImports: walk interfaces and locally
+    // declared annotations recursively, selecting one merged @Import per level via
+    // firstDirectlyDeclared() so direct @Import and composed @AliasFor precedence match Spring.
+    private static void collectImportsFromSource(
+            Class<?> sourceClass, Set<Class<?>> imported, Set<Class<?>> visited) {
+        if (!visited.add(sourceClass)) {
+            return
+        }
+        for (Class<?> iface : sourceClass.interfaces) {
+            collectImportsFromSource(iface, imported, visited)
+        }
+        for (Annotation declared : sourceClass.declaredAnnotations) {
+            Class<? extends Annotation> annotationType = declared.annotationType()
+            if (annotationType != Import && !annotationType.name.startsWith('java.lang.annotation.')) {
+                collectImportsFromSource(annotationType, imported, visited)
+            }
+        }
+        MergedAnnotation<Import> directImport = MergedAnnotations.from(
+                sourceClass, MergedAnnotations.SearchStrategy.DIRECT, RepeatableContainers.none())
+                .get(Import, null, MergedAnnotationSelectors.firstDirectlyDeclared())
+        if (directImport.present) {
+            for (Class<?> value : directImport.getClassArray('value')) {
+                imported.add(value)
+            }
+        }
     }
 
     private static List<Class<?>> declaredMemberClassesOf(Class<?> type) {
@@ -1533,7 +1543,8 @@ class GrailsApplicationBuilder {
                 return false
             }
             if (definition instanceof AnnotatedBeanDefinition &&
-                    ((AnnotatedBeanDefinition) definition).factoryMethodMetadata != null) {
+                    ((AnnotatedBeanDefinition) definition).factoryMethodMetadata != null &&
+                    (!hasActiveRegistrar || !(definition instanceof AnnotatedGenericBeanDefinition))) {
                 String ownerClass = owningConfigurationClass((AnnotatedBeanDefinition) definition, registry)
                 return ownerClass != null && !activeConfigClassNames.contains(ownerClass)
             }

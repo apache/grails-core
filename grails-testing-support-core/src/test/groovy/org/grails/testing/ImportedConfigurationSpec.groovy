@@ -26,6 +26,7 @@ import java.lang.annotation.Target
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
@@ -61,6 +62,7 @@ import org.springframework.core.io.Resource
 import org.springframework.core.io.support.EncodedResource
 import org.springframework.core.io.support.PropertySourceFactory
 import org.springframework.core.type.AnnotationMetadata
+import org.springframework.core.type.MethodMetadata
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.config.TaskManagementConfigUtils
 import org.springframework.stereotype.Component
@@ -1093,6 +1095,7 @@ class InMemoryGroovyClassLoaderImportSpec extends Specification {
             package org.grails.testing.inmemory
             import org.springframework.context.annotation.ImportSelector
             import org.springframework.core.type.AnnotationMetadata
+import org.springframework.core.type.MethodMetadata
             class InMemorySelector implements ImportSelector {
                 @Override
                 String[] selectImports(AnnotationMetadata metadata) {
@@ -1106,6 +1109,7 @@ class InMemoryGroovyClassLoaderImportSpec extends Specification {
             import org.springframework.beans.factory.support.RootBeanDefinition
             import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
             import org.springframework.core.type.AnnotationMetadata
+import org.springframework.core.type.MethodMetadata
             class InMemoryRegistrar implements ImportBeanDefinitionRegistrar {
                 @Override
                 void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
@@ -2299,6 +2303,58 @@ class ActiveImportSelectorFallbackWithSkippedWrapperSpec extends Specification i
     void "an active ImportSelector alongside a skipped wrapper still marks its dynamically selected beans as test-declared"() {
         expect:
         applicationContext.getBean('messageSource') instanceof DynamicallySelectedMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Import(SelectedConfiguration)
+@EnableInheritedAliasedImport(SharedNestedMessageSourceConfiguration)
+class DirectImportPrecedenceOverAliasedImportSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(SharedNestedMessageSourceConfiguration)
+    static class NestedImporter {
+    }
+
+    void "a direct @Import shadowing a composed @AliasFor import does not claim a shared configuration loaded only through a nested @Configuration"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+class ProgrammaticAnnotatedFactoryMessageSource extends StaticMessageSource {
+}
+
+class ProgrammaticAnnotatedFactoryHost {
+
+    @Bean
+    static ProgrammaticAnnotatedFactoryMessageSource messageSource() {
+        new ProgrammaticAnnotatedFactoryMessageSource()
+    }
+}
+
+class AnnotatedFactoryMetadataRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        AnnotationMetadata hostMetadata = AnnotationMetadata.introspect(ProgrammaticAnnotatedFactoryHost)
+        MethodMetadata factoryMethod = hostMetadata.getAnnotatedMethods(Bean.name).iterator().next()
+        AnnotatedGenericBeanDefinition definition = new AnnotatedGenericBeanDefinition(hostMetadata, factoryMethod)
+        definition.setBeanClass(ProgrammaticAnnotatedFactoryHost)
+        definition.factoryMethodName = 'messageSource'
+        registry.registerBeanDefinition('messageSource', definition)
+    }
+}
+
+@Import([AnnotatedFactoryMetadataRegistrar, DisabledSharedImportWrapperConfiguration])
+class ProgrammaticAnnotatedFactoryRegistrarBeanSpec extends Specification implements GrailsUnitTest {
+
+    void "an active registrar's programmatic AnnotatedGenericBeanDefinition with factoryMethodMetadata keeps test ownership alongside a skipped wrapper"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof ProgrammaticAnnotatedFactoryMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
