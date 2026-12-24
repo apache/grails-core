@@ -1053,7 +1053,7 @@ An association block inside `or { }`, and a where query with `||` over an associ
 
 - Nothing needs to change to keep the previous results of such queries.
 - Search the criteria closures for an association block inside `or`, and where queries for `||` over an association. If the application expects the entities without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a block in a `not` still requires the association unless an `or` is between the block and the `not`, and a criteria block on an association of the entity's own class keeps its results. Only a block on an association to one entity changes: a block on a collection stays an inner join, with or without the setting. An association that a query gives an alias, or requests a join type for, is joined as before: a block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
-- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. The release that makes `true` the default is not decided yet.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. Grails 8.2.0 is planned to turn it on by default.
 
 ## `length` on the id in `MappingBuilder.orm`
 
