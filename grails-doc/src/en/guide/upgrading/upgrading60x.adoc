@@ -1706,6 +1706,12 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
+==== A `where` query that compares a property of an alias the query cannot write is refused
+
+A comparison in a `where` query that names an alias of a class, such as `def t = Team`, is written inside an `exists(...)` subquery when a path of the alias that follows an association to its identifier is on the right: `exists(Club.where { id == t.club.id })` compares the identifier of the queried class with the identifier of the association of the alias. With the alias on the left, such as `t.name == name` or `t.club.id == id`, the query reads as it did in 7.0.x, which leaves the comparison out, so write the alias on the right. The path on the right is not written in a `notExists`, `inList`, `notIn` or aggregate subquery, including one nested in `exists`, for another property of the association (`name == t.club.name`), through a collection (`t.players.id`), or through an alias spelled like the root that a subquery generates for itself (`Team_alias`): there the query fails when it is built, with a `MissingPropertyException`, as in 7.0.x. A path through a collection that ends in `id` fails when the query runs, with a `QueryException`. A comparison of such a path on the right with a local variable used to be left out of the query without a message, so the query returned more rows, and with a literal it used to fail when the query ran. Both now stop compilation with `Cannot write the comparison`. A variable declared inside the closure with the name of a property, such as `def id = 2L`, is a local variable and is no longer taken for the property in that comparison. An alias of a property, `def c = club`, is written on the association as it always was. A dynamic finder on a query that compares with such a path, as in `findAllByNameLike`, fails with a `HibernateException`; use `list()`, `count()` or a page.
+
+Search the `where` queries that declare an alias (`def t = Team`) for a comparison against a local variable or another expression, and compare with a property of the queried class or write the condition in a subquery.
+
 ==== Bulk deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
@@ -1717,6 +1723,7 @@ To keep writing every matching row, as before, call `deleteAll()` or `updateAll(
 List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
+
 ==== JAXB 4.0.10 rejects a DOCTYPE and leaves a number that does not fit its type unset
 
 Grails 7.0.19 manages JAXB 4.0.10, `org.glassfish.jaxb:jaxb-runtime`, which unmarshals XML differently from 4.0.9 in
