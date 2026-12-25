@@ -41,7 +41,7 @@ import org.grails.datastore.mapping.query.AssociationQuery
  * <p>A scope is for a node, or for the relationship of an association to a relationship entity, whose properties
  * are the relationship's own and which has no relationships to test.</p>
  *
- * @since 8.0.1
+ * @since 8.1.2
  */
 @CompileStatic
 final class CriterionScope {
@@ -185,7 +185,10 @@ final class CriterionScope {
     }
 
     /**
-     * The identities of the nodes in a collection, read where the collection stands.
+     * The identities of the members of a collection, read where the collection stands. The members of a collection
+     * of nodes are the nodes it reaches. The members of a collection of relationship entities are the relationships
+     * of that entity's type, so the pattern names the type and the identity is the relationship's: the node a
+     * relationship reaches is not a member, and neither is a relationship of another type between the same nodes.
      *
      * @param name The name of a property for which {@link #readsMembers} is true
      * @return A list expression
@@ -194,8 +197,19 @@ final class CriterionScope {
         Association association = (Association) entity.getPropertyByName(name)
         GraphPersistentEntity associated = (GraphPersistentEntity) association.associatedEntity
         String local = "e_${builder.nextLocalNumber()}"
+        if (associated instanceof RelationshipPersistentEntity) {
+            String end = "e_${builder.nextLocalNumber()}"
+            String pattern = entity.formatAssociationPatternFromExisting(
+                    association, typed(local, (RelationshipPersistentEntity) associated), variable, end)
+            return "[${pattern} | ${associated.formatId(local)}]".toString()
+        }
         String pattern = entity.formatAssociationPatternFromExisting(association, '', variable, local)
         "[${pattern} | ${associated.formatId(local)}]".toString()
+    }
+
+    /** A relationship variable with the type of its relationship entity, as a pattern writes it. */
+    private static String typed(String relationshipVariable, RelationshipPersistentEntity relationshipEntity) {
+        "$relationshipVariable:${relationshipEntity.type()}".toString()
     }
 
     /**
@@ -249,7 +263,7 @@ final class CriterionScope {
         String relationship = ''
         boolean viaRelationship = block.entity instanceof RelationshipPersistentEntity
         if (viaRelationship) {
-            relationship = "$variable:${(block.entity as RelationshipPersistentEntity).type()}"
+            relationship = typed(variable, (RelationshipPersistentEntity) block.entity)
             target = secondVariable
         }
         String pattern = entity.formatAssociationPatternFromExisting(association, relationship, this.variable, target)
