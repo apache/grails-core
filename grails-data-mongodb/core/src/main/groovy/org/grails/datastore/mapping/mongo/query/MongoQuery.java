@@ -659,19 +659,9 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
                 collection = collection
                         .withDocumentClass(entity.getJavaClass());
             }
-            final Object dbObject;
-            if (criteria.isEmpty()) {
-                FindIterable<Document> cursor = collection
-                        .find(createQueryObject(entity));
-
-                dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1)
-                        .first();
-            } else {
-                FindIterable<Document> cursor = collection.find(getMongoQuery(criteria));
-
-                dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1)
-                        .first();
-            }
+            final Document query = criteria.isEmpty() ? createQueryObject(entity) : getMongoQuery(criteria);
+            final FindIterable<Document> cursor = executeQueryAndApplyPagination(collection, query);
+            final Object dbObject = ((FindIterable<Document>) setHint(cursor)).first();
             if (dbObject == null) {
                 return wrapObjectResultInList(dbObject);
             }
