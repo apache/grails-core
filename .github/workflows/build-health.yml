@@ -30,12 +30,16 @@ permissions:
   contents: read
 jobs:
   # A pull request labelled "no ci", or a draft without the "run ci" label, skips every job of this workflow.
+  # Every job sets timeout-minutes to twice the slowest run that finished on its own, passed or failed, over the
+  # 150 Build Health runs of 2026-12-16 to 2026-12-19, rounded up to the half hour. Without a limit, a JVM that
+  # never exits holds its job for GitHub's six-hour default.
   check_core_projects:
     name: "Core Projects"
     if: >-
       github.event_name != 'pull_request'
       || (!contains(github.event.pull_request.labels.*.name, 'no ci')
           && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run ci')))
+    timeout-minutes: 180 # slowest run: 80 min
     runs-on: ubuntu-22.04
     steps:
       - name: "🌐 Output Agent IP" # in the event RAO blocks this agent, this can be used to debug it
@@ -88,6 +92,7 @@ jobs:
       github.event_name != 'pull_request'
       || (!contains(github.event.pull_request.labels.*.name, 'no ci')
           && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run ci')))
+    timeout-minutes: 30 # slowest run: 2 min
     runs-on: ubuntu-22.04
     steps:
       - name: "🌐 Output Agent IP" # in the event RAO blocks this agent, this can be used to debug it
@@ -133,6 +138,7 @@ jobs:
       github.event_name != 'pull_request'
       || (!contains(github.event.pull_request.labels.*.name, 'no ci')
           && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run ci')))
+    timeout-minutes: 30 # slowest run: 12 min
     runs-on: ubuntu-22.04
     steps:
       - name: "🌐 Output Agent IP" # in the event RAO blocks this agent, this can be used to debug it

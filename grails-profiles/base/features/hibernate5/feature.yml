@@ -1,7 +1,5 @@
 description: Adds GORM for Hibernate 5 to the project
 dependencies:
-    - scope: build
-      coords: 'org.apache.grails:grails-data-hibernate5'
     - scope: implementation
       coords: "org.apache.grails:grails-data-hibernate5"
     - scope: runtimeOnly

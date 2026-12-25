@@ -18,8 +18,12 @@
  */
 package org.grails.gradle.plugin.views.gsp
 
+import java.nio.charset.Charset
+import java.nio.file.Files
+
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.TaskOutcome
+import spock.lang.Requires
 
 import org.grails.gradle.plugin.core.GradleSpecification
 
@@ -31,6 +35,9 @@ import org.grails.gradle.plugin.core.GradleSpecification
  * members and signatures, and the annotations on them. A change to a method body or a private member
  * leaves them as they were. The project's AST transformations run while the pages are compiled, so a
  * change to what one does, or to a resource of theirs that registers one, compiles the pages again.</p>
+ *
+ * <p>The libraries other projects of the build supply are read the same way, as long as none of their
+ * code can run while the pages are compiled.</p>
  *
  * @since 9.0
  */
@@ -455,6 +462,830 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         then: 'what the configuration computes may have changed, so the pages are compiled again'
         result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
         result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a change to a library of the build that a page cannot see leaves the pages as they were"() {
+        given:
+        projectWithLibraries()
+        compile('compileGroovyPages')
+
+        when: 'a method body changes, and a private method is added'
+        write('shelves/src/main/groovy/Rack.groovy', '''
+            class Rack {
+                String label() { 'rack ' + size() }
+                private int size() { 3 }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'the library is built again, and the pages are not'
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        and: 'the libraries are read when the pages are fingerprinted, not as the build is configured'
+        result.output.contains('Configuration cache entry reused')
+    }
+
+    def "a change to a library of the build that a page can see compiles the pages again"() {
+        given:
+        projectWithLibraries()
+        compile('compileGroovyPages')
+
+        when: 'a public method is added'
+        write('shelves/src/main/groovy/Rack.groovy', '''
+            class Rack {
+                String label() { 'rack' }
+                int capacity() { 3 }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a library of the build is compared the same way as an archive and as a directory: #packaging"() {
+        given: 'a classpath with the library in the form the build gives it'
+        projectWithLibraries()
+        new File(projectDir, 'build.gradle').append("""
+            configurations.compileClasspath.attributes {
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, '${elements}'))
+            }
+            tasks.named('compileGroovyPages') {
+                def libraries = projectLibraries
+                doLast { println "SHELVES=\${libraries.files.find { it.path.contains('shelves') }.name.endsWith('.jar') ? 'archive' : 'directory'}" }
+            }
+        """)
+        BuildResult first = compile('compileGroovyPages')
+        assert first.output.contains("SHELVES=${packaging}")
+
+        when:
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult body = compile('compileGroovyPages')
+
+        then:
+        body.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        body.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when:
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' }; int capacity() { 3 } }")
+        BuildResult signature = compile('compileGroovyPages')
+
+        then:
+        signature.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        packaging   | elements
+        'archive'   | 'jar'
+        'directory' | 'classes'
+    }
+
+    def "a file of a library of the build has the pages compiled again where a compilation reads it: #path"() {
+        given:
+        projectWithLibraries()
+        // in a form each can be loaded in, an extension module's descriptor being properties
+        write("shelves/src/main/resources/${path}", 'moduleName=shelves\nmoduleVersion=1')
+        compile('compileGroovyPages')
+
+        when:
+        write("shelves/src/main/resources/${path}", 'moduleName=shelves\nmoduleVersion=2')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:jar').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == outcome
+
+        where:
+        path                                                        | outcome
+        'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule' | TaskOutcome.SUCCESS
+        'META-INF/grails/plugins/shelves/plugin.json'               | TaskOutcome.SUCCESS
+        'checks/Extension.groovy'                                   | TaskOutcome.SUCCESS
+        'META-INF/assets/shelf.js'                                  | TaskOutcome.UP_TO_DATE
+        'META-INF/static/shelf.css'                                 | TaskOutcome.UP_TO_DATE
+        'gsp_shelves_rack_html.data'                                | TaskOutcome.UP_TO_DATE
+        'gsp_shelves_rack_linenumbers.data'                         | TaskOutcome.UP_TO_DATE
+        'gsp/views.properties'                                      | TaskOutcome.UP_TO_DATE
+        'META-INF/grails/plugins/shelves/views.properties'          | TaskOutcome.UP_TO_DATE
+    }
+
+    def "a library of the build with an AST transformation has them all compared by content"() {
+        given: 'a transformation in one library, which can call what another has'
+        projectWithLibraries()
+        write('stamps/src/main/groovy/StampTransformation.groovy', transformation('one'))
+        compile('compileGroovyPages')
+
+        when: 'a method body of the transformation changes'
+        write('stamps/src/main/groovy/StampTransformation.groovy', transformation('two'))
+        BuildResult own = compile('compileGroovyPages')
+
+        then: 'its ABI is the same, and the pages are compiled again all the same'
+        own.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'a method body of the other library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult other = compile('compileGroovyPages')
+
+        then:
+        other.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        other.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "code of the project that runs while the pages are compiled has the libraries of the build compared by content: #code"() {
+        given:
+        projectWithLibraries()
+        if (code == 'an AST transformation') {
+            astSourceSet()
+            write('src/ast/groovy/Stamp.groovy', "class Stamp { String stamp() { 'one' } }")
+        }
+        else {
+            write('grails-app/conf/application.groovy', "grails.views.gsp.codecs.expression = 'html'")
+        }
+        compile('compileGroovyPages')
+
+        when: 'a method body it can call changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        code << ['an AST transformation', 'an application.groovy']
+    }
+
+    def "libraries of the build that change places on the classpath have the pages compiled again"() {
+        given:
+        projectWithLibraries()
+        compile('compileGroovyPages')
+
+        when: 'the one a class both have is loaded from is another'
+        new File(projectDir, 'build.gradle').append('''
+            tasks.named('compileGroovyPages') {
+                def libraries = classpath
+                def stamps = project(':stamps').layout.buildDirectory.dir('libs').get().asFile.path
+                classpath = files({ libraries.files.sort(false) { it.path.startsWith(stamps) ? 0 : 1 } }).builtBy(libraries)
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':compileGroovy').outcome == TaskOutcome.UP_TO_DATE
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "an AST transformation registered in the main classes directory has the libraries of the build compared by content"() {
+        given: 'a transformation registration copied into the main classes directory, without an ast source set or application.groovy'
+        projectWithLibraries()
+        new File(projectDir, 'build.gradle').append('''
+            def copyRegistrations = tasks.register('copyRegistrations', Copy) {
+                from('registrations')
+                into(layout.buildDirectory.dir('classes/groovy/main'))
+            }
+            sourceSets.main.output.classesDirs.builtBy(copyRegistrations)
+            tasks.named('classes') { dependsOn(copyRegistrations) }
+        ''')
+        write('registrations/META-INF/services/org.codehaus.groovy.transform.ASTTransformation', 'Shelf')
+        compile('compileGroovyPages')
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'the pages are compiled again, and the configuration cache entry is reused'
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        result.output.contains('Configuration cache entry reused')
+    }
+
+    def "a project-supplied forked page compiler has itself and sibling libraries compared by content"() {
+        given: 'a project dependency supplying the forked page compiler, with no AST transformation markers'
+        projectWithLibraries()
+        new File(projectDir, 'settings.gradle').append("include 'pageCompiler'\n")
+        new File(projectDir, 'build.gradle').text = new File(projectDir, 'build.gradle').text
+                .replace("implementation files('compiler')", "implementation project(':pageCompiler')")
+        write('pageCompiler/build.gradle', "plugins { id 'java-library' }")
+        write('pageCompiler/src/main/java/org/grails/web/pages/GroovyPageForkedCompiler.java', '''
+            package org.grails.web.pages;
+            import java.io.IOException;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            public class GroovyPageForkedCompiler {
+                public static void main(String[] args) throws IOException {
+                    Path views = Paths.get(args[1], "gsp", "views.properties");
+                    Files.createDirectories(views.getParent());
+                    Files.writeString(views, viewPrefix() + "\\n", StandardCharsets.UTF_8);
+                }
+                private static String viewPrefix() {
+                    return "one";
+                }
+            }
+        ''')
+        compile('compileGroovyPages')
+        assert new File(projectDir, 'build/gsp-classes/main/gsp/views.properties').text.trim() == 'one'
+
+        when: 'a private method body in the forked compiler changes'
+        write('pageCompiler/src/main/java/org/grails/web/pages/GroovyPageForkedCompiler.java', '''
+            package org.grails.web.pages;
+            import java.io.IOException;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            public class GroovyPageForkedCompiler {
+                public static void main(String[] args) throws IOException {
+                    Path views = Paths.get(args[1], "gsp", "views.properties");
+                    Files.createDirectories(views.getParent());
+                    Files.writeString(views, viewPrefix() + "\\n", StandardCharsets.UTF_8);
+                }
+                private static String viewPrefix() {
+                    return "two";
+                }
+            }
+        ''')
+        BuildResult compilerChange = compile('compileGroovyPages')
+
+        then: 'the pages are compiled again with the updated compiler'
+        compilerChange.task(':pageCompiler:compileJava').outcome == TaskOutcome.SUCCESS
+        compilerChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        new File(projectDir, 'build/gsp-classes/main/gsp/views.properties').text.trim() == 'two'
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult siblingChange = compile('compileGroovyPages')
+
+        then: 'the sibling library is also compared by content'
+        siblingChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        siblingChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a library of the build with a Groovy type-checking extension script has sibling libraries compared by content: #scriptPath"() {
+        given: 'a Groovy script resource in one library that can call a helper in another'
+        projectWithLibraries()
+        write("stamps/src/main/resources/${scriptPath}", 'unresolvedVariable { var -> null }')
+        compile('compileGroovyPages')
+
+        when: 'a method body in another project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        scriptPath << [
+                'checks/Rules.groovy',
+                'checks/Rules.gvy',
+                'META-INF/static/rules.groovy',
+                'META-INF/assets/rules.groovy'
+        ]
+    }
+
+    def "a page declaring a type-checking extension with an arbitrary path has sibling libraries compared by content: #encoding"() {
+        given: 'a page encoded with the configured charset referencing a non-standard extension script path'
+        projectWithLibraries()
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('compileGroovyPages') {
+                compileOptions.encoding.set('${encoding}')
+            }
+        """)
+        write('stamps/src/main/resources/checks/rules.txt', 'unresolvedVariable { var -> null }')
+        File page = new File(projectDir, 'grails-app/views/book/index.gsp')
+        page.parentFile.mkdirs()
+        Files.writeString(page.toPath(), '<%! @groovy.transform.TypeChecked(extensions = "checks/rules.txt") def check() {} %>', Charset.forName(encoding))
+        compile('compileGroovyPages')
+
+        when: 'a method body in another project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        encoding << ['UTF-8', 'UTF-16LE']
+    }
+
+    def "a page using #form with an extension path has sibling libraries compared by content"() {
+        given: 'a page referencing a non-standard extension script path with valid Groovy annotation syntax'
+        projectWithLibraries()
+        write('stamps/src/main/resources/checks/rules.txt', 'unresolvedVariable { var -> null }')
+        write('grails-app/views/book/index.gsp', pageContent)
+        compile('compileGroovyPages')
+
+        when: 'a method body in another project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        form                                       | pageContent
+        'an aliased TypeChecked import'            | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'whitespace after @'                       | '<%@ page import="groovy.transform.TypeChecked as TC" %><% def bean = new Object() { @ TC(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'a comment between key and ='              | '<%@ page import="groovy.transform.TypeChecked" %><% def bean = new Object() { @TypeChecked(extensions /* shared */ = \'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'a comment in a qualified annotation name'      | '<% def bean = new Object() { @groovy.transform. /* shared */ TypeChecked(extensions=\'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'non-ASCII whitespace before ='               | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions\u2003=\'checks/rules.txt\') String label() { \'abc\' } } }%'
+        'a line continuation before ='                | '<% def bean = new Object() { @groovy.transform.TypeChecked(extensions \\\n = \'checks/rules.txt\') String label() { \'abc\' } } %>'
+        'an HTML <br> tag before = in a %{ }% block'  | '%{ def bean = new Object() { @groovy.transform.TypeChecked(extensions<br>=\'checks/rules.txt\') String label() { \'abc\' } } }%'
+    }
+
+    def "a page using #form has project libraries compared by content"() {
+        given: 'a plain Java project library and a page executing a helper via @ASTTest during compilation'
+        projectWithLibraries()
+        write('shelves/src/main/java/demo/Labels.java', '''
+            package demo;
+            public class Labels {
+                public static String value() { return "blue"; }
+            }
+        ''')
+        write('grails-app/views/book/index.gsp', pageContent)
+        compile('compileGroovyPages')
+
+        when: 'only the helper method body in the project library changes'
+        write('shelves/src/main/java/demo/Labels.java', '''
+            package demo;
+            public class Labels {
+                public static String value() { return "gold"; }
+            }
+        ''')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'the pages compile again'
+        result.task(':shelves:compileJava').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        form                               | pageContent
+        'qualified @ASTTest'               | '<% @groovy.transform.ASTTest(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'an aliased page import of ASTTest' | '<%@ page import="groovy.transform.ASTTest as Check" %><% @Check(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'an aliased scriptlet import of ASTTest' | '<% import groovy.transform.ASTTest as Check; @Check(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'a star import with @ASTTest'      | '<%@ page import="groovy.transform.*" %><% @ASTTest(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+    }
+
+    def "changing collected annotations on an @AnnotationCollector in a library compiles the pages again"() {
+        given: 'a project library declaring an @AnnotationCollector and a sibling library'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/Rules.groovy', '''
+            package demo
+            import groovy.transform.AnnotationCollector
+            import groovy.transform.CompileStatic
+            @AnnotationCollector
+            @CompileStatic
+            @interface Rules { }
+        ''')
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                static String format(Object value) { 'object' }
+                static String format(String value) { 'string' }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only the collected annotation changes from @CompileStatic to @CompileDynamic'
+        write('shelves/src/main/groovy/demo/Rules.groovy', '''
+            package demo
+            import groovy.transform.AnnotationCollector
+            import groovy.transform.CompileDynamic
+            @AnnotationCollector
+            @CompileDynamic
+            @interface Rules { }
+        ''')
+        BuildResult collectorChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again because @AnnotationCollector stores collected annotations in generated helper bytecode'
+        collectorChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        collectorChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        when: 'a method body changes in a sibling project library'
+        write('stamps/src/main/groovy/Ink.groovy', "class Ink { String colour() { 'red' } }")
+        BuildResult siblingChange = compile('compileGroovyPages')
+
+        then: 'sibling project libraries are also compared by content'
+        siblingChange.task(':stamps:compileGroovy').outcome == TaskOutcome.SUCCESS
+        siblingChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "changing a public method signature on a private nested superclass in a library compiles the pages again"() {
+        given: 'a public nested class extending a private nested superclass in a project library'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/NestedHelper.groovy', '''
+            package demo
+            class NestedHelper {
+                private static class Data {
+                    public Integer amount() { 12 }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only the method body on the private nested superclass changes'
+        write('shelves/src/main/groovy/demo/NestedHelper.groovy', '''
+            package demo
+            class NestedHelper {
+                private static class Data {
+                    public Integer amount() { 13 }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult bodyOnly = compile('compileGroovyPages')
+
+        then: 'pages stay up to date'
+        bodyOnly.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        bodyOnly.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when: 'the return type of the inherited public method on the private nested superclass changes'
+        write('shelves/src/main/groovy/demo/NestedHelper.groovy', '''
+            package demo
+            class NestedHelper {
+                private static class Data {
+                    public String amount() { 'abc' }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult signatureChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again'
+        signatureChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        signatureChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "changing a parameter annotation on a private nested superclass in a library compiles the pages again"() {
+        given: 'a public nested class inheriting a @ClosureParams-annotated method from a private nested superclass'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/A.groovy', "package demo\nclass A { String label() { 'a' } }")
+        write('shelves/src/main/groovy/demo/B.groovy', "package demo\nclass B { String label() { 'b' } }")
+        write('shelves/src/main/groovy/demo/NestedAnnotatedHelper.groovy', '''
+            package demo
+            import groovy.transform.stc.ClosureParams
+            import groovy.transform.stc.SimpleType
+            class NestedAnnotatedHelper {
+                private static class Data {
+                    public Object read(@ClosureParams(value = SimpleType, options = 'demo.A') Closure c) {
+                        c.call(new A())
+                    }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only the method body on the private nested superclass changes'
+        write('shelves/src/main/groovy/demo/NestedAnnotatedHelper.groovy', '''
+            package demo
+            import groovy.transform.stc.ClosureParams
+            import groovy.transform.stc.SimpleType
+            class NestedAnnotatedHelper {
+                private static class Data {
+                    public Object read(@ClosureParams(value = SimpleType, options = 'demo.A') Closure c) {
+                        Object result = c.call(new A())
+                        result
+                    }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult bodyOnly = compile('compileGroovyPages')
+
+        then: 'pages stay up to date'
+        bodyOnly.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        bodyOnly.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when: 'the @ClosureParams annotation option on the private nested superclass changes from demo.A to demo.B'
+        write('shelves/src/main/groovy/demo/NestedAnnotatedHelper.groovy', '''
+            package demo
+            import groovy.transform.stc.ClosureParams
+            import groovy.transform.stc.SimpleType
+            class NestedAnnotatedHelper {
+                private static class Data {
+                    public Object read(@ClosureParams(value = SimpleType, options = 'demo.B') Closure c) {
+                        c.call(new B())
+                    }
+                }
+                public static class Details extends Data { }
+                public Details getData() { new Details() }
+            }
+        ''')
+        BuildResult annotationChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again'
+        annotationChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        annotationChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "changing a private field type in a library of the build compiles the pages again"() {
+        given: 'a library class with a private field and overloaded methods'
+        projectWithLibraries()
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                private Integer amount = 12
+                static String format(Integer value) { "int:${value}" }
+                static String format(String value) { "str:${value}" }
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'only a method body changes'
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                private Integer amount = 12
+                static String format(Integer value) { "integer:${value}" }
+                static String format(String value) { "str:${value}" }
+            }
+        ''')
+        BuildResult bodyOnly = compile('compileGroovyPages')
+
+        then: 'pages stay up to date'
+        bodyOnly.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        bodyOnly.task(':compileGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+
+        when: 'the private field type changes from Integer to String'
+        write('shelves/src/main/groovy/demo/Helper.groovy', '''
+            package demo
+            class Helper {
+                private String amount = 'abc'
+                static String format(Integer value) { "integer:${value}" }
+                static String format(String value) { "str:${value}" }
+            }
+        ''')
+        BuildResult fieldTypeChange = compile('compileGroovyPages')
+
+        then: 'the pages compile again because Groovy static compilation can observe the private field type via .@'
+        fieldTypeChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        fieldTypeChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a multi-release project JAR supplying the forked compiler has itself and sibling libraries compared by content"() {
+        given: 'a multi-release project JAR placing GroovyPageForkedCompiler exclusively under META-INF/versions/21'
+        projectWithLibraries()
+        new File(projectDir, 'settings.gradle').append("include 'pageCompiler'\n")
+        new File(projectDir, 'build.gradle').text = new File(projectDir, 'build.gradle').text
+                .replace("implementation files('compiler')", "implementation project(':pageCompiler')")
+        write('pageCompiler/build.gradle', '''
+            plugins { id 'java-library' }
+            tasks.named('jar', Jar) {
+                manifest { attributes('Multi-Release': 'true') }
+                eachFile { details ->
+                    if (details.path == 'org/grails/web/pages/GroovyPageForkedCompiler.class') {
+                        details.path = 'META-INF/versions/21/' + details.path
+                    }
+                }
+            }
+        ''')
+        write('pageCompiler/src/main/java/org/grails/web/pages/GroovyPageForkedCompiler.java', '''
+            package org.grails.web.pages;
+            import java.io.IOException;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            public class GroovyPageForkedCompiler {
+                public static void main(String[] args) throws IOException {
+                    Path views = Paths.get(args[1], "gsp", "views.properties");
+                    Files.createDirectories(views.getParent());
+                    Files.writeString(views, viewPrefix() + "\\n", StandardCharsets.UTF_8);
+                }
+                private static String viewPrefix() {
+                    return "one";
+                }
+            }
+        ''')
+        compile('compileGroovyPages')
+        assert new File(projectDir, 'build/gsp-classes/main/gsp/views.properties').text.trim() == 'one'
+
+        when: 'a private method body in the versioned compiler changes'
+        write('pageCompiler/src/main/java/org/grails/web/pages/GroovyPageForkedCompiler.java', '''
+            package org.grails.web.pages;
+            import java.io.IOException;
+            import java.nio.charset.StandardCharsets;
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+            import java.nio.file.Paths;
+            public class GroovyPageForkedCompiler {
+                public static void main(String[] args) throws IOException {
+                    Path views = Paths.get(args[1], "gsp", "views.properties");
+                    Files.createDirectories(views.getParent());
+                    Files.writeString(views, viewPrefix() + "\\n", StandardCharsets.UTF_8);
+                }
+                private static String viewPrefix() {
+                    return "two";
+                }
+            }
+        ''')
+        BuildResult compilerChange = compile('compileGroovyPages')
+
+        then:
+        compilerChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+        new File(projectDir, 'build/gsp-classes/main/gsp/views.properties').text.trim() == 'two'
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult siblingChange = compile('compileGroovyPages')
+
+        then:
+        siblingChange.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        siblingChange.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "an ExtensionModule declaring moduleFactory has project libraries compared by content: #descriptor"() {
+        given: 'a library registering an ExtensionModule with a moduleFactory'
+        projectWithLibraries()
+        write('stamps/src/main/java/demo/Factory.java', '''
+            package demo;
+            import java.util.Collections;
+            import java.util.List;
+            import java.util.Properties;
+            import org.codehaus.groovy.runtime.m12n.ExtensionModule;
+            import org.codehaus.groovy.runtime.m12n.PropertiesModuleFactory;
+            import org.codehaus.groovy.runtime.m12n.SimpleExtensionModule;
+            public class Factory extends PropertiesModuleFactory {
+                @Override
+                public ExtensionModule newModule(Properties properties, ClassLoader classLoader) {
+                    return new SimpleExtensionModule(properties.getProperty("moduleName"), properties.getProperty("moduleVersion")) {
+                        @Override
+                        public List<Class> getInstanceMethodsExtensionClasses() {
+                            return Collections.emptyList();
+                        }
+                        @Override
+                        public List<Class> getStaticMethodsExtensionClasses() {
+                            return Collections.emptyList();
+                        }
+                    };
+                }
+            }
+        ''')
+        write("stamps/src/main/resources/${descriptor}", 'moduleName=stamps\nmoduleVersion=1\nmoduleFactory=demo.Factory')
+        compile('compileGroovyPages')
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+
+        where:
+        descriptor << [
+                'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule',
+                'META-INF/services/org.codehaus.groovy.runtime.ExtensionModule'
+        ]
+    }
+
+    def "a project archive with an unrecognized extension is compared by content"() {
+        given: 'a project archive with a .bin extension that Gradle CompileClasspath ignores'
+        projectWithLibraries()
+        new File(projectDir, 'shelves/build.gradle').append('''
+            tasks.named('jar', Jar) {
+                archiveExtension.set('bin')
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'a public method signature in the .bin archive changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'rack' }; int capacity() { 3 } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:jar').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    @Requires({ !os.windows })
+    def "an extensionless symlink targeting a Groovy configuration file has project libraries compared by content"() {
+        given: 'an extensionless symlink in grailsConfigurationPaths targeting settings.groovy'
+        projectWithLibraries()
+        write('grails-app/conf/settings.groovy', "grails.views.gsp.codecs.expression = 'html'")
+        File target = new File(projectDir, 'grails-app/conf/settings.groovy')
+        File link = new File(projectDir, 'grails-app/conf/app-config')
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        new File(projectDir, 'build.gradle').append('''
+            tasks.named('compileGroovyPages') {
+                grailsConfigurationPaths.setFrom(file('grails-app/conf/app-config'))
+            }
+        ''')
+        compile('compileGroovyPages')
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "a library of the build registering a CharsetProvider has project libraries compared by content"() {
+        given: 'a library registering a CharsetProvider service'
+        projectWithLibraries()
+        write('stamps/src/main/resources/META-INF/services/java.nio.charset.spi.CharsetProvider', 'demo.CustomCharsetProvider')
+        compile('compileGroovyPages')
+
+        when: 'a method body in a sibling project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileGroovyPages')
+
+        then:
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    def "non-page files under src/main/webapp are not scanned for type-checking extensions"() {
+        given: 'a webapp page alongside a static non-page file containing TypeChecked extensions text'
+        projectWithLibraries()
+        write('src/main/webapp/index.gsp', 'a webapp page')
+        write('src/main/webapp/downloads/readme.txt', '@TypeChecked(extensions = "checks/rules.txt")')
+        compile('compileWebappGroovyPages')
+
+        when: 'a method body in a project library changes'
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'another rack' } }")
+        BuildResult result = compile('compileWebappGroovyPages')
+
+        then: 'the static file did not trigger content fallback, so webapp pages stay up to date'
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileWebappGroovyPages').outcome == TaskOutcome.UP_TO_DATE
+    }
+
+    def "moving a class between libraries of the build across an external library compiles the pages again"() {
+        given: 'two project library directories separated by an external library on the classpath'
+        projectWithLibraries()
+        new File(projectDir, 'build.gradle').append('''
+            configurations.compileClasspath.attributes {
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, 'classes'))
+            }
+            tasks.named('compileGroovyPages') {
+                def original = classpath
+                def shelvesDir = project(':shelves').layout.buildDirectory.dir('classes/groovy/main').get().asFile
+                def stampsDir = project(':stamps').layout.buildDirectory.dir('classes/groovy/main').get().asFile
+                def external = file('external-shadow')
+                classpath = files({
+                    List<File> rest = original.files.toList() - [shelvesDir, stampsDir]
+                    [shelvesDir, external, stampsDir] + rest
+                }).builtBy(original)
+            }
+        ''')
+        write('external-shadow/Marker.txt', 'external')
+        write('shelves/src/main/groovy/example/Model.groovy', 'package example\nclass Model { String name() { "a" } }')
+        compile('compileGroovyPages')
+
+        when: 'the class moves unchanged from the library ahead of the external entry to the one behind it'
+        assert new File(projectDir, 'shelves/src/main/groovy/example/Model.groovy').delete()
+        write('stamps/src/main/groovy/example/Model.groovy', 'package example\nclass Model { String name() { "a" } }')
+        BuildResult result = compile('compileGroovyPages')
+
+        then: 'which copy of the class is loaded may now be shadowed by the external library, so the pages compile again'
+        result.task(':shelves:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':stamps:compileGroovy').outcome == TaskOutcome.SUCCESS
+        result.task(':compileGroovyPages').outcome == TaskOutcome.SUCCESS
+    }
+
+    /** The project with two others of its build it depends on, {@code shelves} ahead of {@code stamps}. */
+    private void projectWithLibraries() {
+        project()
+        new File(projectDir, 'settings.gradle').append("\ninclude 'shelves', 'stamps'\n")
+        new File(projectDir, 'build.gradle').append('''
+            dependencies {
+                implementation project(':shelves')
+                implementation project(':stamps')
+            }
+        ''')
+        ['shelves', 'stamps'].each { String library ->
+            // java-library offers the class directories beside the archive
+            write("${library}/build.gradle", "plugins { id 'groovy'; id 'java-library' }\ndependencies { implementation localGroovy() }")
+        }
+        write('shelves/src/main/groovy/Rack.groovy', "class Rack { String label() { 'rack' } }")
+        write('stamps/src/main/groovy/Ink.groovy', "class Ink { String colour() { 'blue' } }")
+    }
+
+    private static String transformation(String stamp) {
+        """
+            import org.codehaus.groovy.ast.ASTNode
+            import org.codehaus.groovy.control.CompilePhase
+            import org.codehaus.groovy.control.SourceUnit
+            import org.codehaus.groovy.transform.ASTTransformation
+            import org.codehaus.groovy.transform.GroovyASTTransformation
+            @GroovyASTTransformation(phase = CompilePhase.CANONICALIZATION)
+            class StampTransformation implements ASTTransformation {
+                void visit(ASTNode[] nodes, SourceUnit source) { println '${stamp}' }
+            }
+        """
     }
 
     private void project() {

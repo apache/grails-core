@@ -54,8 +54,6 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
 
     private static final String JSP_VIEW_RESOLVER_BEAN_NAME = 'jspViewResolver'
 
-    private Environment environment
-
     @Override
     void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
         if (registry.containsBeanDefinition(JSP_VIEW_RESOLVER_BEAN_NAME)) {
@@ -69,8 +67,6 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
         definition.lazyInit = true
         MutablePropertyValues properties = definition.propertyValues
         properties.addPropertyValue('enableReload', isReloadEnabled())
-        properties.addPropertyValue('enableNamespaceViewDefaults', this.environment != null &&
-                this.environment.getProperty('grails.scaffolding.enableNamespaceViewDefaults', Boolean, false))
         registry.registerBeanDefinition(JSP_VIEW_RESOLVER_BEAN_NAME, definition)
     }
 
@@ -82,7 +78,7 @@ class ScaffoldingViewResolverDefinitionPostProcessor implements BeanDefinitionRe
 
     @Override
     void setEnvironment(Environment environment) {
-        this.environment = environment
+        // Retained for compatibility; ScaffoldingViewResolver reads the environment directly.
     }
 
     @Override

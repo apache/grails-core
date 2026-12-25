@@ -14,8 +14,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import java.util.jar.JarFile
+import java.util.regex.Pattern
+import java.util.zip.ZipFile
+
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import com.github.jengelman.gradle.plugins.shadow.transformers.PropertiesFileTransformer
+import org.apache.grails.buildsrc.BundledLicensesTask
 import org.apache.grails.forge.buildlogic.shadowjar.GrailsGroovyExtensionTransformer
 import org.apache.grails.forge.buildlogic.shadowjar.GrailsShadowLicenseTransform
 import org.apache.grails.forge.buildlogic.shadowjar.GrailsShadowNoticeTransform
@@ -47,6 +52,17 @@ group = 'org.apache.grails'
 
 configurations {
     shadowCombined
+    // the components that the shadow jar bundles, as modules: shadowCombined takes the shadow jar of
+    // :grails-cli-shadow as a file, so its dependencies are resolved here through the project
+    bundledComponents {
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+        }
+    }
 }
 
 evaluationDependsOn(':grails-cli-shadow')
@@ -81,6 +97,10 @@ dependencies {
     shadowCombined platform("org.apache.grails:grails-bom:$projectVersion")
     shadowCombined 'org.apache.groovy:groovy'
     shadowCombined files(rootProject.project(':grails-cli-shadow').tasks.named('shadowJar'))
+
+    bundledComponents platform("org.apache.grails:grails-bom:$projectVersion")
+    bundledComponents 'org.apache.groovy:groovy'
+    bundledComponents project(':grails-cli-shadow')
 }
 
 
@@ -92,6 +112,23 @@ jarTask.configure { Jar it ->
     it.manifest {
         attributes 'Main-Class': findProperty('startMainClass')
     }
+}
+
+// The LICENSE of the shadow jar, and of the distribution, lists the bundled components that are not licensed under the
+// Apache License, followed by the license texts that their jars do not carry. Each text is given for the version for
+// which it was checked, so the build fails when one of these components is upgraded until its text is checked again
+final bundledLicensesTask = tasks.register('bundledLicenses', BundledLicensesTask) { task ->
+    task.sbom = tasks.named('cyclonedxDirectBom', CyclonedxDirectTask).flatMap { it.jsonOutput }
+    task.bundle(configurations.bundledComponents.incoming.artifacts)
+    [
+            'org.jline:jline:4.7.1'                         : 'jline-4.txt',
+            'net.sf.jopt-simple:jopt-simple:5.0.4'          : 'jopt-simple.txt',
+            'org.eclipse.sisu:org.eclipse.sisu.inject:1.0.0': 'sisu-inject.txt',
+            'org.ow2.asm:asm:9.11.1'                        : 'asm.txt',
+    ].each { key, licenseFile ->
+        task.licenseTexts.put(key, providers.fileContents(layout.projectDirectory.file("licenses/$licenseFile")).asText)
+    }
+    task.outputFile = layout.buildDirectory.file('bundled-licenses/LICENSE')
 }
 
 TaskProvider<Jar> shadowJarTask = tasks.named('shadowJar', ShadowJar)
@@ -127,12 +164,12 @@ shadowJarTask.configure { ShadowJar it ->
     // combines all LICENSE files
     it.transform(GrailsShadowLicenseTransform) {
         it.licenseText = rootProject.layout.projectDirectory.file('../licenses/LICENSE-Apache-2.0.txt').getAsFile().text
+        it.additionalLicenses = project.files(bundledLicensesTask)
     }
 
     it.exclude(
-            'META-INF/DEPENDENCIES', // until we publish our own SBOM, this won't be correct so exclude
+            'META-INF/DEPENDENCIES', // lists the dependencies of a bundled jar, not those of this jar, which its SBOM lists
             'META-INF/grails/plugins.imports', // the Forge CLI declares the plugins it runs instead of discovering them (see org.grails.forge.cli.Application)
-            'META-INF/grails/plugins/*/plugin.json',
             'META-INF/grails/plugins/*/plugin.json', // keep META-INF/grails/plugins/forge/views.properties for compiled Forge templates
             'META-INF/sbom.json', // re-introduced below from this project's own cyclonedxDirectBom output to avoid the wrong transitive SBOM winning the shadow merge
             'about.html' // restatement of the Eclipse Distribution License - Version 1.0 for jakarta
@@ -228,8 +265,14 @@ project.extensions.getByType(DistributionContainer).configureEach {
             }
         }
 
-        from(rootProject.layout.projectDirectory.file('../LICENSE')) { it.into '' }
-        from(rootProject.layout.projectDirectory.file('../NOTICE')) { it.into '' }
+        // the LICENSE and NOTICE of the shadow jar cover everything the distribution bundles, unlike those of the
+        // source distribution, and the license texts it keeps in META-INF/licenses are those its LICENSE refers to as
+        // licenses/...
+        from(zipTree(shadowJarTask.flatMap { it.archiveFile })) {
+            it.include('META-INF/LICENSE', 'META-INF/NOTICE', 'META-INF/licenses/**')
+            it.eachFile { FileCopyDetails details -> details.path = details.path.replace('META-INF/', '') }
+            it.includeEmptyDirs = false
+        }
         from(rootProject.layout.projectDirectory.file('../INSTALL')) { it.into '' }
     }
 }
@@ -249,6 +292,88 @@ tasks.named('installDist').configure {
 }
 tasks.named('distTar').configure {
     dependsOn cliStartScripts, forgeCliStartScripts, shellCliStartScripts, jarTask, shadowJarTask, rootProject.project(':grails-forge-cli').tasks.named('buildCompletion')
+}
+
+// The shadow jar's LICENSE must hold the licenses of the bundled components, the distribution's LICENSE and NOTICE
+// must be those of the shadow jar, and every license file they refer to must be a file in the distribution. A
+// reference is licenses/, or ./licenses/, where it does not go on from a longer path or a URL, so it is also found in
+// quotes or parentheses, and it runs to the next white space or the end of the text, less the closing punctuation
+// there: any of . , ; : ! ? ) ] } " ' ` * and >. Every other character, such as an @ or a letter that is not ASCII, is
+// part of the path, so a reference to a file that the distribution lacks fails, rather than being taken for a shorter
+// path that it has. A reference that ends in / must be a directory, and any other must be a file
+final verifyBundledLicensesTask = tasks.register('verifyBundledLicenses') { task ->
+    final shadowJar = shadowJarTask.flatMap { it.archiveFile }
+    final distribution = distZipTask.flatMap { (it as Zip).archiveFile }
+    final bundledLicenses = bundledLicensesTask.flatMap { it.outputFile }
+    final sbom = tasks.named('cyclonedxDirectBom', CyclonedxDirectTask).flatMap { it.jsonOutput }
+    task.inputs.file(shadowJar)
+    task.inputs.file(distribution)
+    task.inputs.file(bundledLicenses)
+    task.inputs.file(sbom)
+    task.doLast {
+        final failures = []
+        // the files of the licenses directory that a LICENSE or NOTICE refers to, which the archive lacks; each archive
+        // is checked on its own, as a license auditing tool reads it
+        final missingReferences = { ZipFile archive, String directory, String text ->
+            final names = archive.entries().toList()*.name
+            final references = text.findAll(/(?<![\w.\/+@-])(?:\.\/)?(licenses\/\S*)/) { String match, String path ->
+                path.replaceFirst(/[.,;:!?)\]}"'`*>]+\z/, '')
+            }
+            references.unique().findAll { String reference ->
+                final path = "$directory$reference" as String
+                reference.endsWith('/') ? !names.any { it.startsWith(path) } : !(path in names)
+            }
+        }
+        final jarFiles = new JarFile(shadowJar.get().asFile).withCloseable { JarFile jar ->
+            final sbomEntry = jar.getEntry('META-INF/sbom.json')
+            if (jar.manifest?.mainAttributes?.getValue('Sbom-Location') != 'META-INF/sbom.json' || sbomEntry == null ||
+                    !Arrays.equals(jar.getInputStream(sbomEntry).bytes, sbom.get().asFile.bytes)) {
+                failures << 'The SBOM of the shadow jar is not the SBOM of grails-cli.'
+            }
+            final files = ['LICENSE', 'NOTICE'].collectEntries { name ->
+                [name, jar.getInputStream(jar.getEntry("META-INF/$name")).getText('UTF-8')]
+            }
+            files.each { name, text ->
+                missingReferences(jar, 'META-INF/', text).each { reference ->
+                    failures << "The $name of the shadow jar refers to $reference, which the shadow jar lacks."
+                }
+            }
+            // the text of each license file that the jar keeps is part of its LICENSE as well, but only once: the whole
+            // text, between spaces or the ends of the LICENSE, and in the same case, as the transform compares them, and
+            // not a file without text
+            final normalize = { String text -> text.replaceAll(/\s+/, ' ').trim() }
+            final license = normalize(files.LICENSE as String)
+            jar.entries().toList().findAll { !it.directory && it.name ==~ /(?i)(META-INF\/)?licenses\/.+/ }.each { entry ->
+                final text = normalize(jar.getInputStream(entry).getText('UTF-8'))
+                if (text && license.findAll(Pattern.compile('(?<![^ ])' + Pattern.quote(text) + '(?![^ ])')).size() > 1) {
+                    failures << "The LICENSE of the shadow jar holds the text of $entry.name more than once."
+                }
+            }
+            files
+        }
+        if (!jarFiles.LICENSE.contains(bundledLicenses.get().asFile.getText('UTF-8'))) {
+            failures << 'The LICENSE of the shadow jar lacks the licenses of the bundled components.'
+        }
+        new ZipFile(distribution.get().asFile).withCloseable { ZipFile zip ->
+            final root = zip.entries().toList()*.name.find { it ==~ '[^/]+/LICENSE' }?.with { it - 'LICENSE' }
+            jarFiles.each { name, jarText ->
+                final entry = zip.getEntry("$root$name")
+                final text = entry ? zip.getInputStream(entry).getText('UTF-8') : null
+                if (text != jarText) {
+                    failures << "The $name of the distribution is not the $name of the shadow jar."
+                }
+                missingReferences(zip, root, text ?: '').each { reference ->
+                    failures << "The $name of the distribution refers to $reference, which the distribution lacks."
+                }
+            }
+        }
+        if (failures) {
+            throw new GradleException(failures.unique().join('\n'))
+        }
+    }
+}
+tasks.named('check') {
+    dependsOn(verifyBundledLicensesTask)
 }
 
 sdkman {

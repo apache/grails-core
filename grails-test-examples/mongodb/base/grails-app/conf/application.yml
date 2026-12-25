@@ -30,6 +30,13 @@ grails:
         options:
             maxWaitTime: 10000
 ---
+environments:
+    test:
+        grails:
+            config:
+                locations:
+                    - classpath:externalMongoConfig.yml
+---
 grails:
     views:
         gsp:

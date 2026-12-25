@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[quickStartGuide-basicCRUD]]
-== Basic CRUD
 
 Every GORM domain class automatically gets Create, Read, Update, and Delete (CRUD) operations.
 
-=== Create
+==== Create
 
 [source,groovy]
 ----
@@ -33,7 +31,7 @@ book.save()
 def book = Book.create(title: 'Grails in Action', author: 'Glen Smith')
 ----
 
-=== Read
+==== Read
 
 [source,groovy]
 ----
@@ -68,7 +66,7 @@ def unreleased = Book.findWhere(releaseDate: null)
 def matching = Book.findAllWhere(author: 'Dierk König', releaseDate: null)
 ----
 
-=== Update
+==== Update
 
 [source,groovy]
 ----
@@ -77,7 +75,7 @@ book.title = 'Updated Title'
 book.save()
 ----
 
-=== Delete
+==== Delete
 
 [source,groovy]
 ----
@@ -85,7 +83,7 @@ def book = Book.get(1)
 book.delete()
 ----
 
-=== Validation
+==== Validation
 
 `save()` runs constraints before persisting and returns `null` if validation fails:
 
@@ -100,7 +98,7 @@ if (!book.save()) {
 book.save(failOnError: true)            // throws ValidationException
 ----
 
-=== Transactions
+==== Transactions
 
 GORM operations run inside Hibernate sessions. Use `withTransaction` for explicit transaction control:
 
