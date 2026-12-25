@@ -8,6 +8,16 @@ import org.grails.web.json.JSONObject;
 @SuppressWarnings("all")
 public final class JSONParser implements JsonParserConstants {
 
+    /**
+     * The length of the longest number that this parser converts. A longer number is kept as a {@code String}, as
+     * {@link org.grails.web.json.JSONTokener} keeps it.
+     * <p>
+     * Converting a number to a {@code BigDecimal} or a {@code BigInteger} takes time that grows with the square of its
+     * length, as for {@link org.grails.web.json.JSONTokener}, so without the limit a long number held the thread that
+     * parsed it for seconds.
+     */
+    private static final int MAX_NUMBER_LENGTH = 1000;
+
     final public Object parse() throws ParseException {
         Object json = null;
         switch ((jj_ntk == -1) ? jj_ntk() : jj_ntk) {
@@ -244,6 +254,10 @@ public final class JSONParser implements JsonParserConstants {
             default:
                 jj_la1[9] = jj_gen;
                 ;
+        }
+        String number = intpart + (fracpart != null ? fracpart : "") + (exppart != null ? exppart : "");
+        if (number.length() > MAX_NUMBER_LENGTH) {
+            return number;
         }
         Number n;
         if (exppart != null) {

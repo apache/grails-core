@@ -92,8 +92,10 @@ dependencies {
 //    implementation 'org.springframework:spring-context' // ApplicationContext
 //
     testImplementation testFixtures(project(':grails-core'))
+    testImplementation 'net.bytebuddy:byte-buddy' // Stubs BinaryGrailsPlugin, a class
     testImplementation 'org.junit.jupiter:junit-jupiter-api'
     testImplementation 'jakarta.servlet:jakarta.servlet-api'
+    testImplementation 'org.objenesis:objenesis'
     testImplementation project(':grails-web-common') // FlashScope, GrailsWebRequest -- test only, so no cycle
 
     testImplementation 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation and tests

@@ -24,7 +24,6 @@ import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.scaffolding.ClosureCapture
 import org.grails.scaffolding.ClosureCaptureSpecification
 import org.grails.scaffolding.model.property.DomainProperty
-import spock.lang.PendingFeature
 import spock.lang.Shared
 import spock.lang.Subject
 
@@ -53,7 +52,6 @@ class BidirectionalToManyInputRendererSpec extends ClosureCaptureSpecification {
         renderer.supports(property)
     }
 
-    @PendingFeature
     void "test render"() {
         given:
         DomainProperty property
