@@ -187,6 +187,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
         configureI18nDescriptor(project)
         configureNativeMetadata(project)
         configureAotCache(project)
+        configureArtefactIndex(project)
 
         configureTemplateResources(project)
 
@@ -215,6 +216,27 @@ class GrailsGradlePlugin implements Plugin<Project> {
         configureGroovyCompiler(project)
 
         configureMatchingExplodedRules(project)
+    }
+
+    private void configureArtefactIndex(Project project) {
+        if (grailsArtifactType() != GenerateI18nDescriptorTask.TYPE_APPLICATION ||
+                !Boolean.parseBoolean(project.providers.gradleProperty('grails.artefactIndex').orNull)) {
+            return
+        }
+        SourceSet main = SourceSets.findMainSourceSet(project)
+        TaskProvider<GenerateArtefactIndexTask> index = project.tasks.register(
+                'generateArtefactIndex', GenerateArtefactIndexTask) { GenerateArtefactIndexTask task ->
+            task.group = BasePlugin.BUILD_GROUP
+            task.description = 'Indexes compiled Grails artefacts for application startup'
+            task.dependsOn(project.tasks.named(main.classesTaskName))
+            task.classesDirs.from(main.output.classesDirs)
+            task.indexFile.set(project.layout.buildDirectory.file('generated-resources/grails-artefacts/artefacts.idx'))
+        }
+        // Only the executable archive has one application root containing all the compiled classes.
+        // Feeding processResources would put generation before the classes it needs to read.
+        project.tasks.named('bootJar', Jar).configure { Jar jar ->
+            jar.from(index) { CopySpec spec -> spec.into('BOOT-INF/classes/META-INF/grails') }
+        }
     }
 
     private void configureMatchingExplodedRules(Project project) {
