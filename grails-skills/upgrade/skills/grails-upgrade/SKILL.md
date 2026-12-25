@@ -2014,6 +2014,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## GORM for Hibernate 7: A Named `cascadeValidate` Mode Is Kept
+
+- Search the mappings and `grails.gorm.default.mapping` for `cascadeValidate` given as a name (`'*'(cascadeValidate: 'dirty')`, `publisher(cascadeValidate: 'owned')`). Hibernate 7 in Grails 8.0.0 dropped a named mode and validated every association in the `default` way; as of 8.0.3 it keeps the mode, as Hibernate 5 does, and a `Boolean` behaves as before.
+- `validate()` of an owner now follows the mode: with `dirty` a referenced instance whose changes are tracked and that has none is not validated, so an owner whose referenced instance breaks a constraint can now pass, while a new instance is validated; with `none` the constraints of the referenced instance are not evaluated through the owner; with `owned` they are evaluated for the instances the owner owns.
+- No setting is needed. To keep the Grails 8.0.0 result with Hibernate 7, remove the named mode or set it to `default`.
+
 # After the Upgrade
 
 ## Verification Checklist
