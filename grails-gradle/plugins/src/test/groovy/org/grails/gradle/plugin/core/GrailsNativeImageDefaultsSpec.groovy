@@ -18,8 +18,11 @@
  */
 package org.grails.gradle.plugin.core
 
+import groovy.json.JsonSlurper
+
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 
 /**
  * Covers what an application gets for building a native image, and what it does not get for not
@@ -104,6 +107,25 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
 
         then:
             result.output.contains('which an image cannot read metadata from')
+    }
+
+    void 'the classes of the projects an application depends on are recorded with its own'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-metadata-projects')
+
+        when:
+            BuildResult result = runner.withArguments(['generateNativeMetadata', '--configuration-cache', '--stacktrace']).forwardOutput().build()
+            File metadata = new File(runner.projectDir, 'build/generated-resources/grails-native/META-INF/native-image/grails/reachability-metadata.json')
+            List<Map> reflection = new JsonSlurper().parse(metadata).reflection as List<Map>
+
+        then: 'their classes were compiled for it'
+            result.task(':plugin:compileJava').outcome == TaskOutcome.SUCCESS
+
+        and: 'also those reached through another project, but no tests and nothing that is not there at run time'
+            reflection*.type == ['app.Shelf', 'library.Transport', 'plugin.Remote', 'plugin.Remote$Saved']
+
+        and: 'every member is, as for a class of the application'
+            reflection.every { it.allDeclaredMethods && it.allDeclaredFields && it.allDeclaredConstructors }
     }
 
     void 'an application that builds an image and turns invokedynamic off fails the build with the reason'() {
