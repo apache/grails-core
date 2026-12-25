@@ -55,6 +55,10 @@ abstract class NativeMetadataExtension {
      */
     abstract ListProperty<Map<String, String>> getRequests()
 
+    /**
+     * Arguments for the JVM the application is traced on. An archive that holds the output of AOT processing, as one
+     * an image is built from does, is run with {@code -Dspring.aot.enabled=true} unless this sets that property.
+     */
     abstract ListProperty<String> getJvmArguments()
 
     abstract Property<Integer> getPort()

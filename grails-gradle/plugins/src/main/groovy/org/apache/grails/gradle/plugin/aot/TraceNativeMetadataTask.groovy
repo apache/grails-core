@@ -29,6 +29,8 @@ import java.time.temporal.IsoFields
 import java.util.concurrent.TimeUnit
 import java.util.regex.Matcher
 import java.util.regex.Pattern
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 import groovy.transform.CompileStatic
 import org.gradle.api.DefaultTask
@@ -117,6 +119,12 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     /** How the agent is asked for, and the only way its output can be merged with what is there. */
     private static final String AGENT = 'native-image-agent'
 
+    /**
+     * What starting from generated bean definitions needs in an executable archive: the class Spring Boot looks up by
+     * the name of the main class, and fails to start without.
+     */
+    private static final Pattern AOT_INITIALIZER = Pattern.compile(/(?:BOOT-INF|WEB-INF)\/classes\/.+__ApplicationContextInitializer\.class/)
+
     /** The names the agent library goes by, one of which is beside a GraalVM's java. */
     private static final List<String> AGENT_LIBRARIES = [
             'libnative-image-agent.dylib', 'libnative-image-agent.so', 'native-image-agent.dll'
@@ -168,6 +176,10 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     @Input
     abstract Property<String> getJavaExecutable()
 
+    /**
+     * Arguments for the JVM that runs the archive. Given after {@code -Dspring.aot.enabled=true}, which an archive that
+     * holds the output of AOT processing is run with, so one that sets the same property is the one that counts.
+     */
     @Input
     abstract ListProperty<String> getJvmArguments()
 
@@ -212,6 +224,12 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         List<String> command = []
         command << java.absolutePath
         command << "-agentlib:${AGENT}=config-merge-dir=${metadata.absolutePath}".toString()
+        // An image always starts from the generated bean definitions, so what starts it any other way would record
+        // what an image never does, and miss what it does instead. Before the arguments the build gives, because
+        // the last of two values for a property is the one the JVM keeps.
+        if (holdsGeneratedDefinitions(archiveFile.get().asFile)) {
+            command << '-Dspring.aot.enabled=true'
+        }
         command.addAll(jvmArguments.get())
         command << '-jar' << archiveFile.get().asFile.absolutePath
         command << "--server.port=${port.get()}".toString()
@@ -748,6 +766,12 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
 
     private URI uriOf(String path) {
         URI.create("http://localhost:${port.get()}${path.startsWith('/') ? path : '/' + path}")
+    }
+
+    private static boolean holdsGeneratedDefinitions(File archive) {
+        new ZipFile(archive).withCloseable { ZipFile zip ->
+            zip.stream().anyMatch { ZipEntry entry -> AOT_INITIALIZER.matcher(entry.name).matches() }
+        }
     }
 
     /**

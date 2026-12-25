@@ -25,6 +25,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 import org.apache.commons.validator.routines.EmailValidator
 import org.apache.commons.validator.routines.RegexValidator
@@ -70,7 +72,7 @@ class TraceNativeMetadataTaskSpec extends Specification {
         File application = new File(temporaryFolder, 'application')
         application.mkdirs()
         File archive = new File(application, 'traced.jar')
-        archive.text = 'stands in for the archive'
+        writeArchive(archive, 'BOOT-INF/classes/demo/Application.class')
         requestedFile = new File(temporaryFolder, 'requested.txt')
         requestedFile.text = ''
         metadata = new File(temporaryFolder, 'metadata')
@@ -83,12 +85,14 @@ class TraceNativeMetadataTaskSpec extends Specification {
         File script = new File(home, 'bin/java')
         script.text = """#!/bin/sh
 port=""
+properties=""
 for arg in "\$@"; do
   case "\$arg" in
     --server.port=*) port="\${arg#--server.port=}" ;;
+    -D*) properties="\$properties \$arg" ;;
   esac
 done
-exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
+exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \$properties \\
   -cp '${System.getProperty('java.class.path')}' \\
   ${TracedRunFixture.name} "\$port" '${requestedFile.absolutePath}' ${behaviour}
 """
@@ -104,6 +108,55 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
         task.startTimeoutSeconds.set(60)
         task.outputDirectory.set(metadata)
         task
+    }
+
+    private static void writeArchive(File archive, String... entries) {
+        new ZipOutputStream(archive.newOutputStream()).withCloseable { ZipOutputStream zip ->
+            entries.each { String entry ->
+                zip.putNextEntry(new ZipEntry(entry))
+                zip.closeEntry()
+            }
+        }
+    }
+
+    void 'an archive with generated bean definitions is run from them, as an image is'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+            writeArchive(task.archiveFile.get().asFile, 'BOOT-INF/classes/demo/Application.class', initializer)
+
+        when:
+            task.trace()
+
+        then:
+            requested.contains('AOT true')
+
+        where: 'in the executable jar, or the executable war'
+            initializer << ['BOOT-INF/classes/demo/Application__ApplicationContextInitializer.class',
+                            'WEB-INF/classes/demo/Application__ApplicationContextInitializer.class']
+    }
+
+    void 'an archive without them is run as it was, since it would not start from what it does not hold'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+
+        when:
+            task.trace()
+
+        then:
+            requested.contains('AOT null')
+    }
+
+    void 'what the build says about AOT is what the archive is run with'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+            writeArchive(task.archiveFile.get().asFile, 'BOOT-INF/classes/demo/Application__ApplicationContextInitializer.class')
+            task.jvmArguments.set(['-Dspring.aot.enabled=false'])
+
+        when:
+            task.trace()
+
+        then:
+            requested.contains('AOT false')
     }
 
     void 'every path named is asked for'() {

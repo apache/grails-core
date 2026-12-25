@@ -223,6 +223,8 @@ Redirects are followed, so an application that sends `/` to its real home page r
 
 NOTE: The agent ships with GraalVM rather than with a JDK, and it must trace the archive the image will be built from — which is compiled for GraalVM's Java. The task uses the project toolchain, which for a project that builds an image is already a GraalVM; `grails.nativeMetadata.javaExecutable` points it elsewhere.
 
+NOTE: An image always starts from the bean definitions AOT processing generated, so the trace runs the archive with `-Dspring.aot.enabled=true` where it holds them, as it does in a project that applies GraalVM's plugin or `org.springframework.boot.aot`. An application that cannot start that way fails the trace, as its image would fail to start. To trace it without, set the property yourself: `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
+
 WARNING: The agent records only what ran. A path that is not listed is not covered, and it will be missing in the way that only appears when somebody uses that page. Treat the list as the coverage it is, and extend it as the application grows.
 
 The trace fails on a request that answers with an error, so what the framework does to answer one is registered for you where it writes one itself, as it does for an exception written as an RFC 9457 problem with `grails.exceptionresolver.problemDetails`.
