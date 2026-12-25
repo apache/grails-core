@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 8.1 (releases 8.0.0 to 8.0.3 and 8.1.0). Base version: Grails 7; use it for an application on Grails 7, Grails 8.0, or an earlier Grails 8.1 release. An application on Grails 6 or earlier first upgrades to the last Grails 7 release. Covers the changes of each release, Java 21, Groovy 5 name resolution and static compilation, Spring Boot 4.1, Spring Framework 7, dependency management, Micronaut, Jackson 3, Hibernate 7, TagLibs, testing, content negotiation, asset pipeline wildcard paths, and validation behavior changes"
+description: "Upgrades a Grails application to Grails 8.1 (releases 8.0.0 to 8.0.3, 8.1.0 and 8.1.2). Base version: Grails 7; use it for an application on Grails 7, Grails 8.0, or an earlier Grails 8.1 release. An application on Grails 6 or earlier first upgrades to the last Grails 7 release. Covers the changes of each release, Java 21, Groovy 5 name resolution and static compilation, Spring Boot 4.1, Spring Framework 7, dependency management, Micronaut, Jackson 3, Hibernate 7, TagLibs, testing, content negotiation, asset pipeline wildcard paths, and validation behavior changes"
 license: Apache-2.0
 ---
 
@@ -35,7 +35,7 @@ Activate this skill when:
 
 Read the Grails version the application is on, the `grailsVersion` in its `gradle.properties`, and the version it is going to.
 
-The base version of this skill is Grails 7. After [Primary Sources](#primary-sources), the skill has one part per release, in ascending order: [Grails 8.0.0](#grails-800), [Grails 8.0.1](#grails-801), [Grails 8.0.2](#grails-802), [Grails 8.0.3](#grails-803) and [Grails 8.1.0](#grails-810). It ends with [After the Upgrade](#after-the-upgrade).
+The base version of this skill is Grails 7. After [Primary Sources](#primary-sources), the skill has one part per release, in ascending order: [Grails 8.0.0](#grails-800), [Grails 8.0.1](#grails-801), [Grails 8.0.2](#grails-802), [Grails 8.0.3](#grails-803), [Grails 8.1.0](#grails-810) and [Grails 8.1.2](#grails-812). It ends with [After the Upgrade](#after-the-upgrade).
 
 - Apply the part of every release after the application's current version, up to and including the target version.
 - An application on Grails 7 starts at [Grails 8.0.0](#grails-800).
@@ -1591,14 +1591,6 @@ Apply this part when the application is on Grails 7 or on Grails 8.0.0.
 
 - Collection criteria such as `isNotEmpty`, `isEmpty`, or `sizeEq` resolve properly to the parent collection property even when placed adjacent to an association block of the same name. Applications that reordered criteria or replaced `isEmpty('pets')` with a size projection to work around earlier 8.0 `ClassCastException` issues can retain standard criteria syntax.
 
-## GORM for Neo4j: Criteria on Associations and Relationship Entities
-
-- An association is stored as a relationship, so a criterion on it now tests the relationship. `isNull` on an association matched every instance and `isNotNull` none; now `isNull` matches the instances without the relationship and `isNotNull` those with it, in criteria, dynamic finders (`findAllByParentIsNull`, `findAllByParent(null)`, `countBy`), and `where { association == null }`. On a to-many, `isNull` and `isEmpty` mean no element. Search the application for null tests on associations and review what each returns; to get every instance back, remove the criterion.
-- A null test inside an association block is made on the entity of the block, and a block, a comparison or a collection criterion inside `or` or `not` no longer drops the instances without the association: `not { owner { eq('name', 'Ann') } }` now finds the pets without an owner.
-- `inList` and `eq` on an association compare the identity of the associated entity with its own mapping. A block on a relationship entity is about the relationship, its ends are the nodes the block bound, and `knows { eq('since', 2001L) }` returns the end that has the relationship.
-- `deleteAll()` and `updateAll()` follow the query and `deleteAll()` collects the nodes before it deletes: `Pet.where { owner == null }.deleteAll()` deletes only the pets without an owner, where it deleted all of them.
-- A handler registered in `Neo4jQuery.CRITERION_HANDLERS` implements `handle(CriterionScope, T)` now, not `handle(GraphPersistentEntity, T, CypherBuilder, String)`.
-
 ## GORM for Hibernate 7: Bulk deleteAll and updateAll Reject max and offset
 
 - `deleteAll()` and `updateAll(Map)` on a `where` query or `DetachedCriteria` run one statement with no row limit, so a query with `max` or an `offset` wrote to every matching row. It now throws `InvalidDataAccessResourceUsageException` and writes nothing; an `offset` of 0 skips no rows and is accepted. To keep writing every matching row, call `deleteAll()` or `updateAll(Map)` before `max` or `offset` are applied. To write a limited number of rows, select the ids with the limit (`.max(n).property('id').list()`) and delete or update by id. A unit test on the in-memory datastore (`DataTest`, `DomainUnitTest`) applies `max` and `offset` and passes, so find these calls by searching the code or with a test that runs against Hibernate 7.
@@ -2069,6 +2061,18 @@ Filters ordered between `Ordered.HIGHEST_PRECEDENCE + 1` and -181 now run after 
   - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
+# Grails 8.1.2
+
+Apply this part when the application is on Grails 7, on a Grails 8.0 release, or on Grails 8.1.0 or 8.1.1.
+
+## GORM for Neo4j: Criteria on Associations and Relationship Entities
+
+- An association is stored as a relationship, so a criterion on it now tests the relationship. `isNull` on an association matched every instance and `isNotNull` none; now `isNull` matches the instances without the relationship and `isNotNull` those with it, in criteria, dynamic finders (`findAllByParentIsNull`, `findAllByParent(null)`, `countBy`), and `where { association == null }`. On a to-many, `isNull` and `isEmpty` mean no element. Search the application for null tests on associations and review what each returns; to get every instance back, remove the criterion.
+- A null test inside an association block is made on the entity of the block, and a block, a comparison or a collection criterion inside `or` or `not` no longer drops the instances without the association: `not { owner { eq('name', 'Ann') } }` now finds the pets without an owner.
+- `inList` and `eq` on an association compare the identity of the associated entity with its own mapping, and on a collection of relationship entities the identity of the relationships of that entity's type. A block on a relationship entity is about the relationship, its ends are the nodes the block bound, and `knows { eq('since', 2001L) }` returns the end that has the relationship.
+- `deleteAll()` and `updateAll()` follow the query and `deleteAll()` collects the nodes before it deletes: `Pet.where { owner == null }.deleteAll()` deletes only the pets without an owner, where it deleted all of them.
+- A handler registered in `Neo4jQuery.CRITERION_HANDLERS` that implements `handle(GraphPersistentEntity, T, CypherBuilder, String)` keeps working. That form is deprecated; `handle(CriterionScope, T)` replaces it.
 
 # After the Upgrade
 
