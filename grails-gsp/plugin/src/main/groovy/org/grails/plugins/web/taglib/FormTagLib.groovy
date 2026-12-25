@@ -18,6 +18,7 @@
  */
 package org.grails.plugins.web.taglib
 
+import java.lang.reflect.Array
 import java.text.DateFormat
 import java.text.DateFormatSymbols
 
@@ -1071,7 +1072,7 @@ class FormTagLib implements ApplicationContextAware, InitializingBean, TagLibrar
      * @attr noSelection A single-entry map detailing the key and value to use for the "no selection made" choice in the select box. If there is no current selection this will be shown as it is first in the list, and if submitted with this selected, the key that you provide will be submitted. Typically this will be blank - but you can also use 'null' in the case that you're passing the ID of an object
      * @attr disabled boolean value indicating whether the select is disabled or enabled (defaults to false - enabled)
      * @attr readonly boolean value indicating whether the select is read only or editable (defaults to false - editable)
-     * @attr dataAttrs a Map that adds data-* attributes to the &lt;option&gt; elements. Map's keys will be used as names of the data-* attributes like so: data-${key} (i.e. with a "data-" prefix). The object belonging to a Map's key determines the value of the data-* attribute. It can be a string referring to a property of beans in {@code from}, a Closure that accepts an item from {@code from} and returns the value or a List that contains a value for each of the &lt;option&gt;s.
+     * @attr dataAttrs a Map that adds data-* attributes to the &lt;option&gt; elements. Map's keys will be used as names of the data-* attributes like so: data-${key} (i.e. with a "data-" prefix). The object belonging to a Map's key determines the value of the data-* attribute. It can be a string referring to a property of beans in {@code from}, a Closure that accepts an item from {@code from} and returns the value or a List that contains a value for each of the &lt;option&gt;s. A key without a value, or with an array shorter than {@code from}, fails with a tag error that names the key.
      * @attr locale The locale to use for formatting. Defaults to the current request locale and then the system default locale if not specified
      */
     Closure select = { attrs ->
@@ -1251,22 +1252,54 @@ class FormTagLib implements ApplicationContextAware, InitializingBean, TagLibrar
         }
     }
 
-    private static Map getDataAttr(el, dataAttrs, index) {
+    private Map getDataAttr(el, dataAttrs, int index) {
         Map ret = [:]
         if (dataAttrs) {
             dataAttrs.each { k, v ->
-                if (v instanceof CharSequence) {
-                    //in case of bean property
+                if (v == null) {
+                    throwDataAttrsError(k, 'no value')
+                }
+                else if (v instanceof CharSequence) {
+                    // the name of a property of each element
                     ret[k] = el[v]
-                } else if (v instanceof Closure) {
+                }
+                else if (v instanceof Closure) {
                     ret[k] = v(el)
-                } else {
-                    //in case of collection
+                }
+                else if (v instanceof Collection) {
+                    // a value for each element; an element past the end of the collection gets no value
                     ret[k] = v[index]
+                }
+                else if (v.getClass().isArray()) {
+                    // a value for each element
+                    int size = Array.getLength(v)
+                    if (index >= size) {
+                        throwDataAttrsArrayTooShort(k, size)
+                    }
+                    ret[k] = v[index]
+                }
+                else {
+                    // anything else Groovy can index by position, such as a map keyed by position
+                    try {
+                        ret[k] = v[index]
+                    }
+                    catch (MissingMethodException ignored) {
+                        throwDataAttrsError(k, "a value of type [${v.getClass().name}]")
+                    }
                 }
             }
         }
         ret
+    }
+
+    private void throwDataAttrsArrayTooShort(key, int size) {
+        throwTagError("Tag [select] attribute [dataAttrs] has an array of ${size} ${size == 1 ? 'value' : 'values'} for [${key}], " +
+                'but [from] has more elements, and an array must have a value for each of them')
+    }
+
+    private void throwDataAttrsError(key, String given) {
+        throwTagError("Tag [select] attribute [dataAttrs] has ${given} for [${key}]. It must be the name of a property of each " +
+                'element of [from], a closure that takes an element and returns the value, or a list with a value for each element')
     }
 
     /**
