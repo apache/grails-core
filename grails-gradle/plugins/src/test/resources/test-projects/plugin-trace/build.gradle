@@ -1,0 +1,16 @@
+plugins {
+    id 'org.apache.grails.gradle.grails-plugin'
+}
+
+// compiles with Gradle's own Groovy, so the build resolves nothing
+grails {
+    bom = null
+    cliAutoProvision = false
+    // off by default, so asked for to show what a build that turns it on for every project gets here
+    aotCache {
+        enabled = true
+    }
+}
+dependencies {
+    implementation localGroovy()
+}
