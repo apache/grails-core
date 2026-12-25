@@ -44,6 +44,10 @@ import org.grails.databinding.converters.StructuredCalendarBindingEditor
 import org.grails.databinding.converters.StructuredDateBindingEditor
 import org.grails.databinding.converters.StructuredSqlDateBindingEditor
 import org.grails.databinding.errors.SimpleBindingError
+import org.grails.databinding.grouping.GroupingDestination
+import org.grails.databinding.grouping.GroupingRules
+import org.grails.databinding.grouping.MultipleIndexerGrouper
+import org.grails.databinding.grouping.MultipleIndexerName
 import org.grails.databinding.xml.GPathResultMap
 
 /**
@@ -259,6 +263,7 @@ class SimpleDataBinder implements DataBinder {
 
     private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
+        source = groupMultipleIndexers(obj, source, filter)
         def keys = source.getPropertyNames()
         for (String key in keys) {
             if (!filter || key.startsWith(filter + '.')) {
@@ -349,6 +354,37 @@ class SimpleDataBinder implements DataBinder {
             val = structuredEditor.getPropertyValue(obj, propName, source)
         }
         bindProperty(obj, source, metaProperty, val, listener, errors)
+    }
+
+    /**
+     * Puts the names that have more than one indexer under their first indexer, as a map: {@code columns[0][data]} binds as
+     * {@code columns[0]} given {@code [data: ...]}, the way an element that the source supplies as a map binds. An element that
+     * the source supplies as a map, under either spelling of its index ({@code cells['a']} or {@code cells[a]}), is extended
+     * and not replaced. An element that the source supplies as anything else keeps its names as they are.
+     *
+     * @return the source itself when no name has more than one indexer, else a copy where those names are grouped
+     */
+    private DataBindingSource groupMultipleIndexers(obj, DataBindingSource source, String filter) {
+        // the indexers are counted in the name that is left once the filter is taken off, a filter such as
+        // selected[0] has an indexer of its own
+        Map<String, Object> grouped = multipleIndexerGrouper(obj).group(source.propertyNames, filter ? filter + '.' : '') { String name ->
+            source.getPropertyValue(name)
+        }
+        if (grouped == null) {
+            return source
+        }
+        new SimpleMapDataBindingSource(grouped).tap { dataSourceAware = source.dataSourceAware }
+    }
+
+    private MultipleIndexerGrouper multipleIndexerGrouper(obj) {
+        new MultipleIndexerGrouper(GroupingRules.standard(), { MultipleIndexerName name ->
+            try {
+                MetaProperty property = GroovySystem.metaClassRegistry.getMetaClass(obj.getClass()).getMetaProperty(name.property)
+                property ? new GroupingDestination(property.type, getReferencedTypeForCollection(name.property, obj), name.index, name.entry) : null
+            } catch (Exception ignored) {
+                null
+            }
+        })
     }
 
     protected SimpleMapDataBindingSource splitIndexedStruct(IndexedPropertyReferenceDescriptor indexedPropertyReferenceDescriptor, DataBindingSource source) {

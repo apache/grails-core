@@ -23,6 +23,7 @@ import grails.databinding.BindingFormat
 import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
 import grails.databinding.errors.BindingError
+import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import grails.persistence.Entity
 import grails.testing.gorm.DataTest
@@ -521,6 +522,179 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         book.pages?.size() == 2
         book.pages.find { it.number == 42 && it.id == p1.id }
         book.pages.find { it.number == 2112 && it.id == p2.id }
+    }
+
+    /**
+     * The elements that a name with two indexers can build, by the container and the type that it declares, and what binds next
+     * to it: only a list takes them. A list that is not generic or that holds maps or Objects takes the entries as a map, a list
+     * of a class of the application is bound property by property, and a String or a List cannot be built from them. A map, a
+     * set or an array keeps the names as they were before several indexers were grouped: they are left out, and the other field
+     * still binds.
+     */
+    private static final Map<String, String> ELEMENT_KINDS = [
+            listOfMaps: 'map', rawList: 'map', listOfBeans: 'bean',
+            mapOfMaps: 'left out', mapOfObjects: 'left out', rawMap: 'left out', mapOfBeans: 'left out',
+            mapOfLists: 'left out', mapOfStrings: 'left out', listOfLists: 'left out'].asImmutable()
+
+    private static List elementTypeRows() {
+        List rows = []
+        ELEMENT_KINDS.each { String property, String kind ->
+            [false, true].each { boolean quoted ->
+                [false, true].each { boolean withOther ->
+                    rows << [property, kind, quoted, withOther]
+                }
+            }
+        }
+        rows
+    }
+
+    @Unroll
+    void 'a name with two indexers into #property with the key quoted #quoted and another field #withOther is #kind'() {
+        given:
+        def holder = new IndexedElementTypes()
+        String index = property.startsWith('list') || property == 'rawList' ? '0' : 'a'
+        String shown = quoted && index == 'a' ? "'a'" : index
+        Map source = [("${property}[${shown}][data]".toString()): 'x', ("${property}[${shown}][more]".toString()): 'y']
+        if (withOther) {
+            source.other = 'o'
+        }
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(source))
+        def value = holder."${property}"
+        def element = value instanceof Map ? value[index] : (value ? value[0] : null)
+
+        then: 'the other field binds whatever the element type is'
+        holder.other == (withOther ? 'o' : null)
+
+        and: 'the element is built when its type takes the entries, and the name is left out otherwise'
+        kind == 'left out' ? !value : kind == 'bean' ? (element instanceof IndexedElementBean && element.data == 'x' && element.more == 'y') :
+                element == [data: 'x', more: 'y']
+
+        where:
+        [property, kind, quoted, withOther] << elementTypeRows()
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A name with two indexers does not write into a held map of a property that is not bindable'() {
+        given:
+        def holder = new IndexerColumnsHolder(columns: [[data: 'old']], name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', name: 'changed']))
+
+        then:
+        holder.columns == [[data: 'old']]
+        holder.name == 'changed'
+    }
+
+    void 'A name with two indexers into a held #kind keeps what it holds, as before several indexers were grouped, and the other field binds'() {
+        given:
+        def holder = new IndexerHeldHolder(columns: columns, rows: rows, name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource([(property): 'new', name: 'changed']))
+
+        then: 'what the object holds is as it was, nothing is an error of the object, and the field next to it was bound'
+        holder.columns == expectedColumns
+        holder.rows == expectedRows
+        holder.name == 'changed'
+        !holder.errors.hasErrors()
+
+        where:
+        kind   | property           | columns                                      | rows                                    || expectedColumns | expectedRows
+        'map'  | 'columns[0][data]' | [Collections.unmodifiableMap([data: 'old'])] | null                                    || [[data: 'old']] | null
+        'list' | 'rows[0][0]'       | null                                         | [Collections.unmodifiableList(['old'])] || null            | [['old']]
+    }
+
+    void 'A listener registered for Map is not asked about a name with two indexers into a held map, which keeps what it holds'() {
+        given:
+        def asked = []
+        def listener = new DataBindingListenerAdapter() {
+            boolean supports(Class<?> clazz) {
+                Map.isAssignableFrom(clazz)
+            }
+
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                asked << propertyName
+                true
+            }
+        }
+        binder.setDataBindingListeners([listener] as DataBindingListener[])
+        def holder = new IndexerHeldHolder(columns: [[data: 'old', other: 'old']], name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', 'columns[0][other]': 'new', name: 'changed']))
+
+        then: 'the held map is as it was, the field of the object is written and the listener was asked about no key of the map'
+        holder.columns == [[data: 'old', other: 'old']]
+        holder.name == 'changed'
+        !asked.contains('data')
+        !asked.contains('other')
+
+        cleanup:
+        binder.listeners.remove(listener)
+    }
+
+    void 'A listener registered for the class of the object is asked about the object only when a name with two indexers names a held map'() {
+        given:
+        def targets = []
+        def listener = new DataBindingListenerAdapter() {
+            boolean supports(Class<?> clazz) {
+                IndexerHeldHolder.isAssignableFrom(clazz)
+            }
+
+            Boolean beforeBinding(Object target, String propertyName, Object value, Object errors) {
+                targets << target
+                true
+            }
+        }
+        binder.setDataBindingListeners([listener] as DataBindingListener[])
+        def holder = new IndexerHeldHolder(columns: [[data: 'old']], name: 'n')
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(['columns[0][data]': 'new', name: 'changed']))
+
+        then: 'the held map is as it was, and the listener was asked about the object only, never with the map as the target'
+        holder.columns == [[data: 'old']]
+        holder.name == 'changed'
+        !targets.isEmpty()
+        targets.every { it.is(holder) }
+
+        cleanup:
+        binder.listeners.remove(listener)
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'A supplied object is not written into by a name with two indexers, which keeps its names as before'() {
+        given:
+        def entry = new IndexerEntry(name: 'Uno')
+        def holder = new IndexerEntries()
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource([
+            'entries[0]': entry, 'entries[0][name]': 'Dos', 'entries[0][verified]': true]))
+
+        then: 'the object that was supplied is kept as it was, with the property that its class keeps out of binding unset'
+        holder.entries[0].is(entry)
+        entry.name == 'Uno'
+        !entry.verified
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/15064')
+    void 'The quoted and the unquoted spelling of the same list index make one element, and both entries bind'() {
+        given:
+        def holder = new IndexedElementTypes()
+
+        when:
+        binder.bind(holder, new SimpleMapDataBindingSource(["listOfBeans['0'][data]": 'x', 'listOfBeans[0][more]': 'y', other: 'o']))
+
+        then:
+        holder.listOfBeans.size() == 1
+        holder.listOfBeans[0] instanceof IndexedElementBean
+        holder.listOfBeans[0].data == 'x'
+        holder.listOfBeans[0].more == 'y'
+        holder.other == 'o'
     }
 
     void 'Test bindable'() {
@@ -1772,6 +1946,25 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
     }
 }
 
+class IndexedElementBean {
+    String data
+    String more
+}
+
+class IndexedElementTypes {
+    String other
+    Map<String, Map> mapOfMaps = [:]
+    Map<String, List> mapOfLists = [:]
+    Map<String, IndexedElementBean> mapOfBeans = [:]
+    Map<String, Object> mapOfObjects = [:]
+    Map<String, String> mapOfStrings = [:]
+    Map rawMap = [:]
+    List<Map> listOfMaps = []
+    List<IndexedElementBean> listOfBeans = []
+    List<List> listOfLists = []
+    List rawList = []
+}
+
 @Entity
 class Team {
 
@@ -2120,4 +2313,37 @@ class AlbumHolder {
 @SuppressWarnings('unused')
 class ListCommand implements Validateable {
     List<Long> myLongList
+}
+
+class IndexerColumnsHolder implements Validateable {
+    List<Map> columns
+    String name
+
+    static constraints = {
+        columns(nullable: true, bindable: false)
+    }
+}
+
+class IndexerHeldHolder implements Validateable {
+    List<Map> columns
+    List<List> rows
+    String name
+
+    static constraints = {
+        columns(nullable: true)
+        rows(nullable: true)
+    }
+}
+
+class IndexerEntry implements Validateable {
+    String name
+    boolean verified
+
+    static constraints = {
+        verified(bindable: false)
+    }
+}
+
+class IndexerEntries implements Validateable {
+    List<IndexerEntry> entries
 }

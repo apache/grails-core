@@ -27,6 +27,7 @@ import org.grails.databinding.converters.LocalDateTimeConverter
 import spock.lang.Issue
 import spock.lang.PendingFeature
 import spock.lang.Specification
+import spock.lang.Unroll
 
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
@@ -923,6 +924,221 @@ class SimpleDataBinderSpec extends Specification {
         '5'       | 5
         '1e-1000' | 0
     }
+
+    @Unroll
+    void 'a name with two indexers binds the entry of the element that #held holds'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new MultipleIndexersTable()
+        held.call(table)
+
+        when:
+        binder.bind(table, new SimpleMapDataBindingSource(['items[0][data]': 'new', 'items[0][other]': 'y']))
+
+        then:
+        table.items.size() == 1
+        table.items[0].data == 'new'
+        table.items[0].other == 'y'
+
+        where:
+        held << [
+                { MultipleIndexersTable t -> },
+                { MultipleIndexersTable t -> t.items = [new MultipleIndexersItem(data: 'old', other: 'x')] },
+        ]
+    }
+
+    @Unroll
+    void 'a name with two indexers puts its entries in a map under the first index: #names'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new MultipleIndexersTable()
+
+        when:
+        binder.bind(table, new SimpleMapDataBindingSource(names))
+
+        then:
+        table.columns == [[data: 'id', name: 'Id']]
+
+        where:
+        names << [
+                ['columns[0][data]': 'id', 'columns[0][name]': 'Id'],
+                ['columns[0]["data"]': 'id', "columns[0]['name']": 'Id'],
+                ['columns[ 0 ][data]': 'id', 'columns[0][name]': 'Id'],
+                ['columns[0]': [data: 'id'], 'columns[0][name]': 'Id'],
+        ]
+    }
+
+    @Unroll
+    void 'a name with two indexers on #type is ignored as before, does not throw and does not stop the names beside it'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(names + ['columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table."$property" == null || table."$property".isEmpty()
+        table.columns == [[data: 'ok']]
+
+        where:
+        type                    | property      | names
+        'List<List<String>>'    | 'grid'        | ['grid[0][1]': 'v']
+        'List<List>'            | 'rows'        | ['rows[0][1]': 'v']
+        'List<String>'          | 'tags'        | ['tags[0][x]': 'v']
+        'Map<String, String>'   | 'labels'      | ['labels[a][b]': 'v']
+        'Map<String, Map>'      | 'mapOfMaps'   | ['mapOfMaps[a][data]': 'x']
+        'Map<String, Map>'      | 'mapOfMaps'   | ["mapOfMaps['a'][data]": 'x']
+        'Map<String, Object>'   | 'mapOfObjects'| ['mapOfObjects[a][data]': 'x']
+        'Map<String, List>'     | 'mapOfLists'  | ['mapOfLists[a][data]': 'x']
+        'Map<String, bean>'     | 'cells'       | ['cells[a][data]': 'x']
+        'Map<String, bean>'     | 'cells'       | ["cells['k'][data]": 'x']
+        'Map<String, bean>'     | 'cells'       | ['cells[a][bogus]': 'x']
+        'a raw Map'             | 'raw'         | ['raw[a][b]': '1']
+        'a SortedSet'           | 'sorted'      | ['sorted[0][data]': 'x']
+        'a bean without a public constructor' | 'hidden' | ['hidden[0][name]': 'x']
+        'a bean and an entry it has no property for' | 'items' | ['items[0][bogus]': 'x']
+        'a bean and an empty entry' | 'items' | ['items[0][]': 'x']
+        'a bean and a position after the end' | 'items' | ['items[3][bogus]': 'x']
+        'List<BigDecimal>'      | 'amounts'     | ['amounts[0][x]': '1']
+        'List of an enum'       | 'days'        | ['days[0][x]': 'ADMIN']
+    }
+
+    @Unroll
+    void 'a name with two indexers on an array leaves the elements it holds as they are: #property'() {
+        given:
+        def table = new MultipleIndexersTable(strs: ['a', 'b'] as String[], ints: [1, 2] as Integer[])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource([(name): '9', 'columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table."$property" as List == expected
+        table.columns == [[data: 'ok']]
+
+        where:
+        property | name         | expected
+        'strs'   | 'strs[0][1]' | ['a', 'b']
+        'ints'   | 'ints[0][1]' | [1, 2]
+    }
+
+    @Unroll
+    void 'a position that is not a whole number from 0 is ignored and leaves the elements as they are: #name'() {
+        given:
+        def table = new MultipleIndexersTable(items: [new MultipleIndexersItem(data: 'e0'), new MultipleIndexersItem(data: 'e1')])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource([(name): 'new', 'columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table.items*.data == ['e0', 'e1']
+        table.items*.other == [null, null]
+        table.columns == [[data: 'ok']]
+
+        where:
+        name << ['items[][other]', 'items[abc][other]', 'items[2147483648][other]', 'items[-1][other]', 'items[1.5][other]', 'items[ ][other]']
+    }
+
+    void 'a name with two indexers on a property that the object does not have, or that is untyped, is ignored beside the names that bind'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['missing[0][x]': 'v', 'untyped[0][x]': 'v', 'columns[0][data]': 'ok']))
+
+        then:
+        noExceptionThrown()
+        table.untyped == null
+        table.columns == [[data: 'ok']]
+    }
+
+    void 'a filter keeps the grouping to the names that start with it, and the name keeps the filter in front of the first index'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['person.columns[0][data]': 'in', 'person.columns[0][name]': 'Id', 'columns[0][data]': 'outside']), 'person', null, null)
+
+        then:
+        table.columns == [[data: 'in', name: 'Id']]
+    }
+
+    @Unroll
+    void 'the include list #whiteList and the exclude list #blackList decide on the property of a name with two indexers, not on its second index'() {
+        given:
+        def table = new MultipleIndexersTable()
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['columns[0][data]': 'ok']), whiteList, blackList)
+
+        then:
+        table.columns == expected
+
+        where:
+        whiteList     | blackList     | expected
+        null          | null          | [[data: 'ok']]
+        ['columns']   | null          | [[data: 'ok']]
+        ['tags']      | null          | null
+        null          | ['columns']   | null
+        null          | ['tags']      | [[data: 'ok']]
+        ['columns']   | ['columns']   | null
+    }
+
+    void 'a valid position is grouped beside the positions and the entries that are ignored'() {
+        given:
+        def table = new MultipleIndexersTable(items: [new MultipleIndexersItem(data: 'e0')])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['items[0][other]': 'x', 'items[abc][other]': 'y', 'items[0][bogus]': 'z', "cells['k'][data]": 'w']))
+
+        then:
+        table.items*.data == ['e0']
+        table.items*.other == ['x']
+        table.cells == null
+    }
+
+    void 'a map that holds an element keeps it when a name with two indexers names that key'() {
+        given:
+        def table = new MultipleIndexersTable(cells: [a: new MultipleIndexersItem(data: 'x', other: 'y')])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['cells[a][data]': 'new', 'columns[0][data]': 'ok']))
+
+        then:
+        table.cells.a.data == 'x'
+        table.cells.a.other == 'y'
+        table.columns == [[data: 'ok']]
+    }
+
+    void 'an element that the source supplies as null keeps the names with two indexers, as does a value that is not a map'() {
+        given:
+        def table = new MultipleIndexersTable(items: [new MultipleIndexersItem(data: 'e')])
+
+        when:
+        new SimpleDataBinder().bind(table, new SimpleMapDataBindingSource(['items[0]': null, 'items[0][other]': 'y']))
+
+        then:
+        table.items == [null]
+    }
+
+    void 'an element that the source supplies as something other than a map keeps the names with two indexers as they are'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def table = new MultipleIndexersTable()
+        def dotted = new MultipleIndexersTable()
+        def source = ['items[0]': new MultipleIndexersItem(data: 'supplied'), 'items[0][other]': 'y']
+
+        when:
+        binder.bind(table, new SimpleMapDataBindingSource(source))
+        binder.bind(dotted, new SimpleMapDataBindingSource(['items[0]': new MultipleIndexersItem(data: 'supplied'), 'items[0].other': 'y']))
+
+        then:
+        table.items*.data == dotted.items*.data
+        table.items*.other == dotted.items*.other
+    }
+
 }
 
 class Numbers {
@@ -1067,4 +1283,36 @@ class AbstractB {
 
 class FromAbstractB extends AbstractB {
 
+}
+
+class MultipleIndexersTable {
+    List<Map> columns
+    Map<String, MultipleIndexersItem> cells
+    List<MultipleIndexersItem> items
+    List<List<String>> grid
+    List<String> tags
+    Map<String, String> labels
+    List<List> rows
+    Map<String, Map> mapOfMaps
+    Map<String, Object> mapOfObjects
+    Map<String, List> mapOfLists
+    List<BigDecimal> amounts
+    List<Role> days
+    String[] strs
+    Integer[] ints
+    Map raw
+    def untyped
+    SortedSet sorted
+    List<MultipleIndexersPrivate> hidden
+}
+
+class MultipleIndexersPrivate {
+    String name
+
+    private MultipleIndexersPrivate() { }
+}
+
+class MultipleIndexersItem {
+    String data
+    String other
 }
