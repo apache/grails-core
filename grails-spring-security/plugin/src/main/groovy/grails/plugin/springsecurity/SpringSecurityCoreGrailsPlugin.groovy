@@ -160,7 +160,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
     String grailsVersion = '7.0.0 > *'
     List observe = ['controllers']
-    List loadAfter = ['controllers', 'hibernate', 'hibernate4', 'hibernate5', 'services']
+    List loadAfter = ['controllers', 'hibernate', 'services']
     String author = 'Burt Beckwith'
     String authorEmail = ''
     String title = 'Spring Security Core Plugin'
@@ -231,7 +231,8 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             springSecurityBeanFactoryPostProcessor(classFor('springSecurityBeanFactoryPostProcessor', SpringSecurityBeanFactoryPostProcessor))
 
             if (conf.rejectRequestsDuringStartup) {
-                // respond with 503 until the application has started
+                // the embedded server accepts requests before doWithApplicationContext builds the security
+                // filter chains, so reject all requests until the application has started instead of serving them unsecured
                 springSecurityStartupGateFilter(classFor('springSecurityStartupGateFilter', StartupGateFilter))
 
                 springSecurityStartupGateRegistrationBean(classFor('springSecurityStartupGateRegistrationBean', FilterRegistrationBean)) {
@@ -731,7 +732,7 @@ to default to 'Annotation'; setting value to 'Annotation'
         }
 
         if (conf.rejectRequestsDuringStartup) {
-            // the startup gate opens once this has run and the application has started
+            // the filter chains are built, so the startup gate can open once the application has started
             applicationContext.springSecurityStartupGateFilter.markInitialized()
         }
     }

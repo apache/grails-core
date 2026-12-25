@@ -29,6 +29,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Custom
+import org.grails.datastore.mapping.model.types.Embedded
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.query.AssociationQuery
 import org.grails.datastore.mapping.query.Query
@@ -180,6 +181,9 @@ class SimpleMapQuery extends Query {
         return sortedResults[from..to]
     }
 
+    /** Set while evaluating a block that holds another block: it reads associations by name, as before. */
+    private boolean blockHoldsBlocks
+
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
@@ -218,7 +222,8 @@ class SimpleMapQuery extends Query {
             queryAssociation(allEntities, association) {
                 def regexFormat = like.pattern.replaceAll('%', '.*?')
                 def pattern = Pattern.compile(regexFormat, Pattern.CASE_INSENSITIVE)
-                pattern.matcher(function(resolveIfEmbedded(like.property, it))).find()
+                def value = function(resolveIfEmbedded(like.property, it))
+                value != null && pattern.matcher(value.toString()).find()
             }
         },
         (Query.Equals): { allEntities, Association association, Query.Equals eq, Closure function = {it} ->
@@ -291,7 +296,8 @@ class SimpleMapQuery extends Query {
             def propertyName = association.name
             if (association instanceof ToOne) {
 
-                def id = it.value[propertyName]
+                // a block on an embedded association is not read under a key: there is no persister to retrieve it from
+                def id = it.value[blockHoldsBlocks || association instanceof Embedded ? propertyName : storedKey(association)]
 
                 // If the entity isn't mocked properly this will happen and can cause a NPE.
                 PersistentEntity associatedEntity = association.associatedEntity
@@ -313,6 +319,12 @@ class SimpleMapQuery extends Query {
                 }
             }
         }?.keySet()?.toList()
+    }
+
+    /** The key a property is stored under: the key of its mapping, or its name when the mapping gives none. */
+    private static String storedKey(PersistentProperty property) {
+        KeyValue mapped = (KeyValue) property.getMapping()?.getMappedForm()
+        mapped?.getKey() != null ? mapped.getKey() : property.name
     }
 
     protected queryAssociationList(allEntities, Association association, Closure callable) {
@@ -337,6 +349,12 @@ class SimpleMapQuery extends Query {
             }
         }
         return applyJunctionToResults(queryCriteria, resultList)
+    }
+
+    private static boolean holdsBlocks(Query.Junction junction) {
+        junction.criteria.any { criterion ->
+            criterion instanceof AssociationQuery || (criterion instanceof Query.Junction && holdsBlocks((Query.Junction) criterion))
+        }
     }
 
     def functionHandlers = [
@@ -370,7 +388,15 @@ class SimpleMapQuery extends Query {
         },
         (AssociationQuery): { AssociationQuery aq, PersistentProperty property ->
             Query.Junction queryCriteria = aq.criteria
-            return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
+            // an entity found through a nested block cannot be traced back to its owner, so such a block
+            // reads no association under a mapped key: that would return owners which do not match
+            blockHoldsBlocks = holdsBlocks(queryCriteria)
+            try {
+                return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
+            }
+            finally {
+                blockHoldsBlocks = false
+            }
         },
         (Query.EqualsAll): { Query.EqualsAll equalsAll, PersistentProperty property, Closure function=null, boolean onValue = false ->
             def name = equalsAll.property

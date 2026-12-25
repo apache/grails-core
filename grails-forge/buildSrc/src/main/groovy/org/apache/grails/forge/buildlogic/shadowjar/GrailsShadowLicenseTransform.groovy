@@ -22,8 +22,14 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import org.apache.tools.zip.ZipEntry
 import org.apache.tools.zip.ZipOutputStream
+import org.gradle.api.GradleException
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 
 import java.util.regex.Pattern
 
@@ -35,16 +41,22 @@ import java.util.regex.Pattern
 @CompileStatic
 class GrailsShadowLicenseTransform implements Transformer {
 
-    private static final List<Pattern> LICENSE_PATTERNS = [
-            ~'(?i)META-INF/[^/]*LICENSE[^/]*',
+    private static final List<Pattern> LICENSE_DIRECTORY_PATTERNS = [
             ~'(?i)META-INF/LICENSES/.*',
-            ~'(?i)[^/]*LICENSE[^/]*',
             ~'(?i)LICENSES/.*'
     ]
+
+    private static final List<Pattern> LICENSE_PATTERNS = [
+            ~'(?i)META-INF/[^/]*LICENSE[^/]*',
+            ~'(?i)[^/]*LICENSE[^/]*'
+    ] + LICENSE_DIRECTORY_PATTERNS
 
     private static final String LICENSE_PATH = 'META-INF/LICENSE'
 
     private LinkedHashMap<String, LicenseHolder> licenses = [:]
+
+    // the files of a licenses directory, which a LICENSE refers to, so they are kept at their path as well
+    private TreeMap<String, byte[]> licenseFiles = [:] as TreeMap<String, byte[]>
 
     @Input
     String licenseAppendixEnding = 'LIMITATIONS UNDER THE LICENSE.'
@@ -60,6 +72,14 @@ class GrailsShadowLicenseTransform implements Transformer {
 
     @Input
     Boolean separators = false
+
+    /**
+     * License texts that are appended to the combined file, after the licenses found in the jar files.
+     */
+    @Optional
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    FileCollection additionalLicenses
 
     /**
      * Whether this transformer can process the given resource. If set to true, it's expected the transformer will
@@ -87,7 +107,16 @@ class GrailsShadowLicenseTransform implements Transformer {
             licenses[grailsLicense] = new LicenseHolder(license: licenseText, indexMappings: grailsIndexMappings)
         }
 
-        context.is.withReader {
+        byte[] content = context.is.bytes
+        boolean licenseFile = LICENSE_DIRECTORY_PATTERNS.any { Pattern pattern -> pattern.matcher(context.path).matches() }
+        if (licenseFile) {
+            byte[] kept = licenseFiles.putIfAbsent(context.path, content)
+            if (kept != null && !Arrays.equals(kept, content)) {
+                throw new GradleException("Two bundled jars carry different license files at $context.path, and the jar can keep only one of them.")
+            }
+        }
+
+        new ByteArrayInputStream(content).withReader {
             BufferedReader reader = new BufferedReader(it)
 
             def license = stripJavaBlockComment(reader.text)
@@ -102,7 +131,7 @@ class GrailsShadowLicenseTransform implements Transformer {
             def (String resectedNormalized, List<Integer> resectedIndexMappings) = normalize(resected)
             def previouslySeen = getVariations(resectedNormalized).any { licenses.containsKey(it) }
             if (!previouslySeen) {
-                licenses[resectedNormalized] = new LicenseHolder(license: resected, indexMappings: resectedIndexMappings)
+                licenses[resectedNormalized] = new LicenseHolder(license: resected, indexMappings: resectedIndexMappings, licenseFile: licenseFile)
             }
         }
     }
@@ -126,15 +155,16 @@ class GrailsShadowLicenseTransform implements Transformer {
     }
 
     /**
-     * Normalizes the license text by collapsing whitespace and uppercasing all characters. It also returns a mapping
-     * of the normalized text to the original license text, where each character in the normalized text maps to its
-     * original index in the license text. This allows us to index into the normalized text from sections of the license text
-     * for deduplication purposes.
+     * Normalizes the license text by collapsing whitespace and, by default, uppercasing all characters. It also
+     * returns a mapping of the normalized text to the original license text, where each character in the normalized
+     * text maps to its original index in the license text. This allows us to index into the normalized text from
+     * sections of the license text for deduplication purposes.
      *
      * @param license the original license text
+     * @param uppercase whether to uppercase the characters, or to keep their case and only collapse whitespace
      * @return a tuple containing the normalized license text and a list of index mappings
      */
-    private static Tuple2<String, List<Integer>> normalize(String license) {
+    private static Tuple2<String, List<Integer>> normalize(String license, boolean uppercase = true) {
         def sb = new StringBuilder()
         List<Integer> indexMappings = [] // each char in sb maps to original index
 
@@ -148,7 +178,7 @@ class GrailsShadowLicenseTransform implements Transformer {
                     previousWhitespace = true
                 }
             } else {
-                sb.append(Character.toUpperCase(c))
+                sb.append(uppercase ? Character.toUpperCase(c) : c)
                 indexMappings << i
                 previousWhitespace = false
             }
@@ -228,13 +258,23 @@ class GrailsShadowLicenseTransform implements Transformer {
 
     /**
      * Writes the combined license file to the output stream. The file will be written to
-     * META-INF/LICENSE and will contain all licenses found in the project
+     * META-INF/LICENSE and will contain all licenses found in the project. The files of a licenses directory, such as
+     * META-INF/licenses, are also written unchanged at their path, the first one found for each path.
      *
      * @param os the jar file output stream
      * @param preserveFileTimestamps whether to preserve file timestamps in the output jar
      */
     @Override
     void modifyOutputStream(ZipOutputStream os, boolean preserveFileTimestamps) {
+        licenseFiles.each { String path, byte[] content ->
+            ZipEntry fileEntry = new ZipEntry(path)
+            fileEntry.time = TransformerContext.getEntryTimestamp(preserveFileTimestamps, fileEntry.time)
+            os.putNextEntry(fileEntry)
+            os.write(content)
+            os.closeEntry()
+        }
+        licenseFiles = [:] as TreeMap<String, byte[]>
+
         ZipEntry zipEntry = new ZipEntry(LICENSE_PATH)
         zipEntry.time = TransformerContext.getEntryTimestamp(preserveFileTimestamps, zipEntry.time)
         os.putNextEntry(zipEntry)
@@ -244,11 +284,18 @@ class GrailsShadowLicenseTransform implements Transformer {
                 if (license.v1.value == null) {
                     return // skip the license that will be copied by shadow from our existing jars
                 }
+                if (license.v1.value.licenseFile && isPartOfAnotherLicense(license.v1.value)) {
+                    return // the text of a file of a licenses directory that another license already holds, as the LICENSE of a bundled shadow jar does
+                }
 
                 writer.println(license.v1.value.license)
                 if (separators && license.v2 < licenses.size() - 1) {
                     writer.println("-------------------------${license.v2}---------------------------")
                 }
+            }
+
+            additionalLicenses?.files?.each { File additionalLicense ->
+                writer.print(additionalLicense.getText('UTF-8'))
             }
 
             writer.flush()
@@ -257,9 +304,27 @@ class GrailsShadowLicenseTransform implements Transformer {
         licenses = [:]
     }
 
+    /**
+     * Whether another license holds the whole text word for word, between spaces or its ends once white space is
+     * collapsed, and in the same case, since the paths in an archive are case-sensitive. A text that a longer one only
+     * starts with, as licenses/MIT is of licenses/MIT-0, or that another holds only in another case, as
+     * licenses/mit.txt is of licenses/MIT.txt, is not taken for part of it.
+     */
+    private boolean isPartOfAnotherLicense(LicenseHolder license) {
+        String text = normalize(license.license, false).v1
+        if (!text) {
+            return false
+        }
+        Pattern wholeText = Pattern.compile('(?<![^ ])' + Pattern.quote(text) + '(?![^ ])')
+        licenses.values().any { LicenseHolder other ->
+            other != null && !other.is(license) && wholeText.matcher(normalize(other.license, false).v1).find()
+        }
+    }
+
     private static class LicenseHolder {
 
         String license
         List<Integer> indexMappings
+        boolean licenseFile
     }
 }
