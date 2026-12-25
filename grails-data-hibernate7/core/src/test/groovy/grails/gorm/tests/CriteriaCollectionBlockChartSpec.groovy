@@ -610,13 +610,13 @@ class CriteriaCollectionBlockChartSpec extends GrailsDataTckSpec<GrailsDataHiber
         'criteria query'                      | { RequestedJoinChartSquad.createCriteria().list { readOnly(true) } }
     }
 
-    void 'the readOnly argument of a #description is not applied'() {
+    void 'the readOnly argument of a #description is applied to the squads'() {
         when:
         final List<RequestedJoinChartSquad> squads = query.call()
 
-        then: 'as on 8.0.x'
+        then: 'the query arguments reach the query, as the reference documents; 8.0.x ignored them for these queries'
         !squads.empty
-        squads.every { !manager.hibernateSession.isReadOnly(it) }
+        squads.every { manager.hibernateSession.isReadOnly(it) }
 
         where:
         description | query
