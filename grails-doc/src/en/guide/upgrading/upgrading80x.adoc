@@ -5654,6 +5654,6 @@ Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `ins
 
 ==== With Hibernate 7, `rlike` runs on SQL Server
 
-SQL Server has no regular expression operator that Grails uses, so `rlike` falls back to `like` there. With Hibernate 7 such a query threw `Incorrect syntax near '='`. It now runs, `%` and `_` are its wildcards, and a row whose value is null is left out of a negated `rlike`, as it is of a negated `like`.
+SQL Server has no regular expression operator that Grails uses, so `rlike` falls back to `like` there. With Hibernate 7 such a query threw `Incorrect syntax near '='`. It now runs, `%`, `_` and bracket expressions such as `[12]`, `[a-z]` and `[^12]` are its wildcards, so `rlike('KIT[12]')` matches `KIT1` and `KIT2` and not the text `KIT[12]`, and a row whose value is null is left out of a negated `rlike`, as it is of a negated `like`.
 
 The declarations for Sybase ASE and Db2 for z/OS are not changed and are not tested on a server, so an `rlike` query can still fail there.

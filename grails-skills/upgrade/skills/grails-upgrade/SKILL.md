@@ -2016,7 +2016,7 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 
 ## Hibernate 7: `rlike` on SQL Server
 
-- With Hibernate 7, an `rlike` query on SQL Server threw `Incorrect syntax near '='`. It now runs as a `like`: `%` and `_` are the wildcards, and a negated `rlike` leaves out a row whose value is null.
+- With Hibernate 7, an `rlike` query on SQL Server threw `Incorrect syntax near '='`. It now runs as a `like`: `%`, `_` and bracket expressions such as `[12]`, `[a-z]` and `[^12]` are the wildcards, so `KIT[12]` matches `KIT1` and `KIT2` and not the text `KIT[12]`, and a negated `rlike` leaves out a row whose value is null.
 - Search for code that catches that failure, or that avoids `rlike` on SQL Server because of it. A regular expression pattern is matched there as a `like` pattern, not as a regular expression.
 
 # After the Upgrade
