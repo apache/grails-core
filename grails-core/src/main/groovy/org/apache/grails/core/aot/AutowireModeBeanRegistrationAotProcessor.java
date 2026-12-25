@@ -33,6 +33,8 @@ import org.springframework.beans.factory.support.RegisteredBean;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.javapoet.CodeBlock;
 
+import org.grails.compiler.beans.AutowireByNameBeanRegistrationAotProcessor;
+
 /**
  * Carries a bean's autowire mode into the code generated for it ahead of time.
  *
@@ -54,6 +56,9 @@ public class AutowireModeBeanRegistrationAotProcessor implements BeanRegistratio
     @Override
     @Nullable
     public BeanRegistrationAotContribution processAheadOfTime(RegisteredBean registeredBean) {
+        if (AutowireByNameBeanRegistrationAotProcessor.handles(registeredBean)) {
+            return null;
+        }
         int autowireMode = autowireModeOf(registeredBean);
         if (autowireMode == AbstractBeanDefinition.AUTOWIRE_NO) {
             return null;

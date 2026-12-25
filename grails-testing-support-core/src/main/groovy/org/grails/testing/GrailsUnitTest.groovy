@@ -194,6 +194,27 @@ trait GrailsUnitTest {
      * - the convention Spring's own test support follows. A test's {@code beans} block compiles into
      * one of them, {@code BeansConfiguration}. Override to register other classes instead.</p>
      *
+     * <p>The classes named by {@code @Import} on the test, on a test it extends or on a trait either
+     * implements are imported by Spring following its rules for a {@code @Configuration} class,
+     * whatever this returns: an override replaces the nested classes only, so importing a class adds
+     * it while keeping the nested ones. Ordinary imported configurations are read before the classes
+     * this returns (even when a nested class is annotated {@code @Order}), so a {@code @Bean} method
+     * of a nested class or the {@code beans} block wins a bean name it shares with an imported
+     * configuration's {@code @Bean} method. Ordinary {@code @Configuration} classes returned by a
+     * {@code DeferredImportSelector} load last, after auto-configurations, as in Spring (while an
+     * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} it returns is attached by Spring
+     * to the importing configuration). A {@code @Configuration} class registered dynamically by an
+     * imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} is discovered by Spring
+     * in a subsequent configuration-processing round (after the initial round's configuration classes,
+     * as in Spring), while beans contributed by it or by its ordinary imports, selectors and
+     * registrars still replace harness stand-ins such as {@code messageSource} and
+     * {@code grailsLinkGenerator}.
+     * A {@code ROLE_APPLICATION} bean definition registered
+     * directly by an imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} keeps
+     * Spring's override rules over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or
+     * {@code ROLE_INFRASTRUCTURE} definition can be replaced by a {@code @Bean} method) and can be
+     * overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
+     *
      * @since 8.0
      */
     Set<Class<?>> getConfigurationClasses() {

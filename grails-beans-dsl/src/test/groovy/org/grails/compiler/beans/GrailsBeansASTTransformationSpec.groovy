@@ -4250,7 +4250,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         description                                  | statement                                                          | expectedMessage
         'a statement that is not a method call'       | 'def notACall = 1'                                                 | "Each 'beans' statement must be a bean(...), field(...), or method(...) call"
         'a method call that is not bean(...)'         | "someOtherMethod(String) { 'x' }"                                  | 'Expected bean(["name", ] Type) { ... }'
-        'bean(...) with a name but no type'           | "bean('NotAType') { 'x' }"                                         | 'bean(...) requires a type'
+        'bean(...) with a name but no type, and a body that constructs nothing' | "bean('NotAType') { 'x' }"              | 'bean("NotAType") { ... } names no type'
+        'bean(...) with neither a type nor a constant name' | "bean(someVariable) { 'x' }"                                 | 'bean(...) requires a type'
         'bean(...) with the name and type in the old order' | "bean(String, 'x') { 'y' }"                                  | 'takes the name before the type'
         'bean(...) with no factory closure on an uninstantiable type' | "bean('x', Runnable)"                               | 'cannot be done for an interface or abstract class'
         'conditionalOnMissingBean(...) with a non-type argument' |
@@ -6414,6 +6415,1237 @@ class GrailsBeansASTTransformationSpec extends Specification {
         then:
         method.returnType == ArrayList
         method.genericReturnType.toString() == 'class java.util.ArrayList'
+    }
+
+    def "bean(name) takes its type from the construction its body ends in"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ConstructedTypeBeans {
+                static final String CACHE_BEAN = 'namespaceCache'
+
+                def beans = {
+                    bean(CACHE_BEAN) { new NamespaceCache('TEST-', 3600) }
+
+                    bean('cacheUser') { NamespaceCache cache ->
+                        String prefix = cache.prefix
+                        new CacheUser(cache, prefix)
+                    }
+                }
+            }
+
+            class NamespaceCache {
+                final String prefix
+                final int ttl
+                NamespaceCache(String prefix, int ttl) { this.prefix = prefix; this.ttl = ttl }
+            }
+
+            class CacheUser {
+                final NamespaceCache cache
+                final String prefix
+                CacheUser(NamespaceCache cache, String prefix) { this.cache = cache; this.prefix = prefix }
+            }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> beans = loader.parseClass(source)
+        def context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(beans)
+
+        when:
+        context.refresh()
+
+        then: "each method is declared as the type its body constructs, under the name given"
+        beans.getDeclaredMethod('namespaceCache').returnType.simpleName == 'NamespaceCache'
+        beans.getDeclaredMethod('namespaceCache').getAnnotation(Bean).value() == ['namespaceCache'] as String[]
+        beans.getDeclaredMethod('cacheUser', loader.loadClass('NamespaceCache')).returnType.simpleName == 'CacheUser'
+
+        and: "so Spring finds them by that type, and injects one into the other"
+        context.getBean(loader.loadClass('NamespaceCache')).prefix == 'TEST-'
+        context.getBean('cacheUser').cache.is(context.getBean('namespaceCache'))
+        context.getBean('cacheUser').prefix == 'TEST-'
+
+        cleanup:
+        context?.close()
+    }
+
+    def "bean(name) declares a parameterized construction's type arguments too"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ConstructedGenericBeans {
+                def beans = {
+                    bean('topicService') { new EntityService<Topic>(Topic, false) }
+                    bean('replyService') { new EntityService<Reply>(Reply, true) }
+
+                    bean('forum') { EntityService<Reply> replies ->
+                        new Forum(replies)
+                    }
+                }
+            }
+
+            class Topic { }
+            class Reply { }
+
+            class EntityService<T> {
+                final Class<T> type
+                final boolean readOnly
+                EntityService(Class<T> type, boolean readOnly) { this.type = type; this.readOnly = readOnly }
+            }
+
+            class Forum {
+                final EntityService<Reply> replies
+                Forum(EntityService<Reply> replies) { this.replies = replies }
+            }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> beans = loader.parseClass(source)
+        def context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(beans)
+
+        when:
+        context.refresh()
+
+        then: "the generic signature carries the arguments written in the construction"
+        beans.getDeclaredMethod('topicService').genericReturnType.typeName == 'EntityService<Topic>'
+        beans.getDeclaredMethod('replyService').genericReturnType.typeName == 'EntityService<Reply>'
+
+        and: "which is what lets Spring pick between two beans of one raw type"
+        context.getBean('forum').replies.is(context.getBean('replyService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "bean { new Type() } with neither name nor type is named after the type it constructs"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class UnnamedConstructedBeans {
+                def beans = {
+                    bean { new LocalCache('x') }
+                    bean().primary() { new URLHelper() }
+                }
+            }
+
+            class LocalCache {
+                final String name
+                LocalCache(String name) { this.name = name }
+            }
+
+            class URLHelper { }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+
+        then: "the name is the one bean(Type) would derive"
+        beans.getDeclaredMethod('localCache').getAnnotation(Bean).value() == ['localCache'] as String[]
+        beans.getDeclaredMethod('localCache').returnType.simpleName == 'LocalCache'
+        beans.getDeclaredMethod('URLHelper').getAnnotation(Bean).value() == ['URLHelper'] as String[]
+
+        and: "qualifiers chain onto it as onto any other bean"
+        beans.getDeclaredMethod('URLHelper').isAnnotationPresent(Primary)
+    }
+
+    def "bean(name) with no type chains qualifiers"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class QualifiedConstructedBeans {
+                def beans = {
+                    bean('cache').primary().lazy().conditionalOnMissingBean() { new LocalCache() }
+                    bean('names').typeArguments(String) { new Box() }
+                }
+            }
+
+            class LocalCache { }
+            class Box<T> { }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+        def cache = beans.getDeclaredMethod('cache')
+
+        then:
+        cache.returnType.simpleName == 'LocalCache'
+        cache.isAnnotationPresent(Primary)
+        cache.isAnnotationPresent(Lazy)
+        cache.isAnnotationPresent(ConditionalOnMissingBean)
+
+        and: ".typeArguments(...) parameterizes a raw construction's type, as it does a named one"
+        beans.getDeclaredMethod('names').genericReturnType.typeName == 'Box<java.lang.String>'
+    }
+
+    def "bean(name) with an anonymous class declares the type it implements or extends"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class AnonymousConstructedBeans {
+                def beans = {
+                    bean('greeter') {
+                        new Greeter() {
+                            String greet() { 'hello' }
+                        }
+                    }
+
+                    bean('holder') {
+                        new Holder<String>() {
+                            String get() { 'held' }
+                        }
+                    }
+
+                    bean('base') {
+                        new BaseGreeter() {
+                            String greet() { 'based' }
+                        }
+                    }
+                }
+            }
+
+            interface Greeter { String greet() }
+            interface Holder<T> { T get() }
+            abstract class BaseGreeter { abstract String greet() }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+        def instance = beans.getDeclaredConstructor().newInstance()
+
+        then:
+        beans.getDeclaredMethod('greeter').returnType.simpleName == 'Greeter'
+        beans.getDeclaredMethod('holder').genericReturnType.typeName == 'Holder<java.lang.String>'
+        beans.getDeclaredMethod('base').returnType.simpleName == 'BaseGreeter'
+
+        and:
+        instance.greeter().greet() == 'hello'
+        instance.holder().get() == 'held'
+        instance.base().greet() == 'based'
+    }
+
+    def "bean(name) with a raw construction of a generic type declares it raw"() {
+        given:
+        String source = '''
+            import java.util.function.Supplier
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class RawConstructedBeans {
+                def beans = {
+                    bean('box') { new Box() }
+                    bean('provided') {
+                        new Supplier() {
+                            Object get() { 's' }
+                        }
+                    }
+                    bean('consumer') { Supplier<String> provided -> new Consumer(provided.get()) }
+                }
+            }
+
+            class Box<T> { }
+            class Consumer {
+                final String value
+                Consumer(String value) { this.value = value }
+            }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> beans = loader.parseClass(source)
+
+        when:
+        def context = refreshed(loader, beans)
+
+        then: "both ordinary and anonymous raw constructions stay raw so Spring injects them into parameterized targets"
+        beans.getDeclaredMethod('box').genericReturnType.typeName == 'Box'
+        beans.getDeclaredMethod('provided').genericReturnType.typeName == 'java.util.function.Supplier'
+        context.getBean('consumer').value == 's'
+
+        cleanup:
+        context?.close()
+    }
+
+    def "bean(name) compiles under @CompileStatic"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import groovy.transform.CompileStatic
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @CompileStatic
+            @GrailsBeans
+            @AutoConfiguration
+            class StaticConstructedBeans {
+                def beans = {
+                    bean('box') { new Box<String>('static') }
+                    bean('boxUser') { Box<String> box -> new BoxUser(box.value.toUpperCase()) }
+                }
+            }
+
+            @CompileStatic
+            class Box<T> {
+                final T value
+                Box(T value) { this.value = value }
+            }
+
+            @CompileStatic
+            class BoxUser {
+                final String value
+                BoxUser(String value) { this.value = value }
+            }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        Class<?> beans = loader.parseClass(source)
+        def context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(beans)
+
+        when:
+        context.refresh()
+
+        then:
+        beans.getDeclaredMethod('box').genericReturnType.typeName == 'Box<java.lang.String>'
+        context.getBean('boxUser').value == 'STATIC'
+
+        cleanup:
+        context?.close()
+    }
+
+    def "a bean that names no type is refused when #description"() {
+        given:
+        String source = """
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class UninferableBeans {
+                def beans = {
+                    $statement
+                }
+            }
+
+            class Hierarchy {
+                static Hierarchy fromString(String text) { new Hierarchy() }
+            }
+            class Box<T> { }
+        """
+
+        when:
+        compile(source)
+
+        then:
+        MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+        e.message.contains(message)
+
+        where:
+        description                               | statement                                                   | message
+        'its body ends in a factory method call'  | "bean('roleHierarchy') { Hierarchy.fromString('a > b') }"   | 'bean("roleHierarchy") { ... } names no type, so its body has to end in the construction it declares'
+        'the body is only a local'                | "bean('hierarchy') { def h = new Hierarchy(); h }"          | 'name the type: bean("hierarchy", SomeType) { ... }'
+        'it has no body'                          | "bean('hierarchy')"                                         | 'bean("hierarchy") { ... } names no type'
+        'its body is empty'                       | "bean('hierarchy') { }"                                     | 'bean("hierarchy") { ... } names no type'
+        'neither name nor type, and no body'      | 'bean()'                                                    | 'name the type: bean(SomeType) { ... }'
+        'neither name nor type, nor construction' | "bean { Hierarchy.fromString('a') }"                        | 'bean { ... } names no type'
+        'its construction is a diamond'           | "bean('box') { new Box<>() }"                               | 'new Box<>() leaves the type arguments to be inferred from that type'
+        'its anonymous construction is a diamond' | "bean('box') { new Box<>() { } }"                           | 'new Box<>() leaves the type arguments to be inferred from that type'
+    }
+
+    def "a name declared twice is caught when one declaration takes its type from the construction"() {
+        given:
+        String source = """
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class DuplicateConstructedBeans {
+                def beans = {
+                    $first
+                    $second
+                }
+            }
+
+            class LocalCache { }
+        """
+
+        when:
+        compile(source)
+
+        then:
+        MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+        e.message.contains('"localCache" is already used as the Spring bean name of another bean(...) statement')
+
+        where:
+        first                                       | second
+        "bean('localCache') { new LocalCache() }"   | "bean('localCache', LocalCache)"
+        'bean { new LocalCache() }'                 | 'bean(LocalCache)'
+    }
+
+    def "a unit test's beans may take their type from the construction"() {
+        given:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(UNIT_TEST_TRAIT_STUB)
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+
+            @GrailsBeans
+            class ConstructedTypeFixtureSpec implements org.grails.testing.GrailsUnitTest {
+                def beans = {
+                    bean('reportCache') { new ConstructedReportCache('TEST-') }
+                }
+            }
+
+            class ConstructedReportCache {
+                final String prefix
+                ConstructedReportCache(String prefix) { this.prefix = prefix }
+            }
+        '''
+
+        when:
+        loader.parseClass(source)
+        Class<?> configuration = loader.loadClass('ConstructedTypeFixtureSpec$BeansConfiguration')
+        def context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(configuration)
+        context.refresh()
+
+        then:
+        configuration.getDeclaredMethod('reportCache').returnType.simpleName == 'ConstructedReportCache'
+        context.getBean(loader.loadClass('ConstructedReportCache')).prefix == 'TEST-'
+
+        cleanup:
+        context?.close()
+    }
+
+    private static final String BY_NAME_TYPES = '''
+        class PermissionService { }
+
+        class AuditService { }
+
+        class PatientService {
+            PermissionService permissionService
+            def auditService
+            def missingService
+            String greeting
+        }
+    '''
+
+    private static AnnotationConfigApplicationContext refreshed(GroovyClassLoader loader, Class<?>... classes) {
+        def context = new AnnotationConfigApplicationContext()
+        context.classLoader = loader
+        context.register(classes)
+        context.refresh()
+        context
+    }
+
+    def "autowireByName() fills the bean's properties from the beans of the same names, as a Grails service's are"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ByNameBeans {
+                def beans = {
+                    bean(PermissionService)
+                    bean(AuditService)
+                    bean('greeting', String) { 'hello' }
+
+                    bean(PatientService).autowireByName()
+                    bean('unwiredPatientService', PatientService)
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+        def patientService = context.getBean('patientService')
+
+        then: "typed and untyped properties alike are filled by their names"
+        patientService.permissionService.is(context.getBean('permissionService'))
+        patientService.auditService.is(context.getBean('auditService'))
+
+        and: "a property no bean is named after is left alone, and a simple-typed one is never autowired"
+        patientService.missingService == null
+        patientService.greeting == null
+
+        and: "without the qualifier nothing is filled"
+        context.getBean('unwiredPatientService').permissionService == null
+        context.getBean('unwiredPatientService').auditService == null
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() applies after a factory body, and to the bean the body returns"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ByNameBodyBeans {
+                def beans = {
+                    bean(PermissionService)
+                    bean(AuditService)
+
+                    bean('special').autowireByName().primary() { new PatientService(greeting: 'set in the body') }
+                    bean('subtype', Object).autowireByName() { new PatientService() }
+                    bean('static', PatientService).staticMethod().autowireByName()
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+
+        then: "what the body set is kept, and the rest is filled"
+        context.getBean('special').greeting == 'set in the body'
+        context.getBean('special').permissionService.is(context.getBean('permissionService'))
+
+        and: "the properties are the constructed object's, not the declared type's"
+        context.getBean('subtype').auditService.is(context.getBean('auditService'))
+
+        and: "a static factory method's bean is filled too"
+        context.getBean('static').permissionService.is(context.getBean('permissionService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() resolves beans that refer to each other, as Grails services may"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class CircularByNameBeans {
+                def beans = {
+                    bean(OrderService).autowireByName()
+                    bean(InvoiceService).autowireByName()
+                }
+            }
+
+            class OrderService { def invoiceService }
+            class InvoiceService { def orderService }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+
+        then:
+        context.getBean('orderService').invoiceService.is(context.getBean('invoiceService'))
+        context.getBean('invoiceService').orderService.is(context.getBean('orderService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() keeps an @Import the class already declares"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            import org.springframework.context.annotation.Import
+
+            @GrailsBeans
+            @AutoConfiguration
+            @Import(PermissionConfiguration)
+            class ImportingByNameBeans {
+                def beans = {
+                    bean(AuditService)
+                    bean(PatientService).autowireByName()
+                }
+            }
+
+            @Configuration(proxyBeanMethods = false)
+            class PermissionConfiguration {
+                @Bean
+                PermissionService permissionService() { new PermissionService() }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+
+        when:
+        def context = refreshed(loader, loader.parseClass(source))
+        def patientService = context.getBean('patientService')
+
+        then: "the class imported before is still imported, and its bean is found by name like any other"
+        patientService.permissionService.is(context.getBean('permissionService'))
+        patientService.auditService.is(context.getBean('auditService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() works on a plugin descriptor's sibling and inside a group"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import grails.plugins.Plugin
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class ByNameGrailsPlugin extends Plugin {
+                def beans = {
+                    bean(PermissionService)
+                    bean(AuditService)
+                    bean(PatientService).autowireByName()
+
+                    group('grouped').conditionalOnProperty('grouped.enabled', matchIfMissing: true) {
+                        bean('groupedPatientService', PatientService).autowireByName()
+                    }
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(source)
+
+        when:
+        def context = refreshed(loader, loader.loadClass('ByNameAutoConfiguration'))
+
+        then:
+        context.getBean('patientService').permissionService.is(context.getBean('permissionService'))
+        context.getBean('groupedPatientService').auditService.is(context.getBean('auditService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "a unit test's beans may be autowired by name"() {
+        given:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(UNIT_TEST_TRAIT_STUB)
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+
+            @GrailsBeans
+            class ByNameFixtureSpec implements org.grails.testing.GrailsUnitTest {
+                def beans = {
+                    bean(PermissionService)
+                    bean(PatientService).autowireByName()
+                }
+            }
+        ''' + BY_NAME_TYPES
+
+        when:
+        loader.parseClass(source)
+        def context = refreshed(loader, loader.loadClass('ByNameFixtureSpec$BeansConfiguration'))
+
+        then:
+        context.getBean('patientService').permissionService.is(context.getBean('permissionService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() is refused #description"() {
+        given:
+        String source = """
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class RefusedByNameBeans {
+                def beans = {
+                    $statement
+                }
+            }
+
+            class PermissionService { }
+            class PatientService {
+                PatientService() { }
+                PatientService(PermissionService permissionService) { }
+            }
+        """
+
+        when:
+        compile(source)
+
+        then:
+        MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+        e.message.contains(message)
+
+        where:
+        description                       | statement                                                                                           | message
+        'with arguments'                  | 'bean(PatientService).autowireByName(true)'                                                         | '.autowireByName() takes no arguments'
+        'with a factory method parameter' | 'bean(PatientService).autowireByName() { PermissionService permissionService -> new PatientService(permissionService) }' | 'make permissionService a property of the bean'
+        'on a constructor-injected bean'  | 'bean(PatientService).autowireByName() { PermissionService permissionService -> }'                  | 'Spring resolves no factory method parameters for a bean autowired by name'
+        'twice'                           | 'bean(PatientService).autowireByName().autowireByName()'                                            | '.autowireByName(...) may only be chained once'
+        'via annotate() with parameters'  | 'bean(PatientService).annotate(org.grails.compiler.beans.AutowireByName) { PermissionService p -> new PatientService(p) }' | 'use .autowireByName() instead of .annotate(AutowireByName)'
+        'via annotate() without params'   | 'bean(PatientService).annotate(org.grails.compiler.beans.AutowireByName)'                           | 'use .autowireByName() instead of .annotate(AutowireByName)'
+    }
+
+    def "autowireByName() records concrete implementation targetTypes when the declared bean type is an interface or supertype"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+
+            @GrailsBeans
+            @AutoConfiguration
+            class InterfaceByNameBeans {
+                def beans = {
+                    bean(Greeter, DefaultGreeter).autowireByName()
+                    bean('bodyGreeter', Greeter).autowireByName() { new DefaultGreeter() }
+                    bean('localGreeter', Greeter).autowireByName() {
+                        def g = new DefaultGreeter()
+                        g
+                    }
+                    bean('reassignedGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        g = new AlternateGreeter()
+                        g
+                    }
+                    bean('branchGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        if (Boolean.getBoolean('use.alternate')) {
+                            g = new AlternateGreeter()
+                        }
+                        g
+                    }
+                    bean('earlyReturnGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        if (Boolean.getBoolean('early')) {
+                            return g
+                        }
+                        g = new AlternateGreeter()
+                        g
+                    }
+                    bean('implicitIfGreeter', Greeter).autowireByName() {
+                        if (Boolean.getBoolean('early')) {
+                            new DefaultGreeter()
+                        } else {
+                            new AlternateGreeter()
+                        }
+                    }
+                    bean('ternaryReassignGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        g = Boolean.getBoolean('swap') ? new AlternateGreeter() : g
+                        g
+                    }
+                    bean('loopReassignGreeter', Greeter).autowireByName() {
+                        def helper = new ArrayList<String>()
+                        Greeter g = new DefaultGreeter()
+                        for (int i = 0; i < 2; i++) {
+                            if (i == 1) {
+                                return g
+                            }
+                            g = new AlternateGreeter()
+                        }
+                        new DefaultGreeter()
+                    }
+                    bean('breakGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        for (int i = 0; i < 2; i++) {
+                            if (Boolean.getBoolean('stop')) {
+                                g = new AlternateGreeter()
+                                break
+                            }
+                        }
+                        g
+                    }
+                    bean('switchFallthroughGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        switch (Integer.getInteger('mode', 0)) {
+                            case 0:
+                                g = new AlternateGreeter()
+                            case 1:
+                                return g
+                        }
+                        new DefaultGreeter()
+                    }
+                    bean('tryCatchGreeter', Greeter).autowireByName() {
+                        Greeter g = new DefaultGreeter()
+                        try {
+                            g = new AlternateGreeter()
+                            if (Boolean.getBoolean('fail')) {
+                                throw new IllegalStateException('boom')
+                            }
+                            g = new DefaultGreeter()
+                        } catch (IllegalStateException ignored) {
+                            return g
+                        }
+                        g
+                    }
+                    bean('anonymousGreeter').autowireByName() {
+                        new Greeter() {
+                            String collaborator
+                            String greet() { collaborator }
+                        }
+                    }
+                    bean('concrete', DefaultGreeter).autowireByName()
+                }
+            }
+
+            interface Greeter { String greet() }
+            class DefaultGreeter implements Greeter {
+                String greet() { 'hi' }
+            }
+            class AlternateGreeter implements Greeter {
+                String greet() { 'alt' }
+            }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+        Class<?> defaultGreeter = beans.classLoader.loadClass('DefaultGreeter')
+        Class<?> alternateGreeter = beans.classLoader.loadClass('AlternateGreeter')
+        def instance = beans.getDeclaredConstructor().newInstance()
+        Class<?> anonymousClass = instance.anonymousGreeter().getClass()
+
+        then:
+        beans.getDeclaredMethod('greeter').getAnnotation(AutowireByName).targetTypeNames() == [defaultGreeter.name] as String[]
+        beans.getDeclaredMethod('bodyGreeter').getAnnotation(AutowireByName).targetTypeNames() == [defaultGreeter.name] as String[]
+        beans.getDeclaredMethod('localGreeter').getAnnotation(AutowireByName).targetTypeNames() == [defaultGreeter.name] as String[]
+        beans.getDeclaredMethod('reassignedGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('branchGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('earlyReturnGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('implicitIfGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('ternaryReassignGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('loopReassignGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('breakGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('switchFallthroughGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('tryCatchGreeter').getAnnotation(AutowireByName).targetTypeNames() as Set == [defaultGreeter.name, alternateGreeter.name] as Set
+        beans.getDeclaredMethod('anonymousGreeter').getAnnotation(AutowireByName).targetTypeNames() == [anonymousClass.name] as String[]
+        beans.getDeclaredMethod('concrete').getAnnotation(AutowireByName).targetTypeNames() == [] as String[]
+    }
+
+    def "autowireByName() records statically known concrete implementation targetTypeNames from factory methods, properties, typed locals, and casts"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import static StaticFactoryGreeter.createStatic
+
+            @GrailsBeans
+            @AutoConfiguration
+            class FactoryTargetTypesBeans {
+                def beans = {
+                    field('greeterFactory', GreeterFactory)
+                    method('localHelper', HelperGreeter) { new HelperGreeter() }
+
+                    bean('staticFactory', Greeter).autowireByName() { FactoryGreeter.create() }
+                    bean('staticImportFactory', Greeter).autowireByName() { createStatic() }
+                    bean('helperMethod', Greeter).autowireByName() { localHelper() }
+                    bean('fieldFactory', Greeter).autowireByName() { greeterFactory.build() }
+                    bean('localFactory', Greeter).autowireByName() {
+                        def factory = new GreeterFactory()
+                        factory.build()
+                    }
+                    bean('propertyFactory', Greeter).autowireByName() { GreeterFactory.DEFAULT.build() }
+                    bean('directFieldAccess', Greeter).autowireByName() { new GreeterHolder().@greeter }
+                    bean('inheritedInterfaceFactory', Greeter).autowireByName() { new ChildGreeterFactory().buildFromInterface() }
+                    bean('getterOnlyProperty', Greeter).autowireByName() { selectedGreeter }
+                    bean('implicitNullArgFactory', Greeter).autowireByName() { new GreeterFactory().buildWithOptions() }
+                    bean('elvisAssignedFactory', Greeter).autowireByName() {
+                        def maker
+                        maker ?= new GreeterFactory()
+                        maker.build()
+                    }
+                    bean('arrayFactorySubscript', Greeter).autowireByName() {
+                        GreeterFactory[] factories = [new GreeterFactory()] as GreeterFactory[]
+                        factories[0].build()
+                    }
+                    bean('arrayBeanSubscript', Greeter).autowireByName() {
+                        FieldGreeter[] greeters = [new FieldGreeter()] as FieldGreeter[]
+                        greeters[0]
+                    }
+                    bean('castResult', Greeter).autowireByName() { opaqueFactory() as CastGreeter }
+                    bean('typedLocal', Greeter).autowireByName() {
+                        TypedLocalGreeter g = (TypedLocalGreeter) opaqueFactory()
+                        g
+                    }
+                    bean('opaqueOnly', Greeter).autowireByName() { opaqueFactory() }
+                }
+
+                HelperGreeter getSelectedGreeter() {
+                    new HelperGreeter()
+                }
+
+                static Greeter opaqueFactory() {
+                    new FactoryGreeter()
+                }
+            }
+
+            interface Greeter { String greet() }
+
+            class FactoryGreeter implements Greeter {
+                static FactoryGreeter create() { new FactoryGreeter() }
+                String greet() { 'factory' }
+            }
+
+            class StaticFactoryGreeter implements Greeter {
+                static StaticFactoryGreeter createStatic() { new StaticFactoryGreeter() }
+                String greet() { 'static-import' }
+            }
+
+            class HelperGreeter implements Greeter {
+                String greet() { 'helper' }
+            }
+
+            class BuiltGreeter implements Greeter {
+                String greet() { 'built' }
+            }
+
+            class FieldGreeter implements Greeter {
+                String greet() { 'field' }
+            }
+
+            class InterfaceBuiltGreeter implements Greeter {
+                String greet() { 'interface-built' }
+            }
+
+            class GreeterHolder {
+                FieldGreeter greeter = new FieldGreeter()
+            }
+
+            interface InterfaceGreeterFactory {
+                default InterfaceBuiltGreeter buildFromInterface() { new InterfaceBuiltGreeter() }
+            }
+
+            class ParentGreeterFactory implements InterfaceGreeterFactory {
+            }
+
+            class ChildGreeterFactory extends ParentGreeterFactory {
+            }
+
+            class CastGreeter implements Greeter {
+                String greet() { 'cast' }
+            }
+
+            class TypedLocalGreeter implements Greeter {
+                String greet() { 'typed-local' }
+            }
+
+            class GreeterFactory {
+                static final GreeterFactory DEFAULT = new GreeterFactory()
+                BuiltGreeter build() { new BuiltGreeter() }
+                BuiltGreeter buildWithOptions(Object options) { new BuiltGreeter() }
+            }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+
+        then:
+        beans.getDeclaredMethod('staticFactory').getAnnotation(AutowireByName).targetTypeNames() == ['FactoryGreeter'] as String[]
+        beans.getDeclaredMethod('staticImportFactory').getAnnotation(AutowireByName).targetTypeNames() == ['StaticFactoryGreeter'] as String[]
+        beans.getDeclaredMethod('helperMethod').getAnnotation(AutowireByName).targetTypeNames() == ['HelperGreeter'] as String[]
+        beans.getDeclaredMethod('fieldFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('localFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('propertyFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('directFieldAccess').getAnnotation(AutowireByName).targetTypeNames() == ['FieldGreeter'] as String[]
+        beans.getDeclaredMethod('inheritedInterfaceFactory').getAnnotation(AutowireByName).targetTypeNames() == ['InterfaceBuiltGreeter'] as String[]
+        beans.getDeclaredMethod('getterOnlyProperty').getAnnotation(AutowireByName).targetTypeNames() == ['HelperGreeter'] as String[]
+        beans.getDeclaredMethod('implicitNullArgFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('elvisAssignedFactory').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('arrayFactorySubscript').getAnnotation(AutowireByName).targetTypeNames() == ['BuiltGreeter'] as String[]
+        beans.getDeclaredMethod('arrayBeanSubscript').getAnnotation(AutowireByName).targetTypeNames() == ['FieldGreeter'] as String[]
+        beans.getDeclaredMethod('castResult').getAnnotation(AutowireByName).targetTypeNames() == ['CastGreeter'] as String[]
+        beans.getDeclaredMethod('typedLocal').getAnnotation(AutowireByName).targetTypeNames() == ['TypedLocalGreeter'] as String[]
+        beans.getDeclaredMethod('opaqueOnly').getAnnotation(AutowireByName).targetTypeNames() == [] as String[]
+    }
+
+    def "autowireByName() resolves sibling beans regardless of declaration order, synthesized Groovy property getters, and generic receivers"() {
+        given:
+        String source = '''
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.context.annotation.Configuration
+
+            @GrailsBeans
+            @Configuration
+            class OrderAndGenericReceiverBeans {
+                def beans = {
+                    bean('serviceBeforeSibling', ServiceApi).autowireByName() { maker().create() }
+                    bean('propertyGetterCall', ServiceApi).autowireByName() { new MakerHolder().getMaker().create() }
+                    bean('inheritedPropertyGetterCall', ServiceApi).autowireByName() { new SubMakerHolder().getMaker().create() }
+                    bean('genericHolderGetterCall', ServiceApi).autowireByName() { new GenericMakerHolder<ServiceMaker>().getMaker().create() }
+                    bean('genericHolderProperty', ServiceApi).autowireByName() { new GenericMakerHolder<ServiceMaker>().maker.create() }
+                    bean('typedListGet', ServiceApi).autowireByName() {
+                        List<ServiceMaker> makers = [new ServiceMaker()]
+                        makers.get(0).create()
+                    }
+                    bean('typedListSubscript', ServiceApi).autowireByName() {
+                        List<ServiceMaker> makers = [new ServiceMaker()]
+                        makers[0].create()
+                    }
+                    bean('inferredListGet', ServiceApi).autowireByName() {
+                        def makers = [new ServiceMaker()]
+                        makers.get(0).create()
+                    }
+                    bean('wildcardListGet', ServiceApi).autowireByName() {
+                        List<? extends ServiceMaker> makers = [new ServiceMaker()]
+                        makers.get(0).create()
+                    }
+                    bean('typedMapGet', ServiceApi).autowireByName() {
+                        Map<String, ServiceMaker> makers = [primary: new ServiceMaker()]
+                        makers.get('primary').create()
+                    }
+                    bean('typedMapProperty', ServiceApi).autowireByName() {
+                        Map<String, ServiceMaker> makers = [primary: new ServiceMaker()]
+                        makers.primary.create()
+                    }
+                    bean('optionalGet', ServiceApi).autowireByName() {
+                        Optional<ServiceMaker> opt = Optional.of(new ServiceMaker())
+                        opt.get().create()
+                    }
+                    bean('longReverseChain', ServiceApi).autowireByName() {
+                        def v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10
+                        for (int i = 0; i < 12; i++) {
+                            v0 = v1
+                            v1 = v2
+                            v2 = v3
+                            v3 = v4
+                            v4 = v5
+                            v5 = v6
+                            v6 = v7
+                            v7 = v8
+                            v8 = v9
+                            v9 = v10
+                            v10 = new ServiceMaker()
+                        }
+                        v0.create()
+                    }
+                    bean('recursiveLocalAssignment', ServiceApi).autowireByName() {
+                        def x = new ServiceMaker()
+                        x = [x]
+                        new ServiceMaker().create()
+                    }
+                    bean('recursiveArrayWrapping', ServiceApi).autowireByName() {
+                        def box = new ArrayWrappingBox<String>()
+                        box = box.wrap()
+                        new ServiceMaker().create()
+                    }
+                    bean('boundedMethodGeneric', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<String>().makeConcrete()
+                    }
+                    bean('shadowedMethodGeneric', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<String>().makeShadowed()
+                    }
+                    bean('unboundedShadowedMethodGeneric', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<ConcreteServiceImpl>().identity(new OtherServiceImpl())
+                    }
+                    bean('methodGenericBoundByClassParam', ServiceApi).autowireByName() {
+                        new GenericMethodRepo<ServiceMaker>().makeMaker().create()
+                    }
+                    bean('declaredListHelperGet', ServiceApi).autowireByName() {
+                        List<ServiceMaker> makers = opaqueMakers()
+                        makers.get(0).create()
+                    }
+                    bean('declaredWildcardListHelperGet', ServiceApi).autowireByName() {
+                        List<? extends ServiceMaker> makers = opaqueWildcardMakers()
+                        makers.get(0).create()
+                    }
+                    bean('declaredMapHelperProperty', ServiceApi).autowireByName() {
+                        Map<String, ServiceMaker> makers = opaqueMakerMap()
+                        makers.primary.create()
+                    }
+                    bean('rawBoundedHoldersTernary', ServiceApi).autowireByName() {
+                        (System.currentTimeMillis() > 0 ? new RawHolderA() : new RawHolderB()).maker.create()
+                    }
+                    bean('rawRepoGenericMethod', ServiceApi).autowireByName() {
+                        new RawBoundedMethodRepo().find('key').create()
+                    }
+                    bean('fBoundedGenericMethod', ServiceApi).autowireByName() {
+                        new FBoundedRepo().selfBound().self().create()
+                    }
+                    bean('fBoundedPairPreservesConcreteArg', ServiceApi).autowireByName() {
+                        new FBoundedPairRepo().selfPair().first.create()
+                    }
+                    bean('rawClassLevelFBound', ServiceApi).autowireByName() {
+                        new RawSelfMakerHolder().maker.self().create()
+                    }
+                    bean('rawChainedTypeParamBound', ServiceApi).autowireByName() {
+                        new RawChainedMakerBox().maker.create()
+                    }
+                    bean('staticNestedInGenericOuter', ServiceApi).autowireByName() {
+                        new GenericOuterWithStaticInner.Inner().maker.create()
+                    }
+                    group('groupedService') {
+                        bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
+                            staticMaker().create()
+                        }
+                    }
+                    bean('staticMaker', ServiceMaker).staticMethod()
+                    bean('maker', ServiceMaker)
+                    bean('serviceAfterSibling', ServiceApi).autowireByName() { maker().create() }
+                }
+
+                List<ServiceMaker> opaqueMakers() { Collections.emptyList() }
+                List<? extends ServiceMaker> opaqueWildcardMakers() { Collections.emptyList() }
+                Map<String, ServiceMaker> opaqueMakerMap() { Collections.emptyMap() }
+            }
+
+            interface ServiceApi { }
+
+            class ConcreteServiceImpl implements ServiceApi { }
+
+            class ServiceMaker {
+                ConcreteServiceImpl create() { new ConcreteServiceImpl() }
+            }
+
+            class MakerHolder {
+                ServiceMaker maker = new ServiceMaker()
+            }
+
+            class SubMakerHolder extends MakerHolder {
+            }
+
+            class GenericMakerHolder<T> {
+                T maker
+            }
+
+            class ArrayWrappingBox<T> {
+                ArrayWrappingBox<T[]> wrap() { new ArrayWrappingBox<T[]>() }
+            }
+
+            class OtherServiceImpl implements ServiceApi { }
+
+            class GenericMethodRepo<T> {
+                <R extends ConcreteServiceImpl> R makeConcrete() { new ConcreteServiceImpl() as R }
+                <T extends ConcreteServiceImpl> T makeShadowed() { new ConcreteServiceImpl() as T }
+                <T> T identity(T value) { value }
+                <R extends T> R makeMaker() { new ServiceMaker() as R }
+            }
+
+            class OtherServiceMaker {
+                OtherServiceImpl create() { new OtherServiceImpl() }
+            }
+
+            class RawHolderA<T extends ServiceMaker> {
+                T maker
+            }
+
+            class RawHolderB<T extends OtherServiceMaker> {
+                T maker
+            }
+
+            class RawBoundedMethodRepo<T extends ServiceMaker> {
+                <R> T find(R key) { new ServiceMaker() as T }
+            }
+
+            class SelfMaker<S extends SelfMaker<S>> {
+                S self() { (S) this }
+                ConcreteServiceImpl create() { new ConcreteServiceImpl() }
+            }
+
+            class FBoundedRepo {
+                <U extends SelfMaker<U>> U selfBound() { null }
+            }
+
+            class RawSelfMakerHolder<T extends SelfMaker<T>> {
+                T maker
+            }
+
+            class RawChainedMakerBox<T extends ServiceMaker, U extends T> {
+                U maker
+            }
+
+            class MakerPair<A, B> {
+                A first
+                B second
+            }
+
+            class FBoundedPairRepo {
+                <U extends MakerPair<ServiceMaker, U>> U selfPair() { null }
+            }
+
+            class BaseMakerBox<T> {
+                T maker
+            }
+
+            class GenericOuterWithStaticInner<T extends OtherServiceMaker> {
+                static class Inner extends BaseMakerBox<ServiceMaker> { }
+            }
+        '''
+
+        when:
+        Class<?> beans = compile(source)
+        Class<?> groupClass = beans.classLoader.loadClass('OrderAndGenericReceiverBeans$GroupedServiceConfiguration')
+
+        then:
+        beans.getDeclaredMethod('serviceBeforeSibling').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('serviceAfterSibling').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('propertyGetterCall').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inheritedPropertyGetterCall').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('genericHolderGetterCall').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('genericHolderProperty').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedListSubscript').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('inferredListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('wildcardListGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedMapGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('typedMapProperty').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('optionalGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('longReverseChain').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('recursiveLocalAssignment').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('recursiveArrayWrapping').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('boundedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('shadowedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('unboundedShadowedMethodGeneric').getAnnotation(AutowireByName).targetTypeNames() == ['OtherServiceImpl'] as String[]
+        beans.getDeclaredMethod('methodGenericBoundByClassParam').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('declaredListHelperGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('declaredWildcardListHelperGet').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('declaredMapHelperProperty').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('rawBoundedHoldersTernary').getAnnotation(AutowireByName).targetTypeNames() as Set == ['ConcreteServiceImpl', 'OtherServiceImpl'] as Set
+        beans.getDeclaredMethod('rawRepoGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('fBoundedGenericMethod').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('fBoundedPairPreservesConcreteArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('rawClassLevelFBound').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('rawChainedTypeParamBound').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('staticNestedInGenericOuter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 
     def "annotate(Bean, ...) merges into the synthesized @Bean, reaching its own attributes"() {
