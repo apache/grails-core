@@ -1,0 +1,98 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.apache.grails.gradle.testselection.index
+
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+import groovy.transform.CompileStatic
+import org.jacoco.core.data.ExecutionData
+import org.jacoco.core.data.ExecutionDataReader
+import org.jacoco.core.data.IExecutionDataVisitor
+import org.jacoco.core.data.ISessionInfoVisitor
+import org.jacoco.core.data.SessionInfo
+
+/**
+ * Turns the per-test execution data files a test run records under JaCoCo into a {@link TestIndex}.
+ *
+ * <p>Input layout, one directory per test task: {@code <test class FQCN>.exec}. A class counts as executed by a test
+ * when any of its probes was hit. Inner classes and Groovy closure classes ({@code Foo$_closure3}, {@code Foo$Bar})
+ * fold into their outer class, test classes included, because the index is class level and a change to a source file
+ * changes all of them together.</p>
+ */
+@CompileStatic
+class TestIndexBuilder {
+
+    private static final String EXEC_SUFFIX = '.exec'
+
+    /**
+     * @param taskDirs task path (e.g. {@code :app:integrationTest}) to the directory holding that task's exec files
+     * @param commit the commit the tests ran on
+     */
+    static TestIndex build(Map<String, File> taskDirs, String commit) {
+        build(taskDirs, commit, Instant.now())
+    }
+
+    /**
+     * @param taskDirs task path (e.g. {@code :app:integrationTest}) to the directory holding that task's exec files
+     * @param commit the commit the tests ran on
+     * @param built when the index is built, recorded to the second
+     */
+    static TestIndex build(Map<String, File> taskDirs, String commit, Instant built) {
+        TestIndex index = new TestIndex(commit: commit, built: built.truncatedTo(ChronoUnit.SECONDS).toString())
+        taskDirs.each { String taskPath, File dir ->
+            File[] files = dir.listFiles({ File f -> f.file && f.name.endsWith(EXEC_SUFFIX) } as FileFilter)
+            (files ?: new File[0]).sort { File f -> f.name }.each { File file ->
+                String test = outerClassName(file.name.substring(0, file.name.length() - EXEC_SUFFIX.length()))
+                // the same test name can run in two tasks of a project (unit and integration BookSpec): keep both
+                index.tests.computeIfAbsent(test) { new TreeSet<String>() }.add(taskPath)
+                executedClasses(file).each { String className ->
+                    index.classes.computeIfAbsent(className) { new TreeSet<String>() }.add(test)
+                }
+            }
+        }
+        // the agent instruments the test classes too. A runnable test is not covered by itself, but the test support
+        // classes stay: a change to a helper or an abstract base selects the tests that ran it
+        index.classes.keySet().removeAll { String name -> index.tests.containsKey(name) }
+        index
+    }
+
+    /** The outer classes of every class the execution data file records a probe hit for. */
+    static Set<String> executedClasses(File execFile) {
+        Set<String> names = new TreeSet<>()
+        execFile.withInputStream { InputStream input ->
+            ExecutionDataReader reader = new ExecutionDataReader(input)
+            reader.setSessionInfoVisitor({ SessionInfo info -> } as ISessionInfoVisitor)
+            reader.setExecutionDataVisitor({ ExecutionData data ->
+                if (data.hasHits()) {
+                    names.add(outerClassName(data.name))
+                }
+            } as IExecutionDataVisitor)
+            reader.read()
+        }
+        names
+    }
+
+    /** {@code com/example/Foo$_closure1} to {@code com.example.Foo}. */
+    static String outerClassName(String vmName) {
+        String name = vmName.replace('/', '.')
+        int inner = name.indexOf('$')
+        inner > 0 ? name.substring(0, inner) : name
+    }
+}
