@@ -18,14 +18,24 @@
  */
 package org.apache.grails.core.aot
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.springframework.aot.hint.MemberCategory
 import org.springframework.aot.hint.RuntimeHints
 import org.springframework.aot.hint.predicate.RuntimeHintsPredicates
 import org.springframework.aot.hint.TypeReference
 import spock.lang.Specification
+import spock.lang.TempDir
+
+import org.apache.grails.core.plugins.PluginClassFixtures
 
 /**
- * Covers the framework's closures being found while the hints are written, rather than named one by
+ * Covers the closures of the framework and of the plugins being found while the hints are written, rather than named one by
  * one. Groovy reads {@code doCall}'s parameter types to choose an overload, so a closure missing
  * from an image fails where it is used rather than at start-up.
  */
@@ -33,9 +43,57 @@ class GrailsClosureRuntimeHintsSpec extends Specification {
 
     RuntimeHints hints = new RuntimeHints()
 
+    @TempDir
+    Path directory
+
     private List<String> registeredTypes() {
         hints.reflection().typeHints().collect { it.type.name }
     }
+
+    /** Compiles the sources into {@code root}, beside a descriptor naming the plugin unless there is none. */
+    private static Path compile(Path root, String pluginClass, String... sources) {
+        Files.createDirectories(root)
+        def unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: root.toFile()))
+        sources.eachWithIndex { String source, int index -> unit.addSource("Source${index}.groovy", source) }
+        unit.compile()
+        if (pluginClass) {
+            PluginClassFixtures.write(root, 'META-INF/grails-plugin.xml',
+                    "<plugin name='example'><type>${pluginClass}</type></plugin>")
+        }
+        root
+    }
+
+    /** Packages a classes directory as a JAR, as a plugin is published. */
+    private static Path jar(Path classes, Path jar) {
+        new JarOutputStream(Files.newOutputStream(jar)).withCloseable { JarOutputStream output ->
+            classes.toFile().eachFileRecurse { File file ->
+                if (file.file) {
+                    output.putNextEntry(new JarEntry(classes.relativize(file.toPath()).toString().replace(File.separator, '/')))
+                    output.write(file.bytes)
+                    output.closeEntry()
+                }
+            }
+        }
+        jar
+    }
+
+    private static final String PLUGIN = '''
+        package com.acme.thumbnails
+        class ThumbnailsGrailsPlugin { def version = '1.0' }
+    '''
+
+    /** An ordinary class of the plugin, statically compiled, one of its closures written inside another. */
+    private static final String FORMATS = '''
+        package com.acme.images
+        @groovy.transform.CompileStatic
+        class ImageFormats {
+            static List<String> check(List<String> names) {
+                List<String> checked = []
+                names.each { String name -> name.split(',').each { String part -> checked << part } }
+                checked
+            }
+        }
+    '''
 
     void 'the framework closures on the classpath are registered'() {
         when:
@@ -57,14 +115,103 @@ class GrailsClosureRuntimeHintsSpec extends Specification {
             hint.memberCategories.contains(MemberCategory.INVOKE_DECLARED_METHODS)
     }
 
-    void 'only framework and plugin descriptor closures are registered'() {
+    void 'a closure in any of the packages of the framework is registered'() {
         when:
-            new GrailsClosureRuntimeHints().registerHints(hints, getClass().classLoader)
+            new GrailsClosureRuntimeHints().registerHints(hints, PluginClassFixtures.loaderOver(
+                    compile(directory.resolve('framework'), null, "package ${packageName}\nclass Fixture { def run = { 1 } }")))
 
-        then: 'a plugin may sit in any package, but nothing else should be swept up'
-            registeredTypes().every {
-                it.startsWith('grails.') || it.startsWith('org.grails.') || it.contains('GrailsPlugin$')
+        then: 'the module it is in does not have to be a plugin'
+            registeredTypes().contains(packageName + '.Fixture$_closure1')
+
+        where:
+            packageName << ['grails.example', 'org.grails.example', 'org.apache.grails.example']
+    }
+
+    void 'the closures of a plugin outside the packages of the framework are registered, from a #kind'() {
+        given: 'a plugin with a statically compiled class in a package of its own'
+            Path classes = compile(directory.resolve('the plugin'), 'com.acme.thumbnails.ThumbnailsGrailsPlugin', PLUGIN, FORMATS)
+            Path root = packaged ? jar(classes, directory.resolve('the plugin.jar')) : classes
+            def loader = PluginClassFixtures.loaderOver(root)
+
+        when:
+            new GrailsClosureRuntimeHints().registerHints(hints, loader)
+            def closures = registeredTypes().findAll { it.startsWith('com.acme.') }
+
+        then: 'the one written inside another closure included'
+            closures as Set == ['com.acme.images.ImageFormats$_check_closure1',
+                                'com.acme.images.ImageFormats$_check_closure1$_closure2'] as Set
+            closures.every {
+                hints.reflection().getTypeHint(TypeReference.of(it)).memberCategories
+                        .contains(MemberCategory.INVOKE_DECLARED_METHODS)
             }
+
+        cleanup:
+            loader?.close()
+
+        where:
+            kind                | packaged
+            'JAR'               | true
+            'classes directory' | false
+    }
+
+    void 'the closures of a library that is not a plugin are not registered'() {
+        given: 'a library without a descriptor beside a plugin with one'
+            def loader = PluginClassFixtures.loaderOver(
+                    compile(directory.resolve('plugin'), 'com.acme.thumbnails.ThumbnailsGrailsPlugin', PLUGIN),
+                    compile(directory.resolve('library'), null, FORMATS))
+
+        when:
+            new GrailsClosureRuntimeHints().registerHints(hints, loader)
+
+        then: 'only what is packaged with a plugin is swept up, not everything on the classpath'
+            registeredTypes().every { !it.startsWith('com.acme.images.') }
+
+        cleanup:
+            loader?.close()
+    }
+
+    void 'a closure of a plugin naming a class the application does not have is not registered'() {
+        given: 'a plugin compiled against an optional dependency, which is then left out'
+            Path plugin = compile(directory.resolve('plugin'), 'com.acme.thumbnails.ThumbnailsGrailsPlugin', PLUGIN, FORMATS, '''
+                package com.acme.optional
+                class Dependency { static void use() { } }
+            ''', '''
+                package com.acme.images
+                @groovy.transform.CompileStatic
+                class Optional { def run = { com.acme.optional.Dependency.use() } }
+            ''')
+            Files.delete(plugin.resolve('com/acme/optional/Dependency.class'))
+            def loader = PluginClassFixtures.loaderOver(plugin)
+
+        when:
+            new GrailsClosureRuntimeHints().registerHints(hints, loader)
+
+        then: 'registering it would fail the image build, which parses what it is asked to keep'
+            registeredTypes().every { !it.startsWith('com.acme.images.Optional$') }
+
+        and: 'the other closures of the plugin are'
+            registeredTypes().contains('com.acme.images.ImageFormats$_check_closure1')
+
+        cleanup:
+            loader?.close()
+    }
+
+    void 'a plugin whose class is not there does not stop the others from being read'() {
+        given: 'a descriptor naming a plugin that is not on the classpath'
+            Path absent = directory.resolve('absent')
+            PluginClassFixtures.write(absent, 'META-INF/grails-plugin.xml',
+                    "<plugin name='absent'><type>com.acme.AbsentGrailsPlugin</type></plugin>")
+            def loader = PluginClassFixtures.loaderOver(absent,
+                    compile(directory.resolve('plugin'), 'com.acme.thumbnails.ThumbnailsGrailsPlugin', PLUGIN, FORMATS))
+
+        when:
+            new GrailsClosureRuntimeHints().registerHints(hints, loader)
+
+        then:
+            registeredTypes().contains('com.acme.images.ImageFormats$_check_closure1')
+
+        cleanup:
+            loader?.close()
     }
 
     void 'where the plugins are listed is carried'() {

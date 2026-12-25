@@ -19,6 +19,10 @@
 package org.apache.grails.core.aot;
 
 import java.io.IOException;
+import java.net.URL;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -35,21 +39,30 @@ import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.util.ClassUtils;
 
 import org.apache.grails.common.aot.RegistrableTypes;
+import org.apache.grails.core.plugins.PluginDescriptor;
+import org.apache.grails.core.plugins.PluginUtils;
 
 /**
- * Registers the framework closures Groovy dispatches through.
+ * Registers the closures of the framework and of the plugins, which Groovy dispatches through.
  *
  * <p>Calling a closure goes through {@code doCall}, and Groovy reads its parameter types
  * reflectively to choose an overload. In an ahead-of-time image those types are stripped unless
  * something asks for them, and the call fails where the closure is used rather than at start-up.
  * The framework ships thousands of closures across its plugins, so naming them individually would
- * be neither complete nor stable.</p>
+ * be neither complete nor stable. A plugin's closures are called the same way whether or not the class
+ * they are in is statically compiled, since a method that takes a closure, such as {@code each}, calls it
+ * dynamically.</p>
  *
  * <p>They are found here instead, while the hints are being written. That happens during the build,
  * on an ordinary JVM with the full classpath, so scanning is available -- it is only the image that
  * cannot do it. A closure whose own bytecode does not resolve is skipped: the GSP compiler's Ant
  * task is on the compile classpath but Ant is not on the runtime one, and registering it would make
  * the image analysis parse a class whose supertype is absent, failing the build.</p>
+ *
+ * <p>The framework's closures are in its own packages. A plugin's may be in any package, so they are looked
+ * for beside the class each plugin's descriptor names, in the same JAR or classes directory. Nothing else on
+ * the classpath is scanned: a library that is not a plugin is left out, and so are the application's own
+ * closures, which the Grails Gradle plugin registers with its other classes from the build's output.</p>
  *
  * <p>Where the plugins are listed is carried into the image as well, since that is read to find
  * them at all and an image carries a resource only when it has been asked to.</p>
@@ -66,15 +79,19 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
      */
     private static final String PLUGIN_LISTING = "META-INF/grails.factories";
 
+    /** What the class file of a closure is named, one written inside another closure included. */
+    private static final String CLOSURES = "**/*_closure*.class";
+
     /**
-     * Where the framework's closures are found. The first two cover its own packages; the third
-     * covers plugin descriptors, which a plugin may declare in any package of its choosing -- the
-     * asset pipeline names its own {@code asset.pipeline}, and its bean definitions are closures
-     * the container calls while the context is built.
+     * Where the framework's closures are found: its own packages, old and new, and the plugin descriptors,
+     * which a plugin may declare in any package of its choosing -- the asset pipeline names its own
+     * {@code asset.pipeline}, and its bean definitions are closures the container calls while the context
+     * is built.
      */
     private static final String[] PATTERNS = {
-        ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + "grails/**/*_closure*.class",
-        ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + "org/grails/**/*_closure*.class",
+        ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + "grails/" + CLOSURES,
+        ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + "org/grails/" + CLOSURES,
+        ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + "org/apache/grails/" + CLOSURES,
         ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + "**/*GrailsPlugin$*_closure*.class"
     };
 
@@ -84,8 +101,9 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
         ClassLoader loader = (classLoader != null) ? classLoader : ClassUtils.getDefaultClassLoader();
         ResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(loader);
         MetadataReaderFactory metadataReaderFactory = new CachingMetadataReaderFactory(resolver);
+        Set<String> found = new LinkedHashSet<>();
         int registered = 0;
-        for (String pattern : PATTERNS) {
+        for (String pattern : patterns(loader)) {
             Resource[] resources;
             try {
                 resources = resolver.getResources(pattern);
@@ -96,7 +114,7 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
             }
             for (Resource resource : resources) {
                 String className = classNameOf(metadataReaderFactory, resource);
-                if (className != null && registrable(className, resource, loader)) {
+                if (className != null && found.add(className) && registrable(className, resource, loader)) {
                     hints.reflection().registerTypeIfPresent(loader, className,
                             MemberCategory.INVOKE_DECLARED_METHODS,
                             MemberCategory.INVOKE_DECLARED_CONSTRUCTORS);
@@ -105,6 +123,22 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
             }
         }
         logger.debug("Registered " + registered + " Grails closures for reflection");
+    }
+
+    /** Where closures are looked for: the framework's packages, and everything beside each plugin's class. */
+    private static Set<String> patterns(ClassLoader loader) {
+        Set<String> patterns = new LinkedHashSet<>(List.of(PATTERNS));
+        for (PluginDescriptor descriptor : PluginUtils.scanPluginDescriptorResources(loader)) {
+            for (String pluginClass : descriptor.getProvidedPlugins()) {
+                String classFile = ClassUtils.convertClassNameToResourcePath(pluginClass) + ClassUtils.CLASS_FILE_SUFFIX;
+                URL location = loader.getResource(classFile);
+                if (location != null) {
+                    String url = location.toExternalForm();
+                    patterns.add(url.substring(0, url.length() - classFile.length()) + CLOSURES);
+                }
+            }
+        }
+        return patterns;
     }
 
     /**
