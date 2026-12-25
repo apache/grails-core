@@ -30,7 +30,8 @@ import org.bson.Document
  * query, the way the query is written and what it returns. The expected rows come from a three-valued evaluation of the
  * same condition over the stored documents: a condition on an embedded value that is not there is unknown, and so is its
  * negation, as it is where the value is a join; a property of a value that is there, but is null or missing, is not equal
- * to anything, as MongoDB treats a plain property. The same conditions are run through an association to the owner, and
+ * to anything, as MongoDB treats a plain property, except to {@code notIn} a subquery, which leaves it out as SQL does.
+ * The same conditions are run through an association to the owner, and
  * on a collection of embedded values, where a block holds when one element satisfies it.
  */
 class EmbeddedNegationMatrixSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
@@ -272,7 +273,8 @@ class EmbeddedNegationMatrixSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
             case 'eq': return current == null ? null : equalTo(current[STORED[(String) node[1]]], node[2])
             case 'inList': return current == null ? null : (current[STORED[(String) node[1]]] != null && ((List) node[2]).contains(current[STORED[(String) node[1]]]))
             case 'ne': return negate(eval(['eq', node[1], node[2]], current, owner))
-            case 'notInSub': return negate(eval(['inList', node[1], node[2]], current, owner))
+            case 'notInSub':
+                return current?.get(STORED[(String) node[1]]) == null ? null : negate(eval(['inList', node[1], node[2]], current, owner))
             case 'nameEq': return owner.name == node[1]
             case 'nameNotNull': return owner.name != null
             case 'not': return negate(eval((List) node[1], current, owner))
