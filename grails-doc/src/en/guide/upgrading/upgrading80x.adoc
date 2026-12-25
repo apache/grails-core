@@ -5553,6 +5553,14 @@ As of Grails 8.0.2, in the permissive mode, which is the default, an object that
 * To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
 * With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
 
+==== Data binding reads only the constraint accessors a class has
+
+To find the properties an object constrains `bindable: false`, Grails 8.0.0 and 8.0.1 also read accessors that only `propertyMissing` or `methodMissing` provides: a `constraintsMap` or `constraints` property or a `getConstraintsMap()` method of the bound object, and a `metaConstraints` or `property` property or a `getMetaConstraintValue` method of each of its constrained properties. Grails 7 read none of these accessors when it bound an object. As of Grails 8.0.2, data binding reads them only when the class declares or inherits them, or adds them through its metaclass, so a property that only such a dynamically provided accessor marks `bindable: false` is bound again, as it was in Grails 7. Only an application that runs on Grails 8.0.0 or 8.0.1 sees a change.
+
+* Search the classes that are bound from request data for `propertyMissing` or `methodMissing` implementations that answer `constraintsMap`, `constraints`, `getConstraintsMap`, `metaConstraints`, `property` or `getMetaConstraintValue`.
+* To keep such a property out of a bind, declare the accessor in the class, or add it through the class's metaclass.
+* No setting keeps the 8.0.0 and 8.0.1 result, as the change restores the result of Grails 7.
+
 ==== A GSP error names the line of the page it is on
 
 The line that an error in a GSP names was wrong for many pages. As of Grails 8.0.2 it is the line of the page:
