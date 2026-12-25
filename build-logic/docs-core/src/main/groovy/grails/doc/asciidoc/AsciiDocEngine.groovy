@@ -40,7 +40,15 @@ import static org.asciidoctor.Asciidoctor.Factory.create
 @InheritConstructors
 class AsciiDocEngine extends DocEngine {
 
-    Asciidoctor asciidoctor = create()
+    /**
+     * The conversion option that holds the number of the guide section being rendered. A section that numbers
+     * its headings with {@code :sectnums:} has them numbered within its own number: 3.1.1, 3.1.2 and so on.
+     * It is an option rather than a document attribute because a page can set any attribute it does not get
+     * from the publisher, and a page that is not a guide section, such as a reference page, gets none.
+     */
+    static final String SECTION_NUMBER_OPTION = 'guide_section_number'
+
+    Asciidoctor asciidoctor = createAsciidoctor()
     Map attributes = [
         'imagesdir': '../img',
         'source-highlighter': 'coderay',
@@ -59,9 +67,22 @@ class AsciiDocEngine extends DocEngine {
             .standalone(false)
             .attributes(attrs)
 
+        Object sectionNumber = context?.get(SECTION_NUMBER)
+        if (sectionNumber) {
+            optionsBuilder.option(SECTION_NUMBER_OPTION, sectionNumber.toString())
+        }
+
         if (attributes.containsKey('safe')) {
             optionsBuilder.safe(SafeMode.valueOf(attributes.get('safe').toString()))
         }
         asciidoctor.convert(content, optionsBuilder.build())
+    }
+
+    private static Asciidoctor createAsciidoctor() {
+        Asciidoctor asciidoctor = create()
+        AsciiDocEngine.getResourceAsStream('guide_section_numbers.rb').withCloseable { InputStream script ->
+            asciidoctor.rubyExtensionRegistry().loadClass(script).treeprocessor('GuideSectionNumbers')
+        }
+        asciidoctor
     }
 }
