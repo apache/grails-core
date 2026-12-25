@@ -40,6 +40,13 @@ class GroovydocEnhancerPlugin implements Plugin<Project> {
                 GroovydocEnhancerExtension,
                 project
         )
+        Provider<GroovydocMemoryThrottle> throttle = project.gradle.sharedServices.registerIfAbsent(
+                'groovydocMemoryThrottle', GroovydocMemoryThrottle) {
+            it.maxParallelUsages.set(1)
+        }
+        project.tasks.withType(Groovydoc).configureEach {
+            it.usesService(throttle)
+        }
         registerDocumentationConfiguration(project)
         configureGroovydocDefaults(project, extension)
         configureAntBuilderExecution(project, extension)
@@ -95,6 +102,7 @@ class GroovydocEnhancerPlugin implements Plugin<Project> {
         Provider<String> javaVersion = extension.javaVersionEnabled.flatMap { boolean enabled ->
             enabled ? extension.javaVersion : project.providers.provider { (String) null }
         }
+        Provider<Boolean> requireJdkSources = extension.requireJdkSources
 
         project.tasks.withType(Groovydoc).configureEach { gdoc ->
             if (!extension.useAntBuilder.get()) {
@@ -166,7 +174,9 @@ class GroovydocEnhancerPlugin implements Plugin<Project> {
                         task.temporaryDir,
                         antArgs,
                         groovydocLinks.get(),
-                        task.logger.infoEnabled
+                        task.logger.infoEnabled,
+                        new File(System.getProperty('java.home')),
+                        requireJdkSources.get()
                 )
             }
         }

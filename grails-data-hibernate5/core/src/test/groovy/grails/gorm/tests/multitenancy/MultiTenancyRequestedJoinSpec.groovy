@@ -47,8 +47,6 @@ class MultiTenancyRequestedJoinSpec extends Specification {
                 'dataSource.dialect'                          : H2Dialect.name,
                 'hibernate.flush.mode'                        : 'COMMIT',
                 'hibernate.hbm2ddl.auto'                      : 'create',
-                // a sort by a collection joins it with a left join, which the tenant filter has to reach, with this setting
-                'grails.gorm.leftJoinAssociationSort'         : 'true',
         ]
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), RequestedJoinShelf, RequestedJoinBook, RequestedJoinCase, RequestedJoinItem)
 

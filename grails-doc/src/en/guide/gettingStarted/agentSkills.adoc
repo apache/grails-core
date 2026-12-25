@@ -26,13 +26,11 @@ This section is about AI as a development tool. Using AI models from the applica
 | Skill | Coordinates | Use
 
 | `grails-developer` | `org.apache.grails.skills:grails-developer` | Building Grails applications: controllers, services, GORM, views, plugins, and testing with Spock and Geb
-| `grails-upgrade` | `org.apache.grails.skills:grails-upgrade` | Upgrading an application from Grails 7 to Grails 8, and from one Grails 8 release to a later one
+| `grails-upgrade` | `org.apache.grails.skills:grails-upgrade` | Upgrading an application from Grails 8 to Grails 9, and from one Grails 9 release to a later one
 | `grails-ai-developer` | `org.apache.grails.skills:grails-ai-developer` | Using AI models from an application: providers, the chat client, streamed answers, configuration and testing, see <<usingAi,Using AI in Your Application>>
 |===
 
-The skills are released with Grails, under the same version, and the Grails BOM manages them, so an application gets the skills written for the Grails version it builds with. The `grails-upgrade` skill of a release lists the changes of every earlier release of the same major version, one section per release, so it covers an upgrade that skips releases.
-
-NOTE: Grails 8.0.0 published the upgrade skill as `org.apache.grails.skills:grails-8-upgrade`. That skill now only points to `grails-upgrade`. It stays published for the Grails 8 releases, and Grails 9 does not publish it, so replace the dependency with `grails-upgrade`.
+The skills are released with Grails, under the same version, and the Grails BOM manages them, so an application gets the skills written for the Grails version it builds with.
 
 ==== Adding the Skills to an Application
 
@@ -86,9 +84,9 @@ dependencies {
 }
 ----
 
-==== Grails 7 Applications
+==== Applications on the Previous Major Version
 
-The upgrade skill is also for applications still on Grails 7. They apply the SkillsJars Gradle plugin as above and name the version of the Grails 8 skill, since the Grails 7 BOM manages the upgrade skill of Grails 7:
+The `grails-upgrade` skill is also for applications still on the previous major version. Every release line publishes the skill under the same coordinates, and the skill of a release covers the upgrade to that release. An application on Grails 8 applies the SkillsJars Gradle plugin as above and names the version of the Grails 9 skill, since its own Grails BOM manages the upgrade skill of Grails 8:
 
 [source,groovy,subs="attributes"]
 .build.gradle
@@ -98,7 +96,7 @@ dependencies {
 }
 ----
 
-Once the application is on Grails 8, the version can be dropped.
+Once the application is on Grails 9, the version can be dropped.
 
 ==== The SkillsJars Layout
 

@@ -188,6 +188,8 @@ class JSONTokenerApiSpec extends Specification {
         '2.5'                           | 2.5d                               | Double
         '1.2300'                        | 1.2300G                            | BigDecimal
         '0.123456789012345678901'        | 0.123456789012345678901G            | BigDecimal
+        '1e400'                         | 1e400G                             | BigDecimal
+        '-1e400'                        | -1e400G                            | BigDecimal
         '0xZZ'                          | '0xZZ'                             | String
         '-invalid'                      | '-invalid'                         | String
         'new Date(123)'                 | new Date(123L)                     | Date
@@ -247,6 +249,15 @@ class JSONTokenerApiSpec extends Specification {
         expect:
         new JSONTokener('7' * 1001, false).nextValue() == '7' * 1001
         new JSONTokener('7' * 1000, false).nextValue() == new BigInteger('7' * 1000)
+    }
+
+    void "a value of a million digits is kept as a string without being converted"() {
+        given: 'a value that would take about 15 seconds to convert to a BigInteger'
+        final digits = '7' * 1_000_000
+
+        expect:
+        new JSONTokener(digits).nextValue() == digits
+        new JSONObject("{'value': ${digits}}").get('value') == digits
     }
 
     void "missing values are rejected"() {

@@ -5,12 +5,24 @@ import org.grails.web.json.JSONArray;
 import org.grails.web.json.JSONElement;
 import org.grails.web.json.JSONObject;
 
+/**
+ * A JavaCC JSON parser, generated from {@code jsonparser.jj}. Grails does not use it: {@code new JSONObject(String)}
+ * parses with {@link org.grails.web.json.JSONTokener}, and so do {@code JSON.parse} and {@code request.JSON} unless
+ * {@code grails.converters.json.legacy} is {@code false}, when the application's Jackson mapper parses them.
+ *
+ * @deprecated use {@code JSON.parse} or {@code new JSONObject(String)}
+ */
+@Deprecated(since = "9.0")
 @SuppressWarnings("all")
 public final class JSONParser implements JsonParserConstants {
 
     /**
      * The length of the longest number that this parser converts. A longer number is kept as a {@code String}, as
      * {@link org.grails.web.json.JSONTokener} keeps it.
+     * <p>
+     * Converting a number to a {@code BigDecimal} or a {@code BigInteger} takes time that grows with the square of its
+     * length, as for {@link org.grails.web.json.JSONTokener}, so without the limit a long number held the thread that
+     * parsed it for seconds.
      */
     private static final int MAX_NUMBER_LENGTH = 1000;
 

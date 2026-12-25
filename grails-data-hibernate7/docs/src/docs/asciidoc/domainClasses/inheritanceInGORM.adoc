@@ -16,14 +16,12 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[domainClasses-inheritanceInGORM]]
-== Inheritance in GORM
 
 GORM supports standard Groovy/Java class inheritance. Domain classes in a hierarchy all benefit from GORM persistence.
 
-See xref:ormdsl-inheritanceStrategies[Inheritance Strategies] for the available mapping strategies (table-per-hierarchy, table-per-subclass, table-per-concrete-class) and how to configure them.
+See xref:inheritanceStrategies[Inheritance Strategies] for the available mapping strategies (table-per-hierarchy, table-per-subclass, table-per-concrete-class) and how to configure them.
 
-=== Basic Inheritance
+==== Basic Inheritance
 
 [source,groovy]
 ----
@@ -45,7 +43,7 @@ class Page extends Content {
 
 By default all three classes are stored in a single `content` table (table-per-hierarchy). GORM uses a `class` discriminator column that stores the fully qualified class name of each row to distinguish rows.
 
-=== Querying the Hierarchy
+==== Querying the Hierarchy
 
 GORM queries are polymorphic by default — querying the parent class returns instances of all subclasses:
 
@@ -56,7 +54,7 @@ List<Content> all = Content.list()      // returns BlogPost and Page instances
 List<BlogPost> posts = BlogPost.list()  // returns only BlogPost instances
 ----
 
-=== Abstract Base Classes
+==== Abstract Base Classes
 
 You can use abstract domain classes as the root of a hierarchy. Abstract classes have no corresponding rows and cannot be instantiated directly:
 
@@ -70,3 +68,9 @@ class BlogPost extends Content { ... }
 ----
 
 TIP: Prefer table-per-hierarchy (the default) for most use cases. It requires no `JOIN` for polymorphic queries and is the most performant strategy.
+
+=== Plain Superclasses
+
+A domain class can also extend a plain, non-domain class kept in `src/main/groovy` without an entity annotation.
+Generated `id` and `version` properties are declared within the domain hierarchy, not on the plain base. If a domain ancestor exists above a plain intermediate class, the generated properties remain on that domain ancestor rather than being duplicated on the child.
+Annotating a plain base with `grails.gorm.dirty.checking.DirtyCheck` opts it into dirty checking, but does not make it a domain class or cause generated `id` and `version` properties to be placed on it. Explicitly declared properties are still inherited normally.

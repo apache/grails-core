@@ -62,7 +62,6 @@ import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
@@ -202,8 +201,6 @@ public class JpaCriteriaQueryCreator<T> {
         Root<?> root = cq.from(javaClass);
 
         context = aliasRegistrar.createContext(parentContext, root);
-        context.setLeftJoinSort(entity.getMappingContext() instanceof HibernateMappingContext mappingContext &&
-                mappingContext.isLeftJoinAssociationSort());
 
         applyRequestedJoins(cq, root, projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection)),
                 isEntityCount() && (hibernateQuery == null || !hibernateQuery.isListSelectingProperties()));
@@ -996,8 +993,6 @@ public class JpaCriteriaQueryCreator<T> {
         Root<?> root = subquery.from(javaClass);
 
         context = aliasRegistrar.createContext(parentContext, root);
-        context.setLeftJoinSort(entity.getMappingContext() instanceof HibernateMappingContext mappingContext &&
-                mappingContext.isLeftJoinAssociationSort());
 
         // a subquery fetches nothing, so the joins that it requests only decide which rows it selects; the subquery
         // that counts a list of distinct entities joins what that list fetches, so that it counts what the list returns
@@ -1133,14 +1128,14 @@ public class JpaCriteriaQueryCreator<T> {
             } else {
                 expression = context.getSortExpression(propertyName, endsWithForeignKey(entity, propertyName, context), countOnly);
             }
+            if (expression == null) {
+                // an order that names nothing is a mistake that ignoring would hide, in a count as well
+                throw new IllegalArgumentException("Invalid " + HibernateQueryArgument.SORT.value() + " property");
+            }
             if (countOnly) {
                 // Keep the joins of the sort without ordering the aggregate: they decide the rows that the
                 // list pages through, so the count has a row for each element of a collection that it sorts by
                 continue;
-            }
-            if (expression == null) {
-                // an order that names nothing is a mistake that ignoring would hide
-                throw new IllegalArgumentException("Invalid " + HibernateQueryArgument.SORT.value() + " property");
             }
             if (distinctEntities && !context.isColumnOfRoot(expression)) {
                 distinctInMemory = true;

@@ -26,31 +26,42 @@ import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.Settings
 
 /**
- * The {@code grails.gorm.leftJoinAssociationSort} setting is on unless it is set to false, so a sort by a property of
- * an association keeps the instances whose association is null.
+ * A sort by a property of an association keeps the instances whose association is null. The
+ * {@code grails.gorm.leftJoinAssociationSort} setting, which could keep them out before Grails 9, no longer exists: a
+ * value configured for it changes nothing, and the datastore logs nothing about it.
  */
 class AssociationSortDefaultSpec extends Specification {
 
     @AutoCleanup
     HibernateDatastore datastore
 
-    void 'with the setting #description, a sort by an association #outcome the team without a club'() {
-        given: 'a datastore with the setting as the table gives it'
-        final config = [(Settings.SETTING_DB_CREATE): 'create-drop']
+    void 'with the removed setting #description, a sort by an association keeps the team without a club'() {
+        given: 'a configuration with the removed setting as the table gives it'
+        val config = [(Settings.SETTING_DB_CREATE): 'create-drop']
         if (setting != null) {
             config['grails.gorm.leftJoinAssociationSort'] = setting
         }
-        datastore = new HibernateDatastore(config, AssociationSortDefaultClub, AssociationSortDefaultTeam)
+        val previousErrorStream = System.err
+        val output = new ByteArrayOutputStream()
+        val errorStream = new PrintStream(output, true, 'UTF-8')
 
-        and: 'a team with a club and a team without one'
+        when: 'the datastore starts'
+        System.setErr(errorStream)
+        try {
+            datastore = new HibernateDatastore(config, AssociationSortDefaultClub, AssociationSortDefaultTeam)
+        }
+        finally {
+            System.setErr(previousErrorStream)
+            errorStream.close()
+        }
+
+        and: 'a team with a club and a team without one are sorted by the name of their club through each query API'
         AssociationSortDefaultTeam.withTransaction {
-            final arsenal = new AssociationSortDefaultClub(name: 'Arsenal').save(failOnError: true)
+            val arsenal = new AssociationSortDefaultClub(name: 'Arsenal').save(failOnError: true)
             new AssociationSortDefaultTeam(name: 'First', club: arsenal).save(failOnError: true)
             new AssociationSortDefaultTeam(name: 'Reserves').save(failOnError: true, flush: true)
         }
-
-        when: 'the teams are sorted by the name of their club through each query API'
-        final teamNames = AssociationSortDefaultTeam.withTransaction {
+        val teamNames = AssociationSortDefaultTeam.withTransaction {
             [
                     AssociationSortDefaultTeam.list(sort: 'club.name'),
                     AssociationSortDefaultTeam.where { name != null }.list(sort: 'club.name'),
@@ -58,19 +69,22 @@ class AssociationSortDefaultSpec extends Specification {
                     AssociationSortDefaultTeam.findAllByNameIsNotNull(sort: 'club.name'),
             ].collect { teams -> teams*.name.sort() }
         }
-        final totalCount = AssociationSortDefaultTeam.withTransaction {
+        val totalCount = AssociationSortDefaultTeam.withTransaction {
             AssociationSortDefaultTeam.list(max: 10, sort: 'club.name').totalCount
         }
 
-        then: 'every API returns the same teams, and a paged list counts the teams it returns'
-        teamNames == [expected] * 4
-        totalCount == expected.size()
+        then: 'every API returns both teams, and a paged list counts them'
+        teamNames == [['First', 'Reserves']] * 4
+        totalCount == 2
+
+        and: 'the datastore logs nothing about the setting'
+        !output.toString('UTF-8').contains('leftJoinAssociationSort')
 
         where:
-        setting | description | outcome      || expected
-        null    | 'unset'     | 'keeps'      || ['First', 'Reserves']
-        true    | 'true'      | 'keeps'      || ['First', 'Reserves']
-        false   | 'false'     | 'leaves out' || ['First']
+        setting | description
+        null    | 'unset'
+        true    | 'true'
+        false   | 'false'
     }
 }
 

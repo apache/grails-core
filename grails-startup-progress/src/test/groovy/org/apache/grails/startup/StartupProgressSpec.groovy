@@ -507,7 +507,7 @@ class StartupProgressSpec extends Specification {
         assert Gates.beanStarted.await(30, TimeUnit.SECONDS)
 
         then: 'no progress page answers on the port the application is configured with'
-        request(configuredPort, '/hello', HTML)?.phase == null
+        requestOnPort(configuredPort, '/hello', HTML)?.phase == null
 
         when: 'the beans are created'
         Gates.beanCreation.countDown()
@@ -1043,7 +1043,7 @@ class StartupProgressSpec extends Specification {
     }
 
     private Response request(String path, String accept = 'application/json', String method = 'GET', Map<String, String> headers = [:]) {
-        request(port, path, accept, method, cookie, headers)
+        requestOnPort(port, path, accept, method, cookie, headers)
     }
 
     /**
@@ -1074,7 +1074,7 @@ class StartupProgressSpec extends Specification {
         }
     }
 
-    private static Response request(int port, String path, String accept, String method = 'GET', String cookie = null, Map<String, String> headers = [:]) {
+    private static Response requestOnPort(int port, String path, String accept, String method = 'GET', String cookie = null, Map<String, String> headers = [:]) {
         HttpURLConnection connection = (HttpURLConnection) URI.create("http://localhost:${port}${path}").toURL().openConnection()
         connection.requestMethod = method
         connection.useCaches = false

@@ -25,22 +25,12 @@ import grails.gorm.tests.entities.Team
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
 import spock.lang.Issue
-import spock.lang.Requires
 
 import jakarta.persistence.criteria.JoinType
 
 class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
-    /**
-     * Whether the specification runs with the {@code grails.gorm.leftJoinAssociationSort} setting, with which
-     * a sort by a property of an association joins the association with a left join
-     */
-    protected boolean isLeftJoinSort() {
-        false
-    }
-
     void setupSpec() {
-        manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
         manager.registerDomainClasses(Club, Team, Player, Contract)
     }
 
@@ -188,7 +178,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name == ['Bukayo', 'Cole', 'Bruno']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by #sort keeps a team without a club'() {
         given:
         saveTeamWithoutClub()
@@ -252,7 +241,7 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         }.list(sort: 'club.name', max: 10)
 
         then:
-        results.size() == (leftJoinSort ? 4 : 3)
+        results.size() == 4
         results.totalCount == results.size()
     }
 
@@ -270,7 +259,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name.sort() == ['Bruno', 'Bukayo', 'Cole', 'Unattached Player']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by #sort #direction keeps a player whose team has no club'() {
         given:
         saveTeamWithoutClub()
@@ -294,7 +282,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         'team.club.name' | 'desc'    || ['Bruno', 'Cole', 'Bukayo']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by a nested association property through an explicit alias keeps a player whose team has no club'() {
         given:
         saveTeamWithoutClub()
@@ -310,7 +297,6 @@ class WhereQueryWithAssociationSortSpec extends GrailsDataTckSpec<GrailsDataHibe
         results*.name - 'Unattached Player' == ['Bukayo', 'Cole', 'Bruno']
     }
 
-    @Requires({ instance.leftJoinSort })
     void 'sort by a nested association property keeps a player whose team has no club when the where query uses the first association'() {
         given:
         saveTeamWithoutClub()

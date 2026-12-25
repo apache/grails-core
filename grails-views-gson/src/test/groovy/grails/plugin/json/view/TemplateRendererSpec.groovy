@@ -93,7 +93,7 @@ class TemplateRendererSpec extends Specification implements JsonViewTest {
 
     void 'a statically compiled view writes #source'() {
         when:
-        final result = renderBookView(source)
+        val result = renderBookView(source)
 
         then:
         result.json == expected
@@ -107,7 +107,7 @@ class TemplateRendererSpec extends Specification implements JsonViewTest {
 
     void 'a statically compiled view calls the JSON delegate from the closure in #source'() {
         when:
-        final result = renderBookView(source)
+        val result = renderBookView(source)
 
         then:
         result.json == expected

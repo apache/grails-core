@@ -543,7 +543,7 @@ The admin controller will use the admin-specific template even if a non-namespac
 
 ====== Backward Compatibility
 
-This feature is **disabled by default** (`false`), ensuring complete backward compatibility. Existing applications will continue to work without any changes. Enable the feature only when you need namespace-specific scaffolded template support.
+This feature is **disabled by default** (`false`), ensuring complete backward compatibility. Existing applications will continue to work without any changes. Enable the feature only when you need namespace-specific scaffolded template support. The setting is listed with the other settings of this kind in link:upgrading.html#compatibilitySettings[Compatibility Settings].
 
 ===== 2.6 Enhanced Display Constraint with DisplayType Enum
 

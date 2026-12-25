@@ -37,7 +37,6 @@ import jakarta.persistence.criteria.JoinType
 class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager> {
 
     void setupSpec() {
-        manager.grailsConfig['grails.gorm.leftJoinAssociationSort'] = false
         manager.registerDomainClasses(RequestedJoinPageTotalTeam, RequestedJoinPageTotalMember, RequestedJoinPageTotalBadge,
                 RequestedJoinPageTotalClub, RequestedJoinPageTotalTrophy, RequestedJoinPageTotalParent, RequestedJoinPageTotalChild,
                 RequestedJoinPageTotalOrphanParent, RequestedJoinPageTotalOrphanChild)
@@ -282,8 +281,8 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
                 hql: measureParentHql(fetchBadges, sortByBadge)
         ]
 
-        then: 'the criterion and the sort read the selected child; the other child only makes the inner join of the fetch find a badge'
-        def rows = sortByBadge && !selectedHasBadge ? [] : ['Parent']
+        then: 'the criterion and the sort read the selected child, whose badge the sort joins with a left join unless the inner join of the badges is requested; the other child only makes the inner join of the fetch find a badge'
+        def rows = fetchBadges && sortByBadge && !selectedHasBadge ? [] : ['Parent']
         def expected = [list: rows, count: rows.size() as Long, page: [rows: rows, total: rows.size() as Long]]
         actual == [requested: expected, hql: expected]
 
@@ -323,7 +322,9 @@ class RequestedJoinPageTotalSpec extends GrailsDataTckSpec<GrailsDataHibernate7T
     private Map measureParentHql(boolean fetchBadges, boolean sortByBadge) {
         String from = 'from RequestedJoinPageTotalParent p join p.children child'
         if (sortByBadge) {
-            from += ' join child.badge badge'
+            // the sort joins the badge with a left join, which keeps the selected child without one, unless the query
+            // requests an inner join of the badges
+            from += fetchBadges ? ' join child.badge badge' : ' left join child.badge badge'
         }
         from += ' where child.name = :selected'
         if (fetchBadges) {

@@ -160,6 +160,126 @@ class GroovydocEnhancerPluginSpec extends Specification {
         overridden.output.contains('finished with non-zero exit value')
     }
 
+    void 'groovydoc requires the JDK sources by default only in a reproducible build (SOURCE_DATE_EPOCH #epoch)'() {
+        given: 'a build script that reports the default'
+        writeGroovydocProject()
+        new File(projectDir, 'build.gradle') << '''
+            def required = groovydocEnhancer.requireJdkSources
+            tasks.register('reportRequireJdkSources') {
+                doLast { println "requireJdkSources=${required.get()}" }
+            }
+        '''
+        Map<String, String> environment = new HashMap<>(System.getenv())
+        environment.remove('SOURCE_DATE_EPOCH')
+        if (epoch == 'set') {
+            environment.put('SOURCE_DATE_EPOCH', '1767225600')
+        }
+
+        when:
+        def result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withEnvironment(environment)
+                .withArguments('reportRequireJdkSources')
+                .withPluginClasspath()
+                .build()
+
+        then:
+        result.output.contains("requireJdkSources=${required}")
+
+        where:
+        epoch     || required
+        'set'     || true
+        'not set' || false
+    }
+
+    void 'a reproducible build copies the Javadoc of the JDK methods a class inherits from the JDK sources'() {
+        given: 'a Java class that inherits the Javadoc of a JDK interface method'
+        writeGroovydocProject()
+        File source = new File(projectDir, 'src/main/java/com/example/Letters.java')
+        source.parentFile.mkdirs()
+        source.text = '''
+            package com.example;
+
+            /** A sequence of letters. */
+            public class Letters implements CharSequence {
+                /** {@inheritDoc} */
+                public int length() { return 0; }
+                public char charAt(int index) { return 'a'; }
+                public CharSequence subSequence(int start, int end) { return this; }
+            }
+        '''.stripIndent()
+        Map<String, String> environment = new HashMap<>(System.getenv())
+        environment.put('SOURCE_DATE_EPOCH', '1767225600')
+
+        when: 'groovydoc runs in a reproducible build on this JDK, which has its sources'
+        def result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withEnvironment(environment)
+                .withArguments('groovydoc')
+                .withPluginClasspath()
+                .build()
+
+        then:
+        result.task(':groovydoc').outcome == TaskOutcome.SUCCESS
+
+        and: 'the page carries the JDK Javadoc, which a JDK without lib/src.zip would leave out'
+        new File(projectDir, 'build/docs/groovydoc/com/example/Letters.html').text
+                .contains('Returns the length of this character sequence.')
+    }
+
+    void 'Groovydoc tasks in different projects do not overlap in a parallel build'() {
+        given: 'two documentation tasks competing for runner memory'
+        new File(projectDir, 'settings.gradle').text = "include 'one', 'two'"
+        ['one', 'two'].each { name ->
+            File directory = new File(projectDir, name)
+            directory.mkdirs()
+            new File(directory, 'Sample.groovy').text = 'class Sample {}'
+        }
+        new File(projectDir, 'build.gradle').text = """
+            plugins {
+                id 'org.apache.grails.buildsrc.groovydoc-enhancer' apply false
+            }
+            subprojects {
+                apply plugin: 'groovy'
+                ext.javaVersion = 21
+                apply plugin: 'org.apache.grails.buildsrc.groovydoc-enhancer'
+                tasks.register('apiDocs', org.gradle.api.tasks.javadoc.Groovydoc) {
+                    source file('Sample.groovy')
+                    classpath = files()
+                    groovyClasspath = files()
+                    destinationDir = layout.buildDirectory.dir('docs').get().asFile
+                    // Observe scheduling without generating a large documentation tree.
+                    actions.clear()
+                    doLast {
+                        File active = rootProject.file('active-documentation-task')
+                        assert active.createNewFile(): 'Groovydoc tasks overlapped'
+                        try {
+                            Thread.sleep(1000)
+                            destinationDir.mkdirs()
+                            new File(destinationDir, 'index.html').text = project.name
+                        } finally {
+                            active.delete()
+                        }
+                    }
+                }
+            }
+        """
+
+        when: 'Gradle can run both subprojects concurrently'
+        def result = GradleRunner.create()
+                .withProjectDir(projectDir)
+                .withPluginClasspath()
+                .withArguments('apiDocs', '--parallel', '--max-workers=2',
+                        '-Dorg.gradle.jvmargs=-Xmx512m', '--stacktrace')
+                .build()
+
+        then: 'both tasks finish without simultaneous documentation work'
+        result.task(':one:apiDocs').outcome == TaskOutcome.SUCCESS
+        result.task(':two:apiDocs').outcome == TaskOutcome.SUCCESS
+        new File(projectDir, 'one/build/docs/index.html').text == 'one'
+        new File(projectDir, 'two/build/docs/index.html').text == 'two'
+    }
+
     void 'groovydoc reads the source directories and links the build script sets when the configuration cache is reused'() {
         given: 'a build script that documents a source directory of its own and links an external package'
         writeGroovydocProject()

@@ -20,6 +20,7 @@ package org.grails.orm.hibernate
 
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
+import grails.gorm.tests.DatabaseContainers
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.testcontainers.mariadb.MariaDBContainer
 import org.testcontainers.mysql.MySQLContainer
@@ -40,7 +41,7 @@ import spock.lang.Shared
 @Requires({ isDockerAvailable() })
 class CompositeIndexColumnOrderDialectSpec extends HibernateGormDatastoreSpec {
 
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16")
+    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer(DatabaseContainers.postgresImage)
     @Shared MySQLContainer mysql = new MySQLContainer("mysql:8.0")
     @Shared MariaDBContainer mariadb = new MariaDBContainer("mariadb:10.11")
 

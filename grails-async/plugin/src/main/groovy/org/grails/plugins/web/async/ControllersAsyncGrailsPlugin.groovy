@@ -25,10 +25,15 @@ import java.time.Duration
 import java.util.concurrent.Executor
 import java.util.function.UnaryOperator
 
+import jakarta.servlet.ServletContext
+
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.NoSuchBeanDefinitionException
 import org.springframework.boot.convert.DurationStyle
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+import org.springframework.core.Ordered
 import org.springframework.core.env.Environment
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.core.task.TaskDecorator
@@ -75,6 +80,19 @@ class ControllersAsyncGrailsPlugin extends Plugin {
             registerStreamingBeans(registry, environment)
             registry.registerBean('grailsWebRequestTaskDecorator', TaskDecorator) {
                 it.supplier { new GrailsWebRequestTaskDecorator() }
+            }
+            // Defined ahead of the listener, which has the same order, so Spring Boot still registers the filters first
+            registry.registerBean('grailsJettyExceptionFilterRegistration', FilterRegistrationBean) {
+                it.supplier { context -> new JettyExceptionFilter.Registration(context.beanProvider(ServletContext)) }
+            }
+            // Registered ahead of the other request listeners, so the container tells it last that a dispatch has ended,
+            // once the listeners of the application, which can still use the request then, have been told
+            registry.registerBean('grailsTaskRequestListener', ServletListenerRegistrationBean) {
+                it.supplier {
+                    new ServletListenerRegistrationBean<TaskRequestListener>(new TaskRequestListener()).tap {
+                        order = Ordered.HIGHEST_PRECEDENCE
+                    }
+                }
             }
             registry.registerBean('grailsPromiseExecutor', AsyncTaskExecutor) {
                 it.fallback()
@@ -144,9 +162,11 @@ class ControllersAsyncGrailsPlugin extends Plugin {
                 if (jackson) {
                     builtIn << context.bean(JACKSON_RENDERER, StreamItemRenderer)
                 }
-                List<StreamItemRenderer> renderers = context.beanProvider(StreamItemRenderer).orderedStream()
+                // a copy, because the built-in renderers are added to it: Groovy 6 compiles toList() to the
+                // JDK's Stream.toList(), whose list is unmodifiable, where Groovy 5 used its own mutable one
+                List<StreamItemRenderer> renderers = new ArrayList<>(context.beanProvider(StreamItemRenderer).orderedStream()
                         .filter { StreamItemRenderer renderer -> builtIn.every { StreamItemRenderer own -> renderer !== own } }
-                        .toList()
+                        .toList())
                 renderers.addAll(builtIn)
                 new PublisherActionResultTransformer(renderers, timeout)
             }

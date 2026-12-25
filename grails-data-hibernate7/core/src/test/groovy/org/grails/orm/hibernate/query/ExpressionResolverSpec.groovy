@@ -316,7 +316,6 @@ class ExpressionResolverSpec extends Specification {
         def clubJoin = Mock(SqmAttributeJoin)
         def namePath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('club.name', false, false)
@@ -329,24 +328,6 @@ class ExpressionResolverSpec extends Specification {
         result == namePath
     }
 
-    def 'a sort by a property of an association joins the association with an inner join without the leftJoinAssociationSort setting'() {
-        given:
-        def root = Mock(SqmFrom)
-        def clubJoin = Mock(SqmAttributeJoin)
-        def namePath = Mock(SqmPath)
-        def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-
-        when:
-        def result = resolver.resolveSort('club.name', false, false)
-
-        then:
-        _ * root.get('club') >> attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
-        _ * root.getSqmJoins() >> []
-        1 * root.join('club', JoinType.INNER) >> clubJoin
-        1 * clubJoin.get('name') >> namePath
-        result == namePath
-    }
-
     def 'a sort by a nested association property joins every association on the path'() {
         given:
         def root = Mock(SqmFrom)
@@ -354,7 +335,6 @@ class ExpressionResolverSpec extends Specification {
         def clubJoin = Mock(SqmAttributeJoin)
         def namePath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('team.club.name', false, false)
@@ -370,14 +350,13 @@ class ExpressionResolverSpec extends Specification {
         result == namePath
     }
 
-    def 'a count joins an association after a collection with an inner join, as the path of the list does, also with the setting'() {
+    def 'a count joins an association after a collection with an inner join, as the path of the list does'() {
         given:
         def root = Mock(SqmFrom)
         def playersJoin = Mock(SqmAttributeJoin)
         def contractJoin = Mock(SqmAttributeJoin)
         def salaryPath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('players.contract.salary', false, true)
@@ -429,7 +408,6 @@ class ExpressionResolverSpec extends Specification {
         def contractPath = Mock(SqmPath)
         def salaryPath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('players.contract.salary', false, false)
@@ -524,7 +502,6 @@ class ExpressionResolverSpec extends Specification {
         def aliasRegistry = new AliasRegistry()
         aliasRegistry.define('team.club', new HibernateAlias('team.club', 'team.club', joinType, false))
         def resolver = new ExpressionResolver(aliasRegistry, new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('team.club.name', false, false)
@@ -552,7 +529,6 @@ class ExpressionResolverSpec extends Specification {
         def aliasRegistry = new AliasRegistry()
         aliasRegistry.define('t', new HibernateAlias('team', 't', JoinType.INNER))
         def resolver = new ExpressionResolver(aliasRegistry, new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('t.club.name', false, false)
@@ -591,7 +567,6 @@ class ExpressionResolverSpec extends Specification {
         def clubPath = attributePath(Attribute.PersistentAttributeType.MANY_TO_ONE)
         def idPath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when:
         def result = resolver.resolveSort('team.club.id', true, false)
@@ -638,7 +613,6 @@ class ExpressionResolverSpec extends Specification {
         def contractJoin = Mock(SqmAttributeJoin)
         def idPath = Mock(SqmPath)
         def resolver = new ExpressionResolver(new AliasRegistry(), new JoinTracker(root))
-        resolver.leftJoinSort = true
 
         when: 'the path does not end with a foreign key'
         def result = resolver.resolveSort('contract.id', false, false)

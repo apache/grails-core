@@ -30,23 +30,46 @@ import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.boot.context.event.ApplicationStartedEvent
 import org.springframework.context.ApplicationListener
+import org.springframework.http.HttpHeaders
 import org.springframework.web.filter.GenericFilterBean
 
 /**
- * Responds to every request with 503 Service Unavailable until the application has started,
- * that is, until the plugin has initialized and Spring Boot has published
- * <code>ApplicationStartedEvent</code>.
+ * Rejects every request with 503 Service Unavailable until the application has started.
+ * <br>
+ * The embedded web server starts accepting requests before Grails calls the plugins'
+ * <code>doWithApplicationContext()</code>, which is where the security filter chains are built.
+ * Until then the <code>FilterChainProxy</code> has no chains and would let every request through
+ * unsecured. This filter is registered ahead of it and opens once the plugin has built the chains
+ * and Spring Boot has published <code>ApplicationStartedEvent</code>.
+ * <br>
+ * Spring Boot publishes the event once every plugin's <code>doWithApplicationContext()</code> and the
+ * <code>BootStrap</code> classes have run, so filters added there with
+ * <code>SpringSecurityUtils.clientRegisterFilter()</code> are in place too. The filter also waits for
+ * the chains, because an application event multicaster with a task executor runs the listeners on
+ * other threads, and then nothing orders this one after the one that calls
+ * <code>doWithApplicationContext()</code>.
+ * <br>
+ * The response carries <code>Retry-After</code>, which is how a 503 says the unavailability
+ * is temporary (RFC 9110, section 15.6.4). A client can then tell this answer, which changes once
+ * the application has started, from a 503 the application gives for reasons of its own.
  */
 @Slf4j
 @CompileStatic
 class StartupGateFilter extends GenericFilterBean implements ApplicationListener<ApplicationStartedEvent> {
+
+    /**
+     * How many seconds a rejected request is asked to wait before it is made again: one, since the
+     * gate is closed only while the application finishes starting.
+     */
+    private static final String RETRY_AFTER_SECONDS = '1'
 
     private boolean initialized
     private boolean started
     private volatile boolean opened
 
     /**
-     * Called by the plugin at the end of <code>doWithApplicationContext()</code>.
+     * Called by the plugin at the end of <code>doWithApplicationContext()</code>, once the security
+     * filter chains are built.
      */
     synchronized void markInitialized() {
         initialized = true
@@ -65,8 +88,11 @@ class StartupGateFilter extends GenericFilterBean implements ApplicationListener
     void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {
         if (!opened) {
             log.debug('Rejecting request to {}, the application has not started yet', ((HttpServletRequest) req).requestURI)
-            // set the status rather than calling sendError() to avoid an error dispatch
-            ((HttpServletResponse) res).status = HttpServletResponse.SC_SERVICE_UNAVAILABLE
+            // set the status rather than calling sendError() so the container does not dispatch
+            // the request to an error page in the application, which is not secured yet either
+            HttpServletResponse response = (HttpServletResponse) res
+            response.status = HttpServletResponse.SC_SERVICE_UNAVAILABLE
+            response.setHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
             return
         }
 
