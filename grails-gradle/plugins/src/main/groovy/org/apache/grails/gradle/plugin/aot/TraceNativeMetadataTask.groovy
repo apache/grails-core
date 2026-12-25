@@ -102,6 +102,19 @@ import org.gradle.work.DisableCachingByDefault
  * }
  * </pre>
  *
+ * <p>Such a request may also name further {@code headers}, for what answers only a client that sends them, and the
+ * {@code status} it is expected to be answered with, for an error the application answers on purpose. Without a
+ * status, one that is answered with an error fails the trace.</p>
+ *
+ * <pre>
+ * grails {
+ *     nativeMetadata {
+ *         requests = [[method: 'GET', path: '/api/books', headers: [Authorization: 'Bearer a-token']],
+ *                     [method: 'GET', path: '/api/books/0', accept: 'application/json', status: 404]]
+ *     }
+ * }
+ * </pre>
+ *
  * <p>Written to the application's sources rather than to the build directory: what an image was
  * built from should be reviewable, and a trace is only as good as the paths someone thought of.</p>
  *
@@ -112,7 +125,10 @@ import org.gradle.work.DisableCachingByDefault
 abstract class TraceNativeMetadataTask extends DefaultTask {
 
     /** What a request in {@link #getRequests()} may name, so that a misspelt one is not silently left out. */
-    private static final Set<String> REQUEST_KEYS = ['method', 'path', 'contentType', 'body', 'accept'] as Set
+    private static final Set<String> REQUEST_KEYS = ['method', 'path', 'contentType', 'body', 'accept', 'headers', 'status'] as Set
+
+    /** The keys that name a header of their own, which {@code headers} may not name as well. */
+    private static final Map<String, String> HEADER_KEYS = [accept: 'Accept', contentType: 'Content-Type']
 
     /** How the agent is asked for, and the only way its output can be merged with what is there. */
     private static final String AGENT = 'native-image-agent'
@@ -185,7 +201,7 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * @since 9.0
      */
     @Input
-    abstract ListProperty<Map<String, String>> getRequests()
+    abstract ListProperty<Map<String, ?>> getRequests()
 
     @Input
     abstract Property<Integer> getPort()
@@ -237,7 +253,7 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             // the login form, and what the agent records is the login page under the name of the
             // page that was wanted. The session the form establishes is carried by this client.
             forms.get().each { String path -> answered << submit(path) }
-            requests.get().each { Map<String, String> request -> answered << send(request) }
+            requests.get().each { Map<String, ?> request -> answered << send(request) }
             paths.get().each { String path -> answered << ask(path) }
         }
         finally {
@@ -290,16 +306,77 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * started and the rest traced, which for a misspelt key is the whole wait for an answer known before it began.
      */
     private void refuseRequestsThatCannotBeMade() {
-        List<String> refused = requests.get().findAll { Map<String, String> request ->
-            Map declared = request
-            (declared.keySet() - REQUEST_KEYS) || !declared.method || !declared.path
-        }.collect { Map<String, String> request ->
-            "REQUEST ${request} -> a request names its method and path, and may name ${REQUEST_KEYS - ['method', 'path']}".toString()
+        List<String> refused = []
+        requests.get().each { Map<String, ?> request ->
+            String reason = reasonToRefuse(request)
+            if (reason) {
+                refused << "REQUEST ${withoutHeaderValues(request)} -> ${reason}".toString()
+            }
         }
         if (refused) {
             throw new GradleException('grails.nativeMetadata.requests names a request that cannot be made, so the ' +
                     "application was not started:\n  ${refused.join('\n  ')}")
         }
+    }
+
+    /** Why a request cannot be made as it is declared, or null where it can be. */
+    private static String reasonToRefuse(Map<String, ?> request) {
+        if ((request.keySet() - REQUEST_KEYS) || !request.method || !request.path) {
+            return "a request names its method and path, and may name ${REQUEST_KEYS - ['method', 'path']}"
+        }
+        if (request.status != null && !(request.status.toString() ==~ /[2-5]\d\d/)) {
+            return "its status is ${request.status}, which is not one a request is answered with"
+        }
+        if (request.headers == null) {
+            return null
+        }
+        if (!(request.headers instanceof Map)) {
+            return 'its headers are not a map of a name to a value'
+        }
+        ((Map<?, ?>) request.headers).findResult { name, value -> reasonToRefuseHeader(request, name.toString(), value) }
+    }
+
+    /**
+     * Why a header cannot be sent, asked of the client that would send it: it sets some, such as {@code Host} and
+     * {@code Content-Length}, itself and refuses them from anyone else. The value is not repeated, because the one
+     * that authenticates a request is a secret and what fails a build is printed.
+     */
+    private static String reasonToRefuseHeader(Map<String, ?> request, String name, Object value) {
+        String key = HEADER_KEYS.find { String key, String header -> request[key] && header.equalsIgnoreCase(name) }?.key
+        if (key) {
+            return "it names ${name} both as ${key} and in its headers"
+        }
+        if (value == null) {
+            return "its header ${name} has no value"
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+        try {
+            builder.setHeader(name, '')
+        }
+        catch (IllegalArgumentException ignored) {
+            return "its header ${name} is not one a request can be given: it is either not a header name, or one the " +
+                    'HTTP client sets itself'
+        }
+        try {
+            builder.setHeader(name, value.toString())
+        }
+        catch (IllegalArgumentException ignored) {
+            return "the value of its header ${name} is not one a header can have"
+        }
+        null
+    }
+
+    /**
+     * The request as it is reported: with the names of its headers, but not what they are sent with. A key a request
+     * cannot have is treated the same way, since it may be a misspelt {@code headers}.
+     */
+    private static Map<String, Object> withoutHeaderValues(Map<String, ?> request) {
+        Map<String, Object> reported = [:]
+        request.each { String key, Object value ->
+            boolean printed = key in REQUEST_KEYS && key != 'headers'
+            reported[key] = printed ? value : value instanceof Map ? ((Map<?, ?>) value).keySet() : '...'
+        }
+        reported
     }
 
     /**
@@ -342,24 +419,28 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * reports where it was answered from as {@link #ask} does: a request that needs a login and has not got one is
      * sent on to the login page, which records that page under the name of this one.
      */
-    private Answer send(Map<String, String> request) {
-        Map declared = request
-        String method = declared.method.toString().toUpperCase(Locale.ROOT)
-        String path = declared.path.toString()
+    private Answer send(Map<String, ?> request) {
+        String method = request.method.toString().toUpperCase(Locale.ROOT)
+        String path = request.path.toString()
         HttpRequest.Builder builder = requestTo(path)
-        if (declared.accept) {
-            builder.setHeader('Accept', declared.accept.toString())
+        if (request.accept) {
+            builder.setHeader('Accept', request.accept.toString())
         }
-        if (declared.contentType) {
-            builder.header('Content-Type', declared.contentType.toString())
+        if (request.contentType) {
+            builder.header('Content-Type', request.contentType.toString())
         }
-        builder.method(method, declared.body == null ? HttpRequest.BodyPublishers.noBody() :
-                HttpRequest.BodyPublishers.ofString(declared.body.toString()))
+        ((Map<?, ?>) request.headers)?.each { name, value -> builder.setHeader(name.toString(), value.toString()) }
+        builder.method(method, request.body == null ? HttpRequest.BodyPublishers.noBody() :
+                HttpRequest.BodyPublishers.ofString(request.body.toString()))
         HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         String landed = response.uri().path
         boolean elsewhere = landed != uriOf(path).path
         String where = elsewhere ? "  (landed on ${landed})" : ''
-        new Answer("${method} ${path} -> ${response.statusCode()}${where}".toString(), response.statusCode() < 400, elsewhere)
+        int status = response.statusCode()
+        Integer expected = request.status == null ? null : Integer.valueOf(request.status.toString())
+        boolean recorded = expected == null ? status < 400 : status == expected
+        String instead = expected == null || recorded ? '' : ", where ${expected} was expected"
+        new Answer("${method} ${path} -> ${status}${instead}${where}".toString(), recorded, elsewhere)
     }
 
     /**

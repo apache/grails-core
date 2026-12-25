@@ -532,6 +532,101 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
             request << [[path: '/book/search'], [method: 'QUERY'], [method: 'QUERY', path: '/book/search', bodyy: '{}']]
     }
 
+    void 'a request is made with the headers it names'() {
+        given: 'one that answers 401 without the header, and one that answers 200 rather than 206'
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: '/token', headers: [Authorization: "Bearer ${'a-token'}"]],
+                               [method: 'GET', path: '/cover', headers: [Range: 'bytes=0-9'], status: 206]])
+
+        when:
+            task.trace()
+
+        then:
+            noExceptionThrown()
+            requested.containsAll(['GET /token', 'GET /cover'])
+    }
+
+    void 'an Accept header given with the others replaces the one a request is made with'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'QUERY', path: '/book/search',
+                                headers: [accept: 'application/hal+json', 'content-type': 'application/xml'], body: '<book/>']])
+
+        when:
+            task.trace()
+
+        then:
+            requested.contains('HEADERS application/xml application/hal+json')
+    }
+
+    void 'a request answered with the error it names is traced'() {
+        given:
+            TraceNativeMetadataTask task = task(['/after'], [])
+            task.requests.set([[method: 'GET', path: '/missing', status: status]])
+
+        when:
+            task.trace()
+
+        then:
+            requested.containsAll(['GET /missing', 'GET /after'])
+
+        where:
+            status << [404, '404']
+    }
+
+    void 'a request answered with another status than the one it names fails the trace'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: path, status: 404]])
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains("GET ${path} -> ${answered}, where 404 was expected")
+
+        where: 'a success is as much another status as another error is'
+            path      | answered
+            '/served' | 200
+            '/broken' | 500
+    }
+
+    void 'a request whose headers or status cannot be used is refused before the application is started'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+            task.requests.set([[method: 'GET', path: '/token'] + declared])
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains('GET')
+            e.message.contains(reason)
+
+        and: 'without printing what a header was to be sent with'
+            !e.message.contains('s3cret')
+
+        and:
+            requested.isEmpty()
+            !new File(task.temporaryDir, 'trace.log').exists()
+
+        where:
+            declared                                                              | reason
+            [headers: [Host: 's3cret']]                                           | 'its header Host is not one a request can be given'
+            [headers: ['Content-Length': '1']]                                    | 'its header Content-Length is not one a request can be given'
+            [headers: ['Not a name': 's3cret']]                                   | 'its header Not a name is not one a request can be given'
+            [headers: [Authorization: 's3cret\n']]                                | 'the value of its header Authorization is not one'
+            [headers: [Authorization: null]]                                      | 'its header Authorization has no value'
+            [headers: 'Authorization: s3cret']                                    | 'its headers are not a map'
+            [headers: [ACCEPT: 'text/plain'], accept: 'text/html']                | 'it names ACCEPT both as accept and in its headers'
+            [headers: ['Content-Type': 'text/plain'], contentType: 'text/html']   | 'it names Content-Type both as contentType and in its headers'
+            [header: [Authorization: 's3cret']]                                   | 'header:[Authorization]'
+            [status: 'not found']                                                 | 'its status is not found'
+            [status: 99]                                                          | 'its status is 99'
+    }
+
     void 'the cookie handler the build had is put back after a trace'() {
         given: 'a daemon outlives the build, so what this sets is handed to every task after it'
             CookieHandler inherited = new CookieManager()

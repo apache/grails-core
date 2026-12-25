@@ -48,12 +48,14 @@ abstract class NativeMetadataExtension {
     /**
      * Requests neither a path nor a form can make: a method other than GET and POST, such as QUERY, or a body that
      * is not a form, such as JSON. Each names its {@code method} and {@code path}, and may name its
-     * {@code contentType}, {@code body} and {@code accept}. One that does not, or that names anything else, fails
-     * the trace before the application is started.
+     * {@code contentType}, {@code body} and {@code accept}, a map of further {@code headers}, and the
+     * {@code status} it is expected to be answered with. One that does not, or that names anything else, fails the
+     * trace before the application is started. One answered with an error, or with another status than the one it
+     * names, fails the trace too.
      *
      * @since 9.0
      */
-    abstract ListProperty<Map<String, String>> getRequests()
+    abstract ListProperty<Map<String, ?>> getRequests()
 
     abstract ListProperty<String> getJvmArguments()
 

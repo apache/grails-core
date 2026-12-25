@@ -165,7 +165,31 @@ grails {
 }
 ----
 
-Each names its `method` and `path`, and may name its `contentType`, `body` and `accept`. A request that does not, or that names anything else, fails the trace before the application is started, and one that answers with an error fails it too.
+Each names its `method` and `path`, and may name its `contentType`, `body` and `accept`, further `headers`, and the `status` it is expected to be answered with. A request that does not, or that names anything else, fails the trace before the application is started, and one that answers with an error fails it too, unless that error is the `status` it names.
+
+`headers` reaches what answers only a client that sends them, such as an endpoint behind a bearer token or a file served in ranges:
+
+[source,groovy]
+----
+requests = [
+    [method: 'GET', path: '/api/books', headers: [Authorization: 'Bearer a-token']],
+    [method: 'GET', path: '/book/1/cover', headers: [Range: 'bytes=0-99'], status: 206]
+]
+----
+
+A header the HTTP client sets itself, such as `Host` or `Content-Length`, cannot be given and fails the trace before the application is started.
+
+`status` records an error the application answers on purpose, such as the JSON of a 404 or of a validation failure:
+
+[source,groovy]
+----
+requests = [
+    [method: 'GET', path: '/api/books/0', accept: 'application/json', status: 404],
+    [method: 'POST', path: '/api/books', contentType: 'application/json', body: '{}', status: 422]
+]
+----
+
+Only that status counts then: a request that is answered with any other, a successful one included, fails the trace. Redirects are followed, so it is the status of the last answer.
 
 ==== Pages behind a login
 
@@ -215,7 +239,7 @@ forms = ['/book/create#bookForm']
 
 ==== When the trace fails
 
-The task fails if what was recorded is not what was asked for: a request that answers with an error or a not-found, a page listed under `forms` that carries no form, a named form that is not on the page, or a form page that answered from somewhere else.
+The task fails if what was recorded is not what was asked for: a request that answers with an error or a not-found, or with another status than the one it names, a page listed under `forms` that carries no form, a named form that is not on the page, or a form page that answered from somewhere else.
 
 That last one is the case worth knowing about. A form page reached without whatever makes it reachable answers from the login form instead, and every check after that passes — the page it landed on has a form, its fields are filled in, it posts, and it answers successfully. What would be reported is the login form submitted a second time under the name of the page that was wanted, while the binding the page was listed for went unexercised. So a form that answers from anywhere other than where it was asked for fails the trace, and the message names where it landed.
 
@@ -225,4 +249,4 @@ NOTE: The agent ships with GraalVM rather than with a JDK, and it must trace the
 
 WARNING: The agent records only what ran. A path that is not listed is not covered, and it will be missing in the way that only appears when somebody uses that page. Treat the list as the coverage it is, and extend it as the application grows.
 
-The trace fails on a request that answers with an error, so what the framework does to answer one is registered for you where it writes one itself, as it does for an exception written as an RFC 9457 problem with `grails.exceptionresolver.problemDetails`.
+The trace fails on a request that answers with an error it does not name as its `status`, so what the framework does to answer one is registered for you where it writes one itself, as it does for an exception written as an RFC 9457 problem with `grails.exceptionresolver.problemDetails`.

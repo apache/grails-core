@@ -180,6 +180,16 @@ class TracedRunFixture {
                 status = 500
                 response = 'no'
             }
+            else if (path == '/missing') {
+                status = 404
+                response = '{"error":"no such book"}'
+            }
+            else if (path == '/token') {
+                status = exchange.requestHeaders.getFirst('Authorization') == 'Bearer a-token' ? 200 : 401
+            }
+            else if (path == '/cover') {
+                status = exchange.requestHeaders.getFirst('Range') == 'bytes=0-9' ? 206 : 200
+            }
             else if (path == '/create') {
                 response = TWO_FORMS
             }
