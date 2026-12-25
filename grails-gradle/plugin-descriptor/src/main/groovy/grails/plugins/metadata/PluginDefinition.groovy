@@ -323,15 +323,28 @@ final class PluginDefinition {
      * The caller owns the reader.
      */
     static PluginDefinition read(String importedName, Reader reader) {
+        readBuilder(importedName, reader).build()
+    }
+
+    /**
+     * Reads a UTF-8 {@code plugin.json} descriptor into a builder, for a tool that changes a published
+     * descriptor and keeps everything else in it as the compiler wrote it.
+     * The caller owns the reader.
+     */
+    static Builder readBuilder(String importedName, Reader reader) {
         String trimmed = reader.text.trim()
         if (!trimmed.startsWith('{')) {
             throw new IllegalArgumentException("Expected a JSON object in plugin.json descriptor for ${importedName}")
         }
-        fromJson(importedName, trimmed)
+        builderFromJson(importedName, trimmed)
+    }
+
+    static PluginDefinition fromJson(String importedName, String json) {
+        builderFromJson(importedName, json).build()
     }
 
     @SuppressWarnings('unchecked')
-    static PluginDefinition fromJson(String importedName, String json) {
+    private static Builder builderFromJson(String importedName, String json) {
         Object parsed = new JsonParser(json).parseObject()
         Map<String, Object> root = (Map<String, Object>) parsed
         Object schemaVal = root.containsKey('schemaVersion') ? root.get('schemaVersion') : SCHEMA_VERSION
@@ -386,7 +399,7 @@ final class PluginDefinition {
             }
         }
         builder.artefactsByType = artefacts
-        builder.build()
+        builder
     }
 
     /** Writes reproducible UTF-8 JSON without timestamps. */

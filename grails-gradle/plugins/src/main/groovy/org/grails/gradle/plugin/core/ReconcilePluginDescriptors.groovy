@@ -29,7 +29,6 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.compile.AbstractCompile
 
 import grails.plugins.metadata.PluginDefinition
-import grails.util.Environment
 import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
 
 /**
@@ -38,13 +37,18 @@ import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
  *
  * <p>When the only change is a deleted plugin or artefact source file that nothing else depends on,
  * Gradle's incremental Groovy compiler deletes the {@code .class} file and returns without invoking
- * {@code groovyc}, so {@code PluginDescriptorTransformation} never runs. This action detects any
- * missing class listed in a generated descriptor and reconciles the descriptors from the remaining
- * classes on disk, removing stale artefact entries, plugin directories, and {@code plugins.imports}
- * when the last plugin is gone.</p>
+ * {@code groovyc}, so {@code PluginDescriptorTransformation} never runs. This action removes what is
+ * gone from the descriptors the compiler wrote: the artefacts without a class file, the plugins
+ * without one, and {@code plugins.imports} when the last plugin is gone.</p>
  *
- * <p>On ordinary incremental builds where every listed class still exists, this action performs only
- * file-existence checks and avoids rescanning bytecode.</p>
+ * <p>It only removes. Everything else in a descriptor (the plugin version, the resolved version ranges,
+ * the configuration files beside it) stays as the compiler wrote it, because the build cannot derive it
+ * again: the Grails version a plugin is compiled against is the one on its compile class path, not the
+ * one of this Gradle plugin. Nothing else can be out of date either, since a compilation that runs
+ * {@code groovyc} writes the descriptors itself.</p>
+ *
+ * <p>On ordinary builds where every listed class still exists, this action performs only file-existence
+ * checks and writes nothing.</p>
  *
  * @since 10.0
  */
@@ -52,24 +56,19 @@ import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
 class ReconcilePluginDescriptors implements Action<Task> {
 
     private static final String REGISTERED = 'grailsReconcilePluginDescriptors'
-    private static final List<String> CONFIG_FILE_NAMES = ['plugin.yml', 'plugin.groovy']
 
     private final Provider<Directory> destinationDirectory
-    private final Provider<String> pluginVersion
-    private final File configDirectory
 
-    ReconcilePluginDescriptors(Provider<Directory> destinationDirectory, Provider<String> pluginVersion, File configDirectory) {
+    ReconcilePluginDescriptors(Provider<Directory> destinationDirectory) {
         this.destinationDirectory = destinationDirectory
-        this.pluginVersion = pluginVersion
-        this.configDirectory = configDirectory
     }
 
-    static void register(AbstractCompile task, Provider<String> pluginVersion, File configDirectory) {
+    static void register(AbstractCompile task) {
         if (task.extensions.extraProperties.has(REGISTERED)) {
             return
         }
         task.extensions.extraProperties.set(REGISTERED, true)
-        task.doLast(new ReconcilePluginDescriptors(task.destinationDirectory, pluginVersion, configDirectory))
+        task.doLast(new ReconcilePluginDescriptors(task.destinationDirectory))
     }
 
     @Override
@@ -83,64 +82,36 @@ class ReconcilePluginDescriptors implements Action<Task> {
         if (!lines || lines.first() != PluginDescriptorWriter.GENERATED_HEADER) {
             return
         }
-        List<String> pluginNames = lines.drop(1).collect { it.trim() }.findAll()
-        if (!hasStaleEntries(classesDir, pluginNames)) {
-            return
+
+        boolean stale = false
+        List<PluginDefinition> kept = []
+        List<File> gone = []
+        for (String pluginName : lines.drop(1).collect { String line -> line.trim() }.findAll()) {
+            File pluginDir = new File(classesDir, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + pluginName)
+            PluginDefinition.Builder published = new File(pluginDir, PluginDescriptorWriter.PLUGIN_JSON_FILE)
+                    .withReader('UTF-8') { Reader reader -> PluginDefinition.readBuilder(pluginName, reader) }
+            Map<String, List<String>> present = published.artefactsByType.collectEntries { String type, List<String> names ->
+                [(type): names.findAll { String name -> classFileExists(classesDir, name) }]
+            }
+            stale |= present != published.artefactsByType
+            published.artefactsByType = present
+            // building checks the name and the class, and nothing is deleted until every descriptor has been read
+            PluginDefinition definition = published.build()
+            if (classFileExists(classesDir, definition.pluginClass)) {
+                kept.add(definition)
+            }
+            else {
+                gone.add(pluginDir)
+            }
         }
 
-        String version = pluginVersion?.orNull?.trim() ?: null
-        String grailsVersion = Environment.grailsVersion
-        String defaultGrailsVersion = grailsVersion ? '>=' + grailsVersion : null
-        List<PluginDefinition> definitions = PluginDescriptorWriter.scan(Collections.singleton(classesDir))
-                .definitions(version, grailsVersion, defaultGrailsVersion)
-        List<File> configFiles = configDirectory != null
-                ? CONFIG_FILE_NAMES.collect { String name -> new File(configDirectory, name) }
-                : List.<File>of()
-        List<String> keptNames = definitions
-                ? PluginDescriptorWriter.writeDescriptors(definitions, configFiles, classesDir)
-                : List.<String>of()
-
-        for (String previousName : pluginNames) {
-            if (previousName ==~ /[A-Za-z0-9][A-Za-z0-9._-]*/ && !previousName.contains('..') && !keptNames.contains(previousName)) {
-                new File(classesDir, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + previousName).deleteDir()
-            }
+        gone.each { File pluginDir -> pluginDir.deleteDir() }
+        if (!kept) {
+            Files.delete(importsFile.toPath())
         }
-        if (!keptNames) {
-            Files.deleteIfExists(importsFile.toPath())
+        else if (stale || gone) {
+            PluginDescriptorWriter.writeDescriptors(kept, List.<File>of(), classesDir)
         }
-    }
-
-    private static boolean hasStaleEntries(File classesDir, List<String> pluginNames) {
-        if (pluginNames.isEmpty()) {
-            return true
-        }
-        for (String name : pluginNames) {
-            String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
-            File descriptorFile = new File(classesDir, prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE)
-            if (!descriptorFile.isFile()) {
-                return true
-            }
-            PluginDefinition definition
-            try {
-                definition = descriptorFile.withReader('UTF-8') { Reader reader ->
-                    PluginDefinition.read(name, reader)
-                }
-            }
-            catch (IOException | IllegalArgumentException ignored) {
-                return true
-            }
-            if (!classFileExists(classesDir, definition.pluginClass)) {
-                return true
-            }
-            for (List<String> artefactClasses : definition.artefactsByType.values()) {
-                for (String artefactClass : artefactClasses) {
-                    if (!classFileExists(classesDir, artefactClass)) {
-                        return true
-                    }
-                }
-            }
-        }
-        false
     }
 
     private static boolean classFileExists(File classesDir, String className) {

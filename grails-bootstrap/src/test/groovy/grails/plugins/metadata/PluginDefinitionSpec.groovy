@@ -157,4 +157,36 @@ class PluginDefinitionSpec extends Specification {
         restored.basePackages == ['com.example.views']
         restored.allAutoConfigurations == ['com.example.ViewsExtraAutoConfiguration']
     }
+
+    void 'a published descriptor read into a builder keeps everything the tool does not change'() {
+        given:
+        def published = new PluginDefinition.Builder(
+                pluginName: 'probe', pluginClass: 'example.ProbeGrailsPlugin', pluginVersion: '1.2.3',
+                grailsVersion: '10.0.3', grailsVersionRange: '>=${grails.version}',
+                autoConfiguration: 'example.ProbeBeans', autoConfigurations: ['example.ProbeAutoConfiguration'],
+                provides: ['probing'], requires: ['gorm'], after: ['core'], before: ['urlMappings'],
+                evict: ['oldProbe'], observe: ['services'], watchedResources: ['file:./probe/**'],
+                basePackages: ['example'], pluginExcludes: ['example/demo/**'],
+                providedArtefacts: ['example.Provided'], dependsOn: [core: '>=${grails.version}'],
+                artefactsByType: [Service: ['example.GoneService', 'example.KeepService']]).build()
+        def json = new StringWriter()
+        published.write(json)
+
+        when:
+        def builder = PluginDefinition.readBuilder('probe', new StringReader(json.toString()))
+
+        then:
+        builder.build() == published
+
+        when:
+        builder.artefactsByType = [Service: ['example.KeepService']]
+        def changed = new StringWriter()
+        builder.build().write(changed)
+
+        then:
+        builder.build().grailsVersionRange == '>=10.0.3'
+        builder.build().dependsOn == [core: '>=10.0.3']
+        changed.toString().readLines()*.trim() ==
+                json.toString().readLines()*.trim().findAll { !it.contains('example.GoneService') }
+    }
 }

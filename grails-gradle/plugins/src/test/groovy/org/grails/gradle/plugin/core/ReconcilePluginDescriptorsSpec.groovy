@@ -51,7 +51,11 @@ class ReconcilePluginDescriptorsSpec extends Specification {
             import java.lang.annotation.*;
             @Retention(RetentionPolicy.RUNTIME)
             @Target(ElementType.TYPE)
-            public @interface GrailsPluginDescriptor { String name() default ""; }
+            public @interface GrailsPluginDescriptor {
+                String name() default "";
+                String grailsVersion() default "";
+                String[] dependsOn() default {};
+            }
         ''')
         compileStub('grails/artefact/Artefact.java', '''
             package grails.artefact;
@@ -73,8 +77,7 @@ class ReconcilePluginDescriptorsSpec extends Specification {
         def initial = PluginDescriptorWriter.scan(Collections.singleton(classesDir)).definitions('1.2.3', null)
         PluginDescriptorWriter.writeDescriptors(initial, List.<File>of(), classesDir)
 
-        ReconcilePluginDescriptors action = new ReconcilePluginDescriptors(
-                compileGroovy.destinationDirectory, project.provider { '1.2.3' }, null)
+        ReconcilePluginDescriptors action = new ReconcilePluginDescriptors(compileGroovy.destinationDirectory)
 
         when: 'nothing was deleted, the action leaves descriptors untouched'
         long beforeModified = new File(classesDir, 'META-INF/grails/plugins/alpha/plugin.json').lastModified()
@@ -101,6 +104,118 @@ class ReconcilePluginDescriptorsSpec extends Specification {
         then: 'its descriptor directory and plugins.imports are removed'
         !new File(classesDir, PluginDescriptorWriter.PLUGINS_IMPORTS_PATH).exists()
         !new File(classesDir, 'META-INF/grails/plugins/alpha').exists()
+    }
+
+    void 'removing an artefact leaves the rest of the descriptor as a clean compilation writes it: #annotation'() {
+        given: 'a plugin the compiler described against another patch release than the one the build runs on'
+        compilePluginClass('example.AlphaPlugin', "@grails.plugins.metadata.GrailsPluginDescriptor(name = \"alpha\"${annotation})")
+        compileArtefactClass('example.KeepService', 'Service')
+        compileArtefactClass('example.GoneService', 'Service')
+        compileArtefactClass('example.OnlyTagLib', 'TagLib')
+        writeAsCompiler('1.2.3', '10.0.3')
+
+        expect:
+        with(descriptor('alpha')) {
+            it.grailsVersionRange == grailsVersionRange
+            it.dependsOn == dependsOn
+            artefactsByType == [Service: ['example.GoneService', 'example.KeepService'], TagLib: ['example.OnlyTagLib']]
+        }
+
+        when: 'the only change is deleted artefacts, the last of its type among them, so the compiler does not run'
+        Files.delete(new File(classesDir, 'example/GoneService.class').toPath())
+        Files.delete(new File(classesDir, 'example/OnlyTagLib.class').toPath())
+        reconcile()
+        String reconciled = descriptorFile('alpha').text
+
+        then:
+        with(descriptor('alpha')) {
+            it.grailsVersionRange == grailsVersionRange
+            it.dependsOn == dependsOn
+            artefactsByType == [Service: ['example.KeepService']]
+        }
+
+        when: 'the same classes are compiled from scratch'
+        writeAsCompiler('1.2.3', '10.0.3')
+
+        then:
+        descriptorFile('alpha').text == reconciled
+
+        where:
+        annotation                                                                          || grailsVersionRange   | dependsOn
+        ''                                                                                  || '>=10.0.0-0'         | [:]
+        ', grailsVersion = ">=10.0.2 <11.0.0-0"'                                            || '>=10.0.2 <11.0.0-0' | [:]
+        ', grailsVersion = ">=${grails.version}", dependsOn = {"core:>=${grails.version}"}' || '>=10.0.3'           | [core: '>=10.0.3']
+    }
+
+    void 'removing one of two plugins keeps the other and the configuration file the compiler copied beside it'() {
+        given:
+        compilePluginClass('example.AlphaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "alpha")')
+        compilePluginClass('example.BetaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "beta")')
+        writeAsCompiler('1.2.3', '10.0.3')
+        String beta = descriptorFile('beta').text
+        File betaConfig = new File(descriptorFile('beta').parentFile, 'plugin.yml')
+        betaConfig.text = 'beta: true'
+
+        when:
+        Files.delete(new File(classesDir, 'example/AlphaPlugin.class').toPath())
+        reconcile()
+
+        then:
+        new File(classesDir, PluginDescriptorWriter.PLUGINS_IMPORTS_PATH).readLines() ==
+                [PluginDescriptorWriter.GENERATED_HEADER, 'beta']
+        !descriptorFile('alpha').parentFile.exists()
+        descriptorFile('beta').text == beta
+        betaConfig.text == 'beta: true'
+    }
+
+    void 'nothing is deleted when a descriptor cannot be read'() {
+        given:
+        compilePluginClass('example.AlphaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "alpha")')
+        compilePluginClass('example.BetaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "beta")')
+        writeAsCompiler('1.2.3', '10.0.3')
+        Files.delete(new File(classesDir, 'example/AlphaPlugin.class').toPath())
+        descriptorFile('beta').text = 'damaged'
+
+        when:
+        reconcile()
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message.contains('beta')
+        descriptorFile('alpha').isFile()
+    }
+
+    void 'a plugins.imports the compiler did not write is left alone'() {
+        given:
+        File imports = new File(classesDir, PluginDescriptorWriter.PLUGINS_IMPORTS_PATH)
+        imports.parentFile.mkdirs()
+        imports.text = 'handWritten\n'
+
+        when:
+        reconcile()
+
+        then:
+        imports.text == 'handWritten\n'
+    }
+
+    /** Writes the descriptors the way both compilers do, for a plugin compiled against the given Grails version. */
+    private void writeAsCompiler(String pluginVersion, String grailsVersion) {
+        PluginDescriptorWriter.writeDescriptors(
+                PluginDescriptorWriter.scan(Collections.singleton(classesDir)).definitions(
+                        pluginVersion, grailsVersion, PluginDefinition.defaultGrailsVersionRange(grailsVersion)),
+                List.<File>of(), classesDir)
+    }
+
+    private void reconcile() {
+        new ReconcilePluginDescriptors(compileGroovy.destinationDirectory).execute(compileGroovy)
+    }
+
+    private File descriptorFile(String pluginName) {
+        new File(classesDir, "META-INF/grails/plugins/${pluginName}/plugin.json")
+    }
+
+    private PluginDefinition descriptor(String pluginName) {
+        descriptorFile(pluginName).withReader('UTF-8') { PluginDefinition.read(pluginName, it) }
     }
 
     private void compilePluginClass(String fqn, String annotation) {
