@@ -71,7 +71,8 @@ class ForwardingSpec extends ContainerGebSpec {
         go('/forwarding/forwardToList')
 
         then:
-        $('li', text: 'Jeff')
+        // waitFor guards against asserting on the outgoing document before the new page has loaded
+        waitFor { $('li', text: 'Jeff') }
         $('li', text: 'Zack')
         $('li', text: 'Jake')
         $('li', text: 'Betsy')
@@ -102,6 +103,7 @@ class ForwardingSpec extends ContainerGebSpec {
         go('/forwarding/forwardWithRender')
 
         then: 'The view is rendered correctly'
-        $('p', id: 'message').text() == 'Hello from a forwarded view'
+        // waitFor guards against asserting on the outgoing document before the new page has loaded
+        waitFor { $('p', id: 'message').text() == 'Hello from a forwarded view' }
     }
 }
