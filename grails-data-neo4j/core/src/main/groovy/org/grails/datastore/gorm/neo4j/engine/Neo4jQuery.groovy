@@ -247,10 +247,10 @@ class Neo4jQuery extends Query {
 
         @Override
         @CompileStatic
-        CypherExpression handle(GraphPersistentEntity entity, Query.Like criterion, CypherBuilder builder, String prefix) {
-            int paramNumber = addBuildParameterForCriterion(builder, entity, criterion)
-            String operator = handleLike(criterion, builder, paramNumber, false)
-            String propertyRef = entity.formatProperty(prefix, criterion.property)
+        CypherExpression handle(CriterionScope scope, Query.Like criterion) {
+            int paramNumber = addBuildParameterForCriterion(scope.builder, scope.entity, criterion)
+            String operator = handleLike(criterion, scope.builder, paramNumber, false)
+            String propertyRef = scope.reference(criterion.property)
             CypherExpression expression = new CypherExpression(propertyRef, "\$$paramNumber", operator)
             if (operator == CriterionHandler.OPERATOR_CONTAINS || operator == CriterionHandler.OPERATOR_ENDS_WITH) {
                 // When Neo4j 3.5 answers these from an index without reading the value of the property, it misses
