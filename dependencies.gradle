@@ -29,13 +29,13 @@ ext {
             'asset-pipeline-gradle.version' : '5.2.3',
             'commons-text.version'          : '1.15.0',
             'directory-watcher.version'     : '0.19.1',
-            'gradle-groovy.version'         : '4.0.33',
+            'gradle-groovy.version'         : '4.0.34',
             'gradle-spock.version'          : '2.4-groovy-4.0',
             'grails-publish-plugin.version' : '1.0.0',
             'javaparser-core.version'       : '3.28.2',
             // Tracks the JLine version Groovy ships (groovy-groovysh), so the framework and groovysh
             // share one terminal stack - keep in step with groovy.version. Groovy 6 moved to JLine 4.
-            'jline.version'                 : '4.7.0',
+            'jline.version'                 : '4.7.1',
             'jna.version'                   : '5.19.1',
             'maven-model.version'           : '3.9.16',
             'objenesis.version'             : '3.6',
@@ -75,6 +75,11 @@ ext {
             'bootstrap-icons.version'       : '1.13.2',
             'bootstrap.version'             : '5.3.8',
             'checker-qual.version'          : '3.55.1',
+            // Security: overrides the 1.22.1 Spring Boot 4.2.1 manages and stays at or above what pac4j-oauth
+            // 6.5.x pulls. 1.23.0 fixes CVE-2026-119078 (Blake3 doFinalize documented as stateful, so the
+            // Javadoc key derivation example derives identical keys) and CVE-2026-124077 (GitIdentifiers
+            // accepted NUL bytes in tree entry names, so two trees could get the same identifier).
+            'commons-codec.version'         : '1.23.0',
             'geb-spock.version'             : '8.0.1',
             // Pinned deliberately as a drift tripwire even though it matches Spring Boot's
             // managed version: graphql-java-extended-scalars (below) is NOT managed by Spring
@@ -83,26 +88,43 @@ ext {
             // extended-scalars compatibility. See https://github.com/apache/grails-core/issues/15674
             'graphql-java.version'          : '26.2',
             'graphql-java-extended-scalars.version': '24.0',
-            'groovy.version'                : '6.0.1',
-            // Security: 33.7.2 addresses CVE-2026-102554 (uncontrolled resource consumption).
-            'guava.version'                 : '33.7.2-jre',
-            // Groovy YAML 6.0.1 depends on Jackson 2.23.0, which wins over the 2.21.9 Spring Boot 4.2
-            // manages, so the BOM must manage at least that. Jackson 2 only releases
-            // jackson-annotations on the minor, hence the separate 2.23 below. 2.23.0 also carries the
-            // 2.22.4 fix for CVE-2026-110879 (type id validation in jackson-databind).
-            'jackson-2-bom.version'         : '2.23.0',
+            'groovy.version'                : '6.0.2',
+            // Security: 33.8.0 fixes CVE-2026-118042 (GHSA-v5x9-67m3-7m56), hash flooding of HashBiMap and
+            // LinkedHashMultimap, and retains the 33.7.2 fix for CVE-2026-102554, unbounded allocation when
+            // deserializing CompactHashMap, CompactHashSet and MapMakerInternalMap.
+            'guava.version'                 : '33.8.0-jre',
+            // Groovy YAML 6.0.2 depends on Jackson 2.23.1, which wins over the 2.21.9 Spring Boot 4.2.1
+            // manages, so the BOM must manage at least that. 2.23.1 fixes CVE-2026-142546 (databind
+            // re-buffers buffered content once per nesting level), CVE-2026-142547 (hash collisions in the
+            // symbol table of long property names), CVE-2026-142548 (BLOCK_UNSAFE_POLYMORPHIC_BASE_TYPES did
+            // not apply to default typing) and CVE-2026-150521 (polymorphic deduction accepted type ids from
+            // the input). It retains the 2.22.4 fix for CVE-2026-110879 (type id validation in
+            // jackson-databind). Jackson 2 only releases jackson-annotations on the minor, hence the
+            // separate 2.23 below.
+            'jackson-2-bom.version'         : '2.23.1',
             'jackson2-annotations.version'  : '2.23',
-            // Overrides the 3.1.9 Spring Boot 4.2 manages. Pinned first as a security override of
-            // 3.1.6 (CVE-2026-89425, CVE-2026-89407, CVE-2026-91777 and CVE-2026-91776), which 3.1.7
-            // and later also fix; kept so that moving to Spring Boot 4.2 does not take Jackson 3 from
-            // the 3.2 line Grails 8 and 9.0 manage back to 3.1. 3.2.4 also fixes CVE-2026-110879, and
-            // CVE-2026-110729, which affects only jackson-core 3.2.0 to 3.2.3.
-            'jackson-bom.version'           : '3.2.4',
+            // Overrides Jackson 3.1.9 from Spring Boot 4.2.1. Grails 8.0.1 moved applications to the
+            // 3.2 line, which Jackson closed with 3.2.4 when 3.3.0 came out, so this follows it to 3.3.
+            // 3.3.1 fixes CVE-2026-142546 (databind re-buffers buffered content once per nesting
+            // level), CVE-2026-142547 (hash collisions in the symbol table of long property names),
+            // CVE-2026-150521 (polymorphic deduction accepted type ids from the input) and
+            // GHSA-268j-6pjg-73vh (polymorphic type validation checked the raw rather than the resolved
+            // content type). The BOM aligns the family and retains the fixes for CVE-2026-89425,
+            // CVE-2026-89407, CVE-2026-91777, CVE-2026-91776, CVE-2026-110879 and CVE-2026-110729.
+            'jackson-bom.version'           : '3.3.1',
             'jquery.version'                : '4.1.0',
             // Security: jedis 8.0.2, which Spring Boot 4.2.1 manages, pulls 20260719, the first release that
             // fixes CVE-2026-59171 (GHSA-ghc9-756g-vrcv), unbounded numeric strings in JSONTokener that take
             // super-linear time to convert. grails-bom manages the newer 20260814, as on Grails 7 and 8.
             'json.version'                  : '20260814',
+            // Security: overrides the 5.13.0 Spring Boot 4.2.1 manages. 5.16.0 fixes CVE-2026-141347 (a type name
+            // in a decoded document makes the POJO codec load and populate any class on the classpath). It
+            // retains the 5.15.0 fixes for CVE-2026-129931 (credentials in connection string parse errors) and
+            // CVE-2026-129933 (NUL bytes in SASL PLAIN credentials), the 5.14.0 fix for CVE-2026-118581 (raw
+            // document size prefix not checked against its bytes), the 5.13.0 fix for CVE-2026-129932 (SRV
+            // parent-domain check bypass), the 5.11.1 fix for CVE-2026-88033 (GridFS query-operator injection in
+            // file identifiers) and the 5.9.2 fix for CVE-2026-18710 (SOCKS5 proxy credentials exposed in logs).
+            'mongodb.version'               : '5.16.0',
             'nimbus-jose-jwt.version'       : '10.11',
             // Includes the follow-up logout redirect and direct-client CSRF fixes on the 6.5.x line.
             'pac4j.version'                 : '6.5.9',
@@ -144,6 +166,9 @@ ext {
     ]
 
     // Note: the name of the dependency must be the prefix of the property name so properties in the pom are resolved correctly
+    // grails-base-bom imports these before spring-boot-dependencies, so that a version set here wins where
+    // Spring Boot manages the same artifact: Maven, and the Spring dependency management plugin that Grails applications
+    // apply by default, keep the first import that manages an artifact. Gradle picks the highest version whatever the order.
     bomPlatformDependencies = [
             'asset-pipeline-bom': "cloud.wondrify:asset-pipeline-bom:${bomDependencyVersions['asset-pipeline-bom.version']}",
             'groovy-bom'        : "org.apache.groovy:groovy-bom:${bomDependencyVersions['groovy.version']}",
@@ -158,6 +183,7 @@ ext {
             'bootstrap-icons'          : "org.webjars.npm:bootstrap-icons:${bomDependencyVersions['bootstrap-icons.version']}",
             'cas-client-core'          : "org.apereo.cas.client:cas-client-core:${bomDependencyVersions['cas-client-core.version']}",
             'checker-qual'             : "org.checkerframework:checker-qual:${bomDependencyVersions['checker-qual.version']}",
+            'commons-codec'            : "commons-codec:commons-codec:${bomDependencyVersions['commons-codec.version']}",
             'geb-spock'                : "org.apache.groovy.geb:geb-spock:${bomDependencyVersions['geb-spock.version']}",
             'graphql-java'             : "com.graphql-java:graphql-java:${bomDependencyVersions['graphql-java.version']}",
             'graphql-java-extended-scalars': "com.graphql-java:graphql-java-extended-scalars:${bomDependencyVersions['graphql-java-extended-scalars.version']}",
@@ -194,7 +220,7 @@ ext {
             'groovy-yaml'              : "org.apache.groovy:groovy-yaml:${bomDependencyVersions['groovy.version']}",
             'guava'                       : "com.google.guava:guava:${bomDependencyVersions['guava.version']}",
             // Overrides the 2.21.9 spring-boot-dependencies imports through
-            // com.fasterxml.jackson:jackson-bom - see jackson-2-bom.version. groovy-yaml 6.0.1
+            // com.fasterxml.jackson:jackson-bom - see jackson-2-bom.version. groovy-yaml 6.0.2
             // also pulls jackson-dataformat-yaml, so the BOM must manage it at >= the resolved version.
             'jackson2-annotations'     : "com.fasterxml.jackson.core:jackson-annotations:${bomDependencyVersions['jackson2-annotations.version']}",
             'jackson-2-bom-core'       : "com.fasterxml.jackson.core:jackson-core:${bomDependencyVersions['jackson-2-bom.version']}",
@@ -208,6 +234,14 @@ ext {
             'jquery'                   : "org.webjars.npm:jquery:${bomDependencyVersions['jquery.version']}",
             // Security override of the version jedis pulls in - see json.version
             'json'                     : "org.json:json:${bomDependencyVersions['json.version']}",
+            // Security override of the 5.13.0 spring-boot-dependencies imports through
+            // org.mongodb:mongodb-driver-bom - see mongodb.version. The whole driver family is
+            // pinned so a classpath cannot end up mixing driver versions.
+            'mongodb-bson'             : "org.mongodb:bson:${bomDependencyVersions['mongodb.version']}",
+            'mongodb-bson-record-codec': "org.mongodb:bson-record-codec:${bomDependencyVersions['mongodb.version']}",
+            'mongodb-driver-core'      : "org.mongodb:mongodb-driver-core:${bomDependencyVersions['mongodb.version']}",
+            'mongodb-driver-reactivestreams': "org.mongodb:mongodb-driver-reactivestreams:${bomDependencyVersions['mongodb.version']}",
+            'mongodb-driver-sync'      : "org.mongodb:mongodb-driver-sync:${bomDependencyVersions['mongodb.version']}",
             // Security override of the transitive 3.5.1 - see plexus-utils.version
             'plexus-utils'                : "org.codehaus.plexus:plexus-utils:${bomDependencyVersions['plexus-utils.version']}",
             // Required alongside plexus-utils 4.x - see plexus-xml.version
