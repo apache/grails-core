@@ -2014,6 +2014,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## GORM for Hibernate 7: The totalCount of a Grouped Criteria Counts the Groups
+
+- Search for paged criteria queries (`list(max: n) { ... }`) that use `groupProperty` and read `totalCount`. It was a count of every row, which disagreed with the grouped page it came with (3 groups of 6 rows reported 6); as of 8.0.3 it is the number of groups, counted by the database.
+- Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
+- No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
+
 # After the Upgrade
 
 ## Verification Checklist
