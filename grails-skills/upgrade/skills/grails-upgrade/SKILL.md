@@ -1125,6 +1125,12 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - In 7.0.18, an application with the Spring dependency management plugin, which the Grails Gradle plugin applies unless `springDependencyManagement` is `false` in the `grails` block, got Spring Boot 3.5.16's Selenium 4.31.0 and JUnit 5.12.2 (Platform 1.12.2) for the Selenium and JUnit modules that both BOMs manage and the Grails BOM does not list itself, such as `selenium-api`, `selenium-remote-driver`, `selenium-support` and `junit-platform-reporting`, instead of the Grails BOM's 4.38.0 and 5.13.4 (Platform 1.13.4). From 7.0.19 they get the Grails BOM's versions, as a 7.0.18 build without the plugin did; a Maven build that imports the Grails BOM gets them too. From an earlier release, compare the application's own dependencies, as both BOMs managed other versions there.
 - If browser or JUnit Platform tests behave differently after the upgrade, compare `./gradlew dependencies` before and after for the configuration they run with: `--configuration integrationTestRuntimeClasspath` for integration tests, among them the Geb browser tests of a generated application, and `--configuration testRuntimeClasspath` for unit tests.
 
+## Negated conditions on an embedded value in MongoDB
+
+- A negated condition on an embedded value (`address { ne('city', x) }`, `not { address { eq('city', x) } }`, `where { address.city != x }`) also matched an owner with no embedded value (issue #17187), because MongoDB's `$ne`, `$nin`, `$not` and `$nor` match a missing field. That owner no longer matches, as with Hibernate: the embedded value is required in the `or` branch that holds the negation.
+- An owner whose embedded value exists with the property unset still matches a negated condition, as before. Queries that returned owners without an embedded value return fewer rows, and `deleteAll()` and `updateAll()` select the same rows.
+- A `not` or an `or` inside an embedded block matched no owner; it now returns the owners that satisfy it. A subquery inside an association block is run too.
+
 # After the Upgrade
 
 ## Verification Checklist
