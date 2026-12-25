@@ -2016,7 +2016,7 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 
 ## GORM for Hibernate 5: `rlike` on CockroachDB with its dialect
 
-- With `CockroachDB192Dialect` configured, Grails 8.0.1 and 8.0.2 render `rlike` as `like`; 8.0.3 matches with `~*`, a case-insensitive regular expression. The same query can return different rows: `%` and `_` are literal characters, and a pattern without them matches every text that contains it.
+- With `CockroachDB192Dialect` configured, Grails 8.0.1 and 8.0.2 render `rlike` as `like`; 8.0.3 matches with `~*`, a case-insensitive regular expression. The same query can return different rows: `%` and `_` are literal characters. A plain pattern such as `abc` matches every text that contains it, in any case. Regular expression metacharacters such as `+`, `.` and `^` keep their regex meaning, so `A+B` matches `AAB` and not the text `A+B`.
 - Search criteria, where queries and `Rlike` finders. Change a query that relies on `%` or `_`, or on an exact match, to `like` or a `Like` finder. No setting restores the earlier result.
 
 # After the Upgrade
