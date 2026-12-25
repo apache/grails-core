@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.grails.datastore.gorm.mongo
+package org.apache.grails.data.testing.tck.domains
 
 /**
  * The embedded value of {@link MatrixOwner}.
