@@ -1015,4 +1015,4 @@ for what this means for an application that sets `overrideAddress`.
 
 ==== Criteria Closures Type-Check Under @CompileStatic
 
-The closures that `where`, `whereLazy`, `whereAny`, `find` and `findAll` take on a domain class are annotated with `@DelegatesTo(DetachedCriteria)`, so the criteria method calls in them, `eq('amount', 3)` and `gt('amount', 3)`, type-check inside `@CompileStatic` code instead of needing `@CompileDynamic`. The change adds no result changes and no setting; see xref:upgrading#upgrading81x[the upgrade guide].
+The closures that `where`, `whereLazy`, `whereAny`, `find` and `findAll` take on a domain class are annotated with `@DelegatesTo(DetachedCriteria)`, so the criteria method calls in them, `eq('amount', 3)` and `gt('amount', 3)`, type-check inside `@CompileStatic` code instead of needing `@CompileDynamic`. It is part of Grails 9.1. The change adds no result changes and no setting; see xref:upgrading#upgrading91x[the upgrade guide].
