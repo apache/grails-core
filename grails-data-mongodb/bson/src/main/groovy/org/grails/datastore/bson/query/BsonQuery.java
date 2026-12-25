@@ -48,8 +48,10 @@ import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Custom;
 import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.EmbeddedCollection;
 import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
@@ -732,6 +734,43 @@ public abstract class BsonQuery extends Query {
         return getPropertyName(entity, propertyName);
     }
 
+    /**
+     * A name such as {@code team.name} is a property of the associated entity, which is a join. MongoDB does not join, and
+     * the name is not a field of the document, so a query on it matches nothing, or everything, and says nothing. It fails
+     * as the association block does. A name whose next segment is not a property or the identity of the associated entity,
+     * such as {@code ref.$id}, {@code ref.$ref} or {@code teams.0}, or that goes through a map or a collection of basic
+     * values, is a field of the document, and is left alone.
+     */
+    private static void rejectPropertyOfAssociation(PersistentEntity entity, String propertyName) {
+        int dot = propertyName == null ? -1 : propertyName.indexOf('.');
+        if (dot > 0) {
+            PersistentProperty first = entity.getPropertyByName(propertyName.substring(0, dot));
+            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection)) {
+                PersistentEntity associated = ((Association) first).getAssociatedEntity();
+                if (associated != null) {
+                    String rest = propertyName.substring(dot + 1);
+                    int next = rest.indexOf('.');
+                    String segment = next > 0 ? rest.substring(0, next) : rest;
+                    boolean arrayIndex = !(first instanceof ToOne) && segment.chars().allMatch(Character::isDigit);
+                    if (!arrayIndex && (associated.getPropertyByName(segment) != null || associated.isIdentityName(segment))) {
+                        // eq on the association finds the instance only when this document stores the key: a to-one association whose key is in this document
+                        String advice = "Query the associated entity and find this one from it";
+                        if (first instanceof ToOne) {
+                            if (((ToOne) first).isForeignKeyInChild()) {
+                                advice = "The association is stored on the associated entity, not on this one: query that entity and find this one from it";
+                            }
+                            else {
+                                advice = "To restrict a query by the association, query the association itself, as in eq('" + first.getName() + "', value)";
+                            }
+                        }
+                        throw new UnsupportedOperationException("Join queries are not supported by MongoDB: [" + propertyName +
+                            "] is a property of the association [" + first.getName() + "]. " + advice);
+                    }
+                }
+            }
+        }
+    }
+
     protected static String getPropertyName(PersistentEntity entity, String propertyName) {
         if (entity.isIdentityName(propertyName)) {
             String targetIdentityName = entity.getIdentity().getMapping().getMappedForm().getTargetName();
@@ -750,6 +789,8 @@ public abstract class BsonQuery extends Query {
                         propertyName = propertyName + ID_REFERENCE_SUFFIX;
                     }
                 }
+            } else {
+                rejectPropertyOfAssociation(entity, propertyName);
             }
         }
 

@@ -1070,6 +1070,13 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 - A `hasOne` keeps the message of Hibernate, `persistent class not known`.
 - Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
 
+## GORM for MongoDB: a dotted property of an association is refused
+
+- A criteria query, a detached criteria or a `where` query that names a property of an association with a dotted name, as in `eq('team.name', 'red')` or `eq('team.id', id)`, now throws `UnsupportedOperationException` as of Grails 7.0.19. Before, it matched no instance (`eq`, `inList`) or every instance (`ne`, `isNull`) with no error, because the name was sent to the server as a field of the document.
+- MongoDB does not join, so look for such names in a query on a MongoDB domain class and restrict by the association itself, as in `eq('team', team)`; for a `hasOne` whose key is stored on the other entity, query that entity and find this one from it.
+- A sort by such a name, `list(sort: 'team.name')` or `order('team.name')` in a criteria query that lists entities, returned every instance unsorted and now throws too. A query with projections passes the dotted sort to MongoDB as before, and a `get` ignores the ordering. Search for a `sort` that a list page takes from the request, and for the values it accepts.
+- A dotted name that reaches a field of the document is not affected: the property of an embedded value, `eq('address.city', 'Paris')`, the parts of a reference, `eq('ref.$id', id)`, or an element of a collection, `eq('teams.0', id)`. A predicate is checked wherever it runs, including a `get` and the `deleteAll()` and `updateAll()` of a detached criteria; only a dotted sort is limited to queries that list entities. Only the first segment of the name is checked: a name that goes through an embedded value to an association, such as `firstMate.captain.name`, is not.
+
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
 - **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
@@ -1133,3 +1140,4 @@ Run verification through public application behavior, not only compilation.
 - Run the functional tests with a container runtime available when they extend `ContainerGebSpec`.
 - With the Spring Security REST plugin, exercise an OAuth login that passes a `callback` parameter, and with encrypted JWTs a login, a token refresh and a request with a token issued before the upgrade, which must be rejected.
 - With Micronaut, confirm that the build applies `grails-micronaut-bom` as `enforcedPlatform` and that `java -jar` starts the packaged application.
+- With MongoDB, search the criteria and where queries for a dotted name that goes through an association (`team.name`, `team.id`), which is now refused. Query the association itself only for a to-one association whose key the document stores; for a `hasOne`, a bidirectional one-to-many or a collection, query the associated entity. Nested paths through an embedded value are not checked and still need a separate review.
