@@ -120,6 +120,8 @@ Starting an application needs reflection the framework does on its own behalf, a
 
 The list covers starting the application. What a request reaches is still recorded, as described below, and that covers two things: the framework's own reflection along the request's path, and the reflection the application's own dynamically compiled code does. A call written without static compilation is resolved where it is made, against whatever it is made on, and only a run shows what that is. That includes a closure such code passes to a method taking an interface: the closure becomes that interface through a proxy, and nothing in the compiled call names which. Compiling the application's code statically, as a generated application's `Application` class is, takes its own calls out of what has to be recorded, but not the framework's reflection on a request's path.
 
+An image can be started in any directory, also in that of the project it was built from. On a JVM, Grails takes a directory with a `grails-app` for a project in development and uses the sources and the build output it finds there. An image never does: `BuildSettings.BASE_DIR` is the directory of its executable, unless the `base.dir` system property names another. The working directory of the process, against which the application's own relative paths are resolved, is not affected.
+
 ==== Recording reflection for a native image
 
 Some of that metadata is written for you. The build reads its own output — the compiled artefacts, and the manifest naming each compiled page — and registers them, so a controller, a domain class or a GSP survives into an image without anything having to run.
