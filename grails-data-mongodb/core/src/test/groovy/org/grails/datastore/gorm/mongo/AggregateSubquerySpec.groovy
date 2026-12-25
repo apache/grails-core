@@ -27,7 +27,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException
 class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([AggSubPerson, AggSubCity, AggSubOwner, AggSubPet])
+        manager.domainClasses.addAll([AggSubPerson, AggSubCity, AggSubOwner, AggSubPet, AggSubHolder, AggSubPlace])
     }
 
     private void seed() {
@@ -293,6 +293,213 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         e.message.contains('Exists subquery form is not supported by MongoQuery')
     }
 
+    void "a count subquery is rejected by name, since the count of no row is 0 where the other aggregates are null"() {
+        given:
+        seed()
+
+        when:
+        AggSubPerson.where { age > count(age).of { firstName == 'nobody' } }.list()
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains('count subquery form is not supported by MongoQuery')
+    }
+
+    void "a subquery that selects two values per row is rejected for a comparison and for a membership"() {
+        given:
+        seed()
+        def two = new DetachedCriteria(AggSubPerson).build { projections { avg('age'); max('age') } }
+
+        when:
+        new DetachedCriteria(AggSubPerson).build { gt('age', two) }.list()
+
+        then:
+        InvalidDataAccessResourceUsageException compared = thrown()
+        compared.message.contains('2 values per row')
+
+        when:
+        new DetachedCriteria(AggSubPerson).build { inList('age', two) }.list()
+
+        then:
+        InvalidDataAccessResourceUsageException member = thrown()
+        member.message.contains('2 values per row')
+    }
+
+    void "not in a null aggregate matches no row, as in SQL, in a read, an updateAll and a deleteAll"() {
+        given: 'two people with an age and one without, and an aggregate of no age at all'
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def nullAverage = { -> AggSubPerson.where { firstName == 'Unknown' }.avg('age') }
+
+        when:
+        List<AggSubPerson> found = new DetachedCriteria(AggSubPerson).build { gt('age', 0); notIn('age', nullAverage()) }.list()
+        int updated = new DetachedCriteria(AggSubPerson).build { gt('age', 0); notIn('age', nullAverage()) }.updateAll(firstName: 'Changed')
+        int deleted = new DetachedCriteria(AggSubPerson).build { gt('age', 0); notIn('age', nullAverage()) }.deleteAll()
+        manager.session.clear()
+
+        then: 'NOT IN (NULL) is unknown for every row'
+        found.isEmpty()
+        updated == 0
+        deleted == 0
+        AggSubPerson.count() == 3
+    }
+
+    void "an embedded value selected by a subquery is compared as that embedded value"() {
+        given:
+        new AggSubHolder(name: 'Source', place: new AggSubPlace(postCode: '10000')).save(flush: true, failOnError: true)
+        new AggSubHolder(name: 'Missing').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def selected = { -> new DetachedCriteria(AggSubHolder).build { eq('name', 'Source') }.property('place') }
+
+        when:
+        List<AggSubHolder> found = new DetachedCriteria(AggSubHolder).build { eq('place', selected()) }.list()
+        int updated = new DetachedCriteria(AggSubHolder).build { eq('place', selected()) }.updateAll(name: 'Changed')
+        int deleted = new DetachedCriteria(AggSubHolder).build { eq('place', new DetachedCriteria(AggSubHolder).build { eq('name', 'Changed') }.property('place')) }.deleteAll()
+        manager.session.clear()
+
+        then: 'the holder with the place, not the one without'
+        found*.name == ['Source']
+        updated == 1
+        deleted == 1
+        AggSubHolder.findByName('Missing') != null
+        AggSubHolder.findByName('Changed') == null
+    }
+
+    void "membership of an embedded value in a subquery is refused, in a read, an updateAll and a deleteAll, and changes no row"() {
+        given:
+        new AggSubHolder(name: 'Source', place: new AggSubPlace(postCode: '10000')).save(flush: true, failOnError: true)
+        new AggSubHolder(name: 'Missing').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def selected = { -> new DetachedCriteria(AggSubHolder).build { eq('name', 'Source') }.property('place') }
+        Closure inPlace = { -> new DetachedCriteria(AggSubHolder).build { inList('place', selected()) } }
+        Closure notInPlace = { -> new DetachedCriteria(AggSubHolder).build { notIn('place', selected()) } }
+
+        when:
+        operation.call(operator == 'in' ? inPlace() : notInPlace())
+
+        then: 'the form is refused with a message that names the property'
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains("'place'")
+
+        and: 'no holder was changed or removed'
+        AggSubHolder.count() == 2
+        AggSubHolder.findByName('Source') != null
+        AggSubHolder.findByName('Missing') != null
+
+        where:
+        operator | operation
+        'in'     | { it.list() }
+        'in'     | { it.updateAll(name: 'Changed') }
+        'in'     | { it.deleteAll() }
+        'notIn'  | { it.list() }
+        'notIn'  | { it.updateAll(name: 'Changed') }
+        'notIn'  | { it.deleteAll() }
+    }
+
+    void "a comparison of an embedded value with a subquery other than == is refused, in a read, an updateAll and a deleteAll, and changes no row"() {
+        given:
+        new AggSubHolder(name: 'Source', place: new AggSubPlace(postCode: '10000')).save(flush: true, failOnError: true)
+        new AggSubHolder(name: 'Missing').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def selected = { -> new DetachedCriteria(AggSubHolder).build { eq('name', 'Source') }.property('place') }
+
+        when:
+        operation.call(new DetachedCriteria(AggSubHolder).build { ne('place', selected()) })
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains("'place'")
+        AggSubHolder.count() == 2
+
+        where:
+        operation << [{ it.list() }, { it.updateAll(name: 'Changed') }, { it.deleteAll() }]
+    }
+
+    void "a groupProperty subquery is rejected by name, as it would select no value and a notIn would match every row"() {
+        given:
+        seed()
+        def grouped = new DetachedCriteria(AggSubPerson).build { projections { groupProperty('age') } }
+        int before = AggSubPerson.count()
+
+        when:
+        operation.call(new DetachedCriteria(AggSubPerson).build { notIn('age', grouped) })
+
+        then:
+        InvalidDataAccessResourceUsageException e = thrown()
+        e.message.contains('groupProperty subquery form is not supported by MongoQuery')
+        AggSubPerson.count() == before
+
+        where:
+        operation << [{ it.list() }, { it.updateAll(firstName: 'Changed') }, { it.deleteAll() }]
+    }
+
+    void "a membership in a subquery leaves out the row without a value, as SQL does, also inside a negation"() {
+        given: 'two people with an age and one without, and a subquery that selects the age of the younger one'
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def young = { -> new DetachedCriteria(AggSubPerson).build { lt('age', 15) }.property('age') }
+
+        expect: 'in selects the person with that age'
+        new DetachedCriteria(AggSubPerson).build { inList('age', young()) }.list()*.firstName == ['Homer']
+
+        and: 'not in selects only the people with another age, not the one without an age'
+        new DetachedCriteria(AggSubPerson).build { notIn('age', young()) }.list()*.firstName == ['Bart']
+
+        and: 'a negation of in is the same as not in, and a negation of not in the same as in'
+        new DetachedCriteria(AggSubPerson).build { not { inList('age', young()) } }.list()*.firstName == ['Bart']
+        new DetachedCriteria(AggSubPerson).build { not { notIn('age', young()) } }.list()*.firstName == ['Homer']
+
+        and: 'an or keeps the people that the other side selects, whatever the membership says of the others'
+        new DetachedCriteria(AggSubPerson).build { or { notIn('age', young()); eq('firstName', 'Unknown') } }.list()*.firstName.sort() == ['Bart', 'Unknown']
+    }
+
+    void "a membership in a subquery that selects no value is false for every row, so its negation keeps the row without a value"() {
+        given: 'two people with an age and one without, and a subquery that selects no row'
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def none = { -> new DetachedCriteria(AggSubPerson).build { gt('age', 100) }.property('age') }
+
+        expect: 'in selects no row'
+        new DetachedCriteria(AggSubPerson).build { inList('age', none()) }.list().isEmpty()
+
+        and: 'not in selects every row, also the one without an age, as in SQL'
+        new DetachedCriteria(AggSubPerson).build { notIn('age', none()) }.list()*.firstName.sort() == ['Bart', 'Homer', 'Unknown']
+        new DetachedCriteria(AggSubPerson).build { not { inList('age', none()) } }.list()*.firstName.sort() == ['Bart', 'Homer', 'Unknown']
+        new DetachedCriteria(AggSubPerson).build { not { notIn('age', none()) } }.list().isEmpty()
+    }
+
+    void "not in a subquery changes and removes only the rows with another value, not the one without a value"() {
+        given:
+        new AggSubPerson(firstName: 'Homer', age: 10).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Bart', age: 20).save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Unknown').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def young = { -> new DetachedCriteria(AggSubPerson).build { lt('age', 15) }.property('age') }
+
+        when:
+        int updated = new DetachedCriteria(AggSubPerson).build { notIn('age', young()) }.updateAll(firstName: 'Changed')
+        manager.session.clear()
+        Integer changedAge = AggSubPerson.findByFirstName('Changed')?.age
+        boolean unknownUntouched = AggSubPerson.findByFirstName('Unknown') != null
+        int deleted = new DetachedCriteria(AggSubPerson).build { notIn('age', young()) }.deleteAll()
+        manager.session.clear()
+
+        then: 'only Bart, whose age is another one, was changed, and then removed, and the person without an age is still there'
+        updated == 1
+        changedAge == 20
+        unknownUntouched
+        deleted == 1
+        AggSubPerson.count() == 2
+        AggSubPerson.findByFirstName('Homer') != null
+        AggSubPerson.findByFirstName('Unknown') != null
+    }
+
     void "an association compared with a subquery that returns an association is compared as that association"() {
         given: 'two pets share one owner, and a third has another'
         AggSubOwner homer = new AggSubOwner(name: 'Homer').save(flush: true, failOnError: true)
@@ -384,6 +591,91 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         changed == 1
         updated*.firstName == ['Barney']
     }
+
+    private static final Map<String, Closure> SUBQUERIES = [
+        'the maximum'          : { projections { max('age') } },
+        'the minimum'          : { projections { min('age') } },
+        'the average'          : { projections { avg('age') } },
+        'the sum'              : { projections { sum('age') } },
+        'the sum of no value'  : { eq('firstName', 'ageless'); projections { sum('age') } },
+        'the sum limited to rows with no age' : { isNull('age'); projections { sum('age') } },
+        'the sum limited to age equal to null' : { eq('age', null); projections { sum('age') } },
+        'the sum limited to the row with no age or none at all' : { or { isNull('age'); eq('firstName', 'nobody') }; projections { sum('age') } },
+        'the sum limited to the first row by age' : { order('age'); projections { sum('age') } },
+        'the sum limited to the first two rows by age' : { order('age'); projections { sum('age') } },
+        'the sum limited to the last row by age' : { order('age', 'desc'); projections { sum('age') } },
+        'the sum limited to the person with no age by name in a list' : { inList('firstName', ['ageless']); projections { sum('age') } },
+    ]
+
+    private static final Map<String, Number> SUBQUERY_VALUES = [
+        'the maximum': 30, 'the minimum': 0, 'the average': 15, 'the sum': 60, 'the sum of no value': 0,
+        'the sum limited to rows with no age': 0, 'the sum limited to age equal to null': 0,
+        'the sum limited to the row with no age or none at all': 0, 'the sum limited to the first row by age': 0,
+        'the sum limited to the person with no age by name in a list': 0,
+        'the sum limited to the first two rows by age': 0, 'the sum limited to the last row by age': 30,
+    ]
+
+    /** the rows a subquery keeps by its limit, taken in the order it gives: the person with no age comes first */
+    private static final Map<String, Integer> SUBQUERY_LIMITS = [
+        'the sum limited to the first row by age': 1, 'the sum limited to the first two rows by age': 2, 'the sum limited to the last row by age': 1,
+    ]
+
+    private static final Map<String, Closure> OPERATORS = [
+        eq: { a, v -> a == v }, ne: { a, v -> a != v }, gt: { a, v -> a > v }, ge: { a, v -> a >= v },
+        lt: { a, v -> a < v }, le: { a, v -> a <= v },
+    ]
+
+    /** five people: three with ages, one whose age is zero, and one with no age at all */
+    private void seedTable() {
+        [['a10', 10], ['b20', 20], ['c30', 30], ['zero', 0], ['ageless', null]].each {
+            new AggSubPerson(firstName: it[0], age: it[1]).save(flush: true, failOnError: true)
+        }
+        manager.session.clear()
+    }
+
+    void "a comparison against #subquery with #operator, #negation, is #form as SQL compares: the person with no age is never selected, and a sum of no value is the 0 that MongoDB returns"() {
+        given:
+        seedTable()
+        Number value = SUBQUERY_VALUES[subquery]
+        Map<String, Integer> ages = ['a10': 10, 'b20': 20, 'c30': 30, 'zero': 0, 'ageless': null]
+        // three-valued: a comparison with no age or with no value is unknown, and so is its negation
+        Set<String> expected = ages.findAll { name, age ->
+            age != null && value != null && (negation == 'plain' ? OPERATORS[operator].call(age, value) : !OPERATORS[operator].call(age, value))
+        }.keySet()
+        DetachedCriteria<AggSubPerson> sub = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(SUBQUERIES[subquery])
+        if (SUBQUERY_LIMITS[subquery] != null) {
+            sub = sub.max(SUBQUERY_LIMITS[subquery])
+        }
+        String op = operator
+        DetachedCriteria<AggSubPerson> query = new DetachedCriteria<AggSubPerson>(AggSubPerson).build(negation == 'plain' ?
+                { "$op"('age', sub) } : { not { "$op"('age', sub) } })
+
+        when:
+        def outcome
+        if (form == 'listed') {
+            outcome = query.list()*.firstName as Set
+        } else if (form == 'updated') {
+            long updated = query.updateAll(firstName: 'changed')
+            manager.session.clear()
+            outcome = [count: updated, names: AggSubPerson.findAllByFirstName('changed').size()]
+        } else {
+            long deleted = query.deleteAll()
+            manager.session.clear()
+            outcome = [count: deleted, left: AggSubPerson.list()*.firstName as Set]
+        }
+
+        then:
+        if (form == 'listed') {
+            assert outcome == expected
+        } else if (form == 'updated') {
+            assert outcome == [count: expected.size() as long, names: expected.size()]
+        } else {
+            assert outcome == [count: expected.size() as long, left: (ages.keySet() - expected) as Set]
+        }
+
+        where:
+        [subquery, operator, negation, form] << [SUBQUERIES.keySet().toList(), OPERATORS.keySet().toList(), ['plain', 'negated'], ['listed', 'updated', 'deleted']].combinations()
+    }
 }
 
 @Entity
@@ -418,4 +710,21 @@ class AggSubOwner {
 class AggSubPet {
     String name
     AggSubOwner owner
+}
+
+@Entity
+class AggSubPlace {
+    String postCode
+}
+
+@Entity
+class AggSubHolder {
+    String name
+    AggSubPlace place
+
+    static embedded = ['place']
+
+    static constraints = {
+        place nullable: true
+    }
 }
