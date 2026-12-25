@@ -22,6 +22,7 @@ import java.time.Duration
 
 import groovy.transform.CompileStatic
 import org.testcontainers.DockerClientFactory
+import org.testcontainers.cockroachdb.CockroachContainer
 import org.testcontainers.containers.JdbcDatabaseContainer
 import org.testcontainers.db2.Db2Container
 import org.testcontainers.mariadb.MariaDBContainer
@@ -57,6 +58,8 @@ final class DatabaseContainers {
             case 'DB2':
                 // IBM publishes this image for amd64 only. Db2 normally starts in one to three minutes.
                 return new Db2Container('icr.io/db2_community/db2:11.5.9.0').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
+            case 'CockroachDB':
+                return new CockroachContainer('cockroachdb/cockroach:v24.3.0')
             case 'SQL Server':
                 // Microsoft's amd64-only image can take longer to start under emulation.
                 return new MSSQLServerContainer('mcr.microsoft.com/mssql/server:2022-latest').acceptLicense().withStartupTimeout(Duration.ofMinutes(10))
