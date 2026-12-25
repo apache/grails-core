@@ -1648,6 +1648,17 @@ When the application runs in an embedded server, the Spring Security plugin now 
 
 === Grails 7.0.19
 
+==== Saving a detached MongoDB instance with an assigned identifier
+
+With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:
+
+* An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
+* A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before, because its tenants share a collection.
+* Saving a detached instance inside `withDatabase` or `withCollection`, or after `useDatabase` or `useCollection`, inserts it, as before. Under another tenant with a database per tenant, it updates the row with its identifier and version there, and inserts it where there is none.
+* An entity with `version false` or an unacknowledged write concern is inserted, as before.
+
+An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`, and leaves the instance out of the session.
+
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 
 As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.

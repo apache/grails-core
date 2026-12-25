@@ -61,8 +61,10 @@ import org.grails.datastore.mapping.model.types.OneToMany
 import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.mongo.MongoCodecSession
 import org.grails.datastore.mapping.mongo.MongoConstants
+import org.grails.datastore.mapping.mongo.config.MongoCollection as MongoCollectionMapping
 import org.grails.datastore.mapping.mongo.MongoDatastore
 import org.grails.datastore.mapping.mongo.query.MongoQuery
+import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 import org.grails.datastore.mapping.proxy.ProxyFactory
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.reflect.EntityReflector
@@ -194,7 +196,12 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         boolean isUpdate = !idIsNull && !isInsert
         def mongoCodecSession = mongoSession
         boolean assignedId = isAssignedId(persistentEntity)
-        if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, si)) {
+        boolean detached = isUpdate && assignedId && !si.isStateless(persistentEntity) && !session.contains(obj) &&
+                AssignedIdVersion.tellsWhetherStored(entity) &&
+                createEntityAccess(entity, obj).getProperty(entity.version.name) != null &&
+                isWriteAcknowledged(entity) && !isSharedByTenants(entity) && !isScoped(entity) &&
+                StoredRow.exists(getWriteCollection(entity), entity, id)
+        if (isNotUpdateForAssignedId(persistentEntity, obj, isUpdate, assignedId, detached, si)) {
             isUpdate = false
         }
         if (isUpdate && !getSession().isDirty(obj)) {
@@ -212,7 +219,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
             } else if (idIsNull) {
                 throw new DataIntegrityViolationException("Entity [$obj] has null identifier when identifier strategy is manual assignment. Assign an appropriate identifier before persisting.")
             } else if (isAssigned && !si.isStateless(entity)) {
-                isUpdate = mongoCodecSession.contains(obj)
+                isUpdate = mongoCodecSession.contains(obj) || detached
             }
 
             si.registerPending(obj)
@@ -237,6 +244,9 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
                     }
                 })
             } else {
+                if (detached) {
+                    mongoCodecSession.markDetached(obj, getWriteCollection(entity).namespace)
+                }
                 mongoCodecSession.addPendingUpdate(new PendingUpdateAdapter(entity, id, obj, entityAccess) {
                     @Override
                     void run() {
@@ -277,13 +287,36 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         return id
     }
 
+    // the flush writes a hierarchy to the database, collection and write concern of its root
+    private MongoCollection getWriteCollection(PersistentEntity entity) {
+        mongoSession.getCollection(entity.isRoot() ? entity : entity.rootEntity)
+    }
+
+    // without an acknowledgement an insert that was rejected looks written, so its version says nothing
+    private boolean isWriteAcknowledged(PersistentEntity entity) {
+        MongoCollectionMapping mapping = (MongoCollectionMapping) (entity.isRoot() ? entity : entity.rootEntity).mapping.mappedForm
+        (mapping.writeConcern ?: getWriteCollection(entity).writeConcern).acknowledged
+    }
+
+    // inside withCollection or withDatabase the flush may come after the scope ended, and write somewhere else
+    private boolean isScoped(PersistentEntity entity) {
+        PersistentEntity root = entity.isRoot() ? entity : entity.rootEntity
+        mongoSession.getCollectionName(root) != mongoDatastore.getCollectionName(root) ||
+                mongoSession.getDatabase(root) != mongoDatastore.getDatabaseName(root)
+    }
+
+    // with discriminator multi-tenancy the tenants share a collection, so a detached instance is inserted, as before
+    private boolean isSharedByTenants(PersistentEntity entity) {
+        entity.isMultiTenant() && mongoDatastore.multiTenancyMode == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR
+    }
+
     protected boolean isAssignedId(PersistentEntity persistentEntity) {
         Property mapping = persistentEntity.identity.mapping.mappedForm
         return ASSIGNED_IDENTIFIER_MAPPING.equals(mapping?.generator)
     }
 
-    private boolean isNotUpdateForAssignedId(PersistentEntity persistentEntity, Object obj, boolean update, boolean assignedId, SessionImplementor<Object> si) {
-        return assignedId && update && !si.isStateless(persistentEntity) && !session.contains(obj)
+    private boolean isNotUpdateForAssignedId(PersistentEntity persistentEntity, Object obj, boolean update, boolean assignedId, boolean detached, SessionImplementor<Object> si) {
+        return assignedId && update && !si.isStateless(persistentEntity) && !session.contains(obj) && !detached
     }
 
     protected void processAssociations(MongoCodecSession mongoCodecSession, PersistentEntity entity, EntityAccess entityAccess, obj, ProxyFactory proxyFactory, boolean isUpdate) {
