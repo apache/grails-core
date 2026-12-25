@@ -495,7 +495,10 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
         if (criterion instanceof AssociationQuery associationQuery) {
             Junction nested = associationQuery.getCriteria();
-            Junction resolved = (Junction) resolveSubqueries((Criterion) nested, negated);
+            // a block on a collection holds when one element satisfies it, so a negation outside the block does not make a
+            // test on an element inside it unknown: the element that cannot be tested is one that does not satisfy the block
+            boolean negatedInside = negated && !(associationQuery.getAssociation() instanceof EmbeddedCollection);
+            Junction resolved = (Junction) resolveSubqueries((Criterion) nested, negatedInside);
             if (resolved == nested) {
                 return criterion;
             }
