@@ -166,6 +166,10 @@ of a `BigDecimal`, `Double` or `Float` property gets `step="any"`, so that it ta
 multiple of the scale step, or if `scale > 15`, a conservative cutoff safely below browsers' 18-digit decimal step
 parser limit, it falls back to `step="any"`).
 
+A number given to the widget of an integral property, such as `value="${1.000}"` for an `Integer`, is written as digits only, `1`, without its fraction, since data binding reads any other text for an integral property such as an `Integer` or a `Long` in the request locale: `1.000` is 1000 in German.
+A string `value` or `default` that is not digits, such as `'1.000'`, gives such a property a `text` input that keeps the text, unless a `type` is supplied: with `type="number"` it is written as `1`.
+An infinite or `NaN` `Double` or `Float` also gets a `text` input when no `type` is supplied, with the value written as the request locale does, such as `∞`, unless `localizeNumbers` is `false`.
+
 Only an input given another type, such as `type="text"`, gets a localized value: with `Locale.ENGLISH` the number
 1000.50 is rendered as `1,000.5`, and with `Locale.GERMAN` as `1.000,5`, which data binding reads in the request
 locale. A decimal without fraction digits is the exception: 1000.0 is rendered as `1.000` in German, which data
