@@ -5651,3 +5651,9 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== Subqueries in Neo4j where queries
+
+`Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on Neo4j, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). Neo4j now runs the subquery first and compares with its result, for `list`, `deleteAll` and `updateAll` alike: `==`, `!=`, `>`, `>=`, `<` and `<=` against one value, and `inList` / `notIn` against a subquery that selects a property. A comparison against a subquery that returns more than one row, a subquery that selects more than one value per row, and the `exists`, `notExists`, `all` and `some` forms throw `InvalidDataAccessResourceUsageException`.
+
+A comparison against a subquery that returns no row matches no row, as in SQL, and so does its negation. A query that returned rows or wrote them because of the old comparison, such as a `deleteAll` of `where { age != max(age) }`, now affects only the rows that the comparison selects.

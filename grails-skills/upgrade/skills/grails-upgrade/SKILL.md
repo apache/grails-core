@@ -2014,6 +2014,11 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## Neo4j: Subqueries in Where Queries
+
+- With GORM for Neo4j, Grails 8.0.0 to 8.0.2 compare a subquery as an object. Grails 8.0.3 runs it and compares with its result, so reads and `deleteAll` / `updateAll` can affect different rows. A subquery that selects more than one value per row, or returns several rows for a comparison, now throws.
+- Search Neo4j applications for where queries that compare with `avg`, `max`, `min` or `sum`, or use `inList` / `notIn` with another query, and check code that relied on the old rows.
+
 # After the Upgrade
 
 ## Verification Checklist
