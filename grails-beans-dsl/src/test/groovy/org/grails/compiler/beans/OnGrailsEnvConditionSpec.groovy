@@ -20,7 +20,7 @@ package org.grails.compiler.beans
 
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.core.env.Environment
-import org.springframework.core.type.AnnotatedTypeMetadata
+import org.springframework.core.type.AnnotationMetadata
 import spock.lang.Specification
 
 import grails.compiler.beans.ConditionalOnGrailsEnv
@@ -35,8 +35,9 @@ class OnGrailsEnvConditionSpec extends Specification {
 
     private final OnGrailsEnvCondition condition = new OnGrailsEnvCondition()
 
-    private AnnotatedTypeMetadata metadataFor(String... environments) {
-        Stub(AnnotatedTypeMetadata) {
+    private AnnotationMetadata metadataFor(String... environments) {
+        Stub(AnnotationMetadata) {
+            getClassName() >> 'TestConfig'
             getAnnotationAttributes(ConditionalOnGrailsEnv.name) >>
                     (environments == null ? null : [value: environments] as Map)
         }
@@ -113,5 +114,25 @@ class OnGrailsEnvConditionSpec extends Specification {
 
         expect:
         !condition.matches(context, metadataFor('development'))
+    }
+
+    void "supports exclude attribute and short environment aliases (dev, prod)"() {
+        given:
+        def devContext = contextFor('development', loaderThrowing(new ClassNotFoundException('grails.util.Environment')))
+        def prodContext = contextFor('production', loaderThrowing(new ClassNotFoundException('grails.util.Environment')))
+        def excludeProdMetadata = Stub(AnnotationMetadata) {
+            getClassName() >> 'TestConfig'
+            getAnnotationAttributes(ConditionalOnGrailsEnv.name) >> [value: new String[0], exclude: ['prod'] as String[]]
+        }
+        def includeDevAliasMetadata = Stub(AnnotationMetadata) {
+            getClassName() >> 'TestConfig'
+            getAnnotationAttributes(ConditionalOnGrailsEnv.name) >> [value: ['dev'] as String[], exclude: new String[0]]
+        }
+
+        expect:
+        condition.matches(devContext, excludeProdMetadata)
+        !condition.matches(prodContext, excludeProdMetadata)
+        condition.matches(devContext, includeDevAliasMetadata)
+        !condition.matches(prodContext, includeDevAliasMetadata)
     }
 }

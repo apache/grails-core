@@ -1,0 +1,187 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package grails.testing.plugins
+
+import spock.lang.Specification
+
+import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.context.annotation.Bean
+
+import grails.plugins.exceptions.PluginException
+import grails.util.Environment
+
+class GrailsPluginTestRunnerSpec extends Specification {
+
+    static class OptionalExternalMarker {
+    }
+
+    @AutoConfiguration
+    static class RunnerAutoConfig {
+        @Bean
+        String autoConfiguredGreeting() {
+            'hello-from-autoconfig'
+        }
+    }
+
+    private final GrailsPluginTestRunner baseRunner = new GrailsPluginTestRunner()
+
+    void 'runs plugins in topological order with capabilities, registrars, autoConfigurations, and ConditionEvaluationReport'() {
+        given:
+        GroovyClassLoader gcl = new GroovyClassLoader(getClass().classLoader)
+        Class<?> providerPlugin = gcl.parseClass("""
+            import org.springframework.beans.factory.BeanRegistrar
+            @grails.plugins.metadata.GrailsPluginDescriptor(
+                provides = ['search'],
+                autoConfigurations = [${RunnerAutoConfig.name}])
+            class SearchProviderGrailsPlugin extends grails.plugins.Plugin {
+                @Override
+                BeanRegistrar beanRegistrar() {
+                    return { registry, env ->
+                        registry.registerBean('searchEngine', String, { spec -> spec.supplier { 'lucene' } })
+                    } as BeanRegistrar
+                }
+            }
+        """)
+        Class<?> consumerPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(requires = ['search'])
+            class SearchAuditGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+        Class<?> propGatedPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+                name = 'runner.extra.enabled', havingValue = 'true')
+            class ExtraFeatureGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+
+        def runner = baseRunner.withPlugins(consumerPlugin, providerPlugin, propGatedPlugin)
+
+        expect: 'without property, extraFeature is excluded and active plugins run in order'
+        runner.run { ctx ->
+            assert ctx.hasStarted()
+            assert ctx.pluginNames == ['searchProvider', 'searchAudit']
+            assert ctx.hasPlugin('searchProvider')
+            assert !ctx.hasPlugin('extraFeature')
+            assert ctx.hasCapability('search')
+            assert ctx.getPluginsProviding('search')*.name == ['searchProvider']
+            assert ctx.containsBean('searchEngine')
+            assert ctx.getBean('searchEngine', String) == 'lucene'
+            assert ctx.getBean('autoConfiguredGreeting', String) == 'hello-from-autoconfig'
+            assert ctx.excludedPlugins*.name() == ['extraFeature']
+            assert ctx.conditionEvaluationReport.conditionAndOutcomesBySource[providerPlugin.name].fullMatch
+            assert !ctx.conditionEvaluationReport.conditionAndOutcomesBySource[propGatedPlugin.name].fullMatch
+        }
+
+        and: 'with property enabled, immutable runner activates extraFeature without mutating base runner'
+        runner.withPropertyValues('runner.extra.enabled=true').run { ctx ->
+            assert ctx.hasStarted()
+            assert ctx.hasPlugin('extraFeature')
+            assert ctx.excludedPlugins.isEmpty()
+        }
+
+        cleanup:
+        gcl.close()
+    }
+
+    void 'supports withEnvironment, withFilteredClasses, and @ConditionalOnPlugin'() {
+        given:
+        GroovyClassLoader gcl = new GroovyClassLoader(getClass().classLoader)
+        Class<?> devOnlyPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @grails.compiler.beans.ConditionalOnGrailsEnv('development')
+            class DevToolsRunnerGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+        Class<?> classGatedPlugin = gcl.parseClass("""
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @org.springframework.boot.autoconfigure.condition.ConditionalOnClass(${OptionalExternalMarker.name})
+            class OptionalClassRunnerGrailsPlugin extends grails.plugins.Plugin {}
+        """)
+        Class<?> pluginGatedPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            @grails.plugins.condition.ConditionalOnPlugin('optionalClassRunner')
+            class DependentOnOptionalGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+
+        def runner = baseRunner.withPlugins(devOnlyPlugin, classGatedPlugin, pluginGatedPlugin)
+        Environment envBefore = Environment.current
+
+        expect: 'development environment enables devOnly and present class enables optional + dependent'
+        runner.withEnvironment(Environment.DEVELOPMENT).run { ctx ->
+            assert ctx.hasStarted()
+            assert ctx.hasPlugin('devToolsRunner')
+            assert ctx.hasPlugin('optionalClassRunner')
+            assert ctx.hasPlugin('dependentOnOptional')
+        }
+
+        and: 'production environment excludes devOnly and FilteredClassLoader cascades @ConditionalOnPlugin exclusion'
+        runner.withEnvironment(Environment.PRODUCTION)
+                .withFilteredClasses(OptionalExternalMarker)
+                .run { ctx ->
+                    assert ctx.hasStarted()
+                    assert !ctx.hasPlugin('devToolsRunner')
+                    assert !ctx.hasPlugin('optionalClassRunner')
+                    assert !ctx.hasPlugin('dependentOnOptional')
+                }
+
+        and: 'original Grails Environment is restored after run'
+        Environment.current == envBefore
+
+        cleanup:
+        gcl.close()
+    }
+
+    void 'captures startup failures and runs shutdown hooks on teardown'() {
+        given:
+        GroovyClassLoader gcl = new GroovyClassLoader(getClass().classLoader)
+        Class<?> missingDepPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(requires = ['nonexistent-cap'])
+            class BrokenConsumerGrailsPlugin extends grails.plugins.Plugin {}
+        ''')
+        List<String> shutdownLog = []
+        Class<?> trackingPlugin = gcl.parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            class ShutdownTrackingGrailsPlugin extends grails.plugins.Plugin {
+                static List<String> log
+                @Override
+                void onShutdown(grails.plugins.event.PluginShutdownEvent event) {
+                    log << event.plugin().name
+                }
+            }
+        ''')
+        trackingPlugin.log = shutdownLog
+
+        when: 'a plugin with an unmet capability runs'
+        baseRunner.withPlugins(missingDepPlugin).run { ctx ->
+            assert !ctx.hasStarted()
+            assert ctx.startupFailure instanceof PluginException
+            assert ctx.startupFailure.message.contains('nonexistent-cap')
+        }
+
+        and: 'a healthy plugin completes run'
+        baseRunner.withPlugins(trackingPlugin).run { ctx ->
+            assert ctx.hasStarted()
+            assert shutdownLog.isEmpty()
+        }
+
+        then: 'shutdown hook fired during teardown'
+        shutdownLog == ['shutdownTracking']
+
+        cleanup:
+        gcl.close()
+    }
+}

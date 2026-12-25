@@ -20,13 +20,13 @@ package org.grails.plugins;
 
 import java.math.BigDecimal;
 import java.util.Collection;
-import java.util.Map;
 
 import groovy.lang.GroovyClassLoader;
 
 import grails.core.DefaultGrailsApplication;
 import grails.core.GrailsApplication;
 import grails.plugins.GrailsPlugin;
+import grails.plugins.event.ResourceChangeEvent;
 import grails.plugins.exceptions.PluginException;
 import org.apache.grails.core.plugins.PluginDiscovery;
 
@@ -67,22 +67,13 @@ public class MockGrailsPluginManager extends AbstractGrailsPluginManager {
         ((MockPluginDiscovery) pluginDiscovery).registerMockPlugin(plugin);
     }
 
-    public GrailsPlugin[] getUserPlugins() {
-        return getAllPlugins();
-    }
-
     public void loadPlugins() throws PluginException {
         if (initialised) {
             return;
         }
 
-        pluginDiscovery.getPluginsInLoadOrder().forEach(pluginInfo -> {
-            GrailsPlugin plugin;
-            if (pluginInfo.isDynamic()) {
-                plugin = new DefaultGrailsPlugin(pluginInfo.getPluginClass(), application);
-            } else {
-                plugin = new BinaryGrailsPlugin(pluginInfo.getPluginClass(), pluginInfo.getPluginDescriptor(), application);
-            }
+        pluginDiscovery.getPluginsInTopologicalOrder().forEach(pluginInfo -> {
+            GrailsPlugin plugin = new DefaultGrailsPlugin(pluginInfo, application);
 
             plugin.setApplicationContext(applicationContext);
             plugin.setManager(this);
@@ -97,20 +88,14 @@ public class MockGrailsPluginManager extends AbstractGrailsPluginManager {
         return true;
     }
 
-    public void refreshPlugin(String name) {
-        GrailsPlugin plugin = plugins.get(name);
-        if (plugin != null) {
-            plugin.refresh();
-        }
-    }
-
-    public Collection<?> getPluginObservers(GrailsPlugin plugin) {
+    @Override
+    public Collection<GrailsPlugin> getPluginObservers(GrailsPlugin plugin) {
         throw new UnsupportedOperationException(
                 "The class [MockGrailsPluginManager] doesn't support the method getPluginObservers");
     }
 
-    @SuppressWarnings("rawtypes")
-    public void informObservers(String pluginName, Map event) {
+    @Override
+    public void informObservers(String pluginName, ResourceChangeEvent event) {
         // do nothing
     }
 

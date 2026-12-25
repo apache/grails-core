@@ -261,7 +261,7 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
             }
             dependencies { runtimeOnly files(pluginDir) }
         """)
-        write('src/plugin/resources/META-INF/grails-plugin.xml', '<plugin/>')
+        write('src/plugin/resources/META-INF/grails/plugins.imports', 'widget\n')
         write('src/plugin/groovy/grails/plugin/scaffolding/annotation/Scaffold.groovy', '''
             package grails.plugin.scaffolding.annotation
             import java.lang.annotation.Retention
@@ -558,13 +558,14 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         where:
         path                                                        | outcome
         'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule' | TaskOutcome.SUCCESS
-        'META-INF/grails-plugin.xml'                                | TaskOutcome.SUCCESS
+        'META-INF/grails/plugins/shelves/plugin.json'               | TaskOutcome.SUCCESS
         'checks/Extension.groovy'                                   | TaskOutcome.SUCCESS
         'META-INF/assets/shelf.js'                                  | TaskOutcome.UP_TO_DATE
         'META-INF/static/shelf.css'                                 | TaskOutcome.UP_TO_DATE
         'gsp_shelves_rack_html.data'                                | TaskOutcome.UP_TO_DATE
         'gsp_shelves_rack_linenumbers.data'                         | TaskOutcome.UP_TO_DATE
         'gsp/views.properties'                                      | TaskOutcome.UP_TO_DATE
+        'META-INF/grails/plugins/shelves/views.properties'          | TaskOutcome.UP_TO_DATE
     }
 
     def "a library of the build with an AST transformation has them all compared by content"() {

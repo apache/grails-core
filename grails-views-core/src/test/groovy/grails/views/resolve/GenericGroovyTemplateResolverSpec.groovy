@@ -28,7 +28,7 @@ import spock.lang.Unroll
 
 import grails.plugins.GrailsPluginManager
 import grails.views.ViewConfiguration
-import org.grails.plugins.BinaryGrailsPlugin
+import org.grails.plugins.DefaultGrailsPlugin
 
 class GenericGroovyTemplateResolverSpec extends Specification {
 
@@ -79,7 +79,7 @@ class GenericGroovyTemplateResolverSpec extends Specification {
     @Unroll('a template path that reaches above a binary plugin\'s views directory resolves no template: #path')
     void 'a template path that reaches above a binary plugin\'s views directory resolves no template'() {
         given: 'a binary plugin with a project directory, and an application where the path names no file'
-        BinaryGrailsPlugin plugin = Stub {
+        DefaultGrailsPlugin plugin = Stub {
             getProjectDirectory() >> tempDir.resolve('plugin').toFile()
         }
         GrailsPluginManager pluginManager = Stub {
@@ -105,7 +105,7 @@ class GenericGroovyTemplateResolverSpec extends Specification {
         Files.createDirectories(viewsDir.resolve('w\\x\\y\\z'))
         Files.createDirectories(tempDir.resolve('plugin/grails-app/views/w\\x\\y\\z'))
         GenericGroovyTemplateResolver resolver = new GenericGroovyTemplateResolver(baseDir: viewsDir.toFile())
-        BinaryGrailsPlugin plugin = Stub {
+        DefaultGrailsPlugin plugin = Stub {
             getProjectDirectory() >> tempDir.resolve('plugin').toFile()
         }
         ViewConfiguration configuration = Stub {

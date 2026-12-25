@@ -35,7 +35,7 @@ import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import org.grails.gsp.GroovyPageBinding
 import org.grails.gsp.GroovyPageResourceLoader
-import org.grails.plugins.BinaryGrailsPlugin
+import org.grails.plugins.DefaultGrailsPlugin
 
 class DefaultGroovyPageLocatorSpec extends Specification {
 
@@ -250,7 +250,7 @@ class DefaultGroovyPageLocatorSpec extends Specification {
     }
 
     private GrailsPluginManager pluginManagerWith(Path projectDirectory) {
-        BinaryGrailsPlugin plugin = Stub {
+        DefaultGrailsPlugin plugin = Stub {
             getProjectDirectory() >> projectDirectory.toFile()
             resolveView(_) >> null
         }
