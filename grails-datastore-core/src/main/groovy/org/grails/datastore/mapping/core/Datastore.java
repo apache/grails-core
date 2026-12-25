@@ -23,6 +23,7 @@ import groovy.lang.Closure;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.services.ServiceRegistry;
 
@@ -85,6 +86,18 @@ public interface Datastore extends ServiceRegistry {
      * @return True if it does
      */
     boolean isSchemaless();
+
+    /**
+     * What the unique index of the database this datastore keeps does with a key that has a {@code null} in it, for a
+     * constraint that reads {@code database}. A datastore that does not override this, such as one that
+     * keeps no such index, compares nulls except in a key that is {@code null} in every column.
+     *
+     * @return {@link NullKeyStrategy#SKIP}, {@link NullKeyStrategy#VALUE} or
+     *         {@link NullKeyStrategy#VALUE_UNLESS_ENTIRELY_NULL}
+     */
+    default NullKeyStrategy getDatabaseNullKeyStrategy() {
+        return NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL;
+    }
 
     /**
      * Execute the given closure with a session

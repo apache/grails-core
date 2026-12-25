@@ -25,6 +25,8 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.Serializable;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -50,6 +52,7 @@ import org.hibernate.FlushMode;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.Metadata;
 import org.hibernate.cfg.Environment;
+import org.hibernate.dialect.Dialect;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.service.spi.EventListenerRegistry;
 import org.hibernate.event.spi.EventType;
@@ -71,6 +74,7 @@ import org.springframework.context.MessageSourceAware;
 import org.springframework.context.support.StaticMessageSource;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.jdbc.datasource.ConnectionHolder;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -92,6 +96,7 @@ import org.grails.datastore.gorm.validation.constraints.MappingContextAwareConst
 import org.grails.datastore.gorm.validation.constraints.builtin.UniqueConstraint;
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry;
 import org.grails.datastore.gorm.validation.registry.support.ValidatorRegistries;
+import org.grails.datastore.mapping.config.NullKeyStrategy;
 import org.grails.datastore.mapping.core.AbstractDatastore;
 import org.grails.datastore.mapping.core.ConnectionNotFoundException;
 import org.grails.datastore.mapping.core.Datastore;
@@ -126,11 +131,13 @@ import org.grails.orm.hibernate.cfg.Settings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSource;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory;
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceSettings;
+import org.grails.orm.hibernate.dialect.UniqueNullsPerDialect;
 import org.grails.orm.hibernate.event.listener.HibernateEventListener;
 import org.grails.orm.hibernate.multitenancy.MultiTenantCollectionEventListener;
 import org.grails.orm.hibernate.multitenancy.MultiTenantEventListener;
 import org.grails.orm.hibernate.query.HibernateQueryArgument;
 import org.grails.orm.hibernate.support.ClosureEventTriggeringInterceptor;
+import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
 
 /**
  * Datastore implementation that uses a Hibernate SessionFactory underneath.
@@ -178,6 +185,7 @@ public class HibernateDatastore extends AbstractDatastore
     public static final String PUBLIC_SCHEMA = "PUBLIC";
 
     protected SessionFactory sessionFactory;
+    protected volatile UniqueNullsPerDialect uniqueNullsPerDialect;
 
     /** The hibernate template. */
     protected IHibernateTemplate hibernateTemplate;
@@ -993,6 +1001,100 @@ public class HibernateDatastore extends AbstractDatastore
 
     public SessionFactory getSessionFactory() {
         return sessionFactory;
+    }
+
+    /**
+     * How the unique index Hibernate creates for the database of this datastore treats a {@code null} in a composite
+     * key; see {@link UniqueNullsPerDialect}.
+     */
+    @Override
+    public NullKeyStrategy getDatabaseNullKeyStrategy() {
+        return getResolvedUniqueNulls().nullKeyStrategy();
+    }
+
+    protected UniqueNullsPerDialect getResolvedUniqueNulls() {
+        UniqueNullsPerDialect cached = this.uniqueNullsPerDialect;
+        if (cached == null) {
+            synchronized (this) {
+                cached = this.uniqueNullsPerDialect;
+                if (cached == null) {
+                    Dialect dialect = null;
+                    try {
+                        if (getSessionFactory() instanceof SessionFactoryImplementor sfi) {
+                            dialect = sfi.getJdbcServices().getDialect();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    String h2Mode = null;
+                    if (isH2Dialect(dialect)) {
+                        h2Mode = queryH2Mode();
+                    }
+                    cached = UniqueNullsPerDialect.forDialect(dialect, getJdbcUrl(), h2Mode);
+                    if (dialect != null) {
+                        this.uniqueNullsPerDialect = cached;
+                    }
+                }
+            }
+        }
+        return cached;
+    }
+
+    protected String queryH2Mode() {
+        try {
+            // never a second connection while a transaction holds the only one: the one bound to the data source by a
+            // JDBC transaction first, then the one of the current session, and only then a new one
+            DataSource ds = getDataSource();
+            Object resource = TransactionSynchronizationManager.getResource(getSessionFactory());
+            if ((ds == null || !TransactionSynchronizationManager.hasResource(ds)) &&
+                    resource instanceof SessionHolder sessionHolder && sessionHolder.getSession().isOpen()) {
+                return sessionHolder.getSession().doReturningWork(this::readH2Mode);
+            }
+            if (ds != null) {
+                Connection conn = DataSourceUtils.getConnection(ds);
+                try {
+                    return readH2Mode(conn);
+                }
+                finally {
+                    DataSourceUtils.releaseConnection(conn, ds);
+                }
+            }
+        } catch (Exception e) {
+            LOG.debug("Could not determine H2 MODE from INFORMATION_SCHEMA.SETTINGS: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private String readH2Mode(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                     // upper case and unquoted: found whether the database folds identifiers to upper case, to lower
+                     // case or, with DATABASE_TO_UPPER=FALSE, keeps them as written
+                     "SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getString(1) : null;
+        }
+    }
+
+    private static boolean isH2Dialect(Dialect dialect) {
+        return dialect != null && (dialect instanceof org.hibernate.dialect.H2Dialect ||
+                dialect.getClass().getSimpleName().startsWith("H2"));
+    }
+
+    protected String getJdbcUrl() {
+        if (this.connectionSources != null) {
+            if (this.connectionSources.getDefaultConnectionSource() != null) {
+                HibernateConnectionSourceSettings settings = this.connectionSources.getDefaultConnectionSource().getSettings();
+                if (settings != null && settings.getDataSource() != null && settings.getDataSource().getUrl() != null) {
+                    return settings.getDataSource().getUrl();
+                }
+            }
+            if (this.connectionSources.getBaseConfiguration() != null) {
+                String url = this.connectionSources.getBaseConfiguration().getProperty("dataSource.url", String.class);
+                if (url != null) {
+                    return url;
+                }
+            }
+        }
+        return null;
     }
 
     /**

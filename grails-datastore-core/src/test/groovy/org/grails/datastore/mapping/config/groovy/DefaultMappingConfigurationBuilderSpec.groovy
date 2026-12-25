@@ -18,11 +18,41 @@
  */
 package org.grails.datastore.mapping.config.groovy
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.document.config.Attribute
 import org.grails.datastore.mapping.document.config.Collection
 import spock.lang.Specification
 
 class DefaultMappingConfigurationBuilderSpec extends Specification {
+
+    void "the unique constraint #unique marks the mapped property unique: #expected"() {
+        // Neo4j creates a single-property database constraint from this flag, so the map form without a group has
+        // to set it as `unique: true` does, and one member of a composite key must not
+        given:
+        def entity = new Collection()
+        def builder = new DefaultMappingConfigurationBuilder(entity, TestAttribute)
+
+        when:
+        builder.evaluate {
+            email index: true, unique: unique
+        }
+        TestAttribute email = builder.properties['email'] as TestAttribute
+
+        then:
+        email.unique == expected
+        !email.uniqueWithinGroup
+
+        and: 'the other settings of the property are bound as before'
+        email.index
+
+        where:
+        unique                            || expected
+        true                              || true
+        [nulls: 'value']                  || true
+        [nulls: 'skip', group: null]      || true
+        [nulls: 'wildcard', group: []]    || true
+        [group: 'region', nulls: 'value'] || false
+    }
 
     void "mapping property in builder.properties is preserved when target.propertyConfigs has a different instance for the same key"() {
         // Exercises the changed code path in getProperties() directly. When
@@ -192,6 +222,50 @@ class DefaultMappingConfigurationBuilderSpec extends Specification {
         nameConfig != null
         nameConfig.isIndex()
         nameConfig.indexAttributes == [unique: true]
+    }
+
+    void "uniqueNulls with a name or a UniqueNulls selects the reading of nulls of the entity"() {
+        expect:
+        evaluate { uniqueNulls 'value' }.uniqueNulls == UniqueNulls.VALUE
+        evaluate { uniqueNulls "${'Skip'}" }.uniqueNulls == UniqueNulls.SKIP
+        evaluate { uniqueNulls UniqueNulls.DATABASE }.uniqueNulls == UniqueNulls.DATABASE
+        evaluate { name index: true }.uniqueNulls == null
+    }
+
+    void "uniqueNulls that names no reading fails"() {
+        when:
+        evaluate { uniqueNulls 'sometimes' }
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains("'sometimes'")
+    }
+
+    void "uniqueNulls with a map configures a property named uniqueNulls in the mapping and in the constraints"() {
+        given:
+        def entity = new Collection()
+        def builder = new DefaultMappingConfigurationBuilder(entity, TestAttribute)
+
+        when: 'the mapping selects a reading and maps the property, and the constraints constrain it'
+        builder.evaluate {
+            uniqueNulls 'skip'
+            uniqueNulls index: true
+        }
+        builder.evaluate {
+            uniqueNulls nullable: true
+        }
+        TestAttribute config = builder.getProperties()['uniqueNulls'] as TestAttribute
+
+        then:
+        entity.uniqueNulls == UniqueNulls.SKIP
+        config.isIndex()
+        config.isNullable()
+    }
+
+    private static Collection evaluate(Closure mapping) {
+        def entity = new Collection()
+        new DefaultMappingConfigurationBuilder(entity, TestAttribute).evaluate(mapping)
+        return entity
     }
 
     @groovy.transform.CompileStatic

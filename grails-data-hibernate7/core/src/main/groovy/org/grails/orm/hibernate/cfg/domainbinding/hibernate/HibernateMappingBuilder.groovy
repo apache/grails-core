@@ -40,6 +40,7 @@ import org.hibernate.FetchMode
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.config.groovy.MappingConfigurationBuilder
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.ClassPropertyFetcher
@@ -186,6 +187,23 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
 
     void autoTimestamp(boolean b) {
         mapping.autoTimestamp = b
+    }
+
+    /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls 'skip' }
+     * A map or a closure is not a reading: it configures a property named uniqueNulls, as for any other property.
+     */
+    void uniqueNulls(CharSequence reading) {
+        mapping.uniqueNulls(reading)
+    }
+
+    /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls UniqueNulls.SKIP }
+     */
+    void uniqueNulls(UniqueNulls reading) {
+        mapping.uniqueNulls(reading)
     }
 
     void version(boolean isVersioned) {
@@ -351,6 +369,9 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
         if (uniqueVal instanceof Boolean) property.setUnique((boolean) (Boolean) uniqueVal)
         else if (uniqueVal instanceof String) property.setUnique((String) uniqueVal)
         else if (uniqueVal instanceof List) property.setUnique((List<String>) uniqueVal)
+        else if (uniqueVal instanceof Iterable) property.setUnique(((Iterable<?>) uniqueVal).collect { it.toString() })
+        else if (uniqueVal instanceof Object[]) property.setUnique(((Object[]) uniqueVal).collect { it.toString() })
+        else if (uniqueVal instanceof Map) property.setUnique((Map) uniqueVal)
         if (namedArgs.nullable instanceof Boolean) property.nullable = (Boolean) namedArgs.nullable
         if (namedArgs.maxSize instanceof Number) property.maxSize = (Number) namedArgs.maxSize
         if (namedArgs.minSize instanceof Number) property.minSize = (Number) namedArgs.minSize
@@ -385,6 +406,7 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
             Object indexVal = namedArgs['index']
             if (indexVal) cc.index = indexVal
             Object ccUniqueVal = namedArgs['unique']
+            if (ccUniqueVal instanceof Map) ccUniqueVal = ((Map) ccUniqueVal).get('group') ?: true
             if (ccUniqueVal != null) cc.unique = ccUniqueVal
             Object readVal = namedArgs['read']
             if (readVal) cc.read = readVal.toString()

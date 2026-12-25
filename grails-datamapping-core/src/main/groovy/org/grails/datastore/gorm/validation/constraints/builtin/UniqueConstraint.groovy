@@ -26,6 +26,7 @@ import org.springframework.validation.Errors
 
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormRegistry
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.model.MappingContext
@@ -37,7 +38,12 @@ import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.reflect.EntityReflector
 
 /**
- * A constraint that validates for the presence of an existing object (uniqueness)
+ * A constraint that validates for the presence of an existing object (uniqueness).
+ *
+ * <p>The parameter is {@code true}, the name of one property or a list of property names that group the constraint,
+ * or a map {@code [group: ..., nulls: ...]}. A {@code null} in the constrained property or in its group is read as the
+ * {@code nulls} option says, else as the mapping of the entity says ({@code uniqueNulls}, which
+ * {@code grails.gorm.default.mapping} supplies for every entity), else as {@link UniqueNulls#WILDCARD}.</p>
  *
  * @author Graeme Rocher
  * @since 6.0
@@ -48,31 +54,88 @@ class UniqueConstraint extends AbstractConstraint {
 
     public static final String NAME = 'unique'
 
+    public static final String GROUP = 'group'
+
+    public static final String NULLS = 'nulls'
+
     protected List group = []
+
+    /** The reading the constraint asks for, or {@code null} to follow the mapping of the entity. */
+    protected UniqueNulls nulls
+
+    private final UniqueNullsResolver resolver
 
     UniqueConstraint(Class<?> constraintOwningClass, String constraintPropertyName, Object constraintParameter, MessageSource messageSource) {
         super(constraintOwningClass, constraintPropertyName, constraintParameter, messageSource)
-        if (constraintParameter instanceof Iterable) {
-            for (property in ((Iterable) constraintParameter)) {
+        Object groupParameter = constraintParameter
+        if (constraintParameter instanceof Map) {
+            groupParameter = ((Map) constraintParameter).get(GROUP)
+            nulls = UniqueNulls.of(((Map) constraintParameter).get(NULLS))
+        }
+        if (groupParameter instanceof Iterable) {
+            for (property in ((Iterable) groupParameter)) {
                 group.add(property.toString())
             }
         }
-        else if (constraintParameter instanceof CharSequence) {
-            group.add(constraintParameter.toString())
+        else if (groupParameter instanceof Object[]) {
+            for (property in ((Object[]) groupParameter)) {
+                group.add(property.toString())
+            }
         }
+        else if (groupParameter instanceof CharSequence) {
+            group.add(groupParameter.toString())
+        }
+        resolver = new UniqueNullsResolver(constraintOwningClass, nulls)
     }
 
     @Override
     protected Object validateParameter(Object constraintParameter) {
         if (constraintParameter instanceof Boolean) {
             return constraintParameter
-        } else {
-            return constraintParameter instanceof Iterable || constraintParameter instanceof CharSequence
         }
+        if (constraintParameter instanceof Map) {
+            Map options = (Map) constraintParameter
+            Object groupOption = options.get(GROUP)
+            // an empty map is falsy, so the constraint would validate nothing without a word
+            boolean knownKeys = !options.isEmpty() && options.keySet().every { it == GROUP || it == NULLS }
+            boolean validGroup = groupOption == null || isGroup(groupOption)
+            if (!knownKeys || !validGroup) {
+                throw new IllegalArgumentException("The unique constraint of [${constraintOwningClass.name}.${constraintPropertyName}] takes a map with a '${GROUP}' (a property name or a list of them) and a '${NULLS}' option, not ${options}")
+            }
+            UniqueNulls.of(options.get(NULLS))
+            return options
+        }
+        // importFrom recreates the constraint from this parameter. Keep the group, not just its presence.
+        return isGroup(constraintParameter) ? (constraintParameter ?: true) : false
+    }
+
+    /**
+     * A group is a property name, or a collection or array of them.
+     */
+    private static boolean isGroup(Object value) {
+        value instanceof Iterable || value instanceof Object[] || value instanceof CharSequence
+    }
+
+    /**
+     * The constrained property is checked when it is {@code null}, since whether a {@code null} is a duplicate
+     * depends on the reading of nulls.
+     */
+    @Override
+    protected boolean skipNullValues() {
+        return false
     }
 
     @Override
     protected void processValidate(Object target, Object propertyValue, Errors errors) {
+        // a null constrained value is not a value to be unique, unless nulls are values; this is decided before the
+        // entity is looked at, as the constraint did when a null value never reached it
+        UniqueNullsResolver.Reading reading = null
+        if (propertyValue == null) {
+            reading = resolver.resolve(target)
+            if (!reading.strategy.matchesNull()) {
+                return
+            }
+        }
 
         DetachedCriteria detachedCriteria = new DetachedCriteria(constraintOwningClass)
 
@@ -116,7 +179,7 @@ class UniqueConstraint extends AbstractConstraint {
 
         PersistentProperty persistentProperty = targetEntity.getPropertyByName(constraintPropertyName)
         boolean isToOne = persistentProperty instanceof ToOne
-        if (isToOne) {
+        if (isToOne && propertyValue != null) {
             PersistentEntity association = ((Association) persistentProperty).getAssociatedEntity()
             if (!association.mappingContext.proxyHandler.isProxy(propertyValue)) {
                 def associationId = association.reflector.getIdentifier(propertyValue)
@@ -129,60 +192,78 @@ class UniqueConstraint extends AbstractConstraint {
             }
         }
 
-        if (constraintParameter) {
-            boolean shouldValidate = true
-            final ProxyHandler proxyHandler = targetEntity.getMappingContext().proxyHandler
-            detachedCriteria = detachedCriteria.build {
-                eq(constraintPropertyName, propertyValue)
-                if (!group.isEmpty()) {
-                    for (prop in group) {
-                        String propName = prop.toString()
-                        def value = reflector.getProperty(target, propName)
-                        if (value != null) {
-                            PersistentProperty associated = targetEntity.getPropertyByName(propName)
-                            if (associated instanceof ToOne) {
-                                // We are merely verifying that the object is not transient here
-                                def associationId
-                                if (proxyHandler.isProxy(value)) {
-                                    associationId = proxyHandler.getIdentifier(value)
-                                } else {
-                                    associationId = ((Association) associated).getAssociatedEntity().getReflector().getIdentifier(value)
-                                }
-                                if (associationId == null) {
-                                    // no need to validate since this group association is unsaved
-                                    shouldValidate = false
+        if (!constraintParameter) {
+            return
+        }
 
-                                    // we aren't validating, so no point continuing
-                                    continue
-                                }
-                            }
-                            eq(propName, value)
-                        }
-                    }
-                }
-            }.id()
+        Map<String, Object> key = [:]
+        key.put(constraintPropertyName, propertyValue)
+        for (prop in group) {
+            key.put(prop.toString(), reflector.getProperty(target, prop.toString()))
+        }
 
-            if (shouldValidate) {
-                def existingId = detachedCriteria.get()
-                if (existingId != null) {
-                    // We are merely verifying that the object is not transient here
-                    def targetId
-                    if (proxyHandler.isProxy(target)) {
-                        if (proxyHandler.isInitialized(target)) {
-                            targetId = reflector.getIdentifier(proxyHandler.unwrap(target))
-                        } else {
-                            targetId = proxyHandler.getIdentifier(target)
-                        }
-                    } else {
-                        targetId = reflector.getIdentifier(target)
-                    }
-                    if (targetId != existingId) {
-                        def args = [constraintPropertyName, constraintOwningClass, propertyValue] as Object[]
-                        rejectValue(target, errors, 'unique', args, getDefaultMessage('default.not.unique.message'))
-                    }
-                }
+        Map<String, Object> conditions = key
+        if (key.containsValue(null)) {
+            reading = reading ?: resolver.resolve(target)
+            conditions = UniqueKey.conditions(reading.strategy, constraintPropertyName, key)
+            if (conditions == null) {
+                return
+            }
+            if (reading.connection != null) {
+                detachedCriteria = detachedCriteria.withConnection(reading.connection)
             }
         }
+
+        ProxyHandler proxyHandler = targetEntity.getMappingContext().proxyHandler
+        for (Map.Entry<String, Object> condition in conditions.entrySet()) {
+            if (condition.key != constraintPropertyName && condition.value != null &&
+                    isUnsaved(targetEntity.getPropertyByName(condition.key), condition.value, proxyHandler)) {
+                return
+            }
+        }
+
+        Map<String, Object> lookup = conditions
+        detachedCriteria = detachedCriteria.build {
+            for (Map.Entry<String, Object> condition in lookup.entrySet()) {
+                if (condition.value == null) {
+                    isNull(condition.key)
+                } else {
+                    eq(condition.key, condition.value)
+                }
+            }
+        }.id()
+
+        def existingId = detachedCriteria.get()
+        if (existingId != null) {
+            // We are merely verifying that the object is not transient here
+            def targetId
+            if (proxyHandler.isProxy(target)) {
+                if (proxyHandler.isInitialized(target)) {
+                    targetId = reflector.getIdentifier(proxyHandler.unwrap(target))
+                } else {
+                    targetId = proxyHandler.getIdentifier(target)
+                }
+            } else {
+                targetId = reflector.getIdentifier(target)
+            }
+            if (targetId != existingId) {
+                def args = [constraintPropertyName, constraintOwningClass, propertyValue] as Object[]
+                rejectValue(target, errors, 'unique', args, getDefaultMessage('default.not.unique.message'))
+            }
+        }
+    }
+
+    /**
+     * Whether a property of the group holds an association that is not saved yet, which no stored row can reference.
+     */
+    private static boolean isUnsaved(PersistentProperty property, Object value, ProxyHandler proxyHandler) {
+        if (!(property instanceof ToOne)) {
+            return false
+        }
+        if (proxyHandler.isProxy(value)) {
+            return proxyHandler.getIdentifier(value) == null
+        }
+        ((Association) property).getAssociatedEntity().getReflector().getIdentifier(value) == null
     }
 
     @Override
