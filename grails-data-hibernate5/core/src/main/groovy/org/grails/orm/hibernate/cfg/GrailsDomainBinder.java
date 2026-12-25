@@ -552,8 +552,33 @@ public class GrailsDomainBinder implements MetadataContributor {
     private String getMultiTenantFilterCondition(String sessionFactoryBeanName, PersistentEntity referenced) {
         TenantId tenantId = referenced.getTenantId();
         if (tenantId != null) {
-            String defaultColumnName = getDefaultColumnName(tenantId, sessionFactoryBeanName);
-            return ":tenantId = " + defaultColumnName;
+            // A property a subclass inherits is bound once, by the topmost class that has it, so the column is the
+            // one that class maps, whatever column the subclass's own mapping names for it
+            PersistentProperty bound = tenantId;
+            for (PersistentEntity parent = referenced.getParentEntity(); parent != null; parent = parent.getParentEntity()) {
+                PersistentProperty declared = parent.getPropertyByName(tenantId.getName());
+                if (declared != null) {
+                    bound = declared;
+                }
+            }
+            // The column the mapping gives the tenant id, its own or the one a '*' entry gives every property, or else
+            // the default one, named as the binder's Column names it, so that a quoted name, such as [firm_id], is
+            // quoted for the dialect instead of sent as written. A tenant id mapped to several columns has no one column
+            // to compare, so it keeps the default one instead of failing
+            PropertyConfig config = getPropertyConfig(bound);
+            String columnName;
+            if (config != null && config.getColumns().size() > 1) {
+                columnName = getDefaultColumnName(bound, sessionFactoryBeanName);
+            }
+            else {
+                // An enum without a user type is bound by bindEnumType, which reads only the property's own entry, so a
+                // '*' column does not reach it; any other property takes the column config the binder resolves
+                boolean boundAsEnum = bound.getType().isEnum() && getUserType(bound) == null;
+                ColumnConfig column = !boundAsEnum && config != null && !config.getColumns().isEmpty() ?
+                        config.getColumns().get(0) : null;
+                columnName = getColumnNameForPropertyAndPath(bound, EMPTY_PATH, column, sessionFactoryBeanName);
+            }
+            return ":tenantId = " + new Column(columnName).getQuotedName();
         }
         else {
             return null;
