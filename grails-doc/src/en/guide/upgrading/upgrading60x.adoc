@@ -1664,6 +1664,18 @@ As of Grails 7.0.19, with GORM for Hibernate 5 and `SCHEMA` multi-tenancy, a ten
 
 The exception is still Hibernate's `MappingException`, at startup and from `addTenantForSchema`, with the original as its cause, so no code has to change. No application that started on 7.0.18 stops starting, and none that failed starts. A `hasOne` keeps the message of Hibernate, `persistent class not known`. Make the target `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
 
+==== A cascadeValidate that names no mode is refused when the mapping is read
+
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.19, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. This holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`.
+
+Before, such a value was not checked when the mapping was read:
+
+* On an association, `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` when validation reached it: at every validation of the owner of a `hasMany`, and whenever a to-one was set. Such an application now fails at startup instead.
+* Where validation never reached the value, the application ran, and now fails to start: on a to-one that was null at every validation, on an entity that was never validated or was validated with `deepValidate: false`, and on the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
+* A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
+
+Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
+
 ==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
 
 With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,
