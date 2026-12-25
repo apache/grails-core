@@ -189,6 +189,27 @@ class SimpleDataBinderNumberTextSpec extends Specification {
         'bigDecimals'     | ['1.5', '1' * 1000]  | [new BigDecimal('1.5'), new BigDecimal('1' * 1000)]
     }
 
+    void "a text of a million digits is not converted"() {
+        given: 'a text that would take about 15 seconds to convert to a BigDecimal and more to a BigInteger'
+        final binder = new SimpleDataBinder()
+        final bindingErrors = []
+        final listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                bindingErrors << error
+            }
+        }
+        final digits = '7' * 1_000_000
+        final texts = new NumberTexts()
+
+        when:
+        binder.bind(texts, new SimpleMapDataBindingSource([bigDecimalValue: digits, bigIntegerValue: digits]), listener)
+
+        then:
+        texts.bigDecimalValue == null
+        texts.bigIntegerValue == null
+        bindingErrors*.propertyName.sort() == ['bigDecimalValue', 'bigIntegerValue']
+    }
+
     void "a text of more than 1000 characters is bound to a property of another type as before"() {
         given:
         final binder = new SimpleDataBinder()

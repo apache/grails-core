@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-inheritanceStrategies]]
-== Inheritance Strategies
 
 GORM supports three Hibernate inheritance mapping strategies.
 
-=== Table-per-Hierarchy (Default)
+===== Table-per-Hierarchy (Default)
 
 All classes in the hierarchy are stored in a single table. A discriminator column distinguishes rows for each subclass. This is the default:
 
@@ -55,7 +53,7 @@ class Content {
 }
 ----
 
-==== Customising the Discriminator
+====== Customising the Discriminator
 
 [source,groovy]
 ----
@@ -87,7 +85,7 @@ static mapping = {
 }
 ----
 
-=== Table-per-Subclass
+===== Table-per-Subclass
 
 Each subclass has its own table containing only the subclass-specific columns, joined to the parent table via a foreign key:
 
@@ -107,7 +105,7 @@ class BlogPost extends Content {
 ----
 <1> Disables single-table strategy; Hibernate will use joined subclass tables.
 
-=== Table-per-Concrete-Class
+===== Table-per-Concrete-Class
 
 Each concrete class has its own standalone table with all columns (inherited + its own). There is no shared parent table:
 

@@ -34,6 +34,11 @@ final class BigDecimalScaleCheck {
      * it, such as {@code 1e-1001} or {@code 1e1001}, is not bound, nor is a list, an array or a map that holds one at
      * any depth: the property gets a binding error, as it does for a value that cannot be converted. Such a number is
      * not converted either, and no domain class instance is looked up by it.
+     * <p>
+     * Converting a {@code BigDecimal} to a {@code Long}, an {@code Integer} or a {@code BigInteger}, or rounding it
+     * with {@code setScale}, takes time that grows faster than its scale: on JDK 17 about four seconds for
+     * {@code 1e-9999999}, and minutes for {@code 1e-99999999}. A JSON request body passes such a number to the binder
+     * as a {@code BigDecimal}, so without the limit a body of about 20 bytes held a request thread for minutes.
      */
     static final int MAX_SCALE = 1000
 
