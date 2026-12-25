@@ -19,9 +19,6 @@
 
 package org.grails.datastore.gorm.validation.constraints.builtin
 
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
-
 import groovy.transform.CompileStatic
 
 import org.springframework.context.MessageSource
@@ -29,7 +26,9 @@ import org.springframework.validation.Errors
 
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormRegistry
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
+import org.grails.datastore.mapping.core.connections.ConnectionSourcesSupport
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -48,22 +47,6 @@ import org.grails.datastore.mapping.reflect.EntityReflector
  */
 @CompileStatic
 class UniqueConstraint extends AbstractConstraint {
-
-    // package-private in GormRegistry, so that the patch line adds no public method; read once, and the class does not
-    // load when it is missing
-    private static final Method CURRENT_CONNECTION = GormRegistry.getDeclaredMethod('currentConnection', Class)
-
-    static {
-        CURRENT_CONNECTION.accessible = true
-    }
-
-    private static String currentConnection(Class<?> entity) {
-        try {
-            return (String) CURRENT_CONNECTION.invoke(null, entity)
-        } catch (InvocationTargetException e) {
-            throw e.cause ?: e
-        }
-    }
 
     public static final String NAME = 'unique'
 
@@ -97,8 +80,7 @@ class UniqueConstraint extends AbstractConstraint {
 
         MappingContext mappingContext = detachedCriteria.getPersistentEntity()
                                                         .getMappingContext()
-        Class<?> targetClass = mappingContext.getProxyHandler().getProxiedClass(target)
-        PersistentEntity targetEntity = mappingContext.getPersistentEntity(targetClass.getName())
+        PersistentEntity targetEntity = mappingContext.getPersistentEntity(mappingContext.getProxyHandler().getProxiedClass(target).getName())
 
         // Determine the GORM class that actually defines this field
         Class<?> constraintClass = constraintOwningClass
@@ -114,10 +96,14 @@ class UniqueConstraint extends AbstractConstraint {
         }
 
         // Re-create the detached criteria based on the new constraint class
-        // The check runs on the connection the unqualified calls on the class of the validated instance are routed to: inside
-        // a connection block that of the block, else the default connection. The class that declares the property is queried,
-        // but a subclass may be routed where its parent is not.
-        detachedCriteria = new DetachedCriteria(constraintClass).withConnection(currentConnection(targetClass))
+        detachedCriteria = new DetachedCriteria(constraintClass)
+        // a save or a validation that names a connection, such as book.third.save(), checks that connection
+        // and an entity that is not mapped to it, such as a child of the saved instance that validation cascades to, is
+        // checked on its own connection
+        String namedConnection = ValidationConnection.current()
+        if (namedConnection != null && targetEntity != null && ConnectionSourcesSupport.usesConnectionSource(targetEntity, namedConnection)) {
+            detachedCriteria = detachedCriteria.withConnection(namedConnection)
+        }
 
         if (targetEntity == null) {
             throw new IllegalStateException("Cannot validate object [$target]. It is not a persistent entity")

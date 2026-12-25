@@ -56,6 +56,95 @@ class UniqueConstraintConnectionScopeHibernate7Spec extends Specification {
         UnqScopeEntity.third.withNewTransaction { UnqScopeEntity.third.executeUpdate('delete from UnqScopeEntity') }
     }
 
+    void 'a save through the default connection leaves the queries of a validator on the connection of the block'() {
+        given: 'one row of the validated class on the second connection only'
+        UnqScopeChecked.second.withNewTransaction {
+            new UnqScopeChecked(name: 'other').second.save(validate: false, flush: true)
+        }
+        UnqScopeChecked.outcome = 'accepts'
+        UnqScopeChecked.seenOfItself = null
+
+        when:
+        UnqScopeChecked.withNewSession {
+            UnqScopeChecked.second.withNewSession {
+                UnqScopeChecked.DEFAULT.save(new UnqScopeChecked(name: 'free'))
+            }
+        }
+
+        then: 'the validator counted the rows of the second connection'
+        UnqScopeChecked.seenOfItself == 1
+
+        cleanup:
+        UnqScopeChecked.second.withNewTransaction { UnqScopeChecked.second.executeUpdate('delete from UnqScopeChecked') }
+        UnqScopeChecked.withNewTransaction { UnqScopeChecked.executeUpdate('delete from UnqScopeChecked') }
+    }
+
+    void 'a changed child is checked at the flush on the connection of the session that flushes it'() {
+        given: 'a title held on the second connection only, and an author with a book on the default connection'
+        UnqScopeBook.second.withNewTransaction {
+            new UnqScopeBook(title: 'taken').second.save(validate: false, flush: true)
+        }
+        Long id = UnqScopeAuthor.withNewTransaction {
+            UnqScopeAuthor author = new UnqScopeAuthor(name: 'author')
+            author.addToBooks(new UnqScopeBook(title: 'first'))
+            author.save(flush: true, failOnError: true).id
+        }
+
+        when: 'the author of the default connection is saved inside a block of the second'
+        UnqScopeAuthor.withNewTransaction {
+            UnqScopeAuthor author = UnqScopeAuthor.get(id)
+            author.books.first().title = 'taken'
+            UnqScopeBook.second.withNewSession {
+                author.save(flush: true)
+            }
+        }
+
+        then:
+        UnqScopeAuthor.withNewSession { UnqScopeAuthor.get(id).books.first().title } == 'taken'
+    }
+
+    void 'a flush of the default connection inside a block of the second checks the default connection'() {
+        given: 'a title held on the second connection only, and a book on the default connection'
+        UnqScopeBook.second.withNewTransaction {
+            new UnqScopeBook(title: 'taken').second.save(validate: false, flush: true)
+        }
+        Long id = UnqScopeBook.withNewTransaction { new UnqScopeBook(title: 'first').save(flush: true, failOnError: true).id }
+
+        when: 'the session of the default connection is flushed inside a block of the second'
+        UnqScopeBook.withNewSession { session ->
+            UnqScopeBook.withTransaction {
+                UnqScopeBook.get(id).title = 'taken'
+                UnqScopeBook.second.withNewSession {
+                    session.flush()
+                }
+            }
+        }
+
+        then:
+        UnqScopeBook.withNewSession { UnqScopeBook.get(id).title } == 'taken'
+    }
+
+    void 'a flush of the default connection inside a block of the second rejects a duplicate of the default connection'() {
+        given: 'two books on the default connection only'
+        Long id = UnqScopeBook.withNewTransaction {
+            new UnqScopeBook(title: 'taken').save(flush: true, failOnError: true)
+            new UnqScopeBook(title: 'first').save(flush: true, failOnError: true).id
+        }
+
+        when:
+        UnqScopeBook.withNewSession { session ->
+            UnqScopeBook.withTransaction {
+                UnqScopeBook.get(id).title = 'taken'
+                UnqScopeBook.second.withNewSession {
+                    session.flush()
+                }
+            }
+        }
+
+        then: 'the update is vetoed'
+        UnqScopeBook.withNewSession { UnqScopeBook.get(id).title } == 'first'
+    }
+
     void 'a duplicate that exists only on the connection of the block is rejected inside the block'() {
         given: 'a row on the second connection only'
         UnqScopeEntity.second.withNewTransaction {
@@ -397,6 +486,7 @@ class UnqScopeLookup {
 class UnqScopeChecked {
 
     static Integer seen
+    static Integer seenOfItself
     static String outcome = 'accepts'
 
     String name
@@ -404,6 +494,7 @@ class UnqScopeChecked {
     static constraints = {
         name(unique: true, validator: { String value, UnqScopeChecked checked ->
             UnqScopeChecked.seen = UnqScopeLookup.count()
+            UnqScopeChecked.seenOfItself = UnqScopeChecked.count()
             if (UnqScopeChecked.outcome == 'throws') {
                 throw new IllegalStateException('the validator failed')
             }

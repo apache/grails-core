@@ -28,6 +28,7 @@ import org.springframework.validation.ObjectError
 import org.springframework.validation.Validator
 
 import org.grails.datastore.gorm.GormValidationApi
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.gorm.validation.CascadingValidator
 import org.grails.datastore.mapping.engine.event.ValidationEvent
 import org.grails.datastore.mapping.reflect.ClassUtils
@@ -76,7 +77,8 @@ abstract class AbstractHibernateGormValidationApi<D> extends GormValidationApi<D
 
         evict = ClassUtils.getBooleanFromMap(ARGUMENT_EVICT, arguments)
 
-        fireEvent(instance, validatedFieldsList)
+        // the listeners of the event run on the connection this API names, as the validation does
+        ValidationConnection.call(datastore, instance) { fireEvent(instance, validatedFieldsList) }
 
         hibernateTemplate.execute { Session session ->
 
@@ -84,7 +86,7 @@ abstract class AbstractHibernateGormValidationApi<D> extends GormValidationApi<D
             applyManualFlush(session)
             try {
                 // on the connection this API names, which a connection block around the call does not decide
-                ConnectionCheck.inConnection(this) {
+                ValidationConnection.call(datastore, instance) {
                     if (validator instanceof CascadingValidator) {
                         ((CascadingValidator) validator).validate(instance, errors, deepValidate)
                     } else if (validator instanceof grails.gorm.validation.CascadingValidator) {

@@ -267,37 +267,37 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     D save(D instance) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).save(instance) }
+        registry.findInstanceApi(persistentClass, qualifier).save(instance)
     }
 
     @Override
     D insert(D instance) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).insert(instance) }
+        registry.findInstanceApi(persistentClass, qualifier).insert(instance)
     }
 
     @Override
     D insert(D instance, Map params) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).insert(instance, params) }
+        registry.findInstanceApi(persistentClass, qualifier).insert(instance, params)
     }
 
     @Override
     D merge(D instance) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).merge(instance) }
+        registry.findInstanceApi(persistentClass, qualifier).merge(instance)
     }
 
     @Override
     D merge(D instance, Map params) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).merge(instance, params) }
+        registry.findInstanceApi(persistentClass, qualifier).merge(instance, params)
     }
 
     @Override
     D save(D instance, boolean validate) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).save(instance, validate) }
+        registry.findInstanceApi(persistentClass, qualifier).save(instance, validate)
     }
 
     @Override
     D save(D instance, Map params) {
-        inConnectionScope { registry.findInstanceApi(persistentClass, qualifier).save(instance, params) }
+        registry.findInstanceApi(persistentClass, qualifier).save(instance, params)
     }
 
     @Override

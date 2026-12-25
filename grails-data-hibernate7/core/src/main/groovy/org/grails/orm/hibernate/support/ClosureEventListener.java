@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 
+import groovy.lang.Closure;
 import groovy.lang.GroovySystem;
 import groovy.lang.MetaClass;
 
@@ -66,6 +67,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.grails.datastore.gorm.GormValidateable;
+import org.grails.datastore.gorm.internal.ValidationConnection;
 import org.grails.datastore.gorm.support.BeforeValidateHelper.BeforeValidateEventTriggerCaller;
 import org.grails.datastore.gorm.support.EventTriggerCaller;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
@@ -238,9 +240,19 @@ public class ClosureEventListener
         beforeValidateEventListener.call(event.getEntityObject(), event.getValidatedFields());
     }
 
+    private boolean validatedOnItsConnection(final GormValidateable validateable) {
+        // on the connection of the session that raised the event, which the validate API of the default connection would not name
+        return ValidationConnection.callPinned(ValidationConnection.current(), validateable, new Closure<Boolean>(this) {
+            @Override
+            public Boolean call() {
+                return validateable.validate(validateParams);
+            }
+        });
+    }
+
     protected boolean doValidate(Object entity) {
         GormValidateable validateable = (GormValidateable) entity;
-        if (!validateable.shouldSkipValidation() && !validateable.validate(validateParams)) {
+        if (!validateable.shouldSkipValidation() && !validatedOnItsConnection(validateable)) {
             if (failOnErrorEnabled) {
                 throw ValidationException.newInstance(
                         "Validation error whilst flushing entity [" +

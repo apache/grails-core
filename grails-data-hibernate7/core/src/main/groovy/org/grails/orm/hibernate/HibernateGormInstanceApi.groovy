@@ -61,6 +61,7 @@ import org.springframework.validation.Validator
 
 import grails.gorm.validation.CascadingValidator
 import org.grails.datastore.gorm.GormInstanceApi
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.gorm.GormValidateable
 import org.grails.datastore.gorm.internal.RefreshLockArguments
 import org.grails.datastore.mapping.core.Datastore
@@ -139,10 +140,11 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             Errors errors = HibernateRuntimeUtils.setupErrorsProperty(target)
 
             if (validator) {
-                datastore.applicationEventPublisher?.publishEvent new ValidationEvent(datastore, target)
+                // on the connection this API names, which a connection block around the save does not decide, and the
+                // listeners of the event run on it too: one that checks the target checks that connection
+                ValidationConnection.call(datastore, target) {
+                    datastore.applicationEventPublisher?.publishEvent new ValidationEvent(datastore, target)
 
-                // on the connection this API names, which a connection block around the save does not decide
-                ConnectionCheck.inConnection(this) {
                     if (validator instanceof CascadingValidator) {
                         ((CascadingValidator) validator).validate target, errors, deepValidate
                     } else if (validator instanceof org.grails.datastore.gorm.validation.CascadingValidator) {
