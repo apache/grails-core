@@ -96,6 +96,28 @@ class Neo4jProjectionResultsSpec extends Specification {
         new Neo4jProjectionResults(book, session).read(rows(['n.title', 'n.pages'], [[scalar('Dune'), scalar(412)]]), 2) == ['Dune', 412]
     }
 
+    void "a single projection whose values are lists reads as one list of all their elements"() {
+        expect:
+        new Neo4jProjectionResults(book, session).read(rows(['n.tags'], [[scalar(['a', 'b'])], [scalar(['c'])]]), 1) == ['a', 'b', 'c']
+    }
+
+    void "a projected to-one association next to a value reads as the entity and the value, row by row"() {
+        given:
+        Node first = Mock()
+        Node second = Mock()
+        ProjectedAuthor herbert = new ProjectedAuthor(name: 'Herbert')
+        ProjectedAuthor austen = new ProjectedAuthor(name: 'Austen')
+        Result result = rows(['author_0', 'n.title'], [
+                [Mock(Value) { type() >> nodeType; asNode() >> first }, scalar('Dune')],
+                [Mock(Value) { type() >> nodeType; asNode() >> second }, scalar('Emma')]])
+        session.getEntityPersister(ProjectedAuthor) >> persister
+        persister.unmarshallOrFromCache(_, [(CypherBuilder.NODE_DATA): first]) >> herbert
+        persister.unmarshallOrFromCache(_, [(CypherBuilder.NODE_DATA): second]) >> austen
+
+        expect:
+        new Neo4jProjectionResults(book, session).read(result, 2) == [[herbert, 'Dune'], [austen, 'Emma']]
+    }
+
     void "a projected to-one association reads as the entity of its node"() {
         given:
         Node node = Mock()

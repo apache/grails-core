@@ -23,6 +23,7 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 import grails.gorm.annotation.Entity
+import grails.neo4j.Relationship
 import org.grails.datastore.gorm.neo4j.CypherBuilder
 import org.grails.datastore.gorm.neo4j.GraphPersistentEntity
 import org.grails.datastore.gorm.neo4j.Neo4jMappingContext
@@ -32,8 +33,10 @@ import org.grails.datastore.mapping.query.Query
 class Neo4jOrderAndLimitsSpec extends Specification {
 
     @Shared
-    GraphPersistentEntity entity = (GraphPersistentEntity) new Neo4jMappingContext(new Neo4jConnectionSourceSettings())
-            .addPersistentEntity(OrderedBook)
+    Neo4jMappingContext mappingContext = new Neo4jMappingContext(new Neo4jConnectionSourceSettings(), OrderedBook, OrderedReader, OrderedLoan)
+
+    @Shared
+    GraphPersistentEntity entity = (GraphPersistentEntity) mappingContext.getPersistentEntity(OrderedBook.name)
 
     @Unroll
     void "orders #orders, offset #offset and max #max give [#clause] with parameters #parameters"() {
@@ -59,6 +62,22 @@ class Neo4jOrderAndLimitsSpec extends Specification {
         [Query.Order.asc('title')]                     | 5      | 10   || ' ORDER BY n.title ASC SKIP $1 LIMIT $2' | ['1': 5, '2': 10]
     }
 
+    void "a relationship entity is ordered by the properties of its start node"() {
+        given:
+        GraphPersistentEntity relationship = (GraphPersistentEntity) mappingContext.getPersistentEntity(OrderedLoan.name)
+
+        expect:
+        new Neo4jOrderAndLimits(relationship).build([Query.Order.asc('title')], null, null, new CypherBuilder(':OrderedBook')) == ' ORDER BY from.title ASC'
+    }
+
+    void "an assigned identifier is ordered by as the property that stores it"() {
+        given:
+        GraphPersistentEntity assigned = (GraphPersistentEntity) mappingContext.getPersistentEntity(OrderedReader.name)
+
+        expect:
+        new Neo4jOrderAndLimits(assigned).build([Query.Order.desc('id')], null, null, new CypherBuilder(':OrderedReader')) == ' ORDER BY n.id DESC'
+    }
+
     void "the offset and the limit take the next parameter numbers of the query"() {
         given:
         CypherBuilder builder = new CypherBuilder(':OrderedBook')
@@ -74,4 +93,18 @@ class Neo4jOrderAndLimitsSpec extends Specification {
 class OrderedBook {
     String title
     Integer pages
+}
+
+@Entity
+class OrderedReader {
+    String id
+    String name
+    static mapping = {
+        id generator: 'assigned'
+    }
+}
+
+@Entity
+class OrderedLoan implements Relationship<OrderedBook, OrderedReader> {
+    Integer days
 }

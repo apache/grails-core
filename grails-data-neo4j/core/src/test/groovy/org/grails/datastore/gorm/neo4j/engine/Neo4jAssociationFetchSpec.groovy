@@ -27,6 +27,7 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 import grails.gorm.annotation.Entity
+import grails.neo4j.Relationship
 import org.grails.datastore.gorm.neo4j.CypherBuilder
 import org.grails.datastore.gorm.neo4j.GraphPersistentEntity
 import org.grails.datastore.gorm.neo4j.Neo4jMappingContext
@@ -36,7 +37,7 @@ class Neo4jAssociationFetchSpec extends Specification {
 
     @Shared
     Neo4jMappingContext mappingContext = new Neo4jMappingContext(new Neo4jConnectionSourceSettings(),
-            FetchPlain, FetchAuthor, FetchLazyAuthor, FetchBook, FetchShelf, FetchSpecialShelf, FetchAddress, FetchPerson)
+            FetchPlain, FetchAuthor, FetchLazyAuthor, FetchBook, FetchShelf, FetchSpecialShelf, FetchAddress, FetchPerson, FetchCeleb, FetchFilm, FetchCast, FetchTagged)
 
     private String cypher(Class type, Map<String, FetchType> fetch = [:]) {
         GraphPersistentEntity entity = (GraphPersistentEntity) mappingContext.getPersistentEntity(type.name)
@@ -84,6 +85,39 @@ class Neo4jAssociationFetchSpec extends Specification {
         expect:
         cypher(FetchShelf).endsWith('RETURN n as data\n, curatorIds, ownerIds')
         cypher(FetchSpecialShelf).endsWith('RETURN n as data\n, curatorIds, ownerIds')
+    }
+
+    void "the whole statement names each relationship after the position of its association"() {
+        expect:
+        cypher(FetchSpecialShelf, [books: FetchType.EAGER]) == 'MATCH (n:FetchSpecialShelf) \n' +
+                'OPTIONAL MATCH(n)-[r0:BOOKS]->(booksNode:FetchBook) WITH n, collect(DISTINCT booksNode) as booksNodes \n' +
+                'OPTIONAL MATCH(n)-[r1:CURATOR]->(curatorNode:FetchAuthor) WITH n, booksNodes, collect(DISTINCT ID(curatorNode)) as curatorIds \n' +
+                'OPTIONAL MATCH(n)-[r2:OWNER]->(ownerNode:FetchAuthor) WITH n, booksNodes, curatorIds, collect(DISTINCT ID(ownerNode)) as ownerIds ' +
+                'RETURN n as data\n, booksNodes, curatorIds, ownerIds'
+    }
+
+    void "an eager association to a relationship entity also returns the relationships"() {
+        expect:
+        cypher(FetchCeleb, [appearances: FetchType.EAGER]) == 'MATCH (n:FetchCeleb) \n' +
+                'OPTIONAL MATCH(n)-[r0]->(appearancesNode:FetchFilm) WITH n, collect(DISTINCT appearancesNode) as appearancesNodes, collect(r0) as appearancesRels ' +
+                'RETURN n as data\n, appearancesNodes, appearancesRels'
+    }
+
+    void "a collection of simple values adds no column, as it is stored on the node"() {
+        expect:
+        cypher(FetchTagged) == 'MATCH (n:FetchTagged) RETURN n as data\n'
+    }
+
+    void "an association the query gives no fetch type for is read as not eager"() {
+        given:
+        GraphPersistentEntity entity = (GraphPersistentEntity) mappingContext.getPersistentEntity(FetchBook.name)
+        CypherBuilder builder = new CypherBuilder(entity.labelsAsString)
+
+        when:
+        new Neo4jAssociationFetch(entity, { String name -> null } as Function<String, FetchType>).addTo(builder)
+
+        then:
+        builder.build().endsWith('WITH n, collect(DISTINCT ID(authorNode)) as authorIds RETURN n as data\n, authorIds')
     }
 
     void "an embedded association adds no column, as its properties are stored on the node"() {
@@ -140,4 +174,26 @@ class FetchPerson {
     String name
     FetchAddress address
     static embedded = ['address']
+}
+
+@Entity
+class FetchCeleb {
+    String name
+    static hasMany = [appearances: FetchCast]
+}
+
+@Entity
+class FetchFilm {
+    String title
+}
+
+@Entity
+class FetchCast implements Relationship<FetchCeleb, FetchFilm> {
+    String role
+}
+
+@Entity
+class FetchTagged {
+    String name
+    static hasMany = [tags: String]
 }
