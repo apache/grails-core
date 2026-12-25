@@ -354,14 +354,16 @@ public abstract class AbstractHibernateDatastore extends AbstractDatastore imple
                 }
             }
         } catch (Exception e) {
-            LOG.debug("Could not determine H2 MODE from information_schema.settings: {}", e.getMessage());
+            LOG.debug("Could not determine H2 MODE from INFORMATION_SCHEMA.SETTINGS: {}", e.getMessage());
         }
         return null;
     }
 
     private String readH2Mode(Connection connection) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
-                     "select setting_value from information_schema.settings where setting_name = 'MODE'");
+                     // upper case and unquoted: found whether the database folds identifiers to upper case, to lower
+                     // case or, with DATABASE_TO_UPPER=FALSE, keeps them as written
+                     "SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'");
              ResultSet rs = ps.executeQuery()) {
             return rs.next() ? rs.getString(1) : null;
         }
