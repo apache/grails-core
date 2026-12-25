@@ -2014,6 +2014,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## `unique` constraint on a domain class mapped to several connections
+
+- **The `unique` constraint checks the connection a save runs on.** For a domain class mapped to several data sources, `validate()` and `save()` inside a connection block (`Book.second.withTransaction { }`, a method annotated `@Transactional(connection = 'second')`) checked the default data source, whichever connection the block named. The check now runs on the connection of the block, on the connection a `save()` names (`book.third.save()`, `Book.second.save(book)`) even inside a block for another, and on the default connection outside any block. A subclass and a cascaded instance are checked where they are saved.
+  - A value that existed only on the default data source is no longer reported as a duplicate while saving to the second, and one that existed only on the second is now found. With a session for the second data source and none for the default, the check no longer fails with `No Session found for current thread`.
+  - Search for code that relied on one value being unique across every data source and enforce that yourself, for example with a check in a service that queries each connection.
+
 # After the Upgrade
 
 ## Verification Checklist
