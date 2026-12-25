@@ -5184,6 +5184,25 @@ Data service methods named like dynamic finders, such as `findByTitle`, `findAll
 
 When migrating between the Hibernate modules, account for these existing differences: Hibernate 7 returns each root once for a criteria query that fetches a collection, while Hibernate 5 can repeat a root per element, and a criteria query that only sorts by a collection repeats a root per element with both modules, with or without the `leftJoinAssociationSort` setting; a plain property projection with Hibernate 7 can repeat values where Hibernate 5 makes them distinct; a projection through an association can omit roots without it where Hibernate 5 returns `null`; and a static-list RIGHT join of a to-one association retains unmatched `null` rows with Hibernate 7 while Hibernate 5 applies it as INNER. Use explicit `distinct` projections, root or to-one sorts for pagination, and explicit INNER joins where those are the required results.
 
+==== A Subquery Compared With an Association of the Enclosing Root Alias Restricts the Rows
+
+On Hibernate 7, a subquery in a `where` query that compares a property with an association of the enclosing query's
+root alias, written `id == t.club` inside `Team.where { def t = Team ... }`, dropped that comparison on 8.0.0, so the
+enclosing query returned rows it should not have. It now restricts them, as on Grails 7. The form that names the
+identifier of the association, `exists(Club.where { id == t.club.id }.property('name'))`, is a different case: it threw
+on 8.0.0, and it now runs and restricts. The old result of `id == t.club` contradicted the query, so there is nothing to
+keep it for; an application that relied on the extra rows adds them back with an explicit `or` in the enclosing query.
+
+A name that a `where` query declares as an alias for the queried class, `def t = Team`, is known to that query and to the
+subqueries inside it, and to no other. A variable of the same name in another method of the class, or in a sibling query,
+is a variable: `t.author.name` in it is the value of a map the method holds, and not a path through an alias.
+
+A detached criteria that declares an alias for the queried class, such as `new DetachedCriteria(Book, 'b')`, also
+resolves a property named through the alias outside a subquery, as in `eq('b.title', 'Example')`, a sort by `b.title`
+or a projection of `b.title`, also for the `totalCount` of a paged list. These failed on 8.0.0. When the alias is also the name of
+a property, that name, and a path through that property, still mean the property. `updateAll` and
+`deleteAll` do not accept the alias.
+
 ==== More GSP tags HTML-encode the attribute values they write
 
 These tags now HTML-encode the values they write into attributes, as `<g:link>` and `<g:textField>` already did and as these tags already encoded their other attributes:

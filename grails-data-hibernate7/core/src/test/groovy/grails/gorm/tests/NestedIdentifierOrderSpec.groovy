@@ -340,21 +340,20 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
     }
 
     /**
-     * A sort of a detached criteria that starts with the alias of the queried class is rejected with
-     * {@code Invalid sort property}.
+     * A sort of a detached criteria that starts with the alias of the queried class is the sort of the path without the alias, as a
+     * where clause reads it.
      *
      * @see <a href="https://github.com/apache/grails-core/issues/17167">#17167</a>
      */
-    @PendingFeature
     @Issue('https://github.com/apache/grails-core/issues/17167')
     void 'a detached criteria with the root alias q sorted by #sort returns the quotes in the order of the sort without the alias'() {
-        expect:
-        new DetachedCriteria(NestedIdQuote, 'q').list(sort: sort)*.name == names
+        expect: 'the quote without an offer is left out by an inner join of the sort, as it is when the sort has no alias'
+        new DetachedCriteria(NestedIdQuote, 'q').list(sort: sort)*.name == (isLeftJoinSort() ? names : names - withoutOffer)
 
         where:
-        sort          || names
-        'q.name'      || ['A', 'B', 'C', 'D']
-        'q.offer.id'  || ['D', 'A', 'B', 'C']
+        sort          || names                     | withoutOffer
+        'q.name'      || ['A', 'B', 'C', 'D']      | []
+        'q.offer.id'  || ['D', 'A', 'B', 'C']      | ['D']
     }
 
     /**
