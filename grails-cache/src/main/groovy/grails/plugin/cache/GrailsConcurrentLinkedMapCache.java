@@ -96,7 +96,7 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
 
     @Override
     public <T> T get(Object key, Class<T> type) {
-        Object value = getNativeCache().get(key);
+        Object value = fromStoreValue(getNativeCache().get(key));
         if (value != null && type != null && !type.isInstance(value)) {
             throw new IllegalStateException("Cached value is not of required type [" + type.getName() + "]: " + value);
         }
@@ -123,7 +123,7 @@ public class GrailsConcurrentLinkedMapCache implements GrailsCache {
     }
 
     public ValueWrapper putIfAbsent(Object key, Object value) {
-        Object existing = this.store.putIfAbsent(key, value);
+        Object existing = this.store.putIfAbsent(key, toStoreValue(value));
         return toWrapper(existing);
     }
 

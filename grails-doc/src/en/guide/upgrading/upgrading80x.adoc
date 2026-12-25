@@ -5553,6 +5553,10 @@ As of Grails 8.0.2, in the permissive mode, which is the default, an object that
 * To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list.
 * With `grails.databinding.denyByDefault` set to `true` nothing changes: a nested object is bound by its own white list, and a property named in an `include` list has all of its value bound.
 
+==== Null entries in bounded caches
+
+When a bounded cache allows null values, `putIfAbsent(key, null)` now stores a cached null instead of throwing `NullPointerException`. An existing mapping wins, including a cached null. Use `get(key)` to distinguish a miss (no wrapper) from a cached null (a wrapper containing null). Typed reads now unwrap the cached null. No setting is needed because the cache already accepts null values through `put`.
+
 ==== A GSP error names the line of the page it is on
 
 The line that an error in a GSP names was wrong for many pages. As of Grails 8.0.2 it is the line of the page:
