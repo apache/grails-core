@@ -52,6 +52,7 @@ extensions.configure(NoHttpExtension) {
     // Explicit `it` is required in extension configuration block
     it.source.exclude(
             'build/**',
+            'licenses/**', // license texts of bundled components, kept as their authors wrote them
             'src/main/resources/assets/**',
             'src/main/resources/main/pom.xml',
             'src/test/**',
