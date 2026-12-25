@@ -744,7 +744,27 @@ class Neo4jQuery extends Query {
         String OPERATOR_GREATER_THAN_EQUALS = '>='
         String OPERATOR_LESS_THAN_EQUALS = '<='
 
-        CypherExpression handle(CriterionScope scope, T criterion)
+        /**
+         * Writes the criterion as Cypher. The scope says what the criterion is about. A handler written for the
+         * four-argument form keeps working: this default passes it the entity, the builder and the variable of the
+         * scope.
+         *
+         * @since 8.1.2
+         */
+        @CompileStatic
+        default CypherExpression handle(CriterionScope scope, T criterion) {
+            handle(scope.entity, criterion, scope.builder, scope.variable)
+        }
+
+        /**
+         * @deprecated Implement {@link #handle(CriterionScope, Query.Criterion)}, which also resolves a property
+         * inside the block of an association.
+         */
+        @Deprecated
+        @CompileStatic
+        default CypherExpression handle(GraphPersistentEntity entity, T criterion, CypherBuilder builder, String prefix) {
+            throw new UnsupportedOperationException('The handler of ' + criterion.class.name + ' implements neither form of handle')
+        }
     }
 
     /**
