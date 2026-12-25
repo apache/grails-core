@@ -74,8 +74,8 @@ empty and falls back to a browser-chosen default midpoint based on its bounds. O
 renders as `1.000` in German, which data binding reads as the plain number 1 for a decimal property: keep the number
 input for a decimal property, or turn formatting off.
 
-A number given to the widget of an integral property, such as `value="${1.000}"` for an `Integer`, is written as digits only, `1`, without its fraction, since data binding reads any other text for an integral property such as an `Integer` or a `Long` in the request locale: `1.000` is 1000 in German.
-A string `value` or `default` that is not digits, such as `'1.000'`, gives such a property a `text` input that keeps the text, unless a `type` is supplied: with `type="number"` it is written as `1`.
+A number given to the widget of an integral property, such as `value="${1.000}"` for an `Integer`, is written as digits only, `1`, without its fraction, since data binding reads any other text for a `Short`, `Integer`, `Long` or `BigInteger` in the request locale: `1.000` is 1000 in German.
+A string `value` or `default` other than digits with an optional leading `-`, such as `'1.000'`, gives such a property a `text` input that keeps the text, unless a `type` is supplied: with `type="number"` it is written as `1`.
 An infinite or `NaN` `Double` or `Float` also gets a `text` input when no `type` is supplied, with the value written as the request locale does, such as `∞`, unless `localizeNumbers` is `false`.
 
 Formatting that value can be turned off in the configuration by setting:
