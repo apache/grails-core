@@ -863,6 +863,20 @@ public class HibernateDatastore extends AbstractDatastore
             schemaTenantConnectionSources.add(connectionSource);
             HibernateDatastore childDatastore = getChildDatastore(connectionSource);
             datastoresByConnectionSource.put(connectionSource.getName(), childDatastore);
+        } catch (RuntimeException e) {
+            // buildSessionFactory wraps what Hibernate throws
+            Throwable failure = e.getCause() instanceof org.hibernate.MappingException ? e.getCause() : e;
+            if (!(failure instanceof org.hibernate.MappingException) || failure.getMessage() == null ||
+                    !failure.getMessage().contains("unmapped class")) {
+                // another failure keeps its type and its message
+                throw e;
+            }
+            // Hibernate cannot map the entities that the schema holds, as when an association of a MultiTenant entity refers to an
+            // entity that no connection mapping the owner maps. The message of Hibernate names the table and the class only.
+            throw new org.hibernate.MappingException("Multi-tenancy mode SCHEMA could not map the tenant schema [" + schemaName + "]: " +
+                    failure.getMessage() + ". Map the target of an association from a MultiTenant entity on every connection that maps the " +
+                    "owner: make it MultiTenant without excluding a tenant schema, or give it datasource 'ALL' or name each schema (the names " +
+                    "are case-sensitive, and the default connection is default). Or use the DISCRIMINATOR multi-tenancy mode.", failure);
         } finally {
             TransactionSynchronizationManager.unbindResourceIfPossible(dataSource);
         }

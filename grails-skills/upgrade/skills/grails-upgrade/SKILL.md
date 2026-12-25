@@ -2014,6 +2014,11 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
 
+## Hibernate 7: a tenant schema that cannot map an association fails with a message that names it
+
+- With `SCHEMA` multi-tenancy, a tenant schema that cannot map an association from a `MultiTenant` entity now throws Hibernate's `MappingException` with the schema name and the ways out. Before, a `RuntimeException` wrapped Hibernate's `MappingException`.
+- No code has to change unless it inspects that exception: the `MappingException` of Hibernate is now the exception thrown, not its cause.
+
 # After the Upgrade
 
 ## Verification Checklist
