@@ -50,6 +50,16 @@ class OrderBySpec extends GrailsDataTckSpec<GrailsDataCoreTckManager> {
         45 == results[0].age
     }
 
+    def 'Test dynamic finder with max zero returns no results'() {
+        given:
+        ["ann", "bob", "cat"].each {
+            new TestEntity(name: it, age: 30, child: new ChildEntity(name: "$it Child")).save()
+        }
+
+        expect:
+        TestEntity.findAllByAge(30, [sort: "name", offset: 1, max: 0]).empty
+    }
+
     def 'Test order by with list() method using max'() {
         when:
         def results = TestEntity.list(sort: "age", order: 'desc', max: 1)

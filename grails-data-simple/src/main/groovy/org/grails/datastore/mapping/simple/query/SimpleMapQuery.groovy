@@ -168,7 +168,7 @@ class SimpleMapQuery extends Query {
 
     private List applyMaxAndOffset(List sortedResults) {
         final def total = sortedResults.size()
-        if (offset >= total) return Collections.emptyList()
+        if (max == 0 || offset >= total) return Collections.emptyList()
 
         // 0..3
         // 0..-1
