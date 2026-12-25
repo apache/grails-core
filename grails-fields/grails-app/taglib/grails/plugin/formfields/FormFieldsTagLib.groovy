@@ -28,6 +28,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
+import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
@@ -76,6 +77,8 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     static final String STACK_PAGE_SCOPE_VARIABLE = 'f:with:stack'
     private static final List<String> DECIMAL_TYPES = ['double', 'float', 'bigdecimal']
+    private static final List<String> INTEGRAL_TYPES = ['byte', 'short', 'int', 'integer', 'long', 'biginteger']
+    private static final List<String> NUMBER_INPUT_TYPES = ['number', 'range']
 
     private static final String THEME_ATTR = 'theme'
     private static final String WIDGET_ATTR = 'widget'
@@ -829,29 +832,226 @@ class FormFieldsTagLib implements EnvironmentAware {
         return g.field(attrs)
     }
 
+    private static final int MAX_PLAIN_NUMBER_LENGTH = 1000
+    // Conservative browser compatibility cutoff for generated decimal steps, safely below browser engines'
+    // 18-digit Decimal parser limit (where scale 19 parses as 0 and falls back to default step 1, causing stepMismatch).
+    private static final int MAX_HTML_STEP_SCALE = 15
+    // HTML's valid floating-point number: https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
+    private static final Pattern HTML_FLOATING_POINT_NUMBER = Pattern.compile(/-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/)
+    private static final Pattern INTEGER = Pattern.compile(/-?\d+/)
+
     private CharSequence renderNumericInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs) {
         Constrained constrained = (Constrained) model.constraints
+        boolean explicitType = attrs.type as boolean
+        boolean integral = isIntegralType(model)
+        boolean textFallback = false
 
-        if (!attrs.type && constrained?.inList) {
+        if (!explicitType && constrained?.inList) {
             attrs.from = constrained.inList
             if (!model.required) attrs.noSelection = ['': '']
             return g.select(attrs)
+        } else if (!explicitType && !isValidNumberInputValue(attrs.value, integral)) {
+            // Native number/range inputs require valid finite HTML floating-point numbers and clear anything else
+            // (such as localized string overrides like "1,5" or values outside the IEEE 754 double range). A string
+            // such as "1.000" for an integral property is not plain either: data binding reads it in the locale.
+            // Fall back to a text input so the value is preserved and round-trips losslessly.
+            attrs.type = 'text'
+            textFallback = true
         } else if (constrained?.range) {
             attrs.type = attrs.type ?: 'range'
             attrs.min = constrained.range.from
             attrs.max = constrained.range.to
+            applyStep(constrained, model, attrs)
         } else {
-            attrs.type = attrs.type ?: getDefaultNumberType(model)
-            if (constrained?.scale != null) attrs.step = "0.${'0' * (constrained.scale - 1)}1"
+            attrs.type = attrs.type ?: 'number'
             if (constrained?.min != null) attrs.min = constrained.min
             if (constrained?.max != null) attrs.max = constrained.max
+            applyStep(constrained, model, attrs)
         }
 
-        if (localizeNumbers && propertyAccessor?.value != null) {
+        if (textFallback && localizeNumbers && (attrs.value instanceof Double || attrs.value instanceof Float)) {
+            // An infinity or NaN, which has no plain form: data binding reads it only as the locale writes it
+            attrs.value = numberFormatter.format(attrs.value)
+        } else if (textFallback && !(attrs.value instanceof Number)) {
+            // Keep the text of a string override: data binding reads it in the request locale
+            attrs.value = attrs.value.toString()
+        } else if (textFallback || isNumberInputType(attrs.type)) {
+            if (attrs.value != null) {
+                // The value of a number or range input must be a plain floating-point number: browsers discard a
+                // localized one, such as 1,280, and show a number field empty (or fall back to a default midpoint on
+                // a range input). They localize what they display themselves.
+                attrs.value = integral ? toInputInteger(attrs.value) : toInputNumber(attrs.value)
+            }
+        } else if (localizeNumbers && propertyAccessor?.value != null) {
             attrs.value = numberFormatter.format(propertyAccessor.value)
         }
 
         return g.field(attrs)
+    }
+
+    @CompileStatic
+    private static boolean isNumberInputType(Object type) {
+        type != null && type.toString().trim().toLowerCase(Locale.ROOT) in NUMBER_INPUT_TYPES
+    }
+
+    @CompileStatic
+    private static boolean isValidNumberInputValue(Object value, boolean integral) {
+        if (value == null) {
+            return true
+        }
+        if (value instanceof BigDecimal) {
+            return Double.isFinite(((BigDecimal) value).doubleValue())
+        }
+        if (value instanceof BigInteger) {
+            return Double.isFinite(((BigInteger) value).doubleValue())
+        }
+        if (value instanceof Double) {
+            return Double.isFinite(((Double) value).doubleValue())
+        }
+        if (value instanceof Float) {
+            return Float.isFinite(((Float) value).floatValue())
+        }
+        if (value instanceof Number) {
+            return true
+        }
+        String text = value.toString()
+        if (text.isEmpty()) {
+            return true
+        }
+        if (!(integral ? INTEGER : HTML_FLOATING_POINT_NUMBER).matcher(text).matches()) {
+            return false
+        }
+        try {
+            return Double.isFinite(Double.parseDouble(text))
+        } catch (NumberFormatException ignored) {
+            return false
+        }
+    }
+
+    /**
+     * The value of a number input for an integral property, as digits only. Data binding reads any other text for such
+     * a property in the request locale, so a plain 1.000 or 1.5 would bind as 1000 or 15 in German. A fraction is
+     * dropped, as binding it to the property does.
+     */
+    @CompileStatic
+    private static Object toInputInteger(Object value) {
+        BigDecimal number = parseNumber(value)
+        if (number == null) {
+            return value
+        }
+        long integerDigits = (long) number.precision() - number.scale()
+        if (number.signum() == 0 || integerDigits <= 0) {
+            return '0'
+        }
+        if (integerDigits > MAX_PLAIN_NUMBER_LENGTH) {
+            // more digits than data binding reads
+            return toInputNumber(value)
+        }
+        number.toBigInteger().toString()
+    }
+
+    @CompileStatic
+    private static Object toInputNumber(Object value) {
+        if (value instanceof BigDecimal) {
+            BigDecimal decimal = (BigDecimal) value
+            if (plainStringLength(decimal) <= MAX_PLAIN_NUMBER_LENGTH) {
+                return decimal.toPlainString()
+            }
+            // Fall back to a shorter lossless representation when plain expansion would exceed
+            // SimpleDataBinder's text length limit.
+            String fitted = fitBigDecimalWithinLimit(decimal)
+            if (fitted != null) {
+                return fitted
+            }
+            BigDecimal stripped = decimal.stripTrailingZeros()
+            String strippedFitted = fitBigDecimalWithinLimit(stripped)
+            return strippedFitted != null ? strippedFitted : stripped.toString()
+        }
+        value
+    }
+
+    @CompileStatic
+    private static String fitBigDecimalWithinLimit(BigDecimal decimal) {
+        int plainLen = plainStringLength(decimal)
+        if (plainLen <= MAX_PLAIN_NUMBER_LENGTH) {
+            return decimal.toPlainString()
+        }
+        if (usesScientificNotation(decimal)) {
+            String scientific = decimal.toString()
+            if (scientific.length() <= MAX_PLAIN_NUMBER_LENGTH) {
+                return scientific
+            }
+        }
+        if (decimal.signum() == 0) {
+            return null
+        }
+        String digits = decimal.unscaledValue().abs().toString()
+        int precision = digits.length()
+        int scale = decimal.scale()
+        boolean negative = decimal.signum() < 0
+        int signLen = negative ? 1 : 0
+
+        if (plainLen == MAX_PLAIN_NUMBER_LENGTH + 1 && scale >= precision) {
+            // a valid HTML floating-point number may omit the leading zero, such as .5
+            return omitLeadingZero(decimal.toPlainString())
+        }
+
+        // Unnormalized integer-mantissa exponent form (±digits + 'e' + (-scale)) and, when scale > precision,
+        // dot-prefixed exponent form (±'.' + digits + 'e' + (precision - scale)) together cover the shortest
+        // exact valid HTML floating-point representations.
+        String best = null
+        String unnormalizedExp = Long.toString(-(long) scale)
+        int unnormalizedLen = signLen + precision + 1 + unnormalizedExp.length()
+        if (unnormalizedLen <= MAX_PLAIN_NUMBER_LENGTH) {
+            best = (negative ? '-' : '') + digits + 'e' + unnormalizedExp
+        }
+        if (scale > precision) {
+            String dotPrefixExp = Long.toString((long) precision - (long) scale)
+            int dotPrefixLen = signLen + 1 + precision + 1 + dotPrefixExp.length()
+            if (dotPrefixLen <= MAX_PLAIN_NUMBER_LENGTH && (best == null || dotPrefixLen < best.length())) {
+                best = (negative ? '-.' : '.') + digits + 'e' + dotPrefixExp
+            }
+        }
+        best
+    }
+
+    @CompileStatic
+    private static String omitLeadingZero(String plain) {
+        if (plain.startsWith('0.')) {
+            return plain.substring(1)
+        }
+        if (plain.startsWith('-0.')) {
+            return '-' + plain.substring(2)
+        }
+        plain
+    }
+
+    @CompileStatic
+    private static boolean usesScientificNotation(BigDecimal value) {
+        int scale = value.scale()
+        if (scale < 0) {
+            return true
+        }
+        long adjusted = -(long) scale + (value.precision() - 1L)
+        adjusted < -6L
+    }
+
+    @CompileStatic
+    private static int plainStringLength(BigDecimal value) {
+        int sign = value.signum() < 0 ? 1 : 0
+        int precision = value.precision()
+        int scale = value.scale()
+        if (scale == 0) {
+            return sign + precision
+        }
+        if (scale < 0) {
+            long length = (long) sign + precision - scale
+            return length > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) length
+        }
+        long length = precision > scale
+                ? (long) sign + precision + 1
+                : (long) sign + scale + 2
+        return length > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) length
     }
 
     @CompileStatic
@@ -880,17 +1080,58 @@ class FormFieldsTagLib implements EnvironmentAware {
         return locale
     }
 
-    @CompileStatic
-    private String getDefaultNumberType(Map model) {
-        Class modelType = (Class) model.type
-
-        def typeName = modelType.simpleName.toLowerCase()
-        if (typeName in DECIMAL_TYPES) {
-            return 'number decimal'
-        } else {
-            return 'number'
+    private static void applyStep(Constrained constrained, Map model, Map attrs) {
+        if (attrs.step) {
+            return
         }
+        if (constrained?.scale != null && constrained.scale >= 0) {
+            if (constrained.scale <= MAX_HTML_STEP_SCALE
+                    && isStepCompatible(constrained.scale, attrs.min)
+                    && isStepCompatible(constrained.scale, attrs.value)) {
+                attrs.step = constrained.scale == 0 ? '1' : "0.${'0' * (constrained.scale - 1)}1"
+            } else if (isNumberInputType(attrs.type)) {
+                attrs.step = 'any'
+            }
+        } else if (isDecimalType(model) && isNumberInputType(attrs.type)) {
+            // without a step a number or range input takes whole numbers only, and a range input moves a stored
+            // fraction to the nearest one
+            attrs.step = 'any'
+        }
+    }
 
+    @CompileStatic
+    private static boolean isStepCompatible(int scale, Object candidate) {
+        BigDecimal number = parseNumber(candidate)
+        number == null || number.stripTrailingZeros().scale() <= scale
+    }
+
+    @CompileStatic
+    private static BigDecimal parseNumber(Object candidate) {
+        if (candidate == null) {
+            return null
+        }
+        if (candidate instanceof BigDecimal) {
+            return (BigDecimal) candidate
+        }
+        String text = candidate.toString().trim()
+        if (text.isEmpty()) {
+            return null
+        }
+        try {
+            return new BigDecimal(text)
+        } catch (NumberFormatException ignored) {
+            return null
+        }
+    }
+
+    @CompileStatic
+    private static boolean isDecimalType(Map model) {
+        ((Class) model.type).simpleName.toLowerCase(Locale.ROOT) in DECIMAL_TYPES
+    }
+
+    @CompileStatic
+    private static boolean isIntegralType(Map model) {
+        ((Class) model.type).simpleName.toLowerCase(Locale.ROOT) in INTEGRAL_TYPES
     }
 
     private CharSequence renderEnumInput(Map model, Map attrs) {

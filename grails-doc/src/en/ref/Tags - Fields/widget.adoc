@@ -50,19 +50,35 @@ By default, properties instance of `String` renders a `<g:field type="text">` ty
 |====
 
 ====== Numeric and primitive types
-By default, properties instance of `Number` renders a `<g:field type="number">` or `<:field type="number decimal"/>` type field, but the `constraints` in the bean will alter this in these cases:
+By default, a numeric property, a `Number` or a primitive number, renders a `<g:field type="number"/>` (or an unlocalized
+`<g:field type="text"/>` when a `BigDecimal` or `BigInteger` value falls outside the finite IEEE 754 floating-point range
+that native number inputs accept, so browsers do not clear the field). A `BigDecimal`,
+`Double` or `Float` property also gets `step="any"`, in a number input and in the range input of a `range` constraint,
+because without a `step` such an input takes whole numbers only.
+The `constraints` in the bean alter this in these cases:
 
 [cols="1,2"]
 |====
 |*`constraint`*|*Affects the rendered widget*
-|`scale`|Sets the `step` attribute on the input field
+|`scale`|Sets the `step` attribute on the input field, such as `step="0.01"` for a scale of 2 or `step="1"` for a scale of 0, unless an explicit `step` attribute is supplied. When `min` or `value` is not a multiple of the scale step (for example `scale: 2` with `min: 0.005`, `value: 0.005`, or `min: 0` and `value: 0.005`), or when `scale > 15` (a conservative cutoff safely below browsers' 18-digit decimal step parser limit, where higher scales parse as zero and fall back to step 1), falls back to `step="any"` on `number` and `range` inputs so valid scaled values and existing values are not rejected as a step mismatch
 |`min`|Set the `min` attribute on the input field
 |`max`|Set the `max` attribute on the input field
 |====
 
-By default, the value is formatted with the default `numberFormatter` based on the request locale.
+The value of a `number` or `range` input is the plain number, such as `1280.5`, as HTML requires: browsers display it
+in the user's locale themselves and submit it in the same plain form, which data binding reads in every locale. They
+discard a localized value such as `1,280.5`: a `number` input shows the field empty, while a `range` input cannot be
+empty and falls back to a browser-chosen default midpoint based on its bounds. Only an input given another `type`, such as
+`type="text"`, gets a value formatted with the request locale's `numberFormatter`, such as `1,280.5` in English or
+`1.280,5` in German, which data binding reads in the request locale. A decimal without fraction digits, such as 1000.0,
+renders as `1.000` in German, which data binding reads as the plain number 1 for a decimal property: keep the number
+input for a decimal property, or turn formatting off.
 
-This behavior can be turned off in the configuration by setting:
+A number given to the widget of an integral property, such as `value="${1.000}"` for an `Integer`, is written as digits only, `1`, without its fraction, since data binding reads any other text for a `Short`, `Integer`, `Long` or `BigInteger` in the request locale: `1.000` is 1000 in German.
+A string `value` or `default` other than digits with an optional leading `-`, such as `'1.000'`, gives such a property a `text` input that keeps the text, unless a `type` is supplied: with `type="number"` it is written as `1`.
+An infinite or `NaN` `Double` or `Float` also gets a `text` input when no `type` is supplied, with the value written as the request locale does, such as `∞`, unless `localizeNumbers` is `false`.
+
+Formatting that value can be turned off in the configuration by setting:
 ```
 grails:
     plugin:
