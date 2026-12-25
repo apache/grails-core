@@ -4822,6 +4822,23 @@ class UserProfile {
 See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] and
 link:{mongodb5Guide}index.html#idGeneration[Identity Generation] in the GORM for MongoDB guide.
 
+==== The `<g:actionSubmit>`, `<g:createLinkTo>` and `<f:input>` tags are removed
+
+These deprecated tags no longer exist in Grails 8. A page that uses `<g:actionSubmit>` fails with `Tag [actionSubmit] does not exist`. Use these tags instead:
+
+* `<g:createLinkTo>`: use `<g:resource>`, which takes the same attributes.
+* `<f:input>`: use `<f:widget>`, which takes the same attributes.
+* `<g:actionSubmit>`: use `<g:formActionSubmit>`, and always set `action`. `<g:actionSubmit value="Delete"/>` took the action from the value, while `<g:formActionSubmit value="Delete"/>` submits to the default action of the controller:
+
+[source,xml]
+----
+<!-- before -->
+<g:actionSubmit value="Delete" />
+
+<!-- after -->
+<g:formActionSubmit value="Delete" action="delete" />
+----
+
 [[grails-8-0-1]]
 === Grails 8.0.1
 
