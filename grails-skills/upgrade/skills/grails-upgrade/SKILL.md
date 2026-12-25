@@ -1047,6 +1047,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A where query held by a static field is on the class it names
+
+- Search domain classes for a static field or static property that holds a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`. A chain of such calls in a field or property still queries `Book`; write it in a method.
+
 ## `length` on the id in `MappingBuilder.orm`
 
 With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.

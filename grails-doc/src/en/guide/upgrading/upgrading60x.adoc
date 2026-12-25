@@ -1648,6 +1648,12 @@ When the application runs in an embedded server, the Spring Security plugin now 
 
 === Grails 7.0.19
 
+==== A where query held by a static field is on the class it names
+
+As of Grails 7.0.19, a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class that a static field or static property of a domain class holds, such as `static recent = Author.where { name == 'x' }` in `Book`, queries `Author`. It queried `Book`, the class that holds it, and could fail to compile when `Book` lacked a property that the query names. To query `Book` as before, name it: `Book.where { ... }`. In a chain, as in `Author.where { name == 'x' }.where { age > 3 }`, a held query still queries `Book`, as before; write such a chain in a method.
+
+A call to `find`, `findAll` or `where` with a closure on a class that is not a domain class, held by such a field or property, is left as written. It became a query on the class that holds it.
+
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 
 As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.
