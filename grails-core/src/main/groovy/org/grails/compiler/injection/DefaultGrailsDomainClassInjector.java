@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.apache.groovy.ast.tools.AnnotatedNodeUtils;
+import org.codehaus.groovy.ast.AnnotationNode;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.GenericsType;
@@ -52,6 +53,7 @@ import grails.compiler.ast.AstTransformer;
 import grails.compiler.ast.GrailsArtefactClassInjector;
 import grails.compiler.ast.GrailsDomainClassInjector;
 import org.grails.core.artefact.DomainClassArtefactHandler;
+import org.grails.datastore.mapping.model.annotation.InjectedIdentity;
 import org.grails.datastore.mapping.model.config.GormProperties;
 import org.grails.io.support.GrailsResourceUtils;
 
@@ -249,7 +251,8 @@ public class DefaultGrailsDomainClassInjector implements GrailsDomainClassInject
             // inject into furthest relative
             ClassNode parent = GrailsASTUtils.getFurthestUnresolvedParent(classNode);
 
-            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(Long.class), null, null, null);
+            PropertyNode identity = parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(Long.class), null, null, null);
+            identity.getField().addAnnotation(new AnnotationNode(ClassHelper.make(InjectedIdentity.class)));
         }
     }
 

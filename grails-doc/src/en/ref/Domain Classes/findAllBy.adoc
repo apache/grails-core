@@ -74,6 +74,50 @@ results = Book.findAllByAuthorInList(["Douglas Adams", "Hunter S. Thompson"])
 ----
 
 
+=== GORM Data Services
+
+Dynamic finder methods declared on a GORM Data Service use the same operator-specific arguments as domain-class finders. For example, for the `Book` class above:
+
+[source,groovy]
+----
+import grails.gorm.services.Service
+
+@Service(Book)
+interface BookService {
+    List<Book> findAllByAuthorInList(List<String> authors)
+    List<Book> findAllByAuthorNotInList(Set<String> authors)
+    Book findByAuthorInList(Collection<String> authors)
+    Long countByAuthorInList(Collection<String> authors)
+    List<Book> findAllByReleaseDateIsNullAndAuthor(String author)
+    List<Book> findAllByReleaseDateBetweenAndAuthor(Date first, Date last, String author)
+}
+----
+
+`InList` and `NotInList` accept a `Collection` (including `List` and `Set`) even when the queried property is scalar. `InRange` accepts a Groovy `Range`. Operators such as `IsNull` and `IsNotNull` take no argument, while `Between` takes two bounds. Supply arguments in finder-expression order; at most one optional query-options `Map` follows the predicate arguments. Extra scalar parameters or multiple options maps cause a compilation error. For example, `findAllByCodeIsNull(Map args)` is valid, but `findAllByCodeIsNull(Integer age)` is not: `age` does not belong to a predicate in that finder name. Ordinary comparison arguments and both `Between` bounds must be compatible with the corresponding property type.
+
+Negating an operator does not change its required argument types or count. For example, `findAllByCodeIsNullAndAgeNotInRange(Range<Integer> ages)` accepts a range, not a scalar age, and `findAllByAgeNotBetweenAndScore(Integer lower, Integer upper, Integer score)` requires both age bounds and a score. Omitting the score from this declaration produces a compilation error. Other incomplete finder signatures can fall back to a query based on parameter names when those names match domain properties. For example, `findAllByAgeBetween(Integer age)` compiles as an equality query on `age`, not a `Between` query. The single-expression `InRange` restrictions below also apply to `NotInRange`.
+
+Query options follow all predicate arguments, including both bounds of a negated `Between`. For example, `findAllByAgeNotBetweenAndCode(20, 30, 'A', [max: 1, sort: 'age'])` applies pagination and sorting after matching the age and code predicates.
+
+For compatibility, a finder that consumes predicate arguments can declare its single trailing options parameter as `def` or `Object`. For example, `List<Book> findAllByTitleLike(String title, def options)` accepts `('%', [max: 1, sort: 'title'])` and applies the requested page; adding `order: 'desc'` reverses the sort. Pass a map at runtime, and prefer declaring the parameter as `Map` for type safety. This does not permit concrete extra scalars, multiple options parameters, dynamically typed predicate values, or extra arguments on a single-expression `InRange` finder. A finder made entirely of zero-argument predicates still requires a typed `Map` options parameter.
+
+Incomplete compound `NotBetween` finders fail compilation even when their only parameter is an options map; for example, `findAllByAgeNotBetweenAndCodeIsNull(Map args)` is missing both age bounds.
+
+Both bounds of an identity `Between` or `NotBetween` predicate must be compatible with the identity property type. For the default `Long id`, `findAllByIdNotBetweenAndTitleIsNull(Long lower, Map args)` is rejected: the map cannot stand in for the missing upper bound. Declare `findAllByIdNotBetweenAndTitleIsNull(Long lower, Long upper, Map args)` instead. Equivalent primitive bounds such as `long` are also accepted. This does not change the permissive argument contract of identity equality finders.
+
+For a finder annotated with `@Join`, generated fetch options are merged with the caller's fetch map, preserving unrelated joins and other query options without modifying either caller map. An explicit annotation join type, such as `@Join(value = 'author', type = JoinType.INNER)` or `type = [JoinType.INNER]`, takes precedence for its own association. If no type is specified, or the type array is empty, an existing caller-supplied `JoinType` for that association is preserved; otherwise the generated fetch mode is `'join'`. For example, `@Join('author')` with `[fetch: [author: JoinType.INNER]]` still excludes books without an author. Multiple annotation join types are rejected. A non-map `fetch` value is ignored before applying the annotation. A `null` options map is treated as empty. A `Map` consumed by a predicate, such as `findAllByAttributes(Map attributes)`, remains a predicate value, not a query-options map. These join restrictions apply to list and single-result dynamic Data Service finders, not to `countBy*` methods, which ignore the generated fetch map.
+
+Single-expression registered datastore-specific finder operators retain their own argument contracts. For example, MongoDB `Near` and `NearSphere` finders can accept an optional second distance argument. Compound Data Service finders accept only the required predicate arguments followed by at most one query-options map: an optional distance in `findAllByNameInListAndShapeNear(List<String> names, Shape shape, Number distance)` is rejected at compilation because compound finders do not consume it. Use a criteria query when combining a proximity distance restriction with other predicates.
+
+Finder parameter validation treats equivalent primitive and wrapper types as compatible. For an `Integer age` property, `findAllByAgeBetween(Integer lower, int upper)` is valid, as is using `Integer` arguments for an `int` property. This does not permit unrelated numeric types: a `long` or `Long` bound is not compatible with an `Integer` property.
+
+Identity finder expressions use the mapped identifier's property name and type, including when the identifier has a custom property name. For example, with a `String code` identifier mapped using `id name: 'code', generator: 'assigned'`, a Data Service method `Record findByIdAndPayloadIsNotNull(Serializable id)` accepts a string identifier and still requires a non-null `payload`. The same resolution applies to direct domain-class dynamic finder calls, negated identity predicates and compound identity ranges: `findAllByPayloadIsNotNullAndIdInRange('A'..'C')` queries the mapped `code` bounds, while `findAllByPayloadIsNotNullAndIdNotInRange('A'..'C')` excludes that range and still requires a non-null payload.
+
+The caller's options and fetch maps may be immutable. Pagination and sorting options are preserved regardless of the options parameter's name.
+
+A Data Service finder consisting of a single `InRange` expression cannot declare a trailing query-options `Map`, use `@Join`, or accept extra arguments; such declarations fail compilation because the runtime range expression accepts exactly one argument. `@Join` adds a fetch-options map even when no map parameter is declared. To use query options, declare `findAllByAgeBetween(Integer lower, Integer upper, Map args)` and pass the two bounds instead. For a join, annotate a `Between` finder with `@Join`. Compound finders such as `findAllByAgeInRangeAndCode(Range ages, String code, Map args)` support the trailing options map and can also use `@Join`.
+
+
 === Description
 
 
