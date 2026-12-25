@@ -23,14 +23,12 @@ import groovy.transform.EqualsAndHashCode
 import groovy.util.logging.Slf4j
 
 import java.lang.reflect.Constructor
+import java.util.function.Function
 
 import jakarta.persistence.FetchType
 
 import org.neo4j.driver.QueryRunner
-import org.neo4j.driver.Record
 import org.neo4j.driver.Result
-import org.neo4j.driver.Value
-import org.neo4j.driver.types.Node
 
 import org.grails.datastore.gorm.neo4j.CypherBuilder
 import org.grails.datastore.gorm.neo4j.GraphPersistentEntity
@@ -39,15 +37,11 @@ import org.grails.datastore.gorm.neo4j.Neo4jSession
 import org.grails.datastore.gorm.neo4j.RelationshipPersistentEntity
 import org.grails.datastore.gorm.neo4j.RelationshipUtils
 import org.grails.datastore.gorm.neo4j.collection.Neo4jResultList
-import org.grails.datastore.mapping.config.Property
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.Basic
 import org.grails.datastore.mapping.model.types.Embedded
-import org.grails.datastore.mapping.model.types.ManyToOne
-import org.grails.datastore.mapping.model.types.ToMany
-import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.query.AssociationQuery
 import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.query.QueryException
@@ -61,9 +55,6 @@ import org.grails.datastore.mapping.query.QueryException
 @CompileStatic
 @Slf4j
 class Neo4jQuery extends Query {
-
-    private static final String ORDER_BY_CLAUSE = ' ORDER BY '
-    private static final String BLANK = ''
 
     final Neo4jEntityPersister neo4jEntityPersister
     final boolean isRelationshipEntity
@@ -419,136 +410,19 @@ class Neo4jQuery extends Query {
         return handler.handle(entity, criterion, builder, prefix)
     }
 
-    private String applyOrderAndLimits(CypherBuilder cypherBuilder) {
-        StringBuilder cypher = new StringBuilder(BLANK)
-        if (!orderBy.empty) {
-            GraphPersistentEntity graphEntity = (GraphPersistentEntity) entity
-            String identityName = entity.identity?.name
-            String variable = isRelationshipEntity ? RelationshipPersistentEntity.FROM : CypherBuilder.NODE_VAR
-            cypher << ORDER_BY_CLAUSE
-            cypher << orderBy.collect { Query.Order order ->
-                // The identity property isn't necessarily a stored node property (e.g. the default
-                // NATIVE id generator exposes it only via Neo4j's ID(n) function), so ordering by it
-                // must go through formatId() rather than a literal <variable>.<property> reference.
-                String propertyRef = order.property == identityName ? graphEntity.formatId(variable) : "${variable}.${order.property}"
-                "$propertyRef $order.direction"
-            }.join(', ')
-        }
-
-        // offset/max are boxed Integer on Query and default to null (unset), not 0/-1
-        if (offset != null && offset != 0) {
-            int skipParam = cypherBuilder.addParam(offset)
-            cypher << " SKIP \$$skipParam"
-        }
-
-        if (max != null && max != -1) {
-            int limitParam = cypherBuilder.addParam(max)
-            cypher << " LIMIT \$$limitParam"
-        }
-        cypher.toString()
-    }
-
     @Override
     protected List executeQuery(PersistentEntity persistentEntity, Query.Junction criteria) {
 
         CypherBuilder cypherBuilder = buildBaseQuery(persistentEntity, criteria)
-        cypherBuilder.setOrderAndLimits(applyOrderAndLimits(cypherBuilder))
         GraphPersistentEntity graphEntity = (GraphPersistentEntity) persistentEntity
+        cypherBuilder.setOrderAndLimits(new Neo4jOrderAndLimits((GraphPersistentEntity) entity).build(orderBy, offset, max, cypherBuilder))
         def projectionList = projections.projectionList
 
         if (projectionList.isEmpty()) {
             if (isRelationshipEntity) {
                 cypherBuilder.addReturnColumn(CypherBuilder.DEFAULT_REL_RETURN_STATEMENT)
             } else {
-                Set<Association> associations = new TreeSet<Association>((Comparator<Association>) { Association a1, Association a2 -> a1.name <=> a2.name })
-                Collection<PersistentEntity> childEntities = persistentEntity.mappingContext.getChildEntities(persistentEntity)
-                if (!childEntities.empty) {
-                    for (PersistentEntity childEntity : childEntities) {
-                        associations.addAll(childEntity.associations)
-                    }
-                }
-                associations.addAll(persistentEntity.associations)
-
-                if (associations.size() > 0) {
-                    int i = 0
-                    List previousAssociations = []
-                    cypherBuilder.addReturnColumn(CypherBuilder.DEFAULT_RETURN_TYPES)
-
-                    for (Association association in associations) {
-                        // Neither has a separate node/relationship to collect here - Basic values
-                        // and Embedded's flattened properties both come back with the default
-                        // "RETURN n" fetch already added above.
-                        if (association.isBasic() || association.isEmbedded()) continue
-
-                        FetchType fetchType = fetchStrategy(association.name)
-                        boolean isEager = fetchType.is(fetchType.EAGER)
-
-                        String r = "r${i++}"
-
-                        String associationName = association.name
-                        GraphPersistentEntity associatedGraphEntity = (GraphPersistentEntity) association.associatedEntity
-                        boolean isAssociationRelationshipEntity = associatedGraphEntity.isRelationshipEntity()
-                        boolean isToMany = association instanceof ToMany
-                        boolean isToOne = association instanceof ToOne
-
-                        boolean lazy = false
-                        if (isToOne && !isEager) {
-                            Property propertyMapping = association.mapping.mappedForm
-                            Boolean isLazy = propertyMapping.getLazy()
-                            lazy = (isLazy != null ? isLazy : (association instanceof ManyToOne ? !association.isCircular() : true))
-
-                        } else if (isToMany) {
-                            lazy = ((ToMany) association).lazy
-                        }
-
-                        // if there are associations, add a join to get them
-                        String withMatch = "WITH n, ${previousAssociations.size() > 0 ? previousAssociations.join(', ') + ', ' : ''}"
-                        String associationIdsRef = "${associationName}Ids"
-                        String associationNodeRef = "${associationName}Node"
-                        String associationNodesRef = "${associationName}Nodes"
-
-                        boolean addOptionalMatch = false
-                        // If it is a one-to-many and lazy=true
-                        // Or it is any non-eager to-one (regardless of nullability/laziness)
-                        // then just collect the identifiers and not the nodes.
-                        // A mandatory, lazy to-one (e.g. a required hasOne) must still have its id
-                        // collected here - otherwise the persister has no way to know the associated
-                        // entity's real identifier and falls back to an association-query-executor
-                        // proxy whose "key" is the *parent's* id, not the target's (see
-                        // AssociationQueryProxyHandler.getProxyKey()), corrupting things like
-                        // <property>Id lookups performed before the association is initialized.
-                        if ((isToMany && lazy) || (isToOne && !isEager)) {
-                            withMatch += "collect(DISTINCT ${associatedGraphEntity.formatId(associationNodeRef)}) as ${associationIdsRef}"
-                            cypherBuilder.addReturnColumn(associationIdsRef)
-                            previousAssociations << associationIdsRef
-                            addOptionalMatch = true
-                        } else if (isEager) {
-                            withMatch += "collect(DISTINCT $associationNodeRef) as $associationNodesRef"
-                            cypherBuilder.addReturnColumn(associationNodesRef)
-                            if (isAssociationRelationshipEntity) {
-                                withMatch += ", collect($r) as ${associationName}Rels"
-                                cypherBuilder.addReturnColumn("${associationName}Rels")
-                            }
-                            previousAssociations << associationNodesRef
-                            addOptionalMatch = true
-                        }
-
-                        if (addOptionalMatch) {
-
-                            String relationshipPattern = graphEntity
-                                    .formatAssociationPatternFromExisting(
-                                            association,
-                                            r,
-                                            CypherBuilder.NODE_VAR,
-                                            associationNodeRef
-                                    )
-                            cypherBuilder.addOptionalMatch(
-                                    "$relationshipPattern $withMatch"
-                            )
-                        }
-
-                    }
-                }
+                new Neo4jAssociationFetch(graphEntity, { String name -> fetchStrategy(name) } as Function<String, FetchType>).addTo(cypherBuilder)
             }
         } else {
             for (projection in projectionList) {
@@ -565,40 +439,8 @@ class Neo4jQuery extends Query {
         Result executionResult = params.isEmpty() ? statementRunner.run(cypher) : statementRunner.run(cypher, params)
         if (projectionList.empty) {
             return new Neo4jResultList(offset != null ? offset : 0, executionResult, neo4jEntityPersister, lockResult)
-        } else {
-
-            List projectedResults = []
-            while (executionResult.hasNext()) {
-
-                Record record = executionResult.next()
-                def columnNames = executionResult.keys()
-                projectedResults.add columnNames.collect { String columnName ->
-                    Value value = record.get(columnName)
-                    if (value.type() == session.boltDriver.defaultTypeSystem().NODE()) {
-                        // if a Node has been project then this is an association
-                        def propName = columnName.substring(0, columnName.lastIndexOf('_'))
-                        def prop = persistentEntity.getPropertyByName(propName)
-                        if (prop instanceof ToOne) {
-                            Association association = (Association) prop
-                            Node childNode = value.asNode()
-
-                            def persister = getSession().getEntityPersister(association.type)
-
-                            def data = Collections.<String, Object> singletonMap(CypherBuilder.NODE_DATA, childNode)
-                            return persister.unmarshallOrFromCache(
-                                    association.associatedEntity, data)
-                        }
-                    }
-                    return value.asObject()
-                }
-            }
-
-            if (projectionList.size() == 1 || projectedResults.size() == 1) {
-                return projectedResults.flatten()
-            } else {
-                return projectedResults
-            }
         }
+        return new Neo4jProjectionResults(persistentEntity, session).read(executionResult, projectionList.size())
     }
 
     /**
@@ -677,42 +519,9 @@ class Neo4jQuery extends Query {
     }
 
     protected static String handleLike(Query.PropertyCriterion criterion, CypherBuilder builder, int paramNumber, boolean caseSensitive) {
-        String value = criterion.value?.toString()
-        String operator
-        if (value) {
-            int length = value.length()
-            boolean left = value.charAt(0) == CriterionHandler.PATTERN_CHAR
-            boolean right = value.charAt(length - 1) == CriterionHandler.PATTERN_CHAR
-            if (left && right && length <= 2) {
-                // only wildcards: every value starts with the empty string
-                operator = CriterionHandler.OPERATOR_STARTS_WITH
-                builder.replaceParamAt(paramNumber, '')
-            } else if (left && right) {
-                operator = CriterionHandler.OPERATOR_CONTAINS
-                builder.replaceParamAt(paramNumber, value.substring(1, length - 1))
-            } else if (right) {
-                operator = CriterionHandler.OPERATOR_STARTS_WITH
-                builder.replaceParamAt(paramNumber, value.substring(0, length - 1))
-            } else if (left) {
-                operator = CriterionHandler.OPERATOR_ENDS_WITH
-                builder.replaceParamAt(paramNumber, value.substring(1, length))
-            } else if (value.indexOf((int) CriterionHandler.PATTERN_CHAR) > -1) {
-                operator = CriterionHandler.OPERATOR_LIKE
-                String pattern = Query.patternToRegex(value)
-                if (caseSensitive) {
-                    builder.replaceParamAt(paramNumber, "(?i)${pattern}".toString())
-                } else {
-                    builder.replaceParamAt(paramNumber, pattern)
-                }
-
-            } else {
-                operator = CriterionHandler.OPERATOR_EQUALS
-            }
-        } else {
-            operator = CriterionHandler.OPERATOR_EQUALS
-        }
-        return operator
+        Neo4jLikeOperator.resolve(criterion, builder, paramNumber, caseSensitive)
     }
+
     /**
      * Interface for handling projections when building Cypher queries
      *
