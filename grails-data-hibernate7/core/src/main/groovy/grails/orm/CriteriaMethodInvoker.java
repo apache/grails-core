@@ -186,8 +186,18 @@ public class CriteriaMethodInvoker {
         return result;
     }
 
+    /** The one row that matches: null for none, and an exception for several. */
     private Object uniqueResult(HibernateQuery hibernateQuery) {
-        return hibernateQuery.singleResult();
+        if (Integer.valueOf(1).equals(hibernateQuery.getMax())) {
+            // one row cannot be several, and the query for a single instance does not join two collections that repeat each other
+            return Hibernate.unproxy(hibernateQuery.singleResult());
+        }
+        List<?> rows = hibernateQuery.list();
+        if (rows.size() > 1) {
+            throw new NonUniqueResultException(rows.size());
+        }
+        // the row may be a proxy that the session already held; a get answers with the instance, as on Hibernate 5
+        return rows.isEmpty() ? null : Hibernate.unproxy(rows.get(0));
     }
 
     /** The result of a call that can find several rows, in the form that the call asks for. */

@@ -153,8 +153,6 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     @SuppressWarnings("PMD.AvoidFieldNameMatchingMethodName")
     private boolean distinct = false;
     private CriteriaMethodInvoker criteriaMethodInvoker;
-    /** The session holder that this builder bound, until it closes it; another holder bound later is not its own. */
-    private SessionHolder ownedSessionHolder;
 
     @SuppressWarnings({"rawtypes", "PMD.CloseResource"})
     public HibernateCriteriaBuilder(Class targetClass, SessionFactory sessionFactory, HibernateDatastore datastore) {
@@ -1625,7 +1623,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
      * failure. A session of the caller that the builder only participates in is left as it is.
      */
     void closeSessionAfterFailure() {
-        if (ownsBoundSession()) {
+        if (criteriaSession.ownsBoundSession()) {
             closeSession();
         }
     }
@@ -1640,10 +1638,6 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     public void closeSession() {
         criteriaSession.close();
         hibernateQuery.getSession().disconnect();
-    }
-
-    private boolean ownsBoundSession() {
-        return ownedSessionHolder != null && TransactionSynchronizationManager.getResource(sessionFactory) == ownedSessionHolder;
     }
 
     public int getDefaultFlushMode() {

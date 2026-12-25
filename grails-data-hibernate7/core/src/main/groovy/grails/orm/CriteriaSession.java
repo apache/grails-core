@@ -27,26 +27,31 @@ import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
 
 /**
  * The session that the calls of a {@link HibernateCriteriaBuilder} run in: the one already bound to the thread, or
- * one that is opened and bound for the builder and closed when a call ends.
+ * one that is opened and bound for the builder and closed when a call ends, whether it returns or throws.
  */
 final class CriteriaSession {
 
     private final SessionFactory sessionFactory;
     private final boolean participating;
 
-    private CriteriaSession(SessionFactory sessionFactory, boolean participating) {
+    /** The holder that this object bound, until it closes it; another holder bound later is not its own. */
+    private SessionHolder ownedSessionHolder;
+
+    private CriteriaSession(SessionFactory sessionFactory, SessionHolder ownedSessionHolder) {
         this.sessionFactory = sessionFactory;
-        this.participating = participating;
+        this.participating = ownedSessionHolder == null;
+        this.ownedSessionHolder = ownedSessionHolder;
     }
 
     @SuppressWarnings("PMD.CloseResource")
     static CriteriaSession open(SessionFactory sessionFactory) {
         if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
-            return new CriteriaSession(sessionFactory, true);
+            return new CriteriaSession(sessionFactory, null);
         }
         Session session = sessionFactory.openSession();
-        TransactionSynchronizationManager.bindResource(sessionFactory, new SessionHolder(session));
-        return new CriteriaSession(sessionFactory, false);
+        SessionHolder sessionHolder = new SessionHolder(session);
+        TransactionSynchronizationManager.bindResource(sessionFactory, sessionHolder);
+        return new CriteriaSession(sessionFactory, sessionHolder);
     }
 
     /** Whether the session was already bound, so that it belongs to the caller. */
@@ -54,13 +59,20 @@ final class CriteriaSession {
         return participating;
     }
 
-    /** Unbinds and closes the session, unless it belongs to the caller. */
+    /** Whether the session that this object opened is still the one bound to the thread. */
+    boolean ownsBoundSession() {
+        return ownedSessionHolder != null && TransactionSynchronizationManager.getResource(sessionFactory) == ownedSessionHolder;
+    }
+
+    /** Unbinds and closes the session that this object opened, once; any other session is left as it is. */
+    @SuppressWarnings("PMD.NullAssignment")
     void close() {
-        if (!participating) {
-            SessionHolder sessionHolder = (SessionHolder) TransactionSynchronizationManager.unbindResource(sessionFactory);
-            if (sessionHolder.getSession().isOpen()) {
-                sessionHolder.getSession().close();
+        if (ownsBoundSession()) {
+            TransactionSynchronizationManager.unbindResource(sessionFactory);
+            if (ownedSessionHolder.getSession().isOpen()) {
+                ownedSessionHolder.getSession().close();
             }
+            ownedSessionHolder = null;
         }
     }
 }
