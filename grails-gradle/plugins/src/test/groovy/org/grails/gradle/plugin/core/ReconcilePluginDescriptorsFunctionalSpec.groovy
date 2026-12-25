@@ -19,6 +19,7 @@
 package org.grails.gradle.plugin.core
 
 import org.gradle.testkit.runner.BuildResult
+import org.gradle.testkit.runner.TaskOutcome
 
 import grails.plugins.metadata.PluginDefinition
 
@@ -83,8 +84,9 @@ class ReconcilePluginDescriptorsFunctionalSpec extends GradleSpecification {
         BuildResult result = executeTask('compileGroovy', ['--info'])
 
         then: 'Gradle sees its output changed and compiles everything'
+        result.task(':compileGroovy').outcome == TaskOutcome.SUCCESS
         !result.output.contains('None of the classes needs to be compiled')
-        descriptor(projectDir).pluginClass == 'example.ProbeGrailsPlugin'
+        descriptor(projectDir).providedClasses == ['example.KeepService']
 
         where:
         name      | change

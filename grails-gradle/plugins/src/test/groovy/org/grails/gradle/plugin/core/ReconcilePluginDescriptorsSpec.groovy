@@ -151,6 +151,7 @@ class ReconcilePluginDescriptorsSpec extends Specification {
         given:
         compilePluginClass('example.AlphaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "alpha")')
         compilePluginClass('example.BetaPlugin', '@grails.plugins.metadata.GrailsPluginDescriptor(name = "beta")')
+        compileArtefactClass('example.KeepService', 'Service')
         writeAsCompiler('1.2.3', '10.0.3')
         String beta = descriptorFile('beta').text
         File betaConfig = new File(descriptorFile('beta').parentFile, 'plugin.yml')
@@ -166,6 +167,12 @@ class ReconcilePluginDescriptorsSpec extends Specification {
         !descriptorFile('alpha').parentFile.exists()
         descriptorFile('beta').text == beta
         betaConfig.text == 'beta: true'
+
+        when: 'the same classes are compiled from scratch'
+        writeAsCompiler('1.2.3', '10.0.3')
+
+        then:
+        descriptorFile('beta').text == beta
     }
 
     void 'nothing is deleted when a descriptor cannot be read'() {
