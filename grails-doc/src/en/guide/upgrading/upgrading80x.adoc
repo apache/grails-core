@@ -5651,3 +5651,31 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== `withNewSession` with Hibernate 7 throws Spring's data access exceptions
+
+As of Grails 8.0.3, an exception of Hibernate or JDBC that leaves a `withNewSession` closure is translated to Spring's `DataAccessException` hierarchy, as with Hibernate 5 and as GORM's other methods do. The original exception is the cause. In Grails 8.0.0 to 8.0.2 it was thrown as it was.
+
+[cols="3,2,2", options="header"]
+|===
+| Inside `withNewSession { }` | Grails 8.0.0 to 8.0.2 | Grails 8.0.3
+
+| A lazy proxy of a closed session is read
+| `LazyInitializationException`
+| `HibernateSystemException`
+
+| `session.flush()` of an invalid entity
+| `EntityActionVetoException`
+| `HibernateSystemException`
+
+| An `SQLException` with SQL state `23505`
+| `SQLException`
+| `DuplicateKeyException`
+
+| An `SQLException` without a SQL state
+| `SQLException`
+| `UncategorizedSQLException`
+|===
+
+Exceptions of the application, and those of GORM's own methods such as a failing `save(flush: true)`, are the same as before. Search for `catch` blocks for Hibernate exceptions and `SQLException` around `withNewSession`, and catch `DataAccessException`, or read the cause, instead. No setting keeps the earlier result.
+
