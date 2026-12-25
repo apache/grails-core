@@ -1047,6 +1047,14 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an entity without the association is left out before the other branch can match it. That is unchanged by default. 7.0.19 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`.
+
+- Nothing needs to change to keep the previous results of such queries.
+- Search the criteria closures for an association block inside `or`, and where queries for `||` over an association. If the application expects the entities without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a block in a `not` still requires the association unless an `or` is between the block and the `not`, and a criteria block on an association of the entity's own class keeps its results. Only a block on an association to one entity changes: a block on a collection stays an inner join, with or without the setting. An association that a query gives an alias, or requests a join type for, is joined as before: a block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. Grails 8.2.0 is planned to turn it on by default.
+
 ## `length` on the id in `MappingBuilder.orm`
 
 With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.

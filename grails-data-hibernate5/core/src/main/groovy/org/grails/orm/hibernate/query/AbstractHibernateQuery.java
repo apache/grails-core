@@ -83,6 +83,7 @@ import org.grails.orm.hibernate.AbstractHibernateSession;
 import org.grails.orm.hibernate.IHibernateTemplate;
 import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
+import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Mapping;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 
@@ -113,6 +114,15 @@ public abstract class AbstractHibernateQuery extends Query {
     protected String alias;
     protected int aliasCount;
     protected Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
+    /** how many disjunctions the criterion being added is inside; a block in one is a branch of an or */
+    int disjunctionDepth;
+    /** inside a negation that is in a disjunction, what the blocks in it require, which the negation must not turn around */
+    List<org.hibernate.criterion.Criterion> negationRequirements;
+    /** the aliases of the joins made for a block that is a branch of an or: left joins, so an entity without the association is kept */
+    private final Map<String, String> leftBlockAliases = new HashMap<>();
+    private final Map<String, String> leftBlockIdentifiers = new HashMap<>();
+    /** what the blocks that use those joins require, until the join types that the query requests are known */
+    private final List<AssociationRequirement> associationRequirements = new ArrayList<>();
     /**
      * The joins of the query by their association path from the root entity. {@link #createdAssociationPaths}
      * also holds each join under its alias, so an alias named like an association, as in
@@ -264,6 +274,11 @@ public abstract class AbstractHibernateQuery extends Query {
 
                 CriteriaAndAlias criteriaAndAlias = getCriteriaAndAlias(associationCriteria);
 
+                if (isLeftBlockAlias(criteriaAndAlias.alias)) {
+                    // the join is the left join of a block in an or: a block outside it asks for an associated entity, as
+                    // it always did
+                    addToRootCriteria(requirementOf(criteriaAndAlias.alias));
+                }
                 if (criteriaAndAlias.criteria != null) {
                     aliasInstanceStack.add(criteriaAndAlias.criteria);
                 }
@@ -642,7 +657,8 @@ public abstract class AbstractHibernateQuery extends Query {
         boolean collection = getAssociation(associationPath) instanceof ToMany;
         JoinType joinType = getRequestedJoinType(join);
         if (joinType == null) {
-            joinType = join.usedByCriteria ? JoinType.INNER : JoinType.LEFT;
+            // the join of a block that is a branch of an or is a left join, so an entity without the association is kept
+            joinType = join.usedByCriteria && !isLeftBlockAlias(join.alias) ? JoinType.INNER : JoinType.LEFT;
         }
         else if (joinType == JoinType.RIGHT && collection) {
             joinType = JoinType.INNER;
@@ -966,6 +982,11 @@ public abstract class AbstractHibernateQuery extends Query {
      * mode alone always joins with an outer join.
      */
     protected void applyDeferredJoins() {
+        for (AssociationRequirement requirement : associationRequirements) {
+            requirement.apply(joinTypes);
+            requirement.apply(supersededJoinTypes);
+        }
+        associationRequirements.clear();
         for (Map.Entry<String, JoinType> requestedJoin : joinTypes.entrySet()) {
             applyRequestedJoin(requestedJoin.getKey(), requestedJoin.getValue());
         }
@@ -1421,6 +1442,61 @@ public abstract class AbstractHibernateQuery extends Query {
     @Override
     protected List executeQuery(PersistentEntity entity, Junction criteria) {
         return list();
+    }
+
+    /**
+     * The join of an association block that is a branch of an or: a left join, so that an entity without the association
+     * is still found by the other branches. A join that already exists for the path is reused; one that
+     * criteria already require stays what it was.
+     */
+    String handleOrBranchAssociationQuery(Association<?> association) {
+        String associationName = calculatePropertyName(association.getName());
+        CriteriaAndAlias earlier = joinsByPath.get(getAssociationPath(associationName));
+        // a join that only a projection made does not require the association yet
+        boolean required = earlier != null && earlier.usedByCriteria;
+        CriteriaAndAlias block = getOrCreateAlias(associationName, generateAlias(associationName));
+        if (!required) {
+            leftBlockAliases.put(block.alias, getAssociationPath(associationName));
+            PersistentEntity associated = association.getAssociatedEntity();
+            PersistentProperty identity = associated != null ? associated.getIdentity() : null;
+            PersistentProperty[] composite = associated != null ? associated.getCompositeIdentity() : null;
+            if (identity == null && composite != null && composite.length > 0) {
+                // an entity with a composite identifier is present when its first identifier property is
+                identity = composite[0];
+            }
+            leftBlockIdentifiers.put(block.alias, identity != null ? identity.getName() : "id");
+        }
+        return block.alias;
+    }
+
+    /**
+     * Whether an association block that is added now is a branch of an or that keeps the instances without the
+     * association, which the <code>grails.gorm.leftJoinAssociationInOr</code> setting requests.
+     */
+    boolean isInDisjunction() {
+        return disjunctionDepth > 0 && getEntity().getMappingContext() instanceof HibernateMappingContext &&
+                ((HibernateMappingContext) getEntity().getMappingContext()).isLeftJoinAssociationInOr();
+    }
+
+    boolean isLeftBlockAlias(String alias) {
+        return leftBlockAliases.containsKey(alias);
+    }
+
+    /** What a block that uses the left join of a block in an or requires of the whole query or of its branch. */
+    org.hibernate.criterion.Criterion requirementOf(String alias) {
+        AssociationRequirement requirement = new AssociationRequirement(leftBlockAliases.get(alias), alias, leftBlockIdentifiers.get(alias));
+        associationRequirements.add(requirement);
+        return requirement;
+    }
+
+    /** Adds a criterion to the query itself, whatever junction or association block is being added. */
+    void addToRootCriteria(org.hibernate.criterion.Criterion criterion) {
+        if (criteria != null) {
+            criteria.add(criterion);
+        }
+        else if (detachedCriteria != null) {
+            detachedCriteria.add(criterion);
+        }
     }
 
     String handleAssociationQuery(Association<?> association, List<Criterion> criteriaList) {
