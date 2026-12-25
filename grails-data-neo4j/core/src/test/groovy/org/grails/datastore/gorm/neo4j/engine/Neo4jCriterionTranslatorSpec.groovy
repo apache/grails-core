@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.neo4j.engine
 
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Unroll
 
 import org.grails.datastore.gorm.neo4j.CypherBuilder
 import org.grails.datastore.gorm.neo4j.GraphPersistentEntity
@@ -79,6 +80,52 @@ class Neo4jCriterionTranslatorSpec extends Specification {
                 Query.SizeLessThanEquals, Query.SizeLessThan, Query.SizeEquals, Query.SizeNotEquals, Query.SizeGreaterThan,
                 Query.SizeGreaterThanEquals] as Set)
         Neo4jQuery.CRITERION_HANDLERS.size() == 32
+    }
+
+    @Unroll
+    void "the map of the query translates #criterion.simpleName with #handler.class.simpleName for #handler.operator"() {
+        expect:
+        Neo4jQuery.CRITERION_HANDLERS[criterion].is(handler)
+
+        where:
+        criterion                       || handler
+        Query.GreaterThan               || Neo4jQuery.ComparisonCriterionHandler.GREATER_THAN
+        Query.GreaterThanEquals         || Neo4jQuery.ComparisonCriterionHandler.GREATER_THAN_EQUALS
+        Query.LessThan                  || Neo4jQuery.ComparisonCriterionHandler.LESS_THAN
+        Query.LessThanEquals            || Neo4jQuery.ComparisonCriterionHandler.LESS_THAN_EQUALS
+        Query.NotEquals                 || Neo4jQuery.ComparisonCriterionHandler.NOT_EQUALS
+        Query.GreaterThanProperty       || Neo4jQuery.PropertyComparisonCriterionHandler.GREATER_THAN
+        Query.GreaterThanEqualsProperty || Neo4jQuery.PropertyComparisonCriterionHandler.GREATER_THAN_EQUALS
+        Query.LessThanProperty          || Neo4jQuery.PropertyComparisonCriterionHandler.LESS_THAN
+        Query.LessThanEqualsProperty    || Neo4jQuery.PropertyComparisonCriterionHandler.LESS_THAN_EQUALS
+        Query.NotEqualsProperty         || Neo4jQuery.PropertyComparisonCriterionHandler.NOT_EQUALS
+        Query.EqualsProperty            || Neo4jQuery.PropertyComparisonCriterionHandler.EQUALS
+        Query.SizeLessThanEquals        || Neo4jQuery.SizeCriterionHandler.LESS_THAN_EQUALS
+        Query.SizeLessThan              || Neo4jQuery.SizeCriterionHandler.LESS_THAN
+        Query.SizeEquals                || Neo4jQuery.SizeCriterionHandler.EQUALS
+        Query.SizeNotEquals             || Neo4jQuery.SizeCriterionHandler.NOT_EQUALS
+        Query.SizeGreaterThan           || Neo4jQuery.SizeCriterionHandler.GREATER_THAN
+        Query.SizeGreaterThanEquals     || Neo4jQuery.SizeCriterionHandler.GREATER_THAN_EQUALS
+    }
+
+    void "the map of the query translates an association block with the association handler"() {
+        expect:
+        Neo4jQuery.CRITERION_HANDLERS[AssociationQuery] instanceof Neo4jQuery.AssociationQueryHandler
+    }
+
+    void "the map of the query compares equals null as a parameter, as the property handler does"() {
+        expect:
+        Neo4jCriterionTranslator.translate(new Query.Equals('title', null), book, builder, 'n').toString() == 'n.title=$1'
+        Neo4jCriterionTranslator.translate(new Query.NotEquals('title', 'a'), book, builder, 'n').toString() == '(n.title<>$2 OR n.title IS NULL)'
+    }
+
+    void "the projection map of the query holds a handler for each projection and writes its column"() {
+        expect:
+        Neo4jQuery.PROJECT_HANDLERS.keySet() == [Query.CountProjection, Query.IdProjection, Query.CountDistinctProjection,
+                                                 Query.MinProjection, Query.MaxProjection, Query.SumProjection,
+                                                 Query.AvgProjection, Query.PropertyProjection] as Set
+        Neo4jQuery.PROJECT_HANDLERS[Query.MaxProjection].handle(book, new Query.MaxProjection('pages'), builder) == 'max(n.pages)'
+        Neo4jQuery.PROJECT_HANDLERS[Query.CountProjection].handle(book, new Query.CountProjection(), builder) == 'count(*)'
     }
 
     void "the value of a criterion becomes the next parameter, in the form the driver stores"() {

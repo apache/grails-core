@@ -68,6 +68,8 @@ class Neo4jPropertyHandlersSpec extends Specification {
         'like, wildcard in between'  | new Query.Like('title', 'a%b')                 || 'n.title=~$1'                               | ['1': Query.patternToRegex('a%b')]
         'like without wildcard'      | new Query.Like('title', 'a')                   || 'n.title=$1'                                | ['1': 'a']
         'ilike, text inside'         | new Query.ILike('title', '%a%')                || 'lower(n.title) CONTAINS lower($1)'         | ['1': 'a']
+        'ilike, text at the end'     | new Query.ILike('title', '%a')                 || 'lower(n.title) ENDS WITH lower($1)'        | ['1': 'a']
+        'ilike, text at the start'   | new Query.ILike('title', 'a%')                 || 'lower(n.title) STARTS WITH lower($1)'      | ['1': 'a']
         'ilike, wildcard in between' | new Query.ILike('title', 'a%b')                || 'n.title=~$1'                               | ['1': '(?i)' + Query.patternToRegex('a%b')]
         'ilike without wildcard'     | new Query.ILike('title', 'a')                  || 'lower(n.title)=lower($1)'                  | ['1': 'a']
         'rlike'                      | new Query.RLike('title', 'a.*')                || 'n.title=~$1'                               | ['1': 'a.*']
