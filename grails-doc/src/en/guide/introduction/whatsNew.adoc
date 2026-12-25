@@ -303,6 +303,12 @@ grails -t forge create-app --features=grails-compile-static com.example.demo
 
 See <<gspStaticCompilation,Static Compilation>> for what static compilation asks of a GSP page.
 
+==== Optional Spring Component Scanning in Grails Forge
+
+Select `component-scan` in Grails Forge to generate an `Application` class with `@ComponentScan`.
+Spring then discovers components in the application package and its subpackages.
+The default templates stay unchanged. See <<customizing,Customizing the Application Class>>.
+
 ==== GORM Domain Classes Can Take Their Identity Type from the Datastore
 
 A domain class that declares no `id` has always been given a `Long` one. That is right for Hibernate and

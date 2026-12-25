@@ -19,6 +19,7 @@
 
 package org.grails.forge.create
 
+import org.gradle.testkit.runner.TaskOutcome
 import org.grails.forge.application.ApplicationType
 import org.grails.forge.application.OperatingSystem
 import org.grails.forge.options.DevelopmentReloading
@@ -115,6 +116,64 @@ class CreateAppSpec extends CommandSpec {
             }
         }
         '''.stripIndent(8)
+    }
+
+    void 'component-scan discovers Spring components only under the generated application package'() {
+        given:
+        generateProject(OperatingSystem.MACOS_ARCH64, ['component-scan'])
+        File component = new File(dir, 'src/main/groovy/example/grails/components/Greeting.groovy')
+        component.parentFile.mkdirs()
+        component.text = '''\
+            package example.grails.components
+
+            import org.springframework.stereotype.Component
+
+            @Component
+            class Greeting {}
+        '''.stripIndent()
+        File sibling = new File(dir, 'src/main/groovy/example/other/Sibling.groovy')
+        sibling.parentFile.mkdirs()
+        sibling.text = '''\
+            package example.other
+
+            import org.springframework.stereotype.Component
+
+            @Component
+            class Sibling {}
+        '''.stripIndent()
+        File spec = new File(dir, 'src/test/groovy/example/grails/ComponentScanningSpec.groovy')
+        spec.parentFile.mkdirs()
+        spec.text = '''\
+            package example.grails
+
+            import example.grails.components.Greeting
+            import example.other.Sibling
+            import grails.testing.mixin.integration.Integration
+            import org.springframework.beans.factory.annotation.Autowired
+            import org.springframework.context.ApplicationContext
+            import spock.lang.Specification
+
+            @Integration
+            class ComponentScanningSpec extends Specification {
+                @Autowired
+                Greeting greeting
+
+                @Autowired
+                ApplicationContext context
+
+                void 'only the component under example.grails is registered'() {
+                    expect:
+                    context.getBean(Greeting).is(greeting)
+                    context.getBeansOfType(Sibling).isEmpty()
+                }
+            }
+        '''.stripIndent()
+
+        when:
+        def result = executeGradle('test', '--tests', 'example.grails.ComponentScanningSpec')
+
+        then:
+        result.task(':test').outcome == TaskOutcome.SUCCESS
     }
 
     void "test create-app with micronaut feature"() {
