@@ -126,6 +126,7 @@ class GrailsSequenceGeneratorEnumSpec extends HibernateGormDatastoreSpec {
         strategyName        | expectedClass
         "identity"          | GrailsIdentityGenerator
         "sequence"          | GrailsSequenceStyleGenerator
+        "SeQuEnCe"          | GrailsSequenceStyleGenerator
         "sequence-identity" | GrailsSequenceStyleGenerator
         "increment"         | GrailsIncrementGenerator
         "uuid"              | UuidGenerator
@@ -141,6 +142,7 @@ class GrailsSequenceGeneratorEnumSpec extends HibernateGormDatastoreSpec {
     def "fromName should return correct enum"() {
         expect:
         GrailsSequenceGeneratorEnum.fromName("identity").get() == GrailsSequenceGeneratorEnum.IDENTITY
+        GrailsSequenceGeneratorEnum.fromName("IdEnTiTy").get() == GrailsSequenceGeneratorEnum.IDENTITY
         GrailsSequenceGeneratorEnum.fromName("nonexistent").isEmpty()
     }
 }
