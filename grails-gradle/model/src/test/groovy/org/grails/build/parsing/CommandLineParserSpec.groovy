@@ -162,6 +162,18 @@ class CommandLineParserSpec extends Specification {
             cl.optionValue('host') == "localhost"
     }
 
+    void "Test parse command with an empty undeclared option value"() {
+        when:
+            def parser = new CommandLineParser()
+            def cl = parser.parse("create-app", "demo", "--features=")
+
+        then:
+            cl.commandName == 'create-app'
+            cl.remainingArgs == ['demo']
+            cl.hasOption('features')
+            cl.optionValue('features') == ''
+    }
+
     void "Test parse command with environment, sys props, arguments and undeclared options with values no equals"() {
         when:
         def parser = new CommandLineParser()
