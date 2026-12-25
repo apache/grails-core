@@ -18,20 +18,27 @@
  */
 package org.grails.scaffolding.registry.input
 
+import org.grails.scaffolding.ClosureCapture
 import org.grails.scaffolding.ClosureCaptureSpecification
 import org.grails.scaffolding.model.property.DomainProperty
 import spock.lang.Shared
-import spock.lang.Specification
 import spock.lang.Subject
 
 @Subject(CurrencyInputRenderer)
-class CurrencyInputRendererSpec extends Specification {
+class CurrencyInputRendererSpec extends ClosureCaptureSpecification {
 
     @Shared
     CurrencyInputRenderer renderer
 
+    Locale originalDefaultLocale
+
     void setup() {
         renderer = new CurrencyInputRenderer()
+        originalDefaultLocale = Locale.default
+    }
+
+    void cleanup() {
+        Locale.default = originalDefaultLocale
     }
 
     void "test supports"() {
@@ -54,5 +61,44 @@ class CurrencyInputRendererSpec extends Specification {
         expect:
         renderer.getOptionKey(currency) == "USD"
         renderer.getOptionValue(currency) == "USD"
+    }
+
+    void "test default option uses the currency for the default locale"() {
+        given:
+        Locale.default = Locale.US
+
+        expect:
+        renderer.defaultOption == Currency.getInstance("USD")
+    }
+
+    void "test default option uses the Unicode currency override for the default locale"() {
+        given:
+        Locale.default = Locale.forLanguageTag("en-u-cu-usd")
+
+        expect:
+        renderer.defaultOption == Currency.getInstance("USD")
+    }
+
+    void "test default option is null when the default locale currency cannot be resolved"() {
+        given:
+        Locale.default = new Locale.Builder().setRegion("ZZ").build()
+
+        expect:
+        renderer.defaultOption == null
+    }
+
+    void "test render with a default locale that has no country"() {
+        given:
+        Locale.default = Locale.ENGLISH
+
+        when:
+        ClosureCapture closureCapture = getClosureCapture(renderer.renderInput([:], Mock(DomainProperty)))
+
+        then:
+        renderer.defaultOption == null
+        closureCapture.calls[0].name == "select"
+        closureCapture.calls[0].findAll { it.name == "option" }.every {
+            !it.args[1].containsKey("selected")
+        }
     }
 }
