@@ -39,6 +39,11 @@ class MongoConstants {
     public static final String INC_OPERATOR = '$inc'
     public static final String ASSIGNED_IDENTIFIER_MAPPING = 'assigned'
 
+    /**
+     * Creates a MongoDB driver options object and sets each option of the map it has a method for. The types
+     * passed here are listed in {@link org.apache.grails.data.mongodb.core.aot.MongoDriverOptionsRuntimeHints},
+     * without which a native image cannot create them.
+     */
     @CompileDynamic
     static <T> T mapToObject(Class<T> targetType, Map<String,Object> values) {
         T t = targetType.getDeclaredConstructor().newInstance()
