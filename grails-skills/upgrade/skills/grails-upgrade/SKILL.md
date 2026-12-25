@@ -2019,6 +2019,11 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - With Hibernate 7, an `rlike` query on SQL Server threw `Incorrect syntax near '='`. It now runs as a `like`: `%` and `_` are the wildcards, and a negated `rlike` leaves out a row whose value is null.
 - Search for code that catches that failure, or that avoids `rlike` on SQL Server because of it. A regular expression pattern is matched there as a `like` pattern, not as a regular expression.
 
+## Hibernate 7: `rlike` on CockroachDB
+
+- With Hibernate 7, Grails 8.0.0 to 8.0.2 render `rlike` as `like` on CockroachDB. Grails 8.0.3 matches with `~*`, a case-insensitive regular expression operator, so the same query can return different rows. `%` and `_` are literal characters. A plain pattern such as `abc` matches any text containing `abc` in any case. Regular expression metacharacters such as `+`, `.` and `^` retain their regex meaning.
+- Search criteria, where queries and `Rlike` finders that run on CockroachDB and use a `%` or `_` pattern, or rely on the pattern matching the whole text. Use `like` or a `Like` finder for wildcard matching.
+
 # After the Upgrade
 
 ## Verification Checklist

@@ -5039,7 +5039,7 @@ As of Grails 8.0.1, an exception an action throws is recorded as an error on the
 
 ==== `rlike` Is the Same on Hibernate 5 and Hibernate 7
 
-`rlike` is now rendered from one declaration of the supported databases in each Hibernate module, and the two modules agree on which databases fall back to `like`, except CockroachDB, which Hibernate 7 matches with a case-insensitive regular expression.
+`rlike` is now rendered from one declaration of the supported databases in each Hibernate module, and the two modules agree on which databases fall back to `like`.
 
 * With Hibernate 5, a database that has no regular expression operator that Grails uses, such as SQL Server, Sybase, CockroachDB and Db2 for z/OS, no longer fails with `rlike is not supported with the configured dialect`: `rlike` falls back to `like`, as it does with Hibernate 7, so `%` and `_` are the wildcards there and not regular expression characters. Check queries that used `rlike` on such a database, as they now match different rows instead of failing.
 * Whether case matters follows the database: Oracle, H2 and Db2 match case-sensitively, and MySQL and MariaDB by the collation of the column. PostgreSQL matches with `~` (case-sensitive) with Hibernate 7 and `~*` (case-insensitive) with Hibernate 5; see issue 16882.
@@ -5657,3 +5657,9 @@ Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `ins
 SQL Server has no regular expression operator that Grails uses, so `rlike` falls back to `like` there. With Hibernate 7 such a query threw `Incorrect syntax near '='`. It now runs, `%` and `_` are its wildcards, and a row whose value is null is left out of a negated `rlike`, as it is of a negated `like`.
 
 The declarations for Sybase ASE and Db2 for z/OS are not changed and are not tested on a server, so an `rlike` query can still fail there.
+
+==== With Hibernate 7, `rlike` Matches a Regular Expression on CockroachDB
+
+With GORM for Hibernate 7, Grails 8.0.0, 8.0.1 and 8.0.2 render `rlike` as `like` on CockroachDB. As of Grails 8.0.3 it matches with the case-insensitive regular expression operator `~*`, as GORM for Hibernate 5 does when Hibernate detects the database as PostgreSQL. The same query can therefore return different rows: `findAllByNameRlike('al%')` matched every text that starts with `al`, and now matches the texts that contain `al%` in any case, because `%` and `_` are literal characters in a regular expression. A plain pattern such as `rlike('abc')` matched the text `abc` only, and now matches every text that contains it, in any case. Regular expression metacharacters such as `+`, `.` and `^` keep their regex meaning. To keep wildcard matching, use `like` or a `Like` finder.
+
+There is no setting for the old matching. The change applies when Hibernate uses `CockroachDialect`, which it selects when it detects CockroachDB. A PostgreSQL dialect configured for a CockroachDB server keeps `~`, and Hibernate 5 with a CockroachDB dialect configured still falls back to `like`.
