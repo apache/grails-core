@@ -111,6 +111,29 @@ class UniqueNullsConnection7Spec extends Specification {
         'closed' | true
     }
 
+    void 'a mode set by INIT is read with #identifiers identifiers: #mode gives #strategy'() {
+        given: 'a mode the URL has no MODE setting for, on a database whose identifier case is #identifiers'
+        HibernateDatastore h2 = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+                'dataSource.url'     : "jdbc:h2:mem:uniqueNullsCase7${row};${settings}INIT=SET MODE ${mode};LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dbCreate': 'create-drop'
+        ]), UnqPooled)
+
+        expect:
+        h2.databaseNullKeyStrategy == strategy
+
+        cleanup:
+        h2?.close()
+
+        where:
+        row | identifiers       | settings                                          | mode          || strategy
+        1   | 'upper-case'      | ''                                                | 'MSSQLServer' || NullKeyStrategy.VALUE
+        2   | 'upper-case'      | ''                                                | 'Oracle'      || NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        3   | 'case-preserving' | 'DATABASE_TO_UPPER=FALSE;'                        | 'MSSQLServer' || NullKeyStrategy.VALUE
+        4   | 'case-preserving' | 'DATABASE_TO_UPPER=FALSE;'                        | 'Oracle'      || NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+        5   | 'lower-case'      | 'DATABASE_TO_LOWER=TRUE;DATABASE_TO_UPPER=FALSE;' | 'MSSQLServer' || NullKeyStrategy.VALUE
+        6   | 'lower-case'      | 'DATABASE_TO_LOWER=TRUE;DATABASE_TO_UPPER=FALSE;' | 'Oracle'      || NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL
+    }
+
     void 'database nulls follow the #auditing connection mode and look up the row there'() {
         given:
         HibernateDatastore named = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
@@ -141,6 +164,36 @@ class UniqueNullsConnection7Spec extends Specification {
         'Oracle'  | 'REGULAR' || true
     }
 
+    void 'a value reading from #source looks the key up on the connection of the transaction: #key stored on #stored'() {
+        given:
+        HibernateDatastore named = new HibernateDatastore(DatastoreUtils.createPropertyResolver([
+                'dataSources.lookup.url'  : 'jdbc:h2:mem:valueLookup',
+                'dataSources.auditing.url': 'jdbc:h2:mem:valueAuditing',
+                'hibernate.hbm2ddl.auto'  : 'create-drop'
+        ]), NamedValueTranslation, NamedMappedTranslation)
+        entity."$stored".withTransaction {
+            entity.newInstance(key)."$stored".save(validate: false, flush: true)
+        }
+
+        expect: 'the duplicate is found only inside a transaction of the connection that holds the row'
+        ['lookup', 'auditing'].every { String connection ->
+            entity."$connection".withTransaction {
+                def duplicate = entity.newInstance(key)
+                duplicate.validate() == (connection != stored) && duplicate.errors.hasFieldErrors('language') == (connection == stored)
+            }
+        }
+
+        cleanup:
+        named?.close()
+
+        where:
+        [source, entity, key, stored] << [
+                [['the constraint', NamedValueTranslation], ['the mapping', NamedMappedTranslation]],
+                [[language: 'en', country: null], [language: null, country: 'US']],
+                ['auditing', 'lookup']
+        ].combinations().collect { List row -> [row[0][0], row[0][1], row[1], row[2]] }
+    }
+
     private static long millisToValidate() {
         long start = System.currentTimeMillis()
         new UnqPooled(language: 'fr', country: null).validate()
@@ -155,6 +208,31 @@ class NamedTranslation {
     static mapping = { datasources(['lookup', 'auditing']) }
     static constraints = {
         language unique: [group: 'country', nulls: 'database']
+        country nullable: true
+    }
+}
+
+@Entity
+class NamedValueTranslation {
+    String language
+    String country
+    static mapping = { datasources(['lookup', 'auditing']) }
+    static constraints = {
+        language nullable: true, unique: [group: 'country', nulls: 'value']
+        country nullable: true
+    }
+}
+
+@Entity
+class NamedMappedTranslation {
+    String language
+    String country
+    static mapping = {
+        datasources(['lookup', 'auditing'])
+        uniqueNulls 'value'
+    }
+    static constraints = {
+        language nullable: true, unique: 'country'
         country nullable: true
     }
 }

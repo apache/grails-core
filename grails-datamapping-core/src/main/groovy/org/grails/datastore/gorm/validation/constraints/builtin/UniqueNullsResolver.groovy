@@ -58,22 +58,36 @@ class UniqueNullsResolver {
 
     Reading resolve(Object target) {
         if (declared != null && declared != UniqueNulls.DATABASE) {
-            return new Reading(NullKeyStrategy.of(declared), null)
+            return new Reading(NullKeyStrategy.of(declared), declared == UniqueNulls.VALUE ? namedConnection() : null)
         }
         Datastore datastore = datastoreOf(owningClass)
         UniqueNulls selected = declared ?: mappedNulls(datastore, target) ?: UniqueNulls.WILDCARD
-        if (selected != UniqueNulls.DATABASE) {
+        if (selected == UniqueNulls.WILDCARD || selected == UniqueNulls.SKIP) {
             return new Reading(NullKeyStrategy.of(selected), null)
         }
-        // A tenant qualifier need not be a data source. Leave tenant routing to the tenant context.
-        if (datastore != null && GormRegistry.insideConnectionScope() && !MultiTenant.isAssignableFrom(owningClass)) {
-            String connection = GormRegistry.findStaticApi(owningClass)?.qualifier
-            if (connection && connection != ConnectionSource.DEFAULT) {
-                Datastore scoped = GormRegistry.findDatastore(owningClass, connection)
-                return new Reading(scoped.databaseNullKeyStrategy, connection)
-            }
+        String connection = datastore != null ? namedConnection() : null
+        if (selected == UniqueNulls.VALUE) {
+            return new Reading(NullKeyStrategy.of(selected), connection)
+        }
+        if (connection != null) {
+            return new Reading(GormRegistry.findDatastore(owningClass, connection).databaseNullKeyStrategy, connection)
         }
         new Reading(datastore?.databaseNullKeyStrategy ?: NullKeyStrategy.VALUE_UNLESS_ENTIRELY_NULL, null)
+    }
+
+    /**
+     * The named connection a {@code withTransaction} or {@code withNewSession} of the class is running on, or
+     * {@code null} on the default one. The readings that compare a null as a value, {@code value} and
+     * {@code database}, look the key up there, where the row they compare with is. {@code wildcard}, which is the
+     * reading of an application that selects none, and {@code skip} keep the connection of the class. A tenant
+     * qualifier need not be a data source, so tenant routing is left to the tenant context.
+     */
+    private String namedConnection() {
+        if (!GormRegistry.insideConnectionScope() || MultiTenant.isAssignableFrom(owningClass)) {
+            return null
+        }
+        String connection = GormRegistry.findStaticApi(owningClass)?.qualifier
+        connection && connection != ConnectionSource.DEFAULT ? connection : null
     }
 
     /**
