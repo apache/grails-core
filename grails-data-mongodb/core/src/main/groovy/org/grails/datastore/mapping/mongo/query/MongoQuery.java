@@ -502,8 +502,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * {@code exists}, {@code notExists} and the {@code all} and {@code some} forms are rejected with an
      * {@link InvalidDataAccessResourceUsageException}, as they are not supported.</p>
      */
-    @Override
-    protected Junction resolveSubqueries(Junction criteria) {
+    private Junction resolveSubqueries(Junction criteria) {
         return (Junction) resolveSubqueries((Criterion) criteria, false);
     }
 
