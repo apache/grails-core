@@ -358,7 +358,8 @@ class CreateAppCommand extends ArgumentCompletingCommand implements ProfileRepos
         List<String> validFlags = [INPLACE_FLAG, PROFILE_FLAG, FEATURES_FLAG]
         commandLine.undeclaredOptions.each { String key, Object value ->
             if (!validFlags.contains(key)) {
-                List possibleSolutions = validFlags.findAll { it.substring(0, 2) == key.substring(0, 2) }
+                String prefix = key.take(2)
+                List possibleSolutions = prefix ? validFlags.findAll { it.startsWith(prefix) } : []
                 StringBuilder warning = new StringBuilder("Unrecognized flag: ${key}.")
                 if (possibleSolutions) {
                     warning.append(' Possible solutions: ')
