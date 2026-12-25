@@ -47,6 +47,7 @@ class GrailsCompileStaticOptionsSpec extends Specification {
         !compileStatic.controllers.present
         !compileStatic.services.present
         !compileStatic.tagLibs.present
+        !compileStatic.interceptors.present
     }
 
     void 'each flag is an independent lazy property'() {
@@ -61,6 +62,7 @@ class GrailsCompileStaticOptionsSpec extends Specification {
         !compileStatic.all.get()
         !compileStatic.services.present
         !compileStatic.tagLibs.present
+        !compileStatic.interceptors.present
     }
 
     void 'the property = value DSL convenience assigns the lazy property'() {
@@ -73,6 +75,7 @@ class GrailsCompileStaticOptionsSpec extends Specification {
             controllers = true
             services = true
             tagLibs = true
+            interceptors = true
         }
 
         then:
@@ -80,5 +83,6 @@ class GrailsCompileStaticOptionsSpec extends Specification {
         compileStatic.controllers.get()
         compileStatic.services.get()
         compileStatic.tagLibs.get()
+        compileStatic.interceptors.get()
     }
 }

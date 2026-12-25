@@ -133,30 +133,31 @@ Only controller classes (those whose name ends with `Controller`) receive this t
 All other code in the controller remains fully type-checked.
 If you need to opt a single method out of static compilation, use `@GrailsCompileStatic(TypeCheckingMode.SKIP)` on that method.
 
-===== Applying GrailsCompileStatic Across All Controllers, Services and Tag Libraries
+===== Applying GrailsCompileStatic Across All Controllers, Services, Tag Libraries and Interceptors
 
-Rather than annotating each class individually, static compilation can be enabled for every controller, service and tag library in an application. The Grails Gradle plugin exposes these opt-ins in the nested `compileStatic` block of the `grails` build configuration:
+Rather than annotating each class individually, static compilation can be enabled for every controller, service, tag library and interceptor in an application. The Grails Gradle plugin exposes these opt-ins in the nested `compileStatic` block of the `grails` build configuration:
 
 [source,groovy]
 .build.gradle
 ----
 grails {
     compileStatic {
-        controllers = true   // compile every grails-app/controllers class with @GrailsCompileStatic
+        controllers = true   // compile every controller in grails-app/controllers with @GrailsCompileStatic
         services = true      // compile every grails-app/services class with @GrailsCompileStatic
         tagLibs = true       // compile every grails-app/taglib class with @GrailsCompileStatic
+        interceptors = true  // compile every interceptor in grails-app/controllers with @GrailsCompileStatic
     }
 }
 ----
 
-The options are lazy properties that are read when the Groovy compile task runs, so they may be configured from anywhere in the build regardless of ordering. All three are disabled by default and are independent, so each artefact type can be enabled on its own. To turn them all on at once, use the `all` shortcut instead:
+The options are lazy properties that are read when the Groovy compile task runs, so they may be configured from anywhere in the build regardless of ordering. All four are disabled by default and are independent, so each artefact type can be enabled on its own. `controllers` covers only controllers: interceptors, which share the `grails-app/controllers` directory, follow `interceptors`, and `UrlMappings` classes are not covered by any of the options. To turn them all on at once, use the `all` shortcut instead:
 
 [source,groovy]
 .build.gradle
 ----
 grails {
     compileStatic {
-        all = true     // shortcut for controllers + services + tag libraries
+        all = true     // shortcut for controllers + services + tag libraries + interceptors
     }
 }
 ----
@@ -181,13 +182,13 @@ GSP pages have an opt-in in the same block, `gsp`, documented under link:theWebL
 ----
 grails {
     compileStatic {
-        all = true   // controllers, services and tag libraries
+        all = true   // controllers, services, tag libraries and interceptors
         gsp = true   // and pages, which `all` does not include
     }
 }
 ----
 
-Grails Forge generates the same opt-ins for a new application with the `grails-compile-static` feature. It sets `controllers`, `services` and `tagLibs` individually rather than through `all`, so an artefact type a later release adds to `all` is not opted in without being asked for, and adds `gsp = true` when the application uses GSP:
+Grails Forge generates the same opt-ins for a new application with the `grails-compile-static` feature. It sets `controllers`, `services`, `tagLibs` and `interceptors` individually rather than through `all`, so an artefact type a later release adds to `all` is not opted in without being asked for, and adds `gsp = true` when the application uses GSP:
 
 [source,console]
 ----
@@ -199,6 +200,15 @@ When an opt-in is enabled, every matching artefact is compiled exactly as if it 
 [NOTE]
 ====
 For tag libraries, define tags as methods (for example `def myTag(Map attrs, Closure body)`). A tag library that still declares tags the deprecated way — as closure fields (`def myTag = { attrs, body -> }`) — cannot be statically compiled when it dispatches to other tags, so the `tagLibs` opt-in automatically skips it: it is left dynamically compiled and a build warning is emitted. Migrate such a tag library to method-based tags to opt it in, or annotate it with `@GrailsCompileStatic` to force static compilation regardless.
+====
+
+[NOTE]
+====
+An interceptor commonly needs a few changes to compile statically:
+
+* Give an injected service its type: `BookService bookService` rather than `def bookService`.
+* Read session and request attributes with `session.getAttribute('user')` and `request.getAttribute('user')` rather than `session.user` and `request.user`.
+* Cast a value read from the model before using its properties, as in `((Book) model.book).title`, because the values of `model` are of type `Object`.
 ====
 
 An individual class always wins over the build-wide default by declaring its own compilation annotation. A class annotated with `@CompileDynamic` (or `@GrailsCompileStatic`, `@CompileStatic`, `@GrailsTypeChecked` or `@TypeChecked`) keeps its own setting and is never overridden by the opt-in:
