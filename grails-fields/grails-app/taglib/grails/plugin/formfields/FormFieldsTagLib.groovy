@@ -77,6 +77,7 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     static final String STACK_PAGE_SCOPE_VARIABLE = 'f:with:stack'
     private static final List<String> DECIMAL_TYPES = ['double', 'float', 'bigdecimal']
+    private static final List<String> INTEGRAL_TYPES = ['byte', 'short', 'int', 'integer', 'long', 'biginteger']
     private static final List<String> NUMBER_INPUT_TYPES = ['number', 'range']
 
     private static final String THEME_ATTR = 'theme'
@@ -837,19 +838,22 @@ class FormFieldsTagLib implements EnvironmentAware {
     private static final int MAX_HTML_STEP_SCALE = 15
     // HTML's valid floating-point number: https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
     private static final Pattern HTML_FLOATING_POINT_NUMBER = Pattern.compile(/-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?/)
+    private static final Pattern INTEGER = Pattern.compile(/-?\d+/)
 
     private CharSequence renderNumericInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs) {
         Constrained constrained = (Constrained) model.constraints
         boolean explicitType = attrs.type as boolean
+        boolean integral = isIntegralType(model)
         boolean textFallback = false
 
         if (!explicitType && constrained?.inList) {
             attrs.from = constrained.inList
             if (!model.required) attrs.noSelection = ['': '']
             return g.select(attrs)
-        } else if (!explicitType && !isValidNumberInputValue(attrs.value)) {
+        } else if (!explicitType && !isValidNumberInputValue(attrs.value, integral)) {
             // Native number/range inputs require valid finite HTML floating-point numbers and clear anything else
-            // (such as localized string overrides like "1,5" or values outside the IEEE 754 double range).
+            // (such as localized string overrides like "1,5" or values outside the IEEE 754 double range). A string
+            // such as "1.000" for an integral property is not plain either: data binding reads it in the locale.
             // Fall back to a text input so the value is preserved and round-trips losslessly.
             attrs.type = 'text'
             textFallback = true
@@ -865,12 +869,18 @@ class FormFieldsTagLib implements EnvironmentAware {
             applyStep(constrained, model, attrs)
         }
 
-        if (textFallback || isNumberInputType(attrs.type)) {
+        if (textFallback && localizeNumbers && (attrs.value instanceof Double || attrs.value instanceof Float)) {
+            // An infinity or NaN, which has no plain form: data binding reads it only as the locale writes it
+            attrs.value = numberFormatter.format(attrs.value)
+        } else if (textFallback && !(attrs.value instanceof Number)) {
+            // Keep the text of a string override: data binding reads it in the request locale
+            attrs.value = attrs.value.toString()
+        } else if (textFallback || isNumberInputType(attrs.type)) {
             if (attrs.value != null) {
                 // The value of a number or range input must be a plain floating-point number: browsers discard a
                 // localized one, such as 1,280, and show a number field empty (or fall back to a default midpoint on
                 // a range input). They localize what they display themselves.
-                attrs.value = toInputNumber(attrs.value)
+                attrs.value = integral ? toInputInteger(attrs.value) : toInputNumber(attrs.value)
             }
         } else if (localizeNumbers && propertyAccessor?.value != null) {
             attrs.value = numberFormatter.format(propertyAccessor.value)
@@ -885,7 +895,7 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     @CompileStatic
-    private static boolean isValidNumberInputValue(Object value) {
+    private static boolean isValidNumberInputValue(Object value, boolean integral) {
         if (value == null) {
             return true
         }
@@ -908,7 +918,7 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (text.isEmpty()) {
             return true
         }
-        if (!HTML_FLOATING_POINT_NUMBER.matcher(text).matches()) {
+        if (!(integral ? INTEGER : HTML_FLOATING_POINT_NUMBER).matcher(text).matches()) {
             return false
         }
         try {
@@ -916,6 +926,28 @@ class FormFieldsTagLib implements EnvironmentAware {
         } catch (NumberFormatException ignored) {
             return false
         }
+    }
+
+    /**
+     * The value of a number input for an integral property, as digits only. Data binding reads any other text for such
+     * a property in the request locale, so a plain 1.000 or 1.5 would bind as 1000 or 15 in German. A fraction is
+     * dropped, as binding it to the property does.
+     */
+    @CompileStatic
+    private static Object toInputInteger(Object value) {
+        BigDecimal number = parseNumber(value)
+        if (number == null) {
+            return value
+        }
+        long integerDigits = (long) number.precision() - number.scale()
+        if (number.signum() == 0 || integerDigits <= 0) {
+            return '0'
+        }
+        if (integerDigits > MAX_PLAIN_NUMBER_LENGTH) {
+            // more digits than data binding reads
+            return toInputNumber(value)
+        }
+        number.toBigInteger().toString()
     }
 
     @CompileStatic
@@ -1069,12 +1101,12 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     @CompileStatic
     private static boolean isStepCompatible(int scale, Object candidate) {
-        BigDecimal number = parseStepCandidate(candidate)
+        BigDecimal number = parseNumber(candidate)
         number == null || number.stripTrailingZeros().scale() <= scale
     }
 
     @CompileStatic
-    private static BigDecimal parseStepCandidate(Object candidate) {
+    private static BigDecimal parseNumber(Object candidate) {
         if (candidate == null) {
             return null
         }
@@ -1095,6 +1127,11 @@ class FormFieldsTagLib implements EnvironmentAware {
     @CompileStatic
     private static boolean isDecimalType(Map model) {
         ((Class) model.type).simpleName.toLowerCase(Locale.ROOT) in DECIMAL_TYPES
+    }
+
+    @CompileStatic
+    private static boolean isIntegralType(Map model) {
+        ((Class) model.type).simpleName.toLowerCase(Locale.ROOT) in INTEGRAL_TYPES
     }
 
     private CharSequence renderEnumInput(Map model, Map attrs) {

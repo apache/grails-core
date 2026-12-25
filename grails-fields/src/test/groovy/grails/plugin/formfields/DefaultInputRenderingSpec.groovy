@@ -1181,7 +1181,150 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 		].combinations().collect { Locale l, List row -> [l] + row }
 	}
 
+	def "f:widget renders the numeric override #value of the integral property #property as #expected in #locale, which binds back"() {
+		given: 'a property whose own value differs from the override'
+		request.addPreferredLocale(locale)
+		def bean = new NumberInputCommand((property): 7)
+
+		when:
+		def output = renderWidget('<f:widget bean="${bean}" property="${property}" value="${value}"/>', [bean: bean, property: property, value: value])
+		def submitted = inputValue(output)
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [(property): submitted])
+
+		then:
+		output =~ /type="${property == 'level' ? 'range' : 'number'}"/
+		submitted == expected
+		!bindingResult?.hasErrors()
+		bound[property] == new BigInteger(expected)
+
+		where:
+		[locale, property, value, expected] << [
+				[Locale.ENGLISH, Locale.GERMANY, Locale.FRANCE, Locale.forLanguageTag('de-CH')],
+				[
+						['count', new BigDecimal('1.000'), '1'],
+						['count', new BigDecimal('-1.000'), '-1'],
+						['count', new BigDecimal('1E+3'), '1000'],
+						['count', BigDecimal.ONE.setScale(20), '1'],
+						['count', 1.0d, '1'],
+						['count', 1.0f, '1'],
+						['count', -0.0d, '0'],
+						['count', 1.5d, '1'],
+						['count', new BigDecimal('-0.5'), '0'],
+						['count', 1280L, '1280'],
+						['small', new BigDecimal('1.000'), '1'],
+						['primitiveCount', 1.0d, '1'],
+						['total', 1.0E10d, '10000000000'],
+						['bigCount', new BigDecimal('1.000'), '1'],
+						['level', new BigDecimal('1280.000'), '1280'],
+				]
+		].combinations().collect { Locale l, List row -> [l] + row }
+	}
+
+	def "an integral BigDecimal override outside the finite floating-point range of a BigInteger property binds back"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+		def value = new BigDecimal(('9' * 310) + '.000')
+
+		when:
+		def output = renderWidget('<f:widget bean="${bean}" property="bigCount" value="${value}"/>', [bean: new NumberInputCommand(), value: value])
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [bigCount: inputValue(output)])
+
+		then:
+		output =~ /type="text"/
+		!bindingResult?.hasErrors()
+		bound.bigCount == new BigInteger('9' * 310)
+	}
+
+	def "a BigDecimal override #value with an extreme scale of an integral property renders as #expected"() {
+		expect:
+		inputValue(renderWidget('<f:widget bean="${bean}" property="bigCount" value="${value}"/>', [bean: new NumberInputCommand(), value: value])) == expected
+
+		where:
+		value                                            || expected
+		new BigDecimal('100E+2147483647')                || '1.00E+2147483649'
+		new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE) || '0'
+		new BigDecimal(BigInteger.ZERO, -2000)           || '0'
+	}
+
+	def "the String override '#value' of an integral property renders as #expectedType in #locale and binds as #expected"() {
+		given:
+		request.addPreferredLocale(locale)
+
+		when:
+		def output = renderWidget('<f:widget bean="${bean}" property="count" value="${value}"/>', [bean: new NumberInputCommand(count: 7), value: value])
+		def submitted = inputValue(output)
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [count: submitted])
+
+		then: 'a text that only the locale can read is not shown by a number input, which would read it differently'
+		output =~ /type="${expectedType}"/
+		submitted == value
+		!bindingResult?.hasErrors()
+		bound.count == expected
+
+		where:
+		locale         | value   || expectedType | expected
+		Locale.GERMANY | '1.000' || 'text'       | 1000
+		Locale.ENGLISH | '1.000' || 'text'       | 1
+		Locale.ENGLISH | '1,000' || 'text'       | 1000
+		Locale.GERMANY | '1000'  || 'number'     | 1000
+	}
+
+	def "the String override of an integral property in an explicit number input is written as digits"() {
+		given:
+		request.addPreferredLocale(Locale.GERMANY)
+
+		expect: 'the number a browser reads from the plain form'
+		inputValue(renderWidget('<f:widget bean="${bean}" property="count" type="number" value="1.000"/>', [bean: new NumberInputCommand(count: 7)])) == '1'
+	}
+
+	def "a #value #property renders as the locale writes it in #locale and binds back"() {
+		given:
+		request.addPreferredLocale(locale)
+
+		when:
+		def output = renderWidget('<f:widget bean="${bean}" property="${property}"/>', [bean: new NumberInputCommand((property): value), property: property])
+		def submitted = inputValue(output)
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [(property): submitted])
+
+		then:
+		output =~ /type="text"/
+		submitted == expected
+		!bindingResult?.hasErrors()
+		bound[property] == value
+
+		where:
+		[locale, property, value, expected] << [
+				[Locale.ENGLISH, Locale.GERMANY, Locale.FRANCE, Locale.forLanguageTag('de-CH'), Locale.forLanguageTag('sv-SE')],
+				[
+						['ratio', Double.POSITIVE_INFINITY, '\u221E'],
+						['ratio', Double.NEGATIVE_INFINITY, '-\u221E'],
+						['ratio', Double.NaN, 'NaN'],
+						['rate', Float.POSITIVE_INFINITY, '\u221E'],
+						['rate', Float.NEGATIVE_INFINITY, '-\u221E'],
+				]
+		].combinations().collect { Locale l, List row -> [l] + row }
+	}
+
+	def "without localizing numbers an infinite value is not localized"() {
+		given:
+		tagLib.localizeNumbers = false
+
+		expect:
+		inputValue(renderInput(new NumberInputCommand(ratio: Double.POSITIVE_INFINITY), 'ratio')) == 'Infinity'
+	}
+
 	private static final Pattern VALID_FLOATING_POINT_NUMBER = ~/-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?/
+
+	private String renderWidget(String template, Map model) {
+		tagLib.formFieldsTemplateService = Stub(FormFieldsTemplateService) {
+			getWidgetPrefix() >> null
+		}
+		applyTemplate(template, model)
+	}
 
 	private String renderInput(Object bean, String property, Map attrs = [:]) {
 		BeanPropertyAccessor accessor = factory.accessorFor(bean, property)
@@ -1224,6 +1367,9 @@ class BigDecimalConstraint {
 
 class NumberInputCommand implements Validateable {
 	Integer count
+	int primitiveCount
+	Short small
+	Float rate
 	Long total
 	Integer level
 	Double ratio
