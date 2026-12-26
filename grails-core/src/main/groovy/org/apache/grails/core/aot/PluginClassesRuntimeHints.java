@@ -21,6 +21,7 @@ package org.apache.grails.core.aot;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -40,6 +41,7 @@ import org.springframework.core.io.UrlResource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
 import org.springframework.util.ClassUtils;
+import org.springframework.util.StringUtils;
 
 import org.apache.grails.common.aot.RegistrableTypes;
 import org.apache.grails.core.plugins.PluginDescriptor;
@@ -101,8 +103,7 @@ public class PluginClassesRuntimeHints implements RuntimeHintsRegistrar {
                 String classFile = ClassUtils.convertClassNameToResourcePath(pluginClass) + ClassUtils.CLASS_FILE_SUFFIX;
                 var location = loader.getResource(classFile);
                 if (location != null) {
-                    String url = location.toExternalForm();
-                    String root = url.substring(0, url.length() - classFile.length());
+                    String root = ClasspathRoots.of(location, classFile);
                     if (!inFrameworkPackage(classFile) || !hasFrameworkTitle(root)) {
                         roots.add(root);
                     }
@@ -179,7 +180,7 @@ public class PluginClassesRuntimeHints implements RuntimeHintsRegistrar {
         if (path.startsWith("META-INF/") || path.endsWith("-info")) {
             return null;
         }
-        return ClassUtils.convertResourcePathToClassName(path);
+        return ClassUtils.convertResourcePathToClassName(StringUtils.uriDecode(path, StandardCharsets.UTF_8));
     }
 
     /**
