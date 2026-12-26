@@ -33,14 +33,60 @@ class DetachedCriteriaGroupedTotalCountSpec extends GrailsDataTckSpec<GrailsData
     }
 
     void setup() {
-        ['a', 'a', 'a', 'b', 'b', 'c'].eachWithIndex { String city, int i ->
-            new DetachedCriteriaGroupedItem(name: "item$i", city: city).save(failOnError: true)
+        ['a', 'a', 'b', 'b', 'c', 'c'].eachWithIndex { String city, int i ->
+            new DetachedCriteriaGroupedItem(name: "item$i", city: city, region: 'same').save(failOnError: true)
         }
         manager.session.flush()
         manager.session.clear()
     }
 
-    void "totalCount of a grouped detached criteria is the number of groups"() {
+    void "totalCount preserves grouped tuples when equal counts are the last projection"() {
+        given:
+        def criteria = new DetachedCriteria(DetachedCriteriaGroupedItem).projections {
+            groupProperty('city')
+            count()
+        }
+
+        when:
+        def results = criteria.list(max: 2, sort: 'city')
+
+        then:
+        results == [['a', 2L], ['b', 2L]]
+        criteria.count() == 3
+        results.totalCount == 3
+    }
+
+    void "totalCount preserves grouped tuples when equal counts are the first projection"() {
+        given:
+        def criteria = new DetachedCriteria(DetachedCriteriaGroupedItem).projections {
+            count()
+            groupProperty('city')
+        }
+
+        when:
+        def results = criteria.list(max: 2, sort: 'city')
+
+        then:
+        results == [[2L, 'a'], [2L, 'b']]
+        results.totalCount == 3
+    }
+
+    void "totalCount preserves groups whose last projected value is equal"() {
+        given:
+        def criteria = new DetachedCriteria(DetachedCriteriaGroupedItem).projections {
+            groupProperty('city')
+            groupProperty('region')
+        }
+
+        when:
+        def results = criteria.list(max: 2, sort: 'city')
+
+        then:
+        results == [['a', 'same'], ['b', 'same']]
+        results.totalCount == 3
+    }
+
+    void "totalCount of a grouped detached criteria suppresses mapped default sorting"() {
         given:
         def criteria = new DetachedCriteria(DetachedCriteriaGroupedItem).projections {
             groupProperty('city')
@@ -51,8 +97,27 @@ class DetachedCriteriaGroupedTotalCountSpec extends GrailsDataTckSpec<GrailsData
 
         then:
         results == ['a', 'b']
-        criteria.count() == 3
         results.totalCount == 3
+    }
+
+    void "totalCount of a distinct detached criteria is the number of projected results"() {
+        when:
+        def results = new DetachedCriteria(DetachedCriteriaGroupedItem).distinct('city').list(max: 2, sort: 'city')
+
+        then:
+        results == ['a', 'b']
+        results.totalCount == 3
+    }
+
+    void "totalCount of an aggregate detached criteria is the number of projected results"() {
+        when:
+        def results = new DetachedCriteria(DetachedCriteriaGroupedItem).projections {
+            rowCount()
+        }.list(max: 2)
+
+        then:
+        results == [6L]
+        results.totalCount == 1
     }
 
     void "totalCount of an ungrouped detached criteria remains the number of rows"() {
@@ -69,4 +134,9 @@ class DetachedCriteriaGroupedTotalCountSpec extends GrailsDataTckSpec<GrailsData
 class DetachedCriteriaGroupedItem {
     String name
     String city
+    String region
+
+    static mapping = {
+        sort 'name'
+    }
 }

@@ -201,9 +201,6 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
                 CriteriaImpl.Subcriteria sub = (CriteriaImpl.Subcriteria) subcriteriaIterator.next();
                 newCriteria.createAlias(sub.getPath(), sub.getAlias(), sub.getJoinType(), sub.getWithClause());
             }
-            if (impl.getProjection() != null) {
-                newCriteria.setProjection(impl.getProjection());
-            }
             // the copy runs the count of a page, which has to read the data the page read: a flush mode or a timeout that the
             // query arguments gave belongs to it too
             if (flushMode != null) {
@@ -212,7 +209,9 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
             if (timeout != null) {
                 newCriteria.setTimeout(timeout);
             }
-            return new HibernateQuery(newCriteria, hibernateSession, entity);
+            HibernateQuery newQuery = new HibernateQuery(newCriteria, hibernateSession, entity);
+            copyProjectionsTo(newQuery);
+            return newQuery;
         });
     }
 }

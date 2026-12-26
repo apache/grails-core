@@ -118,6 +118,28 @@ class DetachedCriteriaProjectionNullAssociationSpec extends Specification {
         warehouseIds.contains(warehouse.id)
         warehouseIds.contains(null)
     }
+
+    @Rollback
+    def 'paged grouping on a nullable association counts the unrestricted projected results'() {
+        given: 'shipments with two warehouses and without a warehouse'
+        def north = new Warehouse(name: 'North').save(flush: true)
+        def south = new Warehouse(name: 'South').save(flush: true)
+        new Shipment(description: 'Northbound', warehouse: north).save(flush: true)
+        new Shipment(description: 'Southbound', warehouse: south).save(flush: true)
+        new Shipment(description: 'Unassigned', warehouse: null).save(flush: true)
+        def criteria = new DetachedCriteria(Shipment).projections {
+            groupProperty('warehouse.id')
+        }
+
+        when: 'the grouped result is paged'
+        def unrestricted = criteria.list()
+        def page = criteria.list(max: 1)
+
+        then: 'the total includes both warehouse groups and the null group'
+        unrestricted.size() == 3
+        unrestricted.containsAll([north.id, south.id, null])
+        page.totalCount == unrestricted.size()
+    }
 }
 
 @Entity
