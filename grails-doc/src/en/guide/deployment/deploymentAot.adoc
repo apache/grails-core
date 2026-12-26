@@ -112,6 +112,7 @@ Starting an application needs reflection the framework does on its own behalf, a
 
 * the plugin descriptors and the plugin classes they name, which is how the plugins are found at all;
 * each plugin's own configuration, its `plugin.yml`, which is otherwise read from beside the plugin's classes, in its JAR -- and an image has no JARs, so it is copied under the plugin's name while the code is generated;
+* the classes of every plugin that is not part of Grails itself, whatever package they are in, so that a call one makes without static compilation finds the method it names -- the plugin does not have to be built for this, and a class that names an optional dependency the application does not have is left out;
 * the classes listed in `META-INF/grails.factories`, such as the artefact handlers;
 * the beans the plugins declare, through a `BeanRegistrar` or the bean DSL, which are declared again as the application starts and created and wired from there;
 * the artefacts the application holds -- including ones it did not write, such as the default URL mappings -- and the artefacts the plugins provide, such as the codecs;
