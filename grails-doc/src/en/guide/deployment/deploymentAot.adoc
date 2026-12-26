@@ -122,7 +122,7 @@ The list covers starting the application. What a request reaches is still record
 
 ==== Recording reflection for a native image
 
-Some of that metadata is written for you. The build reads its own output — the compiled artefacts, and the manifest naming each compiled page — and registers them, so a controller, a domain class or a GSP survives into an image without anything having to run. The classes of the other projects of a multi-project build that the application depends on at run time, such as a plugin developed beside it, are registered with them. Those of a published plugin or library are not.
+Some of that metadata is written for you. The build registers its own compiled artefacts and the classes named in its compiled page manifest, so a controller, a domain class or a GSP survives into an image without anything having to run. It also registers the classes in the classes directories exposed by the other projects of the build the application depends on at run time, directly or transitively, such as a plugin developed beside it. This scan skips projects that expose only a JAR, and published plugins and libraries. The compiled GSPs listed in the page manifests of dependency JARs are registered separately, including those of published plugins.
 
 What that cannot describe is the framework reflecting on its own behalf while a request is served: a controller method reached through Groovy's dispatch, a conversion asked for while a form is bound. Those are not the application's classes, so nothing in the build output names them. An image built without them starts, serves its home page, and fails on the first request that takes such a path — with `MissingReflectionRegistrationError`, naming a method nobody wrote.
 
