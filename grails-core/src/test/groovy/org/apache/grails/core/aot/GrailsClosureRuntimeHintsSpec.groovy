@@ -21,6 +21,7 @@ package org.apache.grails.core.aot
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarEntry
+import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 
 import org.codehaus.groovy.control.CompilationUnit
@@ -75,6 +76,21 @@ class GrailsClosureRuntimeHintsSpec extends Specification {
             }
         }
         jar
+    }
+
+    /** Adds entries to a JAR rather than to the directory it is made from, where not every name can be a file's. */
+    private static Path with(Path jar, Map<String, byte[]> entries) {
+        Path complete = jar.resolveSibling("complete ${jar.fileName}")
+        new JarFile(jar.toFile()).withCloseable { JarFile original ->
+            new JarOutputStream(Files.newOutputStream(complete)).withCloseable { JarOutputStream output ->
+                (entries + original.entries().toList().collectEntries { [(it.name): original.getInputStream(it).bytes] }).each { String name, byte[] content ->
+                    output.putNextEntry(new JarEntry(name))
+                    output.write(content)
+                    output.closeEntry()
+                }
+            }
+        }
+        complete
     }
 
     private static final String PLUGIN = '''
@@ -152,6 +168,27 @@ class GrailsClosureRuntimeHintsSpec extends Specification {
             kind                | packaged
             'JAR'               | true
             'classes directory' | false
+    }
+
+    void 'the closures of a plugin whose class #description are registered'() {
+        given:
+            Path classes = compile(directory.resolve('plugin'), pluginClass, PLUGIN, FORMATS)
+            def loader = PluginClassFixtures.loaderOver(with(jar(classes, directory.resolve('plugin.jar')), entries))
+
+        when:
+            new GrailsClosureRuntimeHints().registerHints(hints, loader)
+
+        then:
+            registeredTypes().contains('com.acme.images.ImageFormats$_check_closure1')
+
+        cleanup:
+            loader?.close()
+
+        where: 'only where the class of the plugin is matters here, so its content does not'
+            description                             | pluginClass                                   | entries
+            'has a name a URL encodes'              | 'com.acme.thumbnails.Caf\u00e9GrailsPlugin'   | ['com/acme/thumbnails/Caf\u00e9GrailsPlugin.class': new byte[0]]
+            'has a variant for a version of Java'   | 'com.acme.thumbnails.ThumbnailsGrailsPlugin'  | ['META-INF/MANIFEST.MF': 'Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n'.bytes,
+                                                                                                       'META-INF/versions/17/com/acme/thumbnails/ThumbnailsGrailsPlugin.class': new byte[0]]
     }
 
     void 'the closures of a library that is not a plugin are not registered'() {

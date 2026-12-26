@@ -60,9 +60,9 @@ import org.apache.grails.core.plugins.PluginUtils;
  * the image analysis parse a class whose supertype is absent, failing the build.</p>
  *
  * <p>The framework's closures are in its own packages. A plugin's may be in any package, so they are looked
- * for beside the class each plugin's descriptor names, in the same JAR or classes directory. Nothing else on
- * the classpath is scanned: a library that is not a plugin is left out, and so are the application's own
- * closures, which the Grails Gradle plugin registers with its other classes from the build's output.</p>
+ * for beside the class each plugin's descriptor names, in the same JAR or classes directory. Elsewhere on the
+ * classpath only the closures of a class named as a plugin's is, {@code *GrailsPlugin}, are looked for: the others
+ * of a library that is not a plugin are left out, and so are the application's own closures, which the Grails Gradle plugin registers with its other classes from the build's output.</p>
  *
  * <p>Where the plugins are listed is carried into the image as well, since that is read to find
  * them at all and an image carries a resource only when it has been asked to.</p>
@@ -114,10 +114,11 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
             }
             for (Resource resource : resources) {
                 String className = classNameOf(metadataReaderFactory, resource);
-                if (className != null && found.add(className) && registrable(className, resource, loader)) {
+                if (className != null && !found.contains(className) && registrable(className, resource, loader)) {
                     hints.reflection().registerTypeIfPresent(loader, className,
                             MemberCategory.INVOKE_DECLARED_METHODS,
                             MemberCategory.INVOKE_DECLARED_CONSTRUCTORS);
+                    found.add(className);
                     registered++;
                 }
             }
@@ -133,8 +134,7 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
                 String classFile = ClassUtils.convertClassNameToResourcePath(pluginClass) + ClassUtils.CLASS_FILE_SUFFIX;
                 URL location = loader.getResource(classFile);
                 if (location != null) {
-                    String url = location.toExternalForm();
-                    patterns.add(url.substring(0, url.length() - classFile.length()) + CLOSURES);
+                    patterns.add(ClasspathRoots.of(location, classFile) + CLOSURES);
                 }
             }
         }
