@@ -241,6 +241,36 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             cachedRun.output.contains(':compileGroovy is configured to compile classic call sites')
     }
 
+    void 'the headers and status of a traced request reach the task from the build script and from the configuration cache'() {
+        given: 'a header a request cannot be given, which the task refuses by name before it runs anything'
+            GradleRunner runner = setupTestResourceProject('native-defaults-on')
+            new File(runner.projectDir, 'build.gradle') << '''
+                springBoot {
+                    mainClass = 'demo.Dynamic'
+                }
+                def token = 'a-token'
+                grails {
+                    nativeMetadata {
+                        requests = [[method: 'DELETE', path: '/book/1'],
+                                    [method: 'GET', path: '/book/0', status: 404,
+                                     headers: [Authorization: "Bearer ${token}", Host: 'example.com']]]
+                    }
+                }
+                '''.stripIndent()
+
+        when:
+            BuildResult stored = runner.withArguments('traceNativeMetadata').forwardOutput().buildAndFail()
+            BuildResult reused = runner.withArguments('traceNativeMetadata').forwardOutput().buildAndFail()
+
+        then:
+            stored.output.contains('its header Host is not one a request can be given')
+
+        and:
+            reused.output.contains('Reusing configuration cache.')
+            reused.output.contains('status:404, headers:[Authorization, Host]')
+            reused.output.contains('its header Host is not one a request can be given')
+    }
+
     void 'the pages are recorded after they are compiled, not before'() {
         given: 'an application with pages, which are half of what an image has to be told about'
             setupTestResourceProject('native-metadata-ordering')
