@@ -39,4 +39,15 @@ class SingleResultOffsetSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager
         Plant.where { name == 'ann' }.offset(1).find() == null
         Plant.where {}.offset(1).find() == null
     }
+
+    void 'a single-result query accepts null query arguments'() {
+        given:
+        new Plant(name: 'ann').save(flush: true)
+        manager.session.clear()
+        Map options = null
+
+        expect:
+        Plant.where { name == 'ann' }.find(options, null)?.name == 'ann'
+        Plant.where {}.find(options, null)?.name == 'ann'
+    }
 }
