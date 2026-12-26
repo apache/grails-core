@@ -96,12 +96,13 @@ class Neo4jPropertyHandlersSpec extends Specification {
         ((List) builder.params['1'])[0] instanceof String
     }
 
-    void "a null among the values of an in list is refused"() {
-        when:
-        cypher(HandledBook, new Query.In('title', ['a', null]), builderOf(HandledBook))
+    void "a null among the values of an in list is kept as a null"() {
+        given:
+        CypherBuilder builder = builderOf(HandledBook)
 
-        then:
-        thrown(NullPointerException)
+        expect:
+        cypher(HandledBook, new Query.In('title', ['a', null]), builder) == 'n.title IN $1'
+        builder.params == ['1': ['a', null]]
     }
 
     void "the comparison uses the prefix it is given"() {
