@@ -11,6 +11,10 @@ public final class JSONParser implements JsonParserConstants {
     /**
      * The length of the longest number that this parser converts. A longer number is kept as a {@code String}, as
      * {@link org.grails.web.json.JSONTokener} keeps it.
+     * <p>
+     * Converting a number to a {@code BigDecimal} or a {@code BigInteger} takes time that grows with the square of its
+     * length, as for {@link org.grails.web.json.JSONTokener}, so without the limit a long number held the thread that
+     * parsed it for seconds.
      */
     private static final int MAX_NUMBER_LENGTH = 1000;
 

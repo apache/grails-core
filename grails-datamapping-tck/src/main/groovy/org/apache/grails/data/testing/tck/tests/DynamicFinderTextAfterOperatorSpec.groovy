@@ -52,6 +52,8 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         'findAllByAgeInListOrderByName'       | [[30]]
         'findAllByAgeInListOrderByNameDesc'   | [[30]]
         'countByNameLikeFoo'                  | ['a%']
+        'findOrCreateByAgeGreaterThanOrderByName' | [0]
+        'findOrSaveByAgeInListOrderByName'    | [[30]]
     }
 
     @Unroll
@@ -94,6 +96,36 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         'countByNameAndAgeOrName'      | ['Ada', 30]
     }
 
+    @Unroll
+    void "text after Equal, or after a property with no operator, is not refused: #finder"() {
+        when:
+        Exception thrown = null
+        try {
+            TestEntity."$finder"(*arguments)
+        }
+        catch (Exception e) {
+            thrown = e
+        }
+
+        then: 'the text stays part of the property name, so the finder is not refused for trailing text; a datastore that does not know that property may still refuse it for that reason'
+        !(thrown instanceof IllegalArgumentException && thrown.message.contains('sort and order arguments'))
+
+        where:
+        finder                         | arguments
+        'findAllByNameEqualOrderByAge' | ['Ada']
+        'findAllByNameOrderByAge'      | ['Ada']
+        'countByNameEqualOrderByAge'   | ['Ada']
+    }
+
+    void "a final property of two characters after the other operator is detected as a mixed operator"() {
+        when:
+        TestEntity.findAllByNameAndAgeOrYy('Ada', 30)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('A finder takes one operator')
+    }
+
     void "a property whose name holds an operator keeps its finders"() {
         given:
         new OperatorNamedItem(nameOrTitle: 'x', bitwiseOr: 3).save(flush: true, failOnError: true)
@@ -115,6 +147,14 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         TestEntity.findAllByAgeInList([30], [sort: 'name', order: 'desc'])*.name == ['cat', 'bob', 'ann']
     }
 
+    void "findOrCreateBy with a comparison that finds no match cannot create an instance"() {
+        when:
+        TestEntity.findOrCreateByAgeInList([99])
+
+        then:
+        thrown(MissingMethodException)
+    }
+
     void "text after Equal is part of the property name, so it never finds the row of the property before it"() {
         given:
         new TestEntity(name: 'Ada').save(flush: true, failOnError: true)
@@ -133,6 +173,64 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
         found == null
         refused == null || refused.message?.contains('nameEqualIgnoreCasex')
     }
+
+    void "a property that ends with the joining operator cannot be the last expression of a finder joined by it"() {
+        given:
+        new OperatorNamedItem(nameOrTitle: 'x', bitwiseOr: 3).save(flush: true, failOnError: true)
+
+        when:
+        OperatorNamedItem.findAllByNameOrTitleOrBitwiseOr('x', 'x', 3)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('ends with the [Or] operator')
+
+        expect: 'joined by the other operator the property is found'
+        OperatorNamedItem.findAllByNameOrTitleAndBitwiseOr('x', 3).size() == 1
+    }
+
+    void "a property whose name holds an operator word is read as that operator and the text after it, so the finder is refused"() {
+        given:
+        new OperatorNamedItem(nameOrTitle: 'x', starLikeCount: 1).save(flush: true, failOnError: true)
+
+        when:
+        OperatorNamedItem.findAllByStarLikeCount(1)
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('Unexpected text [Count] after the [Like] operator')
+
+        expect: 'a where query or findAllWhere reaches the property'
+        OperatorNamedItem.findAllWhere(starLikeCount: 1).size() == 1
+        OperatorNamedItem.where { starLikeCount == 1 }.count() == 1
+    }
+
+    void "moving the sort into the arguments works for a comparison, Between and Like, and countBy ignores it"() {
+        given:
+        new TestEntity(name: 'Bob', age: 40).save(flush: true, failOnError: true)
+        new TestEntity(name: 'Ada', age: 30).save(flush: true, failOnError: true)
+
+        expect:
+        TestEntity.findAllByAgeGreaterThan(0, [sort: 'name'])*.name == ['Ada', 'Bob']
+        TestEntity.findAllByAgeBetween(20, 50, [sort: 'name', order: 'desc'])*.name == ['Bob', 'Ada']
+        TestEntity.findAllByNameLike('%', [sort: 'name'])*.name == ['Ada', 'Bob']
+        TestEntity.countByAgeGreaterThan(0, [sort: 'name']) == 2
+    }
+
+    void "a single InRange expression rejects the arguments map that the sort moves to, and Between takes it"() {
+        given:
+        new TestEntity(name: 'Ada', age: 30).save(flush: true, failOnError: true)
+
+        when:
+        TestEntity.findAllByAgeInRange(18..30, [sort: 'name'])
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains("An 'inRange' query requires exactly 1 argument")
+
+        expect:
+        TestEntity.findAllByAgeBetween(18, 30, [sort: 'name'])*.name == ['Ada']
+    }
 }
 
 @Entity
@@ -140,4 +238,11 @@ class OperatorNamedItem {
 
     String nameOrTitle
     Integer bitwiseOr
+    Integer starLikeCount
+
+    static constraints = {
+        nameOrTitle nullable: true
+        bitwiseOr nullable: true
+        starLikeCount nullable: true
+    }
 }

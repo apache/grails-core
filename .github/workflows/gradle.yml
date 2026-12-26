@@ -147,9 +147,13 @@ jobs:
             exit 1
           fi
           echo "✅ gradle.properties sets githubBranch=${BRANCH}"
+  # Every build job from here through buildForge sets timeout-minutes to twice the slowest run that finished
+  # on its own, passed or failed, over the 149 CI runs of 2026-12-16 to 2026-12-19, rounded up to the half hour.
+  # These jobs run tests too, so the reason given above functional applies to them as well.
   buildGradle:
     name: 'Build Gradle Plugins'
     needs: [ policy ]
+    timeout-minutes: 120 # slowest run: 55 min
     strategy:
       fail-fast: false
       matrix:
@@ -198,6 +202,7 @@ jobs:
     # The build logic is an included build: the root build uses its plugins but never runs its tests
     name: 'Build Logic'
     needs: [ policy ]
+    timeout-minutes: 30 # slowest run: 8 min
     runs-on: ubuntu-24.04
     steps:
       - name: "Output Agent IP" # in the event RAO blocks this agent, this can be used to debug it
@@ -231,6 +236,7 @@ jobs:
     name: 'Build Grails-Core (${{ matrix.job_name }})'
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
+    timeout-minutes: 240 # slowest run: 117 min
     strategy:
       fail-fast: false
       matrix:
@@ -312,6 +318,7 @@ jobs:
     name: 'Build Grails-Core Rerunning all Tasks (${{ matrix.job_name }})'
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
+    timeout-minutes: 180 # slowest run: 81 min
     strategy:
       fail-fast: false
       matrix:
@@ -370,6 +377,7 @@ jobs:
   buildForge:
     name: "Build Grails Forge (Java ${{ matrix.java }}, indy=${{ matrix.indy }})"
     needs: [ policy ]
+    timeout-minutes: 150 # slowest run: 63 min
     strategy:
       fail-fast: false
       matrix:
@@ -413,8 +421,10 @@ jobs:
       - name: "🔨 Build project with tests"
         if: ${{ needs.policy.outputs.run-tests == 'true' }}
         working-directory: 'grails-forge'
+        # a build does not run the checks of buildSrc, such as the specs of the license transform of the CLI jar, so
+        # they are run by path
         run: >
-          ./gradlew build
+          ./gradlew build :buildSrc:check
           --continue
           --rerun-tasks
           --stacktrace
