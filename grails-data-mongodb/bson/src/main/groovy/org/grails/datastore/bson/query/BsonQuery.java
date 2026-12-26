@@ -774,11 +774,24 @@ public abstract class BsonQuery extends Query {
 
     /**
      * A mapping can store the association under another field and give its name to another property, such as an embedded
-     * value. The dotted name then reaches the field of that property.
+     * value. The dotted name then reaches the field of that property. A subclass can declare that property, and a query of
+     * this entity reads the documents of its subclasses too.
      */
     private static boolean isFieldOfAnotherProperty(PersistentEntity entity, PersistentProperty association) {
+        if (storesAnotherPropertyAs(entity, association)) {
+            return true;
+        }
+        for (PersistentEntity child : entity.getMappingContext().getChildEntities(entity)) {
+            if (storesAnotherPropertyAs(child, association)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean storesAnotherPropertyAs(PersistentEntity entity, PersistentProperty association) {
         for (PersistentProperty property : entity.getPersistentProperties()) {
-            if (property != association && association.getName().equals(MappingUtils.getTargetKey(property))) {
+            if (!property.getName().equals(association.getName()) && association.getName().equals(MappingUtils.getTargetKey(property))) {
                 return true;
             }
         }

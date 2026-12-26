@@ -33,7 +33,7 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder, DottedRoot, DottedChild])
     }
 
     private void seed() {
@@ -199,6 +199,15 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         'a projection'               | ['h']    | { DottedHolder.createCriteria().list { eq('team.name', 'red'); projections { property('label') } } }
     }
 
+    void 'a name that a subclass maps to a field of the document reaches that field from the root class'() {
+        given:
+        new DottedChild(label: 'c', snapshot: new DottedSnapshot(name: 'red')).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        DottedRoot.createCriteria().count { eq('team.name', 'red') } == 1
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -301,4 +310,29 @@ class DottedHolder {
 class DottedSnapshot {
 
     String name
+}
+
+@Entity
+class DottedRoot {
+
+    String label
+    DottedTeam team
+
+    static mapping = {
+        team field: 'teamKey'
+    }
+    static constraints = {
+        team nullable: true
+    }
+}
+
+@Entity
+class DottedChild extends DottedRoot {
+
+    DottedSnapshot snapshot
+
+    static embedded = ['snapshot']
+    static mapping = {
+        snapshot field: 'team'
+    }
 }
