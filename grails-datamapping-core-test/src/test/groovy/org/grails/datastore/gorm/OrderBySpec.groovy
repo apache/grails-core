@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.gorm
 
+import grails.gorm.DetachedCriteria
+
 import org.apache.grails.data.testing.tck.domains.ChildEntity
 import org.apache.grails.data.testing.tck.domains.TestEntity
 import org.apache.grails.data.simple.core.GrailsDataCoreTckManager
@@ -48,6 +50,27 @@ class OrderBySpec extends GrailsDataTckSpec<GrailsDataCoreTckManager> {
 
         then:
         45 == results[0].age
+    }
+
+    def 'Test dynamic finder with max zero returns no results'() {
+        given:
+        ["ann", "bob", "cat"].each {
+            new TestEntity(name: it, age: 30, child: new ChildEntity(name: "$it Child")).save()
+        }
+
+        expect:
+        TestEntity.findAllByAge(30, [sort: "name", offset: 1, max: 0]).empty
+    }
+
+    def 'Test max zero preserves count projection results'() {
+        expect:
+        new DetachedCriteria<>(TestEntity).count(max: 0) == 6
+        TestEntity.countByAgeGreaterThanEquals(40, [max: 0]) == 6
+    }
+
+    def 'Test max zero returns no projected count rows'() {
+        expect:
+        new DetachedCriteria<>(TestEntity).projections { count() }.list(max: 0).empty
     }
 
     def 'Test order by with list() method using max'() {

@@ -168,7 +168,9 @@ class SimpleMapQuery extends Query {
 
     private List applyMaxAndOffset(List sortedResults) {
         final def total = sortedResults.size()
-        if (offset >= total) return Collections.emptyList()
+        def projectionList = projections.projectionList
+        boolean countProjection = uniqueResult && projectionList.size() == 1 && projectionList[0] instanceof Query.CountProjection
+        if ((max == 0 && !countProjection) || offset >= total) return Collections.emptyList()
 
         // 0..3
         // 0..-1
