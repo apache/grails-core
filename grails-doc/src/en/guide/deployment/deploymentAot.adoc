@@ -115,6 +115,7 @@ Starting an application needs reflection the framework does on its own behalf, a
 * the classes listed in `META-INF/grails.factories`, such as the artefact handlers;
 * the beans the plugins declare, through a `BeanRegistrar` or the bean DSL, which are declared again as the application starts and created and wired from there;
 * the artefacts the application holds -- including ones it did not write, such as the default URL mappings -- and the artefacts the plugins provide, such as the codecs;
+* the closures of the framework and of every plugin, whatever package they are in, because Groovy calls a closure reflectively, even one that statically compiled code passes to a method such as `each`;
 * what Groovy does reflectively even for statically compiled classes, in the framework and in the application's own packages: creating a Groovy enum's constants, initializing a trait from a class that implements it, and turning a closure or a map into an interface, wherever statically compiled code passes or assigns a closure to one and wherever any code names the interface with `as`, whatever it knows about the value;
 * the build information that says which environment the application was packaged for, and the default validation messages.
 
