@@ -127,6 +127,10 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     /** What a request in {@link #getRequests()} may name, so that a misspelt one is not silently left out. */
     private static final Set<String> REQUEST_KEYS = ['method', 'path', 'contentType', 'body', 'accept', 'headers', 'status'] as Set
 
+    /** The statuses that name another address to ask, and how many of them in a row are followed. */
+    private static final Set<Integer> REDIRECTS = [301, 302, 303, 307, 308] as Set
+    private static final int MAX_REDIRECTS = 5
+
     /** The keys that name a header of their own, which {@code headers} may not name as well. */
     private static final Map<String, String> HEADER_KEYS = [accept: 'Accept', contentType: 'Content-Type']
 
@@ -170,6 +174,9 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * left for the daemon to carry until it exits.</p>
      */
     private HttpClient client
+
+    /** As {@link #client}, with its cookies, but answering with a redirect rather than following it. */
+    private HttpClient clientStayingPut
 
     /** The archive to run, which has to be the one the image will be built from. */
     @InputFile
@@ -239,11 +246,9 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
                 .redirectOutput(output)
                 .start()
 
-        client = HttpClient.newBuilder()
-                .cookieHandler(new CookieManager())
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(10))
-                .build()
+        CookieManager cookies = new CookieManager()
+        client = clientFollowing(HttpClient.Redirect.NORMAL, cookies)
+        clientStayingPut = clientFollowing(HttpClient.Redirect.NEVER, cookies)
 
         List<Answer> answered = []
         try {
@@ -333,7 +338,14 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         if (!(request.headers instanceof Map)) {
             return 'its headers are not a map of a name to a value'
         }
-        ((Map<?, ?>) request.headers).findResult { name, value -> reasonToRefuseHeader(request, name.toString(), value) }
+        Set<String> named = new TreeSet<>(String.CASE_INSENSITIVE_ORDER)
+        ((Map<?, ?>) request.headers).findResult { name, value ->
+            if (!name) {
+                return 'one of its headers has no name'
+            }
+            named.add(name.toString()) ? reasonToRefuseHeader(request, name.toString(), value) :
+                    "it names its header ${name} more than once"
+        }
     }
 
     /**
@@ -432,7 +444,9 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         ((Map<?, ?>) request.headers)?.each { name, value -> builder.setHeader(name.toString(), value.toString()) }
         builder.method(method, request.body == null ? HttpRequest.BodyPublishers.noBody() :
                 HttpRequest.BodyPublishers.ofString(request.body.toString()))
-        HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        HttpResponse<String> response = request.headers ?
+                sendWithin(builder.build(), ((Map<?, ?>) request.headers).keySet()*.toString()) :
+                client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         String landed = response.uri().path
         boolean elsewhere = landed != uriOf(path).path
         String where = elsewhere ? "  (landed on ${landed})" : ''
@@ -441,6 +455,37 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         boolean recorded = expected == null ? status < 400 : status == expected
         String instead = expected == null || recorded ? '' : ", where ${expected} was expected"
         new Answer("${method} ${path} -> ${status}${instead}${where}".toString(), recorded, elsewhere)
+    }
+
+    /**
+     * Sends a request that carries headers of the build's own, following redirects as {@link #client} does but
+     * without those headers once one leads out of the application: the client drops {@code Authorization} there and
+     * passes on everything else, such as the key of an API.
+     */
+    private HttpResponse<String> sendWithin(HttpRequest first, List<String> headers) {
+        HttpRequest request = first
+        HttpResponse<String> response = null
+        for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
+            response = clientStayingPut.send(request, HttpResponse.BodyHandlers.ofString())
+            String location = response.headers().firstValue('Location').orElse(null)
+            if (!(response.statusCode() in REDIRECTS) || !location) {
+                return response
+            }
+            URI target = request.uri().resolve(location)
+            boolean within = target.scheme == request.uri().scheme && target.authority == request.uri().authority
+            HttpRequest.Builder next = HttpRequest.newBuilder(request) { String name, String value ->
+                within || !headers.any { String header -> header.equalsIgnoreCase(name) }
+            }.uri(target)
+            boolean posted = request.method() == 'POST' && response.statusCode() in [301, 302]
+            if (posted || response.statusCode() == 303) {
+                next.method('GET', HttpRequest.BodyPublishers.noBody())
+            }
+            request = next.build()
+            if (!within) {
+                return client.send(request, HttpResponse.BodyHandlers.ofString())
+            }
+        }
+        response
     }
 
     /**
@@ -819,6 +864,14 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         catch (NumberFormatException ignored) {
             null
         }
+    }
+
+    private static HttpClient clientFollowing(HttpClient.Redirect redirects, CookieManager cookies) {
+        HttpClient.newBuilder()
+                .cookieHandler(cookies)
+                .followRedirects(redirects)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build()
     }
 
     private HttpRequest.Builder requestTo(String path) {

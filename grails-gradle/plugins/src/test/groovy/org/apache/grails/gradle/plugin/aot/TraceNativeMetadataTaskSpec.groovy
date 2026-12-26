@@ -546,6 +546,24 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
             requested.containsAll(['GET /token', 'GET /cover'])
     }
 
+    void 'the headers a request names follow a redirect #where'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: method, path: path, headers: ['x-api-key': 's3cret'], status: 200]])
+
+        when:
+            task.trace()
+
+        then:
+            requested.containsAll(["${method} ${path}".toString(), 'GET /arrived', arrived])
+
+        where:
+            method | path         | arrived      | where
+            'GET'  | '/nearby'    | 'KEY s3cret' | 'within the application'
+            'POST' | '/nearby'    | 'KEY s3cret' | 'within the application after a post'
+            'GET'  | '/elsewhere' | 'KEY null'   | 'but not out of it'
+    }
+
     void 'an Accept header given with the others replaces the one a request is made with'() {
         given:
             TraceNativeMetadataTask task = task([], [])
@@ -619,6 +637,8 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
             [headers: ['Not a name': 's3cret']]                                   | 'its header Not a name is not one a request can be given'
             [headers: [Authorization: 's3cret\n']]                                | 'the value of its header Authorization is not one'
             [headers: [Authorization: null]]                                      | 'its header Authorization has no value'
+            [headers: [(null): 's3cret']]                                         | 'one of its headers has no name'
+            [headers: [Range: 's3cret', range: 's3cret']]                         | 'it names its header range more than once'
             [headers: 'Authorization: s3cret']                                    | 'its headers are not a map'
             [headers: [ACCEPT: 'text/plain'], accept: 'text/html']                | 'it names ACCEPT both as accept and in its headers'
             [headers: ['Content-Type': 'text/plain'], contentType: 'text/html']   | 'it names Content-Type both as contentType and in its headers'

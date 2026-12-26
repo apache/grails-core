@@ -50,8 +50,8 @@ abstract class NativeMetadataExtension {
      * is not a form, such as JSON. Each names its {@code method} and {@code path}, and may name its
      * {@code contentType}, {@code body} and {@code accept}, a map of further {@code headers}, and the
      * {@code status} it is expected to be answered with. One that does not, or that names anything else, fails the
-     * trace before the application is started. One answered with an error, or with another status than the one it
-     * names, fails the trace too.
+     * trace before the application is started. One answered with an error fails the trace too, unless that is the
+     * status it names, and so does one answered with another status than the one it names.
      *
      * @since 9.0
      */

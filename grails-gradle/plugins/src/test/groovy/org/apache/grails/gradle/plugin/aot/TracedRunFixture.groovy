@@ -190,6 +190,17 @@ class TracedRunFixture {
             else if (path == '/cover') {
                 status = exchange.requestHeaders.getFirst('Range') == 'bytes=0-9' ? 206 : 200
             }
+            else if (path in ['/nearby', '/elsewhere']) {
+                // The other name of this machine is another origin
+                String origin = path == '/nearby' ? '' : "http://127.0.0.1:${port}"
+                exchange.responseHeaders.add('Location', "${origin}/arrived")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/arrived') {
+                requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
+            }
             else if (path == '/create') {
                 response = TWO_FORMS
             }
