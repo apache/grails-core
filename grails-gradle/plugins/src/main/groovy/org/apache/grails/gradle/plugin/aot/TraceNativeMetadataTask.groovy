@@ -27,10 +27,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
 import java.util.concurrent.TimeUnit
+import java.util.jar.JarFile
 import java.util.regex.Matcher
 import java.util.regex.Pattern
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 
 import groovy.transform.CompileStatic
 import org.gradle.api.DefaultTask
@@ -119,11 +118,8 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     /** How the agent is asked for, and the only way its output can be merged with what is there. */
     private static final String AGENT = 'native-image-agent'
 
-    /**
-     * What starting from generated bean definitions needs in an executable archive: the class Spring Boot looks up by
-     * the name of the main class, and fails to start without.
-     */
-    private static final Pattern AOT_INITIALIZER = Pattern.compile(/(?:BOOT-INF|WEB-INF)\/classes\/.+__ApplicationContextInitializer\.class/)
+    /** Where an executable jar and an executable war have the classes of the application. */
+    private static final List<String> CLASSES_LOCATIONS = ['BOOT-INF/classes/', 'WEB-INF/classes/']
 
     /** The names the agent library goes by, one of which is beside a GraalVM's java. */
     private static final List<String> AGENT_LIBRARIES = [
@@ -768,9 +764,16 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         URI.create("http://localhost:${port.get()}${path.startsWith('/') ? path : '/' + path}")
     }
 
+    /**
+     * Whether the archive can start from generated bean definitions. That needs the class Spring Boot looks up by the
+     * name of the class it starts, and fails to start without: one generated for another main class does not do.
+     */
     private static boolean holdsGeneratedDefinitions(File archive) {
-        new ZipFile(archive).withCloseable { ZipFile zip ->
-            zip.stream().anyMatch { ZipEntry entry -> AOT_INITIALIZER.matcher(entry.name).matches() }
+        new JarFile(archive).withCloseable { JarFile jar ->
+            String startClass = jar.manifest?.mainAttributes?.getValue('Start-Class')
+            startClass && CLASSES_LOCATIONS.any { String location ->
+                jar.getEntry("${location}${startClass.replace('.', '/')}__ApplicationContextInitializer.class")
+            }
         }
     }
 

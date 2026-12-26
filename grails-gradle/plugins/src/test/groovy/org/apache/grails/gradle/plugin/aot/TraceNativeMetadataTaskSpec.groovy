@@ -25,8 +25,10 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
+import java.util.jar.Attributes
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
 
 import org.apache.commons.validator.routines.EmailValidator
 import org.apache.commons.validator.routines.RegexValidator
@@ -110,11 +112,15 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \$p
         task
     }
 
+    /** Writes an executable archive that starts {@code demo.Application}. */
     private static void writeArchive(File archive, String... entries) {
-        new ZipOutputStream(archive.newOutputStream()).withCloseable { ZipOutputStream zip ->
+        Manifest manifest = new Manifest()
+        manifest.mainAttributes[Attributes.Name.MANIFEST_VERSION] = '1.0'
+        manifest.mainAttributes.putValue('Start-Class', 'demo.Application')
+        new JarOutputStream(archive.newOutputStream(), manifest).withCloseable { JarOutputStream jar ->
             entries.each { String entry ->
-                zip.putNextEntry(new ZipEntry(entry))
-                zip.closeEntry()
+                jar.putNextEntry(new JarEntry(entry))
+                jar.closeEntry()
             }
         }
     }
@@ -144,6 +150,22 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \$p
 
         then:
             requested.contains('AOT null')
+    }
+
+    void 'an archive with those of another main class than it starts is run as it was'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+            writeArchive(task.archiveFile.get().asFile, 'BOOT-INF/classes/demo/Application.class', initializer)
+
+        when:
+            task.trace()
+
+        then: 'Spring Boot would look for the one of the class it starts, and stop'
+            requested.contains('AOT null')
+
+        where:
+            initializer << ['BOOT-INF/classes/demo/Tool__ApplicationContextInitializer.class',
+                            'BOOT-INF/classes/other/demo/Application__ApplicationContextInitializer.class']
     }
 
     void 'what the build says about AOT is what the archive is run with'() {
