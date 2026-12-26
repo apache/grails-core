@@ -1670,6 +1670,25 @@ Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
 * A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 * There is no setting to restore the earlier results.
 
+==== A query inside the `@Where` of a data service no longer filters the enclosing query
+
+In the `@Where` of a data service, the criteria of a query built inside the closure were also applied to the enclosing query, so a method listed, counted or deleted the wrong rows, without an error (issue https://github.com/apache/grails-core/issues/17689[#17689]). As of Grails 7.0.19 they apply to the inner query only, as they do in `Item.where { .. }` with the same closure.
+
+The same method before and after, with items whose `qty` is 1, 2, 3, 4 and 10:
+
+[source,groovy]
+----
+@Where({ qty < (Item.where { qty > 1 }.count() as Integer) })
+List<Item> list()
+// before: 2, 3 and 4, `qty > 1` filtered the list too
+// as of 7.0.19: 1, 2 and 3
+----
+
+* Search data services for a `@Where` whose closure contains another closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query.
+* The method generated for such a `@Where` is no longer compiled statically, so a type error in its closure is reported when the method is called, not when the service is compiled.
+* A `@Where` without a closure inside its closure is compiled as before and gives the same results.
+* There is no setting to restore the earlier results.
+
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 
 As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.

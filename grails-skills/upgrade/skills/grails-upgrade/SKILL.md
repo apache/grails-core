@@ -1060,6 +1060,15 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
 - A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 
+## GORM: a query inside the `@Where` of a data service no longer filters the enclosing query
+
+In the `@Where` of a data service, the criteria of a query built inside the closure were also applied to the enclosing query, so a method listed, counted or deleted the wrong rows, without an error. As of 7.0.19 they apply to the inner query only, as they do in `Item.where { .. }` with the same closure.
+
+- Before and after, with items whose `qty` is 1, 2, 3, 4 and 10: `@Where({ qty < (Item.where { qty > 1 }.count() as Integer) }) List<Item> list()` returned 2, 3 and 4, and returns 1, 2 and 3.
+- Search data services for a `@Where` whose closure contains another closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query.
+- The method generated for such a `@Where` is no longer compiled statically, so a type error in its closure is reported when the method is called, not when the service is compiled.
+- A `@Where` without a closure inside its closure is compiled as before and gives the same results. No setting restores the earlier results.
+
 ## `length` on the id in `MappingBuilder.orm`
 
 With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.
