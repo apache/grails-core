@@ -149,7 +149,7 @@ public class PluginClassesRuntimeHints implements RuntimeHintsRegistrar {
             if (className == null) {
                 continue;
             }
-            if (registrable(className, resource, loader)) {
+            if (registrable(className, loader)) {
                 hints.reflection().registerTypeIfPresent(loader, className,
                         MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
                         MemberCategory.INVOKE_DECLARED_METHODS,
@@ -186,19 +186,19 @@ public class PluginClassesRuntimeHints implements RuntimeHintsRegistrar {
     /**
      * Whether the class can be kept. The class it was written inside is asked about as well, because a
      * closure loads without it and need not name it, but the analysis of the closure reads it.
+     *
+     * <p>The bytecode read is what the class loader gives for the name, which need not be the file that was found:
+     * a multi-release JAR has several of one name, and only the one for this version of Java is used.</p>
      */
-    private static boolean registrable(String className, Resource resource, ClassLoader loader) {
+    private static boolean registrable(String className, ClassLoader loader) {
         int closure = className.indexOf("$_");
         if (!RegistrableTypes.loads(className, loader) ||
                 (closure > 0 && !RegistrableTypes.loads(className.substring(0, closure), loader))) {
             return false;
         }
-        try {
-            return RegistrableTypes.referencesLoad(resource.getInputStream(), loader);
-        }
-        catch (IOException ex) {
-            return false;
-        }
+        InputStream bytecode = loader.getResourceAsStream(
+                ClassUtils.convertClassNameToResourcePath(className) + ClassUtils.CLASS_FILE_SUFFIX);
+        return bytecode != null && RegistrableTypes.referencesLoad(bytecode, loader);
     }
 
 }

@@ -163,6 +163,35 @@ class PluginClassesRuntimeHintsSpec extends Specification {
                                                                                                           'META-INF/versions/17/grails/plugins/thumbnails/ThumbnailsGrailsPlugin.class': new byte[0]]
     }
 
+    void 'a class a JAR has twice is judged by the one that is used: #description'() {
+        given: 'one of the two needs a dependency the application does not have'
+            Map<Boolean, Path> variants = [true, false].collectEntries { boolean complete ->
+                [(complete): compile("variant ${complete}", true, PLUGIN, '''
+                    package com.acme.optional
+                    class Dependency { static void use() { } }
+                ''', """
+                    package com.acme.images
+                    @groovy.transform.CompileStatic
+                    class Variant { void run() { ${complete ? '' : 'com.acme.optional.Dependency.use()'} } }
+                """)]
+            }
+            variants.values().each { Files.delete(it.resolve('com/acme/optional/Dependency.class')) }
+            String variant = 'com/acme/images/Variant.class'
+
+        when:
+            register(with(jar(variants[!used]), [
+                    'META-INF/MANIFEST.MF': 'Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n'.bytes,
+                    ('META-INF/versions/17/' + variant): Files.readAllBytes(variants[used].resolve(variant))]))
+
+        then:
+            registeredTypes() == (used ? ['com.acme.images.Variant'] : []) as Set
+
+        where:
+            used  | description
+            true  | 'kept where only the other needs an absent class'
+            false | 'skipped where it needs an absent class'
+    }
+
     void 'the classes of a library that is not a plugin are not registered'() {
         when:
             register(jar(compile('plugin', true, PLUGIN)), jar(compile('library', false, REGISTRY)))
