@@ -26,12 +26,13 @@ import org.gradle.process.CommandLineArgumentProvider
 import grails.util.BuildSettings
 
 /**
- * Publishes the nested {@code grails { compileStatic { controllers / services / tagLibs } }} opt-ins
- * (see {@link BuildSettings#COMPILE_STATIC_CONTROLLERS}, {@link BuildSettings#COMPILE_STATIC_SERVICES}
- * and {@link BuildSettings#COMPILE_STATIC_TAGLIBS}) to the Groovy compiler's worker JVM as system
- * properties so the {@code CompileStaticArtefactInjector} AST transform can stamp
+ * Publishes the nested {@code grails { compileStatic { controllers / services / tagLibs / interceptors } }}
+ * opt-ins (see {@link BuildSettings#COMPILE_STATIC_CONTROLLERS}, {@link BuildSettings#COMPILE_STATIC_SERVICES},
+ * {@link BuildSettings#COMPILE_STATIC_TAGLIBS} and {@link BuildSettings#COMPILE_STATIC_INTERCEPTORS}) to the
+ * Groovy compiler's worker JVM as system properties so the {@code CompileStaticArtefactInjector} AST transform can stamp
  * {@code @GrailsCompileStatic} onto the matching artefacts. The {@code compileStatic { all }} shortcut
- * is folded into all three.
+ * is folded into all four. The JVM running the application gets them too, because development reloading compiles
+ * a changed class there.
  *
  * <p>The lazy {@link GrailsCompileStaticOptions} properties are read in {@link #asArguments} (at compile
  * time, not configuration time). The effective values are also exposed as {@link Input} getters so
@@ -67,6 +68,11 @@ class GrailsCompileStaticArtefactsProvider implements CommandLineArgumentProvide
         compileStatic.tagLibs.getOrElse(compileStatic.all.getOrElse(false))
     }
 
+    @Input
+    boolean isCompileStaticInterceptors() {
+        compileStatic.interceptors.getOrElse(compileStatic.all.getOrElse(false))
+    }
+
     @Override
     Iterable<String> asArguments() {
         List<String> args = []
@@ -78,6 +84,9 @@ class GrailsCompileStaticArtefactsProvider implements CommandLineArgumentProvide
         }
         if (isCompileStaticTagLibs()) {
             args.add("-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString())
+        }
+        if (isCompileStaticInterceptors()) {
+            args.add("-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString())
         }
         args
     }

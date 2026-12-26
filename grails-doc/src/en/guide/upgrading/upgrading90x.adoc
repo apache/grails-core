@@ -1760,6 +1760,26 @@ jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
 
 Search the application and its plugins for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep rendering a view outside the namespace, copy the view into the views directory of the namespace, such as `grails-app/views/admin/event/`, or remove the template of the namespace. Setting `grails.scaffolding.enableNamespaceViewDefaults` to `false` keeps the resolution of Grails 8 and logs a warning at startup: Grails 10 removes the setting. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
 
+[[upgradingCompileStaticInterceptors]]
+==== `compileStatic { all = true }` Also Covers Interceptors
+
+The `grails { compileStatic { } }` block of `build.gradle` has a new `interceptors` option, which compiles every interceptor as if it were annotated with `@GrailsCompileStatic`. It is off by default. `all = true` turns it on together with `controllers`, `services` and `tagLibs`, where Grails 8 and 9.0.0-M1 left interceptors dynamically compiled, so an application that sets `all` can get compilation errors in its interceptors. An application that does not set `all`, including one that sets `controllers = true`, is not affected.
+
+===== Required Actions
+
+Where the application sets `all = true`, compile it and correct the errors reported in its interceptors. The usual ones are an injected service declared with `def`, an attribute read as a property (`session.user` or `request.user`), and a property read from a value of the model (`model.book.title`). link:staticTypeCheckingAndCompilation.html#grailsCompileStatic[GrailsCompileStatic] shows what to write instead. An interceptor annotated with `@CompileDynamic` stays dynamic, and to keep all of them dynamic, as in Grails 8, hold them back from `all`:
+
+[source,groovy]
+.build.gradle
+----
+grails {
+    compileStatic {
+        all = true
+        interceptors = false
+    }
+}
+----
+
 ==== MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
 
 With `grails-testing-support-mongodb`, the integration tests run against a MongoDB container that the library starts, even when a MongoDB listens on `localhost:27017`. Grails 8 used that server instead of starting a container, and the tests wrote to it. The new `mongodbUseRunningServer` system property, `false` by default, has the library use the MongoDB on `localhost:27017` without starting a container, for example where Docker is not available. With the property, the specifications annotated with `@Integration`, and those that extend one, fail when nothing listens on `localhost:27017` as the test run starts, where Grails 8 started a container. When the container cannot be started, a specification that extends one annotated with `@Integration` now fails too, where Grails 8 failed only the annotated ones.

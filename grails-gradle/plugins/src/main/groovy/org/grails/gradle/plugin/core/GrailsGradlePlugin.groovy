@@ -278,8 +278,8 @@ class GrailsGradlePlugin implements Plugin<Project> {
             // pattern as forked test/run tasks (see configureForkSettings).
             c.groovyOptions.forkOptions.jvmArgumentProviders.add(new GrailsAppBaseDirProvider(project.projectDir))
 
-            // Publish the grails { compileStatic { controllers / services / tagLibs } } opt-ins to the
-            // compiler worker JVM as system properties so CompileStaticArtefactInjector can stamp
+            // Publish the grails { compileStatic { controllers / services / tagLibs / interceptors } } opt-ins
+            // to the compiler worker JVM as system properties so CompileStaticArtefactInjector can stamp
             // @GrailsCompileStatic onto the matching artefacts. Read lazily (asArguments) so the value
             // reflects the user's grails { } block regardless of configuration ordering.
             GrailsExtension grailsExtension = project.extensions.findByType(GrailsExtension)
@@ -1075,6 +1075,10 @@ ${importStatements}
             // The application compiles a page again when it changes, so the page opt-in has to reach
             // the JVM running it as well as the one the build compiles pages in.
             task.jvmArgumentProviders.add(new GrailsGspCompileStaticProvider(
+                    project.extensions.getByType(GrailsExtension).compileStatic))
+            // The same goes for the other opt-ins: development reloading compiles a changed controller, service,
+            // tag library or interceptor in the JVM running the application.
+            task.jvmArgumentProviders.add(new GrailsCompileStaticArtefactsProvider(
                     project.extensions.getByType(GrailsExtension).compileStatic))
             // The build directory itself, where development keeps its restart marker (.grailspid): passed as a
             // path relative to the project, not its name, so that two instances of one checkout have one each

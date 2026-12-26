@@ -197,6 +197,12 @@ class BuildSettings {
     public static final String COMPILE_STATIC_TAGLIBS = 'grails.compile.artefacts.taglibs.static'
 
     /**
+     * A property name that, when set to {@code true}, opts every interceptor into
+     * {@code @GrailsCompileStatic} automatically during compilation.
+     */
+    public static final String COMPILE_STATIC_INTERCEPTORS = 'grails.compile.artefacts.interceptors.static'
+
+    /**
      * A property name that, when set to {@code true}, compiles every GSP page statically.
      *
      * <p>Unlike the artefact opt-ins above this is not a name of its own: it is the configuration

@@ -123,9 +123,9 @@ class GrailsExtension {
     List<String> starImports = []
 
     /**
-     * Lazy opt-ins for compiling controllers, services and tag libraries with {@code @GrailsCompileStatic}
-     * automatically, configured through the nested {@code compileStatic} block. Each flag is a lazy
-     * {@link Property} (read at compile time, not configuration time) and defaults to {@code false}:
+     * Lazy opt-ins for compiling controllers, services, tag libraries and interceptors with
+     * {@code @GrailsCompileStatic} automatically, configured through the nested {@code compileStatic}
+     * block. Each flag is a lazy {@link Property} (read at compile time, not configuration time) and defaults to {@code false}:
      *
      * <pre>
      * grails {
@@ -133,11 +133,12 @@ class GrailsExtension {
      *         controllers = true
      *         services = true
      *         tagLibs = true
+     *         interceptors = true
      *     }
      * }
      * </pre>
      *
-     * Use {@code compileStatic { all = true }} as a shortcut to enable all three at once. A per-class
+     * Use {@code compileStatic { all = true }} as a shortcut to enable all four at once. A per-class
      * {@code @CompileDynamic} (or {@code @CompileStatic}/{@code @GrailsCompileStatic}) annotation always
      * wins over these defaults.
      */

@@ -250,4 +250,4 @@ grails:
 
 The declared namespaces are added to the defaults rather than replacing them.
 
-TIP: The other opt-ins in the `grails { compileStatic { } }` block described in link:staticTypeCheckingAndCompilation.html#grailsCompileStatic[GrailsCompileStatic] apply to controllers, services and tag library classes. `gsp` applies to pages, and is the one opt-in there that `all = true` does not include.
+TIP: The other opt-ins in the `grails { compileStatic { } }` block described in link:staticTypeCheckingAndCompilation.html#grailsCompileStatic[GrailsCompileStatic] apply to controllers, services, tag libraries and interceptors. `gsp` applies to pages, and is the one opt-in there that `all = true` does not include.

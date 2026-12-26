@@ -36,6 +36,7 @@ import org.gradle.api.provider.SetProperty
  *         controllers = true
  *         services = true
  *         tagLibs = true
+ *         interceptors = true
  *     }
  * }
  * </pre>
@@ -43,7 +44,7 @@ import org.gradle.api.provider.SetProperty
  * <p>Every flag is a lazy {@link Property} that defaults to {@code false} and is read when the Groovy
  * compile task runs (not at configuration time), so the values reflect the user's {@code grails { }}
  * block regardless of configuration ordering. The {@link #getAll() all} flag is a shortcut that enables
- * controllers, services and tag libraries together.</p>
+ * controllers, services, tag libraries and interceptors together.</p>
  *
  * <p>A class that declares its own {@code @CompileDynamic} (or {@code @CompileStatic} /
  * {@code @GrailsCompileStatic} / {@code @TypeChecked} / {@code @GrailsTypeChecked}) annotation always
@@ -58,8 +59,8 @@ class GrailsCompileStaticOptions implements Serializable {
 
     /**
      * What every artefact type falls back to where it says nothing of its own. A shortcut for enabling
-     * {@link #getControllers() controllers}, {@link #getServices() services} and {@link #getTagLibs()
-     * tagLibs} together. Disabled by default.
+     * {@link #getControllers() controllers}, {@link #getServices() services}, {@link #getTagLibs()
+     * tagLibs} and {@link #getInterceptors() interceptors} together. Disabled by default.
      *
      * <p>An artefact type that states a value keeps it, so a single type can be held back from the
      * shortcut:</p>
@@ -77,7 +78,8 @@ class GrailsCompileStaticOptions implements Serializable {
 
     /**
      * Whether every controller under {@code grails-app/controllers} should be compiled with
-     * {@code @GrailsCompileStatic}. Follows {@link #getAll() all} where it is not set.
+     * {@code @GrailsCompileStatic}. Follows {@link #getAll() all} where it is not set. The interceptors
+     * in the same directory have their own flag, {@link #getInterceptors() interceptors}.
      */
     final Property<Boolean> controllers
 
@@ -92,6 +94,15 @@ class GrailsCompileStaticOptions implements Serializable {
      * {@code @GrailsCompileStatic}. Follows {@link #getAll() all} where it is not set.
      */
     final Property<Boolean> tagLibs
+
+    /**
+     * Whether every interceptor under {@code grails-app/controllers} should be compiled with
+     * {@code @GrailsCompileStatic}. Follows {@link #getAll() all} where it is not set, and is not
+     * affected by {@link #getControllers() controllers}.
+     *
+     * @since 9.0
+     */
+    final Property<Boolean> interceptors
 
     /**
      * Whether every GSP page under {@code grails-app/views} should be compiled statically, by stating
@@ -174,6 +185,7 @@ class GrailsCompileStaticOptions implements Serializable {
         this.controllers = objects.property(Boolean)
         this.services = objects.property(Boolean)
         this.tagLibs = objects.property(Boolean)
+        this.interceptors = objects.property(Boolean)
         this.strictTags = objects.property(Boolean).convention(false)
         this.unqualifiedTagCalls = objects.property(Boolean).convention(false)
         this.dynamicTagNamespaces = objects.setProperty(String).convention(Collections.<String> emptySet())

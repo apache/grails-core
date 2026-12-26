@@ -422,9 +422,9 @@ class BookController {
 
 `@GrailsCompileStatic` recognises controllers and tag libraries by convention and marks tag dispatch points as permissible dynamic calls, while leaving the rest of the class fully type-checked.
 
-==== Opt All Controllers, Services and Tag Libraries into GrailsCompileStatic
+==== Opt All Controllers, Services, Tag Libraries and Interceptors into GrailsCompileStatic
 
-Static compilation can now be enabled for every controller, service and tag library in an application from the nested `compileStatic` block of the `grails` build configuration, without annotating each class:
+Static compilation can now be enabled for every controller, service, tag library and interceptor in an application from the nested `compileStatic` block of the `grails` build configuration, without annotating each class:
 
 [source,groovy]
 .build.gradle
@@ -434,15 +434,16 @@ grails {
         controllers = true
         services = true
         tagLibs = true
+        interceptors = true
     }
 }
 ----
 
-All three options are disabled by default and independent, or `compileStatic { all = true }` can be used as a shortcut to enable all of them. Any class that declares its own `@CompileDynamic` (or `@GrailsCompileStatic`/`@CompileStatic`/`@GrailsTypeChecked`/`@TypeChecked`) annotation keeps that setting, so the opt-in never overrides an explicit per-class choice. Tag libraries that still declare tags as closure fields (the deprecated form) are skipped automatically by the `tagLibs` opt-in and left dynamically compiled with a build warning, so define tags as methods to opt them in. See the <<grailsCompileStatic,GrailsCompileStatic>> section for details.
+All four options are disabled by default and independent, or `compileStatic { all = true }` can be used as a shortcut to enable all of them. Any class that declares its own `@CompileDynamic` (or `@GrailsCompileStatic`/`@CompileStatic`/`@GrailsTypeChecked`/`@TypeChecked`) annotation keeps that setting, so the opt-in never overrides an explicit per-class choice. Tag libraries that still declare tags as closure fields (the deprecated form) are skipped automatically by the `tagLibs` opt-in and left dynamically compiled with a build warning, so define tags as methods to opt them in. The `interceptors` option is new in Grails 9.0, and `all` covers it: see xref:upgrading#upgradingCompileStaticInterceptors[the upgrade notes] if the application already sets `all`. See the <<grailsCompileStatic,GrailsCompileStatic>> section for details.
 
 ==== Generate an Application That Compiles Statically
 
-Grails Forge has a new `grails-compile-static` feature that generates the `compileStatic` block with `controllers`, `services` and `tagLibs` enabled, adding `gsp = true` when the application uses GSP, so the generated controllers, services, tag libraries and views all compile statically:
+Grails Forge has a new `grails-compile-static` feature that generates the `compileStatic` block with `controllers`, `services`, `tagLibs` and `interceptors` enabled, adding `gsp = true` when the application uses GSP, so the application's controllers, services, tag libraries, interceptors and views all compile statically:
 
 [source,console]
 ----

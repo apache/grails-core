@@ -25,8 +25,8 @@ import spock.lang.Specification
 
 /**
  * Unit tests for {@link GrailsCompileStaticArtefactsProvider}, verifying that the nested
- * {@code grails { compileStatic { controllers / services / tagLibs } }} opt-ins are translated into the
- * expected {@code -D} system properties for the Groovy compiler worker JVM.
+ * {@code grails { compileStatic { controllers / services / tagLibs / interceptors } }} opt-ins are translated
+ * into the expected {@code -D} system properties for the Groovy compiler worker JVM.
  *
  * @since 8.0
  */
@@ -72,12 +72,21 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
                 ["-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString()]
     }
 
-    void 'all opt-ins are published when enabled'() {
+    void 'the interceptors opt-in is published as a system property'() {
         given:
         GrailsCompileStaticOptions compileStatic = options()
-        compileStatic.controllers.set(true)
-        compileStatic.services.set(true)
-        compileStatic.tagLibs.set(true)
+        compileStatic.interceptors.set(true)
+
+        expect: 'the name the compiler reads, which is written out in another module'
+        new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() ==
+                ['-Dgrails.compile.artefacts.interceptors.static=true']
+    }
+
+    void 'interceptors can be held back from the all shortcut'() {
+        given:
+        GrailsCompileStaticOptions compileStatic = options()
+        compileStatic.all.set(true)
+        compileStatic.interceptors.set(false)
 
         expect:
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
@@ -87,7 +96,24 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         ]
     }
 
-    void 'the all shortcut publishes all three opt-ins'() {
+    void 'all opt-ins are published when enabled'() {
+        given:
+        GrailsCompileStaticOptions compileStatic = options()
+        compileStatic.controllers.set(true)
+        compileStatic.services.set(true)
+        compileStatic.tagLibs.set(true)
+        compileStatic.interceptors.set(true)
+
+        expect:
+        new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
+                "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_SERVICES}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString()
+        ]
+    }
+
+    void 'the all shortcut publishes every artefact opt-in'() {
         given:
         GrailsCompileStaticOptions compileStatic = options()
         compileStatic.all.set(true)
@@ -96,7 +122,8 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
                 "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString(),
                 "-D${BuildSettings.COMPILE_STATIC_SERVICES}=true".toString(),
-                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString()
+                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString()
         ]
     }
 
@@ -110,7 +137,8 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
                 "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString(),
                 "-D${BuildSettings.COMPILE_STATIC_SERVICES}=true".toString(),
-                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString()
+                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString()
         ]
     }
 
@@ -123,7 +151,8 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         expect:
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
                 "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString(),
-                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString()
+                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString()
         ]
     }
 
@@ -135,6 +164,7 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
             controllers = false
             services = false
             tagLibs = false
+            interceptors = false
         }
 
         expect:
