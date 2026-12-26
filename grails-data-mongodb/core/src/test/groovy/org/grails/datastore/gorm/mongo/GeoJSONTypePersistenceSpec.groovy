@@ -239,6 +239,18 @@ class GeoJSONTypePersistenceSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
         results.size() == 0
     }
 
+    void "Near dynamic finders reject an invalid distance"() {
+        when:
+        Loc."findAllByShape${operator}"(Point.valueOf(1, 7), 'invalid')
+
+        then:
+        IllegalArgumentException exception = thrown()
+        exception.message.contains('Second argument to findBy*Near should either the distance')
+
+        where:
+        operator << ['Near', 'NearSphere']
+    }
+
 
     void "Test nearSphere queries with GeoJSON types"() {
         given: "A geo data model"
