@@ -41,9 +41,13 @@ import org.gradle.api.artifacts.Dependency
 import org.gradle.api.artifacts.DependencyResolveDetails
 import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.artifacts.ModuleDependency
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.dsl.DependencyHandler
+import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.AttributeMatchingStrategy
 import org.gradle.api.attributes.Category
+import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.execution.TaskExecutionGraph
 import org.gradle.api.file.CopySpec
 import org.gradle.api.file.Directory
@@ -1714,8 +1718,9 @@ ${importStatements}
     }
 
     /**
-     * Records the application's own classes and pages so a native image keeps them usable. The build
-     * output already names both, so an application does not have to be traced to be buildable.
+     * Records the application's own classes and pages, and the classes of the projects of the build it
+     * depends on, so a native image keeps them usable. The build output already names them, so an
+     * application does not have to be traced to be buildable.
      */
     protected void configureNativeMetadata(Project project) {
         // Only where an image is actually being built. The metadata is read by nothing else, and
@@ -1730,11 +1735,12 @@ ${importStatements}
 
     private void configureNativeMetadataTask(Project project) {
         SourceSet sourceSet = SourceSets.findMainSourceSet(project)
+        LibraryElements classesElements = project.objects.named(LibraryElements, LibraryElements.CLASSES)
 
         TaskProvider<GenerateNativeMetadataTask> metadataTask = project.tasks.register(
                 'generateNativeMetadata', GenerateNativeMetadataTask) { GenerateNativeMetadataTask task ->
             task.group = BasePlugin.BUILD_GROUP
-            task.description = 'Records the application classes and pages a native image must keep'
+            task.description = 'Records the classes and pages of the application and of the projects it depends on that a native image must keep'
             // The classes directory is written by more than one task, so the dependency has to be
             // stated. Against the compilations rather than the classes task, because what reads
             // this task's output has to run after the pages are compiled, and compiling the pages
@@ -1748,6 +1754,18 @@ ${importStatements}
                 }
             }
             task.classesDirs.from(sourceSet.output.classesDirs)
+            // The other projects of the build the application depends on, such as its own plugins, are as much
+            // its code as what it compiles itself, and are reflected on the same way. Their classes directories
+            // are asked for rather than their JARs, and leniently, for the reason given for the pages below.
+            task.classesDirs.from(project.configurations.named('runtimeClasspath').map { conf ->
+                conf.incoming.artifactView { view ->
+                    view.lenient(true)
+                    view.componentFilter { ComponentIdentifier id -> id instanceof ProjectComponentIdentifier }
+                    view.attributes { AttributeContainer attributes ->
+                        attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, classesElements)
+                    }
+                }.files
+            })
             task.pageClassesDirs.from(project.layout.buildDirectory.dir('gsp-classes/main'))
             // Leniently: the pages compiled into dependencies are worth finding, but not at the
             // price of making every build that writes a resource resolve the whole runtime
