@@ -29,6 +29,7 @@ import spock.lang.TempDir
 import spock.util.environment.RestoreSystemProperties
 
 import grails.artefact.Interceptor
+import grails.boot.GrailsApp
 
 /**
  * Compiles interceptors from a {@code grails-app/controllers} directory with the transformations an
@@ -67,6 +68,35 @@ class InterceptorCompileStaticSpec extends Specification {
 
         then:
         Interceptor.isAssignableFrom(interceptor)
+    }
+
+    void 'an interceptor changed while the application runs follows the opt-in, here #optIn'() {
+        given:
+        if (optIn) {
+            System.setProperty(INTERCEPTORS_PROPERTY, optIn)
+        }
+        Path source = Files.createDirectories(tempDir.resolve('grails-app/controllers/demo')).resolve('ReloadedInterceptor.groovy')
+        Files.writeString(source, brokenInterceptor('ReloadedInterceptor'))
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = Files.createDirectories(tempDir.resolve('out')).toFile()
+
+        when: 'development reloading compiles it'
+        String failure = null
+        try {
+            new GrailsApp(Object).compileGroovyFile(configuration, source.toFile())
+        }
+        catch (MultipleCompilationErrorsException e) {
+            failure = e.message
+        }
+
+        then:
+        (failure != null) == refused
+        !refused || failure.contains('noSuchMethodHere')
+
+        where:
+        optIn  | refused
+        'true' | true
+        null   | false
     }
 
     void 'the controllers opt-in does not cover interceptors'() {

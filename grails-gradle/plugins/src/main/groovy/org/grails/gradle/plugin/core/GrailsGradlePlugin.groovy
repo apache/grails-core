@@ -1076,6 +1076,10 @@ ${importStatements}
             // the JVM running it as well as the one the build compiles pages in.
             task.jvmArgumentProviders.add(new GrailsGspCompileStaticProvider(
                     project.extensions.getByType(GrailsExtension).compileStatic))
+            // The same goes for the other opt-ins: development reloading compiles a changed controller, service,
+            // tag library or interceptor in the JVM running the application.
+            task.jvmArgumentProviders.add(new GrailsCompileStaticArtefactsProvider(
+                    project.extensions.getByType(GrailsExtension).compileStatic))
             // The build directory itself, where development keeps its restart marker (.grailspid): passed as a
             // path relative to the project, not its name, so that two instances of one checkout have one each
             task.jvmArgumentProviders.add(new GrailsProjectOutputDirProvider(BuildSettings.PROJECT_TARGET_DIR,

@@ -1,0 +1,35 @@
+// Verifies that grails { compileStatic { } } reaches the JVM the application runs in, where development
+// reloading compiles a changed class, as well as the compiler of the build.
+plugins {
+    id 'org.apache.grails.gradle.grails-app'
+}
+
+tasks.register('runsTheApplication', JavaExec) {
+    classpath = files()
+    mainClass = 'does.not.Matter'
+}
+
+tasks.register('inspectCompileStatic') {
+    def report = providers.provider {
+        def published = { providers -> providers.collectMany { it.asArguments().toList() }.findAll { it.contains('.artefacts.') }.sort() }
+        [
+                "COMPILER=${published(tasks.named('compileGroovy').get().groovyOptions.forkOptions.jvmArgumentProviders)}",
+                "RUNNING_APPLICATION=${published(tasks.named('runsTheApplication', JavaExec).get().jvmArgumentProviders)}"
+        ]*.toString()
+    }
+    doLast {
+        report.get().each { println it }
+    }
+}
+
+// After the tasks, since the options are read when the arguments are
+grails {
+    compileStatic {
+        if (providers.gradleProperty('fixtureAll').present) {
+            all = true
+        }
+        if (providers.gradleProperty('fixtureInterceptors').present) {
+            interceptors = providers.gradleProperty('fixtureInterceptors').get().toBoolean()
+        }
+    }
+}

@@ -31,7 +31,8 @@ import grails.util.BuildSettings
  * {@link BuildSettings#COMPILE_STATIC_TAGLIBS} and {@link BuildSettings#COMPILE_STATIC_INTERCEPTORS}) to the
  * Groovy compiler's worker JVM as system properties so the {@code CompileStaticArtefactInjector} AST transform can stamp
  * {@code @GrailsCompileStatic} onto the matching artefacts. The {@code compileStatic { all }} shortcut
- * is folded into all four.
+ * is folded into all four. The JVM running the application gets them too, because development reloading compiles
+ * a changed class there.
  *
  * <p>The lazy {@link GrailsCompileStaticOptions} properties are read in {@link #asArguments} (at compile
  * time, not configuration time). The effective values are also exposed as {@link Input} getters so
