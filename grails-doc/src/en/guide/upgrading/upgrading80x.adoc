@@ -4822,6 +4822,38 @@ class UserProfile {
 See link:{mongodb5Guide}index.html#upgradeNotes[Upgrade Notes] and
 link:{mongodb5Guide}index.html#idGeneration[Identity Generation] in the GORM for MongoDB guide.
 
+==== The `<g:actionSubmit>`, `<g:createLinkTo>` and `<f:input>` tags are removed
+
+These deprecated tags no longer exist in Grails 8. A page that uses `<g:actionSubmit>` fails with `Tag [actionSubmit] does not exist`. Use these tags instead:
+
+* `<g:createLinkTo>`: use `<g:resource>`, which takes the same attributes.
+* `<f:input>`: use `<f:widget>`, which takes the same attributes.
+* `<g:actionSubmit>`: use `<g:formActionSubmit>`, and always set `action`. `<g:actionSubmit value="Delete"/>` took the action from the value, while `<g:formActionSubmit value="Delete"/>` submits to the default action of the controller:
+
+[source,xml]
+----
+<!-- before -->
+<g:actionSubmit value="Delete" />
+
+<!-- after -->
+<g:formActionSubmit value="Delete" action="delete" />
+----
+
+`<g:actionSubmit>` submitted to the URL of the enclosing `<g:form>`. `<g:formActionSubmit>` builds its own URL from its own attributes and ignores those of the form: without a `controller` it uses the controller of the current request, and it does not add the `id` or the `params` of the form. When the form sets any of these, repeat them in the `url` attribute of the button. Do not use the `id` attribute of the button for the record, because it sets the DOM id of the `<input>` element:
+
+[source,xml]
+----
+<!-- before -->
+<g:form controller="book" id="${book.id}" params="[lang: 'en']">
+    <g:actionSubmit value="Delete" />
+</g:form>
+
+<!-- after -->
+<g:form controller="book" id="${book.id}" params="[lang: 'en']">
+    <g:formActionSubmit value="Delete" url="[controller: 'book', action: 'delete', id: book.id, params: [lang: 'en']]" />
+</g:form>
+----
+
 [[grails-8-0-1]]
 === Grails 8.0.1
 
