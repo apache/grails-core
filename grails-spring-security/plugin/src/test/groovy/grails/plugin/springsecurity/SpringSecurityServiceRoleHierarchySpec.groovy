@@ -21,6 +21,7 @@ package grails.plugin.springsecurity
 import spock.lang.Issue
 import spock.lang.Unroll
 
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl
 import org.springframework.security.core.GrantedAuthority
 import org.springframework.security.core.authority.SimpleGrantedAuthority
@@ -30,7 +31,7 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
 
     void setupSpec() {
         defineBeans {
-            roleHierarchy(RoleHierarchyImpl)
+            roleHierarchy(MutableRoleHierarchy)
         }
     }
 
@@ -44,7 +45,7 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
         RoleHierarchyEntryStub.stored = []
     }
 
-    private Set<String> reachable(RoleHierarchyImpl hierarchy, String role) {
+    private Set<String> reachable(RoleHierarchy hierarchy, String role) {
         hierarchy.getReachableGrantedAuthorities([new SimpleGrantedAuthority(role)])*.authority as Set<String>
     }
 
@@ -58,7 +59,7 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
 
         when:
         service.reloadDBRoleHierarchy()
-        RoleHierarchyImpl reloaded = grailsApplication.mainContext.getBean('roleHierarchy', RoleHierarchyImpl)
+        MutableRoleHierarchy reloaded = grailsApplication.mainContext.getBean('roleHierarchy', MutableRoleHierarchy)
 
         then:
         reachable(reloaded, 'ROLE_ADMIN') == reachable(atStartup, 'ROLE_ADMIN')

@@ -39,8 +39,8 @@ import org.grails.orm.hibernate.query.HibernateQuery;
  * @deprecated Use {@link org.grails.orm.hibernate.query.PagedResultList} instead.
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
-@Deprecated
-public class PagedResultList extends grails.gorm.PagedResultList {
+@Deprecated(forRemoval = true)
+public class PagedResultList extends org.grails.orm.hibernate.query.PagedResultList {
 
     private transient GrailsHibernateTemplate hibernateTemplate;
     private final Criteria criteria;
@@ -49,14 +49,14 @@ public class PagedResultList extends grails.gorm.PagedResultList {
     org.hibernate.FlushMode flushMode;
 
     public PagedResultList(GrailsHibernateTemplate template, Criteria crit) {
-        super(null);
+        super(template, null, null, null, null, null);
         resultList = crit.list();
         criteria = crit;
         hibernateTemplate = template;
     }
 
     public PagedResultList(GrailsHibernateTemplate template, HibernateQuery query) {
-        super(null);
+        super(template, null, null, null, null, null);
         resultList = query.listForCriteria();
         criteria = query.getHibernateCriteria();
         hibernateTemplate = template;

@@ -25,7 +25,6 @@ import spock.lang.Specification
 import grails.artefact.Artefact
 import grails.converters.JSON
 import grails.persistence.Entity
-
 import org.grails.web.servlet.mvc.HibernateProxy
 import org.grails.web.servlet.mvc.LazyInitializer
 import org.grails.buffer.StreamCharBuffer
@@ -95,21 +94,12 @@ class JSONConverterTests extends Specification implements ControllerUnitTest<JSO
         def enumInstance = Role.HEAD
         params.e = enumInstance
         controller.testEnum()
-        def json = response.json
 
-        then:
-        json.enumType == "org.grails.web.converters.Role"
-        json.name == "HEAD"
-        json.size() == 2
+        then: 'since Grails 9 a single value renders as a JSON value, as Spring Boot renders it'
+        response.contentAsString == '"HEAD"'
     }
 
     void testJSONEnumConvertingWithSimpleMarshaller() {
-        given:
-        JSON.createNamedConfig('simple') {
-            it.registerObjectMarshaller(new org.grails.web.converters.marshaller.json.SimpleEnumMarshaller())
-        }
-        JSON.use('simple')
-
         when:
         def enumInstance = Role.HEAD
         params.e = enumInstance
@@ -233,6 +223,11 @@ class Book {
    Long version
    String title
    String author
+
+   static constraints = {
+       title nullable: false
+       author nullable: false
+   }
 }
 
 class CustomCharSequence implements CharSequence {

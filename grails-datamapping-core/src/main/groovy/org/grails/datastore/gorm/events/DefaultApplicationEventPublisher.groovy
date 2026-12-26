@@ -19,6 +19,8 @@
 
 package org.grails.datastore.gorm.events
 
+import java.util.concurrent.CopyOnWriteArrayList
+
 import groovy.transform.CompileStatic
 
 import org.springframework.context.ApplicationEvent
@@ -35,13 +37,25 @@ import org.springframework.context.event.SmartApplicationListener
 @CompileStatic
 class DefaultApplicationEventPublisher implements ConfigurableApplicationEventPublisher {
 
-    private List<ApplicationListener> applicationListeners = []
+    // Copied on write: a datastore adds the listeners of a schema it adds at runtime, which can happen while an
+    // event is being published on this thread or another one. A listener added then receives the next event.
+    private final List<ApplicationListener> applicationListeners = new CopyOnWriteArrayList<>()
+
     @Override
     void publishEvent(ApplicationEvent event) {
+        dispatch(event)
+    }
+
+    @Override
+    void publishEvent(Object event) {
+        dispatch(new PayloadApplicationEvent<Object>(this, event))
+    }
+
+    private void dispatch(ApplicationEvent event) {
         for (listener in applicationListeners) {
             if (listener instanceof SmartApplicationListener) {
                 SmartApplicationListener smartApplicationListener = (SmartApplicationListener) listener
-                if (!smartApplicationListener.supportsEventType((Class<ApplicationEvent>) event.getClass())) {
+                if (!smartApplicationListener.supportsEventType(event.getClass())) {
                     continue
                 }
                 else if (!smartApplicationListener.supportsSourceType(event.source.getClass())) {
@@ -53,25 +67,7 @@ class DefaultApplicationEventPublisher implements ConfigurableApplicationEventPu
     }
 
     @Override
-    void publishEvent(Object event) {
-        for (listener in applicationListeners) {
-            def eventObject = new PayloadApplicationEvent<Object>(this, event)
-            if (listener instanceof SmartApplicationListener) {
-                SmartApplicationListener smartApplicationListener = (SmartApplicationListener) listener
-                if (!smartApplicationListener.supportsEventType((Class<ApplicationEvent>) eventObject.getClass())) {
-                    continue
-                }
-                else if (!smartApplicationListener.supportsSourceType(eventObject.source.getClass())) {
-                    continue
-                }
-            }
-
-            listener.onApplicationEvent(eventObject)
-        }
-    }
-
-    @Override
-    void addApplicationListener(ApplicationListener<?> listener) {
+    void addApplicationListener(ApplicationListener<? extends ApplicationEvent> listener) {
         applicationListeners.add(listener)
     }
 }

@@ -27,7 +27,20 @@ class UrlMappings {
         }
 
         "/"(view: "/index")
+        "/failing/$action"(controller: 'failing')
+        "/admin/pages/$action"(controller: 'pages', namespace: 'admin')
+        "/page/$slug"(controller: 'failing', action: 'includesAnswerOfController')
+
         "500"(view: '/error')
+        "500"(controller: 'failing', action: 'errorHandler', exception: UnsupportedOperationException)
+        "500"(controller: 'failing', action: 'errorHandler', exception: StackOverflowError)
+        "500"(controller: 'failing', action: 'forwardingErrorHandler', exception: ArithmeticException)
+        "500"(controller: 'failing', action: 'includingErrorHandler', exception: NoSuchElementException)
+        "500"(controller: 'failing', action: 'failingErrorHandler', exception: IndexOutOfBoundsException)
+        "500"(controller: 'failing', action: 'errorHandlerFailingWithServerError', exception: IllegalMonitorStateException)
+        "500"(controller: 'taskRequest', action: 'errorPage', exception: TaskRequestFailureFilter.TaskRequestFailure)
+        "418"(controller: 'taskRequest', action: 'errorPage')
+        "413"(controller: 'upload', action: 'tooLarge')
         "404"(view: '/notFound')
     }
 }

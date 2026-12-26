@@ -58,7 +58,6 @@ public class HibernateMappingContext extends AbstractMappingContext {
     private static final String[] DEFAULT_IDENTITY_MAPPING = new String[] {GormProperties.IDENTITY};
     private final HibernateMappingFactory mappingFactory;
     private final MappingConfigurationStrategy syntaxStrategy;
-    private boolean leftJoinAssociationSort;
 
     /**
      * Construct a HibernateMappingContext for the given arguments
@@ -67,17 +66,15 @@ public class HibernateMappingContext extends AbstractMappingContext {
      * @param contextObject The context object (for example a Spring ApplicationContext)
      * @param persistentClasses The persistent classes
      */
-    public HibernateMappingContext(HibernateConnectionSourceSettings settings, Object contextObject, Class... persistentClasses) {
+    public HibernateMappingContext(HibernateConnectionSourceSettings settings, Object contextObject, Class<?>... persistentClasses) {
         this.mappingFactory = new HibernateMappingFactory();
 
         // The mapping factory needs to be configured before initialize can be safely called
         initialize(settings);
 
-        if (settings != null) {
-            this.leftJoinAssociationSort = settings.isLeftJoinAssociationSort();
-            this.mappingFactory.setDefaultMapping(settings.getDefault().getMapping());
-            this.mappingFactory.setDefaultConstraints(settings.getDefault().getConstraints());
-        }
+        this.mappingFactory.setDefaultMapping(settings.getDefault().getMapping());
+        this.mappingFactory.setDefaultConstraints(settings.getDefault().getConstraints());
+        this.mappingFactory.setDefaultNullable(settings.getDefault().isNullable());
         this.mappingFactory.setContextObject(contextObject);
         this.syntaxStrategy = new JpaMappingConfigurationStrategy(mappingFactory) {
             @Override
@@ -95,15 +92,6 @@ public class HibernateMappingContext extends AbstractMappingContext {
 
     public HibernateMappingContext() {
         this(new HibernateConnectionSourceSettings());
-    }
-
-    /**
-     * @return Whether a sort by a property of an association joins the association with a left join,
-     * as the <code>grails.gorm.leftJoinAssociationSort</code> setting requests
-     * @since 7.0.18
-     */
-    public boolean isLeftJoinAssociationSort() {
-        return leftJoinAssociationSort;
     }
 
     /**
@@ -257,31 +245,7 @@ public class HibernateMappingContext extends AbstractMappingContext {
         public IdentityMapping createIdentityMapping(final ClassMapping classMapping) {
             final Mapping mappedForm = createMappedForm(classMapping.getEntity());
             final Object identity = mappedForm.getIdentity();
-            final ValueGenerator generator;
-            if (identity instanceof Identity) {
-                Identity id = (Identity) identity;
-                String generatorName = id.getGenerator();
-                if (generatorName != null) {
-                    ValueGenerator resolvedGenerator;
-                    try {
-                        resolvedGenerator = ValueGenerator.valueOf(generatorName.toUpperCase(java.util.Locale.ENGLISH));
-                    } catch (IllegalArgumentException e) {
-                        if (ClassUtils.isPresent(generatorName)) {
-                            resolvedGenerator = ValueGenerator.CUSTOM;
-                        }
-                        else {
-                            throw new DatastoreConfigurationException("Invalid id generation strategy for entity [" + classMapping.getEntity().getName() + "]: " + generatorName);
-                        }
-                    }
-                    generator = resolvedGenerator;
-                }
-                else {
-                    generator = ValueGenerator.AUTO;
-                }
-            }
-            else {
-                generator = ValueGenerator.AUTO;
-            }
+            final ValueGenerator generator = identity instanceof Identity id ? resolveGenerator(classMapping, id.getGenerator()) : ValueGenerator.AUTO;
             return new IdentityMapping() {
                 @Override
                 public String[] getIdentifierName() {
@@ -315,6 +279,14 @@ public class HibernateMappingContext extends AbstractMappingContext {
                     return (Property) identity;
                 }
             };
+        }
+
+        @Override
+        protected ValueGenerator resolveCustomGenerator(ClassMapping classMapping, String generatorName) {
+            if (ClassUtils.isPresent(generatorName)) {
+                return ValueGenerator.CUSTOM;
+            }
+            throw new DatastoreConfigurationException("Invalid id generation strategy for entity [" + classMapping.getEntity().getName() + "]: " + generatorName);
         }
 
         @Override

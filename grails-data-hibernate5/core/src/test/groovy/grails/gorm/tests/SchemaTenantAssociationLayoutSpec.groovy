@@ -118,7 +118,7 @@ class SchemaTenantAssociationLayoutSpec extends Specification {
         'is a multi tenant entity that lists no datasource'     | [KnownOwnerToTenant, KnownTenantTarget]
         'is a multi tenant entity that excludes a schema that does not exist' | [KnownOwnerToOtherExcluded, KnownOtherExcludedTarget]
         'excludes the tenant schema, from an owner that excludes it too'      | [KnownOwnerExcludingBoth, KnownExcludingBothTarget]
-        'lists DEFAULT and the tenant schema, the names being case-sensitive'    | [KnownOwnerDefaultAndTenant, KnownTargetDefaultAndTenant]
+        'lists default and the tenant schema, the names being case-sensitive'    | [KnownOwnerDefaultAndTenant, KnownTargetDefaultAndTenant]
         'uses every datasource and excludes the tenant schema, from an owner that excludes it too' | [KnownOwnerExcludingAll, KnownAllExcludingTarget2]
         'is bound as a basic value through a custom type'                       | [KnownOwnerBasicType, KnownBasicTypeTarget]
         'is bound as a basic value through a serialized collection'             | [KnownOwnerSerialized, KnownSerializedTarget]
@@ -289,7 +289,7 @@ class KnownTenantsResolver implements AllTenantsResolver {
 class KnownTargetDefaultAndTenant {
     String name
     static mapping = {
-        datasources(['DEFAULT', 'tenant1'])
+        datasources(['default', 'tenant1'])
     }
 }
 
@@ -342,7 +342,7 @@ class KnownOwnerDefaultOnly implements MultiTenant<KnownOwnerDefaultOnly> {
 class KnownTargetOtherTenant {
     String name
     static mapping = {
-        datasources(['DEFAULT', 'tenant2'])
+        datasources(['default', 'tenant2'])
     }
 }
 
@@ -397,7 +397,7 @@ class KnownListedExcludingTarget implements MultiTenant<KnownListedExcludingTarg
     String name
 
     static mapping = {
-        datasources(['DEFAULT', 'tenant1'])
+        datasources(['default', 'tenant1'])
     }
 }
 
@@ -408,7 +408,7 @@ class KnownOwnerToListedExcluding implements MultiTenant<KnownOwnerToListedExclu
 }
 
 @Entity
-@TenantDataSourceConfig(dataSourcesToExclude = ['DEFAULT'])
+@TenantDataSourceConfig(dataSourcesToExclude = ['default'])
 class KnownDefaultExcludedTarget implements MultiTenant<KnownDefaultExcludedTarget> {
     String name
 }

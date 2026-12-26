@@ -1,0 +1,229 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+GSP can render the views of a Spring Boot application that is not a Grails application. Such an application routes
+and binds with Spring MVC and has no `grails-app` directory, no plugins and no `UrlMappings`; it gets GSP as a view
+technology and nothing else of the Grails runtime.
+
+Add the dependency and the Gradle plugin that compiles the pages:
+
+[source,groovy,subs="attributes+"]
+.build.gradle
+----
+plugins {
+    id 'org.springframework.boot'
+    id 'org.apache.grails.gradle.grails-gsp' version '{version}'  // <1>
+}
+
+dependencies {
+    implementation platform('org.apache.grails:grails-bom:{version}')
+    implementation 'org.apache.grails.views:grails-gsp-spring-boot'  // <2>
+}
+----
+<1> compiles the templates at build time. It provides no dependency management.
+<2> auto-configures the template engine, the view resolver, the tag libraries and SiteMesh.
+
+Templates live under `src/main/resources/templates` by default, and a view name returned by a controller resolves
+to a template of that name — `return "form"` renders `templates/form.gsp`. Use `spring.gsp.templateRoots` to put
+them somewhere else.
+
+==== Pages Compiled at Build Time
+
+The `compileGroovyPages` task compiles every template into a class and writes a registry naming them, which the
+application reads from the class path at startup. Tell the task where the templates are and what path to register
+them under:
+
+[source,groovy]
+.build.gradle
+----
+compileGroovyPages {
+    source = project.file("${project.projectDir}/src/main/resources/templates")
+    serverpath = '/'  // <1>
+}
+----
+<1> the path a view is registered under. It has to match how the application asks for one: a Spring Boot
+application asks for `/form.gsp`, so the registered path must have no prefix of its own.
+
+The compiled pages are added to the test runtime class path as well, so a test renders the same pages the
+application ships. A Grails application gets none of this — it renders the views under `grails-app/views`.
+
+A template root on the file system — `spring.gsp.templateRoots=file:./src/main/resources/templates` — means the
+templates themselves are there to be rendered, so the compiled pages are left unused and an edit to a template
+takes effect without a restart. Where every root is on the class path, as it is once the application is packaged,
+the compiled pages answer.
+
+==== Using a Tag Library
+
+The tag libraries GSP contributes are available to every page. A tag library of your own is a class annotated
+`@grails.gsp.TagLib`; declare it as a bean and its tags become usable in a page:
+
+[source,groovy]
+.GreetingTagLib.groovy
+----
+@TagLib
+class GreetingTagLib {
+
+    static String namespace = 'greet'
+
+    def hello(Map attrs) {
+        out << "Hello, ${attrs.name}"
+    }
+}
+----
+
+[source,java]
+----
+@Bean
+public GreetingTagLib greetingTagLib() {
+    return new GreetingTagLib();
+}
+----
+
+A page then calls it as `<greet:hello name="World"/>`.
+
+Both kinds are found: a class annotated `@grails.gsp.TagLib`, and one annotated `@Artefact("TagLib")` as a plugin's
+tag library is. A tag library written for a plugin may expect collaborators the plugin would have contributed, and
+an application without the plugin has to declare those as beans too.
+
+The asset pipeline does that for its own tags. Add its Spring Boot module, which serves what the pipeline compiled,
+and `asset-pipeline-gsp`, which makes the `<asset:...>` tag libraries beans of the context:
+
+[source,groovy]
+.build.gradle
+----
+dependencies {
+    implementation 'cloud.wondrify:asset-pipeline-spring-boot'
+    implementation 'cloud.wondrify:asset-pipeline-gsp'
+}
+----
+
+A page or layout then names each asset, and the tag writes the URL of the file the pipeline compiled for it:
+
+[source,xml]
+----
+<asset:stylesheet src="application.css"/>
+<asset:javascript src="application.js"/>
+----
+
+The asset pipeline builds those URLs with a Grails link generator, so keep `grails-web-url-mappings` on the class
+path when excluding the parts of the Grails web tier an application does not use.
+
+==== Generating Links
+
+A library that builds URLs with a Grails link generator works here, with one limitation: a link to a controller and
+action is generated from URL mappings, and an application routing with Spring MVC has none. A link to a resource or
+to a path is unaffected, which is what the asset pipeline's tags use. Declare a `grailsUrlMappingsHolder` bean of
+your own if you want a link to a controller to resolve.
+
+==== Encoding Expressions
+
+GSP encodes the value of every `${...}` expression with the codec `grails.views.gsp.codecs.expression` names, and
+its built-in default is `html`, which is why a Grails application encodes expressions as HTML. A Spring Boot
+application has no codecs until it chooses one for expressions, so it writes the value as it is. To encode it as
+HTML, set the property:
+
+[source,properties]
+.application.properties
+----
+grails.views.gsp.codecs.expression=html
+----
+
+Choosing an expression codec, with this property or, when it is not set, with `grails.views.default.codec`, makes the
+`HTML`, `HTML4`, `JavaScript`, `URL` and `Raw` codecs available, as well as `none`, which is always there. A page
+directive, a tag's `encodeAs` attribute and the `encodeAs*` methods can then name any of them; see
+<<xssPrevention,Cross Site Scripting (XSS) prevention>>. The `JSON` and `XML` codecs and codec classes of the
+application's own are not registered. A value that is empty or `none` chooses no codec, and the other codec settings
+(`grails.views.gsp.codecs.scriptlet`, `staticparts`, `taglib` and `taglibdefault`, and `grails.views.gsp.htmlcodec`)
+do not make the codecs available on their own: a page directive or a tag that names a codec then finds none.
+
+Without codecs, a page still names the HTML codec for its expressions, GSP's default, and every page looks up the
+`Raw` codec when it starts rendering, so the first page also logs that no codec named `Raw` is registered, whether or
+not it has tags. The first time a codec name is not found it is logged as a warning, and the output is not encoded with
+it.
+
+A page compiled at build time keeps the expression codec it was compiled with. `compileGroovyPages` reads
+`grails-app/conf/application.yml` and `application.groovy`, not `application.properties`, so in a Spring Boot
+application it compiles every page with `html`, and the property set when the application runs only decides whether
+that codec is available. Not set, empty or `none`: compiled pages write expressions as they are, and log the warning.
+`html`: they encode them as HTML. Any other codec: they still encode them as HTML, while a page rendered from its
+template uses the codec set. A page directive (`<%@ page expressionCodec="..." %>`) is compiled into the page too, so
+it names the same codec whether the page was compiled at build time or is rendered from its template.
+
+==== Decorating with SiteMesh
+
+Pages are decorated with GSP layouts through SiteMesh's view-resolver integration, the default of the SiteMesh
+Spring Boot starter. Its filter integration (`sitemesh.integration=filter`) dispatches to a decorator by its URL, and a
+GSP layout has none, so with it a GSP layout decorates nothing. The GSP defaults of the `sitemesh.decorator.*`
+properties still apply: a page that selects a layout, with `<meta name="layout">` or through the default layout
+(`sitemesh.decorator.default`), is answered with an empty body, since the filter cannot reach that decorator. Set
+`sitemesh.decorator.default` to an empty value, and configure decorators the filter can reach by URL, to serve pages
+with it. `<g:applyLayout>` needs the view-resolver integration, and fails saying so.
+
+An application that decorates with SiteMesh's own decorators rather than GSP layouts excludes the GSP layout support
+with the `spring.autoconfigure.exclude` property:
+
+[source,properties]
+.application.properties
+----
+spring.autoconfigure.exclude=org.grails.plugins.sitemesh3.Sitemesh3AutoConfiguration
+----
+
+The `sitemesh.decorator.*` properties then keep SiteMesh's own defaults, such as decorators under `/decorators/`
+selected with a `decorator` meta tag, rather than the GSP ones: layouts under `/layouts/`, selected with a `layout`
+meta tag, the request attribute `<g:applyLayout>` selects its layout with, and the default layout. Only the property
+is detected: an exclusion with `@SpringBootApplication(exclude = ...)` or `@EnableAutoConfiguration(exclude = ...)`
+keeps the GSP defaults, which the application then overrides with `sitemesh.decorator.*` properties of its own.
+
+==== Configuration
+
+|===
+|Property |Default |Description
+
+|`spring.gsp.templateRoots`
+|`classpath:/templates`, or `./src/main/resources/templates` when it exists
+|Where templates are loaded from, as a comma-separated value or a list. A `file:` root renders the templates themselves.
+
+|`spring.gsp.reloadingEnabled`
+|`true`
+|Whether a changed template is picked up without a restart.
+
+|`spring.gsp.jspEnabled`
+|`true`
+|Whether a view with no template of its name falls back to a JSP of that name. Only a JSP that exists in the
+servlet context answers, so a name nothing renders - `error`, for Spring Boot's error page - is left to the view
+resolvers after this one.
+
+|`spring.gsp.replaceViewResolverBean`
+|`true`
+|Whether the GSP view resolver becomes the application's `viewResolver`.
+
+|`sitemesh.decorator.default`
+|`application`
+|The layout a page is decorated with when it names none.
+
+|`grails.views.gsp.codecs.expression`
+|not set
+|The codec the value of a `${...}` expression is encoded with. Set it to `html` to encode it as HTML, which also makes
+the other codecs available. Not set, empty or `none`, expressions are written unencoded, and a page compiled at build
+time keeps the codec it was compiled with.
+|===
+
+TIP: An application rendering precompiled views with SiteMesh layouts, linking the stylesheets and scripts the asset
+pipeline compiled through its `<asset:...>` tags, and rendering a JSP alongside GSP is in
+`grails-test-examples/gsp-spring-boot` in the Grails source tree.

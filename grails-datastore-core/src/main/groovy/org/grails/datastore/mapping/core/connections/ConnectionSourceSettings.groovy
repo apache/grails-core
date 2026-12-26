@@ -26,6 +26,7 @@ import groovy.transform.builder.SimpleStrategy
 
 import jakarta.persistence.FlushModeType
 
+import org.apache.grails.datastore.core.querytail.QueryTailSettings
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
@@ -75,13 +76,15 @@ class ConnectionSourceSettings implements Settings {
     Boolean markDirty
 
     /**
-     * Whether a sort by a property of an association joins the association with a left join, so that the
-     * sort keeps the instances whose association is null. When false, the association is joined with an
-     * inner join, which leaves those instances out.
-     *
-     * @since 7.0.18
+     * Whether to cache auto-timestamp annotation metadata (defaults to true for production, false for development)
      */
-    boolean leftJoinAssociationSort = false
+    Boolean cacheAutoTimestampAnnotations
+
+    /**
+     * The identity type to use when a portable, precompiled domain declares
+     * {@code Serializable id}. Accepted values are {@code long} and {@code native}.
+     */
+    String defaultIdType = 'long'
 
     /**
      * Package names that should fail on error
@@ -102,6 +105,15 @@ class ConnectionSourceSettings implements Settings {
      * The settings for Multi Tenancy
      */
     MultiTenancySettings multiTenancy = new MultiTenancySettings()
+
+    /**
+     * The query-tail capture settings, read from {@code grails.gorm.queryTail}: bound with the other
+     * settings, so that every connection source of every store, including one added at runtime, takes
+     * them from the settings it falls back to
+     *
+     * @since 9.0
+     */
+    QueryTailSettings queryTail = new QueryTailSettings()
 
     /**
      * @return Any defaults
@@ -128,6 +140,12 @@ class ConnectionSourceSettings implements Settings {
          * The default constraints
          */
         Closure constraints
+
+        /**
+         * Whether an unconstrained persistent property is nullable by default (Grails 8 default: true).
+         * Set {@code grails.gorm.default.nullable = false} to restore the legacy required-by-default behaviour.
+         */
+        boolean nullable = true
     }
 
     /**
@@ -141,4 +159,3 @@ class ConnectionSourceSettings implements Settings {
         List<CustomTypeMarshaller> types = []
     }
 }
-

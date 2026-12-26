@@ -22,8 +22,8 @@ import java.util.concurrent.CountDownLatch
 
 import grails.util.Holders
 import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.support.hibernate5.SessionHolder
 import org.hibernate.Session
-import org.springframework.orm.hibernate5.SessionHolder
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**

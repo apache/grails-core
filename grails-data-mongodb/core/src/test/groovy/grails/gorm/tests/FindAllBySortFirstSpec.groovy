@@ -30,6 +30,10 @@ import spock.lang.Unroll
  */
 class FindAllBySortFirstSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
+    void setupSpec() {
+        manager.registerDomainClasses(TestEntity)
+    }
+
     @Unroll
     void "#finder with sort name #order and max 1 returns #expected first"() {
         given:

@@ -109,14 +109,16 @@ class RelationshipsFunctionalSpec extends ContainerGebSpec {
     def "Show page displays belongsTo association as link or text"() {
         when: "navigating to an employee show page with department"
         go '/employee/show/1'
-        waitFor(10) { $('body').displayed }
 
-        then: "department information is displayed"
-        def pageContent = $('body').text()
-        pageContent.contains('Department') || pageContent.contains('department')
-
-        and: "the associated department name is visible"
-        pageContent.contains('Engineering') || pageContent.contains('Marketing') || pageContent.contains('Sales')
+        then: "the department label and the associated department name are both rendered"
+        // Poll the rendered content rather than capturing the body once: the layout's
+        // "Skip to content" shell is present before the GSP body content is merged in,
+        // so a single early capture can miss the association value.
+        waitFor(10) {
+            def pageContent = $('body').text()
+            (pageContent.contains('Department') || pageContent.contains('department')) &&
+                    (pageContent.contains('Engineering') || pageContent.contains('Marketing') || pageContent.contains('Sales'))
+        }
     }
 
     def "Edit page preserves belongsTo selection"() {
@@ -210,7 +212,7 @@ class RelationshipsFunctionalSpec extends ContainerGebSpec {
         def projectsSelect = $('select[name="projects"]')
         if (projectsSelect.displayed) {
             // Multi-select should have multiple attribute
-            projectsSelect.attr('multiple') != null || projectsSelect.@multiple == 'multiple'
+            assert projectsSelect.attr('multiple') != null || projectsSelect.@multiple == 'multiple'
         } else {
             true  // Field may not be shown on create
         }
@@ -226,7 +228,7 @@ class RelationshipsFunctionalSpec extends ContainerGebSpec {
 
         then: "multi-select is displayed and has options"
         if (projectsSelect.displayed) {
-            projectsSelect.find('option').size() >= 0
+            assert projectsSelect.find('option').size() >= 0
         } else {
             true
         }
@@ -267,7 +269,7 @@ class RelationshipsFunctionalSpec extends ContainerGebSpec {
         then: "employees multi-select is present"
         def employeesSelect = $('select[name="employees"]')
         if (employeesSelect.displayed) {
-            employeesSelect.find('option').size() >= 0
+            assert employeesSelect.find('option').size() >= 0
         } else {
             true  // Field may not be displayed
         }

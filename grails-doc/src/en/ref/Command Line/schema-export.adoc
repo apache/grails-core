@@ -27,17 +27,23 @@ under the License.
 
 Uses Hibernate's SchemaExport tool to generate the DDL for the domain classes of a datasource.
 
-NOTE: The command is part of the Hibernate 5 plugin, which an application that uses GORM for Hibernate 5 has as a dependency. The `grails` command runs it through the `schemaExport` Gradle task, which the Grails Gradle plugin adds only when the plugin is also on the build classpath. Applications created with Hibernate 5 have it in both places; an application that added the plugin later also adds it to the build classpath in `build.gradle`:
+The application needs the GORM plugin for Hibernate 7 (`org.apache.grails:grails-data-hibernate7`) or Hibernate 5 (`org.apache.grails:grails-data-hibernate5`).
+By default, the Grails Gradle plugin discovers the matching CLI companion, adds it to `grailsCli` and registers the `schemaExport` task that `grails schema-export` runs.
+You do not need a `buildscript` classpath entry.
+
+If you have disabled automatic discovery with `grails { cliAutoProvision = false }`, declare the CLI dependencies explicitly in `build.gradle`.
+For Hibernate 7, use:
 
 [source,groovy]
 ----
-buildscript {
-    dependencies {
-        classpath platform("org.apache.grails:grails-bom:$grailsVersion")
-        classpath 'org.apache.grails:grails-data-hibernate5'
-    }
+dependencies {
+    grailsCli 'org.apache.grails:grails-core-cli'
+    grailsCli 'org.apache.grails:grails-console'
+    grailsCli 'org.apache.grails:grails-data-hibernate7-cli'
 }
 ----
+
+For Hibernate 5, replace `grails-data-hibernate7-cli` with `grails-data-hibernate5-cli`.
 
 
 === Examples
@@ -76,7 +82,7 @@ Arguments:
 
 === Purpose
 
-The `schema-export` command uses Hibernate's SchemaExport tool to generate the Data Definition Language (DDL) for the domain classes of a datasource. The `runCommand` task runs it with the classpath of the application, so it needs no build classpath entry.
+The `runCommand` task runs the same `schema-export` command using the application's runtime classpath and the CLI dependencies described above.
 
 === Examples
 

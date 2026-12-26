@@ -122,7 +122,7 @@ public class GSPWriter extends PrintWriter {
      * the line of the page that the token the parser is at starts on
      */
     void printlnToResponse(String outVarName, String s, int line) {
-        if (GrailsStringUtils.isEmpty(s)) {
+        if (!GrailsStringUtils.hasLength(s)) {
             return;
         }
 

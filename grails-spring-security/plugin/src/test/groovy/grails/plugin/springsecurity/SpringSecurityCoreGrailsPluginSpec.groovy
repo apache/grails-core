@@ -20,8 +20,11 @@ package grails.plugin.springsecurity
 
 import spock.lang.Specification
 
+import org.springframework.core.env.StandardEnvironment
+
 import grails.core.DefaultGrailsApplication
 import grails.plugins.DefaultGrailsPluginManager
+import org.apache.grails.core.plugins.DefaultPluginDiscovery
 
 class SpringSecurityCoreGrailsPluginSpec extends Specification {
 
@@ -34,8 +37,10 @@ class SpringSecurityCoreGrailsPluginSpec extends Specification {
                 SpringSecurityCoreGrailsPlugin,
                 stubPlugin(pluginClassLoader, 'HibernateGrailsPlugin')
         ] as Class[]
-        final pluginManager = new DefaultGrailsPluginManager(pluginClasses, new DefaultGrailsApplication())
-        pluginManager.loadCorePlugins = false
+        final pluginDiscovery = new DefaultPluginDiscovery(pluginClasses)
+        pluginDiscovery.loadPluginsFromClasspath = false
+        pluginDiscovery.init(new StandardEnvironment())
+        final pluginManager = new DefaultGrailsPluginManager(new DefaultGrailsApplication(), pluginDiscovery)
 
         when:
         pluginManager.loadPlugins()

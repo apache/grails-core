@@ -34,7 +34,7 @@ import spock.lang.Unroll
 class CriteriaQueryArgumentsSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([TestEntity])
+        manager.registerDomainClasses(TestEntity)
     }
 
     void setup() {

@@ -114,7 +114,7 @@ class StaNoTenantsResolver implements AllTenantsResolver {
 
     @Override
     Serializable resolveTenantIdentifier() {
-        'DEFAULT'
+        'default'
     }
 
     @Override

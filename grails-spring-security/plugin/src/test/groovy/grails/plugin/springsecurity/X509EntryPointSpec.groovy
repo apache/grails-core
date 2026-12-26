@@ -29,7 +29,6 @@ import jakarta.servlet.http.HttpServletResponse
 import org.springframework.beans.BeansException
 import org.springframework.security.core.AuthenticationException
 import org.springframework.security.web.PortMapper
-import org.springframework.security.web.PortResolver
 import org.springframework.security.web.RedirectStrategy
 import org.springframework.security.web.AuthenticationEntryPoint
 import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint
@@ -176,7 +175,7 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         [[X509AjaxBothConstructorsEntryPoint, 'nowhere', true], [X509ProtectedConstructorEntryPoint, 'nowhere, with a protected constructor', true],
          [X509ThrowingConstructorEntryPoint, 'the constructor', false], [X509ThrowingAjaxUrlEntryPoint, 'the Ajax login URL setter', false],
          [X509ThrowingForceHttpsEntryPoint, 'the force HTTPS setter', false], [X509ThrowingUseForwardEntryPoint, 'the use forward setter', false],
-         [X509ThrowingPortMapperEntryPoint, 'the port mapper setter', false], [X509ThrowingPortResolverEntryPoint, 'the port resolver setter', false],
+         [X509ThrowingPortMapperEntryPoint, 'the port mapper setter', false],
          [X509ThrowingRedirectStrategyEntryPoint, 'the redirect strategy setter', false], [X509ThrowingInitEntryPoint, 'the initialization', false],
         ].each { List kind ->
             [true, 'true', false].each { Object flag ->
@@ -373,21 +372,6 @@ class X509ThrowingPortMapperEntryPoint extends AjaxAwareAuthenticationEntryPoint
     @Override
     void setPortMapper(PortMapper portMapper) {
         throw new IllegalStateException('the port mapper setter fails')
-    }
-}
-
-class X509ThrowingPortResolverEntryPoint extends AjaxAwareAuthenticationEntryPoint {
-    X509ThrowingPortResolverEntryPoint() {
-        super('/login/auth')
-    }
-
-    X509ThrowingPortResolverEntryPoint(String loginUrl) {
-        super(loginUrl)
-    }
-
-    @Override
-    void setPortResolver(PortResolver portResolver) {
-        throw new IllegalStateException('the port resolver setter fails')
     }
 }
 

@@ -65,13 +65,14 @@ class MimeType {
 
     MimeType(String name, String extension, Map<String, String> params = [:]) {
         if (name && name.contains(';')) {
-            List tokenWithArgs = name.split(';').toList()
-            name = tokenWithArgs[0]
+            List tokenWithArgs = name.split(';', -1).toList()
+            name = ((String) tokenWithArgs[0]).trim()
             final paramsList = tokenWithArgs[1..-1]
             paramsList.each { String it ->
                 def i = it.indexOf('=')
-                if (i > -1) {
-                    parameters[it[0..i - 1].trim()] = it[i + 1..-1].trim()
+                if (i > 0) {
+                    // a parameter name is case-insensitive, and q and v are read by their lower-case names
+                    parameters[it.substring(0, i).trim().toLowerCase(Locale.ROOT)] = it.substring(i + 1).trim()
                 }
             }
 
@@ -116,7 +117,8 @@ class MimeType {
 
         MimeType mimeType = (MimeType) o
 
-        if (name != mimeType.name) {
+        // a media type name is case-insensitive
+        if (name == null ? mimeType.name != null : !name.equalsIgnoreCase(mimeType.name)) {
             return false
         }
 
@@ -128,7 +130,7 @@ class MimeType {
     }
 
     int hashCode() {
-        def result = name.hashCode()
+        def result = name == null ? 0 : name.toLowerCase(Locale.ROOT).hashCode()
         result = 31 * result + (version != null ? version.hashCode() : 0)
         return result
     }
@@ -149,17 +151,33 @@ class MimeType {
     }
 
     /**
-     * Creates the default MimeType configuration if none exists in Config.groovy
+     * Creates the default MimeType configuration used when none is supplied via the
+     * {@code grails.mime.types} setting. The defaults mirror the full set of MIME types that new
+     * Grails applications have historically declared in {@code application.yml}, so content
+     * negotiation works out of the box without any configuration. A {@code grails.mime.types} setting replaces
+     * them, or, with {@code grails.mime.mergeDefaults}, is merged over them, overriding them per extension.
      */
     static MimeType[] createDefaults() {
-        def mimes = []
-        mimes << XHTML
-        mimes << HTML
-        mimes << XML
-        mimes << TEXT_XML
-        mimes << JSON
-        mimes << TEXT_JSON
-        mimes as MimeType[]
+        [
+            new MimeType('*/*', 'all'),
+            new MimeType('application/atom+xml', 'atom'),
+            new MimeType('text/css', 'css'),
+            new MimeType('text/csv', 'csv'),
+            new MimeType('application/x-www-form-urlencoded', 'form'),
+            new MimeType('text/html', 'html'),
+            new MimeType('application/xhtml+xml', 'html'),
+            new MimeType('text/javascript', 'js'),
+            new MimeType('application/json', 'json'),
+            new MimeType('text/json', 'json'),
+            new MimeType('multipart/form-data', 'multipartForm'),
+            new MimeType('application/pdf', 'pdf'),
+            new MimeType('application/rss+xml', 'rss'),
+            new MimeType('text/plain', 'text'),
+            new MimeType('application/hal+json', 'hal'),
+            new MimeType('application/hal+xml', 'hal'),
+            new MimeType('text/xml', 'xml'),
+            new MimeType('application/xml', 'xml')
+        ] as MimeType[]
     }
 
     private BigDecimal getOrConvertQualityParameterToBigDecimal(MimeType mt) {

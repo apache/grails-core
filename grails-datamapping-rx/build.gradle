@@ -27,6 +27,7 @@ plugins {
     id 'org.apache.grails.buildsrc.sbom'
     id 'org.apache.grails.buildsrc.vulnerability-scan'
     id 'org.apache.grails.gradle.grails-code-style'
+    id 'org.apache.grails.gradle.grails-jacoco'
 }
 
 version = projectVersion
@@ -41,7 +42,7 @@ dependencies {
     implementation platform(project(':grails-bom'))
     implementation 'org.apache.groovy:groovy'
 
-    api "io.reactivex:rxjava"
+    api "io.reactivex.rxjava3:rxjava"
     api project(":grails-datamapping-core"), {
         exclude group:"org.apache.grails.async", module:'grails-async'
         exclude group:"org.apache.grails.data", module:'grails-datastore-core'
@@ -55,7 +56,7 @@ dependencies {
     testImplementation "org.apache.groovy:groovy-test-junit5"
     testImplementation "org.apache.groovy:groovy-test"
     testImplementation "org.junit.jupiter:junit-jupiter-engine"
-    testImplementation "org.junit.platform:junit-platform-runner"
+    testImplementation "org.junit.platform:junit-platform-suite"
 
     testImplementation "org.junit.jupiter:junit-jupiter-api"
     testImplementation "org.spockframework:spock-core"

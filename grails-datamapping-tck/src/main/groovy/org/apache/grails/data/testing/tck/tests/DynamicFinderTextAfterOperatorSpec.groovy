@@ -34,7 +34,7 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
 
     @Override
     void setupSpec() {
-        manager.domainClasses.addAll([OperatorNamedItem])
+        manager.registerDomainClasses(TestEntity, OperatorNamedItem)
     }
 
     @Unroll

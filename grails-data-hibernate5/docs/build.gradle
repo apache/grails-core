@@ -17,11 +17,11 @@
  *  under the License.
  */
 
-import org.asciidoctor.gradle.jvm.AsciidoctorTask
+import grails.doc.gradle.ConvertAsciidocTask
 
 plugins {
     id 'groovy'
-    id 'org.asciidoctor.jvm.convert'
+    id 'org.apache.grails.buildsrc.dependency-validator'
 }
 
 version = projectVersion
@@ -41,8 +41,6 @@ dependencies {
     documentation 'org.apache.groovy:groovy-ant'
     documentation 'org.apache.groovy:groovy-groovydoc'
     documentation 'org.apache.groovy:groovy-templates'
-    documentation 'org.fusesource.jansi:jansi'
-    documentation 'jline:jline'
     documentation project(':grails-bootstrap')
     documentation project(':grails-core')
     documentation project(':grails-spring')
@@ -51,51 +49,35 @@ dependencies {
         documentation "org.apache.grails.data:$it"
     }
     rootProject.subprojects
-            .findAll { it.findProperty('gormApiDocs') }
+            .findAll { it.findProperty('gormApiDocs') && !it.path.contains('hibernate7') }
             .each { documentation project(":$it.name") }
 }
 
-tasks.named('asciidoctor', AsciidoctorTask) { AsciidoctorTask it ->
-    it.inputs.dir(layout.projectDirectory.dir('src/docs/asciidoc')).withPropertyName('docsSrcDir').withPathSensitivity(PathSensitivity.RELATIVE)
-    it.outputs.dir layout.buildDirectory.dir('asciidoc/manual')
-
-    it.jvm {
-        jvmArgs('--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED', '--add-opens', 'java.base/java.io=ALL-UNNAMED')
-    }
-    it.baseDirFollowsSourceFile()
-    it.sourceDir layout.projectDirectory.dir('src/docs/asciidoc')
+tasks.register('asciidoctor', ConvertAsciidocTask) { ConvertAsciidocTask it ->
+    it.sourceDir = layout.projectDirectory.dir('src/docs/asciidoc')
     it.outputDir = layout.buildDirectory.dir('asciidoc/manual')
-
     // The other files are the sections index.adoc includes, so they are not converted to pages of their own
-    it.sources {
-        include 'index.adoc'
-    }
-
-    resources {
-        from(project.layout.projectDirectory.dir("src/docs/asciidoc/images"))
-        into './images'
-    }
-
+    it.includes = ['index.adoc']
     it.attributes = [
-            'experimental': 'true',
-            'compat-mode': 'true',
-            'toc': 'left',
-            'icons': 'font',
-            'reproducible': '',
-            'version': projectVersion,
-            'pluginVersion': projectVersion,
-            'groupId': project.group,
-            'artifactId': project.name,
+            'experimental'              : 'true',
+            'compat-mode'               : 'true',
+            'toc'                       : 'left',
+            'icons'                     : 'font',
+            'reproducible'              : '',
+            'version'                   : projectVersion,
+            'pluginVersion'             : projectVersion,
+            'groupId'                   : project.group,
+            'artifactId'                : project.name,
             'migrationPluginExamplesDir': project.layout.projectDirectory.dir('src/docs/asciidoc/databaseMigration').asFile.relativePath(rootProject.findProject(':grails-data-hibernate5-dbmigration').layout.projectDirectory.asFile),
-            'migrationPluginGroupId': rootProject.findProject(':grails-data-hibernate5-dbmigration').group,
-            'migrationPluginArtifactId': rootProject.findProject(':grails-data-hibernate5-dbmigration').name,
-            'liquibaseHibernate5Version': liquibaseHibernate5Version
+            'migrationPluginGroupId'    : rootProject.findProject(':grails-data-hibernate5-dbmigration').group,
+            'migrationPluginArtifactId' : rootProject.findProject(':grails-data-hibernate5-dbmigration').name
     ]
+    it.includedFiles.from(rootProject.findProject(':grails-data-hibernate5-dbmigration').layout.projectDirectory.dir('src/integration-test/resources'))
 }
 
 tasks.withType(Groovydoc).configureEach {
     it.dependsOn(rootProject.subprojects
-            .findAll { it.findProperty('gormApiDocs') }
+            .findAll { it.findProperty('gormApiDocs') && !it.path.contains('hibernate7') }
             .collect { ":${it.name}:groovydoc" })
 
     it.docTitle = "GORM for Hibernate 5 - $project.version"
@@ -105,7 +87,7 @@ tasks.withType(Groovydoc).configureEach {
     }.sum()
 
     rootProject.subprojects
-            .findAll { it.findProperty('gormApiDocs') }
+            .findAll { it.findProperty('gormApiDocs') && !it.path.contains('hibernate7') }
             .each { sourceFiles += it.files('src/main/groovy') }
 
     it.source = sourceFiles

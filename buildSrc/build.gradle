@@ -33,7 +33,6 @@ dependencies {
     implementation 'cloud.wondrify:asset-pipeline-gradle'
     implementation 'org.apache.grails:grails-docs-core'
     implementation 'org.apache.grails:grails-gradle-plugins'
-    implementation 'org.asciidoctor:asciidoctor-gradle-jvm'
     implementation 'org.springframework.boot:spring-boot-gradle-plugin'
     implementation "org.nosphere.apache:creadur-rat-gradle:$apacheRatVersion"
     implementation "org.cyclonedx:cyclonedx-gradle-plugin:$gradleCycloneDxPluginVersion"

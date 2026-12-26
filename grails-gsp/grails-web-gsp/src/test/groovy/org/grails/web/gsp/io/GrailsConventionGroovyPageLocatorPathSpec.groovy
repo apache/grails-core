@@ -139,7 +139,7 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
 
     void 'with a precompiled view, a name that stays in the views directory finds it and one that reaches outside it finds nothing'() {
         given: 'the precompiled view /shared/main, and the files on disk'
-        Class<?> page = compilePage('/shared/main.gsp', 'shared_main_gsp', System.currentTimeMillis())
+        Class<?> page = compilePage('/shared/main.gsp', 'shared_main_gsp', 'page')
         locator.precompiledGspMap = ['/WEB-INF/grails-app/views/shared/main.gsp': page.name]
 
         expect:
@@ -150,9 +150,9 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
     }
 
     void 'a precompiled page is reloaded from a URI that stays in the views directory, and not from one that reaches above it'() {
-        given: 'a page compiled before its file on disk was last changed'
+        given: 'a page compiled from a source that its file on disk no longer has'
         locator.reloadEnabled = true
-        Class<?> page = compilePage('/shared/main.gsp', 'shared_main_reloaded_gsp', 1L)
+        Class<?> page = compilePage('/shared/main.gsp', 'shared_main_reloaded_gsp', 'an earlier page')
 
         when:
         GroovyPageCompiledScriptSource inside = locator.createGroovyPageCompiledScriptSource(
@@ -165,12 +165,12 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
         above.reloadableScriptSource == null
     }
 
-    private Class<?> compilePage(String uri, String className, long lastModified) {
+    private Class<?> compilePage(String uri, String className, String compiledFrom) {
         GroovyPageParser parser = new GroovyPageParser(className, uri, uri,
                 new ByteArrayInputStream('page'.bytes), 'UTF-8', 'HTML', null)
         parser.packageName = 'org.grails.web.gsp.io.pages'
         parser.className = className
-        parser.lastModified = lastModified
+        parser.sourceChecksum = GroovyPageParser.checksumOf(compiledFrom.bytes)
         StringWriter source = new StringWriter()
         parser.generateGsp(source)
         Class<?> page = pageClassLoader.parseClass(source.toString())

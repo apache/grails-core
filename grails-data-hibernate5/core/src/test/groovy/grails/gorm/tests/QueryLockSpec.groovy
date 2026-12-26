@@ -19,6 +19,7 @@
 
 package grails.gorm.tests
 
+import grails.gorm.tests.entities.Club
 import grails.gorm.transactions.Rollback
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore

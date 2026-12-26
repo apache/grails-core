@@ -33,6 +33,8 @@ import org.hibernate.HibernateException
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
+import org.grails.orm.hibernate.support.hibernate5.LocalSessionFactoryBuilder
+import org.grails.orm.hibernate.support.hibernate5.SessionHolder
 import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.query.spi.NativeQueryImplementor
@@ -43,8 +45,6 @@ import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
-import org.springframework.orm.hibernate5.LocalSessionFactoryBuilder
-import org.springframework.orm.hibernate5.SessionHolder
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest

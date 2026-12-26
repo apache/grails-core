@@ -29,7 +29,7 @@ import spock.lang.Unroll
 class EnumMaxSizeColumnSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([EnumSizedThing, EnumListedThing, EnumCollectionThing, EnumMatrixThing, EnumMatrixCollectionThing, EnumShortThing, EnumMappedLengthThing, EnumFloorThing, EnumFloorBase, EnumFloorSub])
+        manager.registerDomainClasses(EnumSizedThing, EnumListedThing, EnumCollectionThing, EnumMatrixThing, EnumMatrixCollectionThing, EnumShortThing, EnumMappedLengthThing, EnumFloorThing, EnumFloorBase, EnumFloorSub)
     }
 
     void "maxSize constrains the column of an enum property like it does a string property"() {

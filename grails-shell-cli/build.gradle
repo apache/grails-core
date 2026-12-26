@@ -27,6 +27,8 @@ plugins {
     id 'org.apache.grails.buildsrc.sbom'
     id 'org.apache.grails.buildsrc.vulnerability-scan'
     id 'org.apache.grails.gradle.grails-code-style'
+    id 'org.apache.grails.gradle.grails-cli-library'
+    id 'org.apache.grails.gradle.grails-jacoco'
 }
 
 version = projectVersion
@@ -36,6 +38,18 @@ configurations.register('shellCliDependencies').configure {
     it.transitive = true
 
     configurations.runtimeClasspath.extendsFrom(it)
+}
+
+// the profile jars CreateAppCommandSpec creates applications from, resolved apart from the test classpath,
+// as GrailsCli resolves the profiles of an application apart from its classpath
+configurations.register('testProfiles').configure {
+    it.canBeConsumed = false
+    it.canBeResolved = true
+    it.attributes {
+        it.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        it.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+        it.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+    }
 }
 
 ext {
@@ -53,16 +67,25 @@ dependencies {
     implementation 'org.apache.groovy:groovy-json'
 
     api project(':grails-bootstrap')
+    // the console and the jline completion handler now ship as grails-bootstrap's cli companion
+    api(project(':grails-bootstrap')) {
+        capabilities {
+            requireCapability('org.apache.grails.bootstrap:grails-bootstrap-cli')
+        }
+    }
     api 'org.apache.grails.gradle:grails-gradle-model'
     api 'org.apache.ant:ant'
-    api 'org.fusesource.jansi:jansi'
-    api 'jline:jline'
-    api "org.gradle:gradle-tooling-api:$gradleToolingApiVersion"
+    api 'org.jline:jline'
+    api("org.gradle:gradle-tooling-api:$gradleToolingApiVersion") {
+        exclude group: 'org.slf4j', module: 'slf4j-api'
+    }
     
     compileOnly 'org.springframework.boot:spring-boot'
     compileOnly 'org.springframework.boot:spring-boot-loader-tools'
     compileOnly 'org.springframework:spring-web'
-    api 'org.springframework.boot:spring-boot-cli'
+    api('org.springframework.boot:spring-boot-cli') {
+        exclude group: 'jline', module: 'jline'
+    }
     // Must be 'implementation' (not 'compileOnly') so the servlet API is included in the shadow JAR.
     // grails-web-common registers HttpServletRequestExtension as a Groovy extension module, which is
     // auto-discovered when GroovyScriptCommandFactory compiles custom scripts in src/main/scripts/.
@@ -102,7 +125,7 @@ dependencies {
 
     testImplementation 'org.apache.groovy:groovy-test-junit5'
     testImplementation 'org.junit.jupiter:junit-jupiter-api'
-    testImplementation 'org.junit.platform:junit-platform-runner'
+    testImplementation 'org.junit.platform:junit-platform-suite'
 
     testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine'
 
@@ -111,16 +134,24 @@ dependencies {
     api 'org.slf4j:jcl-over-slf4j'
 
     // Testing
-    testImplementation 'org.slf4j:slf4j-simple'
-    testImplementation('org.spockframework:spock-core') { transitive = false }
-    // Required by Spock's Mocking
-    testRuntimeOnly 'net.bytebuddy:byte-buddy'
-    testImplementation 'org.objenesis:objenesis'
+    // org.slf4j:slf4j-simple is already on the test classpath via the runtimeOnly
+    // dependency above. It coexists here with logback-classic (needed for Logback-appender
+    // assertions in forked-process specs), so both SLF4J providers are present at once -
+    // any new forked-process fixture must explicitly pin one via
+    // -Dslf4j.provider=<FQCN> to avoid SLF4J's ambiguous-binding provider selection.
+    testImplementation 'ch.qos.logback:logback-classic'
+    testImplementation 'org.spockframework:spock-core'
+
+    testRuntimeOnly 'net.bytebuddy:byte-buddy' // Required by Spock's mocking support
 
     // Required to load SpringApplicationWebApplicationInitializer (extends SpringBootServletInitializer)
     // in tests; these are compileOnly for the main source set.
     testImplementation 'org.springframework.boot:spring-boot'
     testImplementation 'org.springframework:spring-web'
+
+    testProfiles project(':grails-profiles-web'), {
+        // brings the base profile it extends
+    }
 
     // any project that should be included in the end distribution should be included here
     // historically these were the included projects so we have trimmed them back down to pre7.0
@@ -147,11 +178,33 @@ dependencies {
     shellCliDependencies project(':grails-web-core')
     shellCliDependencies project(':grails-web-databinding')
     shellCliDependencies project(':grails-web-url-mappings')
+    // the XML support grails-converters, grails-rest-transforms and grails-web-databinding held before Grails 9
+    shellCliDependencies project(':grails-xml')
 }
 
 apply {
     from rootProject.layout.projectDirectory.file('gradle/docs-config.gradle')
     from rootProject.layout.projectDirectory.file('gradle/test-config.gradle')
+}
+
+/**
+ * Hands the profile jars of the testProfiles configuration to the tests as a path.
+ */
+abstract class TestProfilesArgument implements CommandLineArgumentProvider {
+
+    @Classpath
+    abstract ConfigurableFileCollection getProfiles()
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dgrails.test.profiles=${profiles.asPath}".toString()]
+    }
+}
+
+final testProfilesArgument = objects.newInstance(TestProfilesArgument)
+testProfilesArgument.profiles.from(configurations.named('testProfiles'))
+tasks.named('test', Test).configure {
+    it.jvmArgumentProviders.add(testProfilesArgument)
 }
 
 extensions.configure(JavaApplication) {

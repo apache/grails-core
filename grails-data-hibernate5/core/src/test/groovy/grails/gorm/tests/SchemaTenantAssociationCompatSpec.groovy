@@ -380,7 +380,7 @@ class CompatHRoot {
 @Entity
 class CompatHMid extends CompatHRoot {
     static mapping = {
-        datasource 'DEFAULT'
+        datasource 'default'
     }
 }
 
@@ -591,7 +591,7 @@ class CompatPartialOrmOwner implements MultiTenant<CompatPartialOrmOwner> {
 class CompatDefaultAndNamedTarget {
     String name
     static mapping = {
-        datasources(['DEFAULT', 'tenant1'])
+        datasources(['default', 'tenant1'])
     }
 }
 
@@ -605,7 +605,7 @@ class CompatNamedOwner implements MultiTenant<CompatNamedOwner> {
 class CompatDefaultOnlyTarget {
     String name
     static mapping = {
-        datasources(['DEFAULT'])
+        datasources(['default'])
     }
 }
 

@@ -80,7 +80,15 @@ class AstUtils {
     public static final ClassNode TYPE_CHECKED_TYPE = ClassHelper.make(TypeChecked)
     public static final Object TRANSFORM_APPLIED_MARKER = new Object()
     public static final String DOMAIN_TYPE = 'Domain'
+    /**
+     * @deprecated Use Parameter.EMPTY_ARRAY instead.
+     */
+    @Deprecated(forRemoval = true, since = '8.0')
     public static final Parameter[] ZERO_PARAMETERS = new Parameter[0]
+    /**
+     * @deprecated Use ClassNode.EMPTY_ARRAY instead.
+     */
+    @Deprecated(forRemoval = true, since = '8.0')
     public static final ClassNode[] EMPTY_CLASS_ARRAY = new ClassNode[0]
     public static final Token ASSIGNMENT_OPERATOR = Token.newSymbol(Types.ASSIGNMENT_OPERATOR, 0, 0)
     public static final ArgumentListExpression ZERO_ARGUMENTS = new ArgumentListExpression()
@@ -349,15 +357,34 @@ class AstUtils {
     }
 
     static void copyAnnotations(final AnnotatedNode from, final AnnotatedNode to) {
-        copyAnnotations(from, to, null, null)
+        copyAnnotations(from, to, null, null, false)
     }
 
     static void copyAnnotations(final AnnotatedNode from, final AnnotatedNode to, final Set<String> included, final Set<String> excluded) {
+        copyAnnotations(from, to, included, excluded, false)
+    }
+
+    /**
+     * Copies the annotations of one node onto another.
+     *
+     * @param from The node to copy the annotations from
+     * @param to The node to copy the annotations to
+     * @param included If non-null, only annotations whose class name appears here are copied
+     * @param excluded If non-null, annotations whose class name appears here are not copied
+     * @param skipExisting When {@code true} an annotation is not copied if {@code to} already carries one of the
+     *        same type. Callers that may write onto a node they have already annotated themselves should opt in.
+     *        The default is {@code false}, because repeatable annotations legitimately occur more than once on the
+     *        same node and skipping them would silently produce an incomplete set.
+     */
+    static void copyAnnotations(final AnnotatedNode from, final AnnotatedNode to, final Set<String> included, final Set<String> excluded, final boolean skipExisting) {
         final List<AnnotationNode> annotationsToCopy = from.getAnnotations()
         for (final AnnotationNode node : annotationsToCopy) {
             String annotationClassName = node.getClassNode().getName()
             if ((excluded == null || !excluded.contains(annotationClassName)) &&
                     (included == null || included.contains(annotationClassName))) {
+                if (skipExisting && !to.getAnnotations(node.getClassNode()).isEmpty()) {
+                    continue
+                }
                 final AnnotationNode copyOfAnnotationNode = cloneAnnotation(node)
                 to.addAnnotation(copyOfAnnotationNode)
             }
@@ -655,6 +682,26 @@ class AstUtils {
         return null
     }
 
+    /**
+     * Finds the highest uncompiled domain class, walking past plain intermediates.
+     * Plain superclasses may be shared with non-persistent classes and must not receive
+     * generated persistence properties.
+     *
+     * @param classNode the domain class being enhanced
+     * @return the domain class that should declare generated persistence properties
+     */
+    static ClassNode getFurthestUnresolvedDomainParent(ClassNode classNode) {
+        ClassNode target = classNode
+        ClassNode parent = classNode.getSuperClass()
+        while (parent != null && !parent.isResolved() && parent.name != 'java.lang.Object') {
+            if (isDomainClassUncached(parent)) {
+                target = parent
+            }
+            parent = parent.getSuperClass()
+        }
+        return target
+    }
+
     static ClassNode getFurthestUnresolvedParent(ClassNode classNode) {
         ClassNode parent = classNode.getSuperClass()
 
@@ -843,10 +890,12 @@ class AstUtils {
                 return anInterface
             }
             ClassNode[] childInterfaces = anInterface.getInterfaces()
-            if (childInterfaces != null && childInterfaces.length > 0) {
-                return implementsInterfaceInternal(childInterfaces, interfaceName)
+            if (childInterfaces != null) {
+                ClassNode found = implementsInterfaceInternal(childInterfaces, interfaceName)
+                if (found != null) {
+                    return found
+                }
             }
-
         }
         return null
     }

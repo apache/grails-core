@@ -18,9 +18,10 @@
  */
 package grails.ui.shell.support
 
-import org.apache.groovy.groovysh.Groovysh
-import org.codehaus.groovy.tools.shell.IO
+import groovy.transform.CompileStatic
 
+import org.apache.groovy.groovysh.GroovyshOptions
+import org.apache.groovy.groovysh.Main
 import org.springframework.context.support.GenericApplicationContext
 
 import grails.core.GrailsApplication
@@ -29,6 +30,7 @@ import grails.core.GrailsApplication
  * @author Graeme Rocher
  * @since 3.0
  */
+@CompileStatic
 class GroovyshApplicationContext extends GenericApplicationContext {
 
     @Override
@@ -38,12 +40,20 @@ class GroovyshApplicationContext extends GenericApplicationContext {
     }
 
     protected void startConsole() {
-        Binding binding = new Binding()
-        binding.setVariable('ctx', this)
-        binding.setVariable(GrailsApplication.APPLICATION_ID, getBean(GrailsApplication))
+        Main.start(shellOptions().build())
+    }
 
-        final GroovyshWebApplicationContext self = this
-
-        new Groovysh(binding, new IO()).run('')
+    /**
+     * Returns the options the shell starts with: this context as {@code ctx} and the Grails application in
+     * its binding, on the terminal of the JVM. A subclass can add to them, for example a terminal of its own.
+     *
+     * @return the options of the shell
+     * @since 9.0
+     */
+    protected GroovyshOptions.Builder shellOptions() {
+        GroovyshOptions.builder().bindings([
+                ctx: this,
+                (GrailsApplication.APPLICATION_ID): getBean(GrailsApplication)
+        ])
     }
 }

@@ -24,7 +24,7 @@ There are a few different approaches to configuring filter chains.
 
 === Requests that arrive before startup
 
-When the application runs in an embedded server, the server starts accepting requests before the plugin has built the filter chains. Until the application has started, the plugin answers every request, including requests for static resources, with `503 Service Unavailable` instead of passing it on unsecured. The application has started once every plugin has been initialized and the `BootStrap` classes have run, so filters registered with `clientRegisterFilter()` in `BootStrap` are in place before the first request is let through. Requests the application sends to itself from `BootStrap` get the `503` too, so send those from an `ApplicationRunner` or a listener for `ApplicationReadyEvent` instead.
+When the application runs in an embedded server, the server starts accepting requests before the plugin has built the filter chains. Until the application has started, the plugin answers every request, including requests for static resources, with `503 Service Unavailable` and a `Retry-After` header of one second, which says the unavailability is temporary, instead of passing it on unsecured. The application has started once every plugin has been initialized and the `BootStrap` classes have run, so filters registered with `clientRegisterFilter()` in `BootStrap` are in place before the first request is let through. Requests the application sends to itself from `BootStrap` get the `503` too, so send those from an `ApplicationRunner` or a listener for `ApplicationReadyEvent` instead.
 
 To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`:
 
@@ -95,6 +95,8 @@ grails.plugin.springsecurity.filterChain.chainMap = [
 ----
 
 For the `/webservice/pass:[**]` URLs, we want all filters except for the standard `ExceptionTranslationFilter` since we want to use just the one configured for Basic Auth. And for the `/pass:[**]` URLs (everything else) we want everything except for the Basic Auth filter and its configured `ExceptionTranslationFilter`.
+
+If you exclude `anonymousAuthenticationFilter`, a request without credentials has no authentication identity. Requests to secured URLs then trigger the configured authentication entry point. For an API configured with an HTTP 401 entry point, the response is `401 Unauthorized`; a form-login entry point may instead redirect to the login page. Keep an appropriate exception-translation filter in the chain (for example, the one configured for Basic Auth or REST) so authentication failures can be translated into the intended response.
 
 Additionally, you can use a `chainMap` configuration to declare one or more URL patterns which should have no filters applied. Use the name `'none'` for these patterns, e.g.
 

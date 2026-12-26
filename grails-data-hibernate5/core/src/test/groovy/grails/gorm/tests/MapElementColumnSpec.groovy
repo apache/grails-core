@@ -20,6 +20,7 @@ package grails.gorm.tests
 
 import grails.gorm.annotation.Entity
 import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
 import org.hibernate.boot.model.TypeContributions
 import org.hibernate.boot.model.TypeContributor
 import org.hibernate.service.ServiceRegistry
@@ -118,7 +119,7 @@ class MapElementColumnSpec extends Specification {
 
         then:
         saved.id != null
-        MapEltText.withNewSession { MapEltText.get(saved.id).body.key.length() } == 300
+        MapEltText.withNewSession { MapEltText.get(saved.id).body.get('key').length() } == 300
     }
 
     void "a user collection type that a map names as the name of its class is its collection type"() {
@@ -203,6 +204,20 @@ class MapElementColumnSpec extends Specification {
         loader
     }
 
+    private static boolean hibernateLoadsDynamicType(ClassLoader sessionFactoryLoader) {
+        ClassLoader before = Thread.currentThread().contextClassLoader
+        try {
+            Thread.currentThread().contextClassLoader = sessionFactoryLoader
+            return UserCollectionType.isAssignableFrom(ReflectHelper.classForName(DYNAMIC_TYPE))
+        }
+        catch (ClassNotFoundException ignored) {
+            return false
+        }
+        finally {
+            Thread.currentThread().contextClassLoader = before
+        }
+    }
+
     @Unroll
     void "a collection type whose name is also the type of an elements is kept exactly when Hibernate loads its class: #where"() {
         given: 'the loaders of the thread and the one the datastore is given decide what is visible, as in an application with its own loader'
@@ -210,15 +225,10 @@ class MapElementColumnSpec extends Specification {
         ClassLoader dynamic = dynamicTypeLoader()
         Thread.currentThread().contextClassLoader = threadLoader == 'dynamic' ? dynamic : original
         Map config = configLoader == 'dynamic' ? ['hibernate.classLoaders': dynamic] : [:]
+        ClassLoader sessionFactoryLoader = configLoader == 'dynamic' ? dynamic : HibernateMappingContextConfiguration.classLoader
 
         when: 'the oracle is the lookup that Hibernate itself makes when it builds the collection type'
-        boolean hibernateLoadsIt
-        try {
-            hibernateLoadsIt = UserCollectionType.isAssignableFrom(ReflectHelper.classForName(DYNAMIC_TYPE))
-        }
-        catch (ClassNotFoundException ignored) {
-            hibernateLoadsIt = false
-        }
+        boolean hibernateLoadsIt = hibernateLoadsDynamicType(sessionFactoryLoader)
         HibernateDatastore other = new HibernateDatastore(config, DynRegMap)
 
         then:
@@ -230,10 +240,10 @@ class MapElementColumnSpec extends Specification {
         other?.close()
 
         where:
-        where                                                           | threadLoader | configLoader | expectedLoaded
-        'the class is visible to no loader that Hibernate uses'          | 'app'        | 'app'        | false
-        'the class is visible to the loader of the thread'              | 'dynamic'    | 'app'        | true
-        'the class is visible only to the loader the datastore is given' | 'app'        | 'dynamic'    | false
+        where                                                       | threadLoader | configLoader | expectedLoaded
+        'the class is visible to no loader that Hibernate uses'     | 'app'        | 'app'        | false
+        'the class is visible only to the caller thread loader'     | 'dynamic'    | 'app'        | false
+        'the class is visible to the loader the datastore is given' | 'app'        | 'dynamic'    | true
     }
 
     @Unroll
@@ -244,15 +254,10 @@ class MapElementColumnSpec extends Specification {
         DynRegMapClass.collectionType = dynamic.loadClass(DYNAMIC_TYPE)
         Thread.currentThread().contextClassLoader = threadLoader == 'dynamic' ? dynamic : original
         Map config = configLoader == 'dynamic' ? ['hibernate.classLoaders': dynamic] : [:]
+        ClassLoader sessionFactoryLoader = configLoader == 'dynamic' ? dynamic : HibernateMappingContextConfiguration.classLoader
 
         when: 'the oracle is the lookup that Hibernate itself makes when it builds the collection type'
-        boolean hibernateLoadsIt
-        try {
-            hibernateLoadsIt = UserCollectionType.isAssignableFrom(ReflectHelper.classForName(DYNAMIC_TYPE))
-        }
-        catch (ClassNotFoundException ignored) {
-            hibernateLoadsIt = false
-        }
+        boolean hibernateLoadsIt = hibernateLoadsDynamicType(sessionFactoryLoader)
         HibernateDatastore other = new HibernateDatastore(config, DynRegMapClass)
 
         then: 'a class that Hibernate cannot load is the type of the elements, and the session factory is built'
@@ -265,10 +270,10 @@ class MapElementColumnSpec extends Specification {
         other?.close()
 
         where:
-        where                                                           | threadLoader | configLoader | expectedLoaded
-        'the class is visible to no loader that Hibernate uses'          | 'app'        | 'app'        | false
-        'the class is visible to the loader of the thread'              | 'dynamic'    | 'app'        | true
-        'the class is visible only to the loader the datastore is given' | 'app'        | 'dynamic'    | false
+        where                                                       | threadLoader | configLoader | expectedLoaded
+        'the class is visible to no loader that Hibernate uses'     | 'app'        | 'app'        | false
+        'the class is visible only to the caller thread loader'     | 'dynamic'    | 'app'        | false
+        'the class is visible to the loader the datastore is given' | 'app'        | 'dynamic'    | true
     }
 
     private static List userCollectionTypeRows() {
@@ -668,7 +673,7 @@ class DynRegMapClass {
     Map<String, String> body
 
     static mapping = {
-        body type: collectionType
+        body type: DynRegMapClass.collectionType
     }
 }
 

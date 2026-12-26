@@ -21,6 +21,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,9 +44,16 @@ import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
  */
 public class GrailsUpdater {
 
+    private static final int MAX_REDIRECTS = 5;
+
     private final GrailsWrapperHome grailsWrapperHome;
     private final GrailsVersion preferredVersion;
     private GrailsVersion updatedVersion;
+
+    /**
+     * Opens the connection a wrapper jar is downloaded over.
+     */
+    HttpURLConnectionFactory wrapperJarConnectionFactory = url -> (HttpURLConnection) url.openConnection();
 
     /**
      * @param allowedTypes     the release types that are allowed to be updated to
@@ -191,9 +200,19 @@ public class GrailsUpdater {
                 // still being written or replaced in the repository can change size after it is measured
                 success = downloadWrapperJar(version, downloadedJar, Files.newInputStream(jarFile.toPath()), jarFile.length(), true);
             } else {
-                HttpURLConnection conn = createHttpURLConnection(wrapperUrl);
-                long contentLength = conn.getContentLengthLong();
-                success = downloadWrapperJar(version, downloadedJar, conn.getInputStream(), contentLength, false);
+                HttpURLConnection conn = createHttpURLConnection(wrapperUrl, wrapperJarConnectionFactory);
+                long contentLength;
+                InputStream inputStream;
+                try {
+                    contentLength = conn.getContentLengthLong();
+                    inputStream = conn.getInputStream();
+                } catch (IOException | RuntimeException e) {
+                    // createHttpURLConnection transfers ownership; do not leak the
+                    // connection when the response turns out to be an error (e.g. 404)
+                    closeQuietly(conn);
+                    throw e;
+                }
+                success = downloadWrapperJar(version, downloadedJar, inputStream, contentLength, false);
             }
         } catch (Exception e) {
             System.err.println("There was an error downloading the wrapper jar from [" + repo.getUrl() + "]");
@@ -308,9 +327,20 @@ public class GrailsUpdater {
             }
             return Files.newInputStream(metadataFile.toPath());
         } else {
-            HttpURLConnection connection = createHttpURLConnection(metadataUrl);
             try {
-                return connection.getInputStream();
+                // Open the connection inside the try so a connection/HTTP failure (including
+                // the eager response-code check and redirect resolution) is reported as a
+                // missing release for this repository, letting update() fall back to the next
+                // repository instead of aborting the whole wrapper run.
+                HttpURLConnection connection = createHttpURLConnection(metadataUrl);
+                try {
+                    return connection.getInputStream();
+                } catch (IOException | RuntimeException e) {
+                    // createHttpURLConnection transfers ownership; do not leak the
+                    // connection when the response turns out to be an error (e.g. 404)
+                    closeQuietly(connection);
+                    throw e;
+                }
             } catch (Exception e) {
                 throw new GrailsReleaseNotFoundException("There was an error downloading the metadata file", e);
             }
@@ -344,12 +374,100 @@ public class GrailsUpdater {
         }
     }
 
-    private static HttpURLConnection createHttpURLConnection(String mavenMetadataFileUrl) throws IOException {
-        final URL url = new URL(mavenMetadataFileUrl);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestProperty("User-Agent", "Apache-Maven/3.9.6");
-        conn.setInstanceFollowRedirects(true);
-        return conn;
+    static HttpURLConnection createHttpURLConnection(String mavenMetadataFileUrl) throws IOException {
+        return createHttpURLConnection(mavenMetadataFileUrl, url -> (HttpURLConnection) url.openConnection());
+    }
+
+    @FunctionalInterface
+    interface HttpURLConnectionFactory {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+
+    static HttpURLConnection createHttpURLConnection(String mavenMetadataFileUrl, HttpURLConnectionFactory openConnection) throws IOException {
+        URI uri = createSecureRemoteUri(mavenMetadataFileUrl);
+        for (int redirectCount = 0; ; redirectCount++) {
+            URL url = uri.toURL();
+            HttpURLConnection conn = openConnection.open(url);
+            String location;
+            try {
+                conn.setRequestProperty("User-Agent", "Apache-Maven/3.9.6");
+                conn.setInstanceFollowRedirects(false);
+
+                int responseCode = conn.getResponseCode();
+                if (!isRedirect(responseCode)) {
+                    // Ownership of the open connection transfers to the caller.
+                    return conn;
+                }
+
+                if (redirectCount >= MAX_REDIRECTS) {
+                    throw new IOException("Too many redirects while downloading Grails wrapper remote resource: " + mavenMetadataFileUrl);
+                }
+
+                location = conn.getHeaderField("Location");
+            }
+            catch (IOException | RuntimeException e) {
+                // Never leak a connection when request setup, the response code, or the
+                // redirect cap fails partway through an iteration.
+                closeQuietly(conn);
+                throw e;
+            }
+            closeQuietly(conn);
+            uri = resolveSecureRedirectUrl(uri, location);
+        }
+    }
+
+    private static void closeQuietly(HttpURLConnection conn) {
+        try {
+            InputStream errorStream = conn.getErrorStream();
+            if (errorStream != null) {
+                errorStream.close();
+            }
+        } catch (IOException ignored) {
+            // ignore cleanup failure
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static URL createSecureRemoteUrl(String mavenMetadataFileUrl) throws IOException {
+        return createSecureRemoteUri(mavenMetadataFileUrl).toURL();
+    }
+
+    private static URI createSecureRemoteUri(String mavenMetadataFileUrl) throws IOException {
+        try {
+            URI uri = new URI(mavenMetadataFileUrl);
+            validateHttpsUri(uri);
+            return uri;
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            throw new IOException("Invalid Maven metadata URL: " + mavenMetadataFileUrl, e);
+        }
+    }
+
+    static URI resolveSecureRedirectUrl(URI currentUri, String location) throws IOException {
+        if (location == null || location.isBlank()) {
+            throw new IOException("Redirect response is missing a Location header for Grails wrapper remote resource: " + currentUri);
+        }
+        try {
+            URI redirectUri = currentUri.resolve(location);
+            validateHttpsUri(redirectUri);
+            return redirectUri;
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Invalid redirect Location header for Grails wrapper remote resource: " + location, e);
+        }
+    }
+
+    private static boolean isRedirect(int responseCode) {
+        return responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
+            responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
+            responseCode == HttpURLConnection.HTTP_SEE_OTHER ||
+            responseCode == 307 ||
+            responseCode == 308;
+    }
+
+    private static void validateHttpsUri(URI uri) throws IOException {
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            throw new IOException("Grails wrapper remote repository URLs must use HTTPS: " + uri);
+        }
     }
 
     private static SAXParser createSAXParser() throws ParserConfigurationException, SAXException {

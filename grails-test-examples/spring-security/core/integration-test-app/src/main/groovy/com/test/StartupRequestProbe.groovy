@@ -25,7 +25,7 @@ import java.time.Duration
 
 import groovy.transform.CompileStatic
 
-import org.springframework.boot.web.context.WebServerInitializedEvent
+import org.springframework.boot.web.server.context.WebServerInitializedEvent
 import org.springframework.context.ApplicationListener
 
 /**

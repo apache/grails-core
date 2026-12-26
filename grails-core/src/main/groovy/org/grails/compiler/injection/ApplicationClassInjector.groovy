@@ -24,8 +24,11 @@ import org.apache.groovy.ast.tools.AnnotatedNodeUtils
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.ast.stmt.ReturnStatement
@@ -47,7 +50,6 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.classX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
-import static org.codehaus.groovy.ast.tools.GeneralUtils.propX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.stmt
 
 /**
@@ -62,9 +64,9 @@ class ApplicationClassInjector implements GrailsArtefactClassInjector {
 
     public static final String EXCLUDE_MEMBER = 'exclude'
     public static final List<String> EXCLUDED_AUTO_CONFIGURE_CLASSES = [
-            'org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration',
-            'org.springframework.boot.autoconfigure.reactor.ReactorAutoConfiguration',
-            'org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration'
+            'org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration',
+            'org.springframework.boot.reactor.autoconfigure.ReactorAutoConfiguration',
+            'org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration'
     ]
 
     /**
@@ -83,7 +85,7 @@ class ApplicationClassInjector implements GrailsArtefactClassInjector {
     static final List<Map<String, String>> CONDITIONAL_EXCLUSIONS = [
             [
                     pluginClass: 'org.grails.plugins.databasemigration.DatabaseMigrationGrailsPlugin',
-                    excludeClass: 'org.springframework.boot.autoconfigure.liquibase.LiquibaseAutoConfiguration',
+                    excludeClass: 'org.springframework.boot.liquibase.autoconfigure.LiquibaseAutoConfiguration',
                     systemProperty: 'grails.autoconfigure.exclude.liquibase'
             ]
     ]
@@ -115,12 +117,10 @@ class ApplicationClassInjector implements GrailsArtefactClassInjector {
             if (!transformedInstances.contains(objectId)) {
                 transformedInstances << objectId
 
-                List<Statement> statements = [
-                        stmt(callX(classX(System), 'setProperty', args(propX(classX(BuildSettings), 'MAIN_CLASS_NAME'), constX(classNode.name))))
-                ]
+                List<Statement> statements = [recordMainClassName(classNode)]
                 classNode.addStaticInitializerStatements(statements, true)
 
-                def packageNamesMethod = classNode.getMethod('packageNames', GrailsASTUtils.ZERO_PARAMETERS)
+                def packageNamesMethod = classNode.getMethod('packageNames', Parameter.EMPTY_ARRAY)
 
                 if (packageNamesMethod == null || packageNamesMethod.declaringClass != classNode) {
                     def collectionClassNode = GrailsASTUtils.replaceGenericsPlaceholders(ClassHelper.make(Collection), [E: ClassHelper.make(String)])
@@ -135,7 +135,7 @@ class ApplicationClassInjector implements GrailsArtefactClassInjector {
                             GrailsASTUtils.error(source, classNode, "Do not place Groovy sources in common package names such as 'org', 'com', 'io' or 'net' as this can result in performance degradation of classpath scanning")
                         }
                         packageNamesBody.addStatement(new ReturnStatement(new ExpressionStatement(new ListExpression(packageNames.toList()))))
-                        AnnotatedNodeUtils.markAsGenerated(classNode, classNode.addMethod('packageNames', Modifier.PUBLIC, collectionClassNode, ZERO_PARAMETERS, null, packageNamesBody))
+                        AnnotatedNodeUtils.markAsGenerated(classNode, classNode.addMethod('packageNames', Modifier.PUBLIC, collectionClassNode, Parameter.EMPTY_ARRAY, ClassNode.EMPTY_ARRAY, packageNamesBody))
                     }
                 }
 
@@ -143,7 +143,6 @@ class ApplicationClassInjector implements GrailsArtefactClassInjector {
                 addAnnotation('org.springframework.boot.SpringBootConfiguration', classNode)?.with {
                     GrailsASTUtils.addExpressionToAnnotationMember(it, 'proxyBeanMethods', constX(false))
                 }
-                addAnnotation('org.springframework.web.servlet.config.annotation.EnableWebMvc', classNode, 'jakarta.servlet.ServletContext')
                 addAnnotation('org.springframework.boot.autoconfigure.EnableAutoConfiguration', classNode)?.with { annotation ->
                     EXCLUDED_AUTO_CONFIGURE_CLASSES.each {
                         GrailsASTUtils.addExpressionToAnnotationMember(
@@ -171,6 +170,27 @@ class ApplicationClassInjector implements GrailsArtefactClassInjector {
         if (url == null) return false
         def res = new UrlResource(url)
         return GrailsResourceUtils.isGrailsResource(res) && res.filename == 'Application.groovy'
+    }
+
+    /**
+     * {@code System.setProperty(BuildSettings.MAIN_CLASS_NAME, '<the application class>')}, written so that
+     * nothing in it is dispatched through a metaclass.
+     *
+     * <p>It runs in the application class's static initializer, which in a native image is before anything
+     * could register reflection metadata for {@link BuildSettings}. An application class that is not
+     * statically compiled would otherwise read the key as a dynamic property and fail there with
+     * {@code MissingPropertyException}. The key is a compile-time constant, so it is inlined, and the call is
+     * given its target, so it is compiled as a direct {@code invokestatic} whichever way the class is
+     * compiled.</p>
+     */
+    private static Statement recordMainClassName(ClassNode classNode) {
+        MethodCallExpression setProperty = callX(classX(System), 'setProperty',
+                args(constX(BuildSettings.MAIN_CLASS_NAME), constX(classNode.name)))
+        Parameter[] keyAndValue = [new Parameter(ClassHelper.STRING_TYPE, 'key'),
+                                   new Parameter(ClassHelper.STRING_TYPE, 'value')] as Parameter[]
+        MethodNode target = ClassHelper.make(System).getDeclaredMethod('setProperty', keyAndValue)
+        setProperty.methodTarget = target
+        stmt(setProperty)
     }
 
     private static boolean shouldExcludeConditionalAutoConfiguration(Map<String, String> target) {

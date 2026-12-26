@@ -27,7 +27,7 @@ import org.springframework.dao.InvalidDataAccessResourceUsageException
 class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([AggSubPerson, AggSubCity, AggSubOwner, AggSubPet, AggSubHolder, AggSubPlace])
+        manager.registerDomainClasses(AggSubPerson, AggSubCity, AggSubOwner, AggSubPet, AggSubHolder, AggSubPlace)
     }
 
     private void seed() {
@@ -598,23 +598,23 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         'the sum limited to rows with no age' : { isNull('age'); projections { sum('age') } },
         'the sum limited to age equal to null' : { eq('age', null); projections { sum('age') } },
         'the sum limited to the row with no age or none at all' : { or { isNull('age'); eq('firstName', 'nobody') }; projections { sum('age') } },
-        'the sum limited to the first row by age' : { order('age'); projections { sum('age') } },
-        'the sum limited to the first two rows by age' : { order('age'); projections { sum('age') } },
-        'the sum limited to the last row by age' : { order('age', 'desc'); projections { sum('age') } },
+        'the sum with one result ordered by age' : { order('age'); projections { sum('age') } },
+        'the sum with two results ordered by age' : { order('age'); projections { sum('age') } },
+        'the sum with one result ordered by descending age' : { order('age', 'desc'); projections { sum('age') } },
         'the sum limited to the person with no age by name in a list' : { inList('firstName', ['ageless']); projections { sum('age') } },
     ]
 
     private static final Map<String, Number> SUBQUERY_VALUES = [
         'the maximum': 30, 'the minimum': 0, 'the average': 15, 'the sum': 60, 'the sum of no value': 0,
         'the sum limited to rows with no age': 0, 'the sum limited to age equal to null': 0,
-        'the sum limited to the row with no age or none at all': 0, 'the sum limited to the first row by age': 0,
+        'the sum limited to the row with no age or none at all': 0, 'the sum with one result ordered by age': 60,
         'the sum limited to the person with no age by name in a list': 0,
-        'the sum limited to the first two rows by age': 0, 'the sum limited to the last row by age': 30,
+        'the sum with two results ordered by age': 60, 'the sum with one result ordered by descending age': 60,
     ]
 
-    /** the rows a subquery keeps by its limit, taken in the order it gives: the person with no age comes first */
+    /** Limits apply to the aggregate result, after all matching documents have been summed. */
     private static final Map<String, Integer> SUBQUERY_LIMITS = [
-        'the sum limited to the first row by age': 1, 'the sum limited to the first two rows by age': 2, 'the sum limited to the last row by age': 1,
+        'the sum with one result ordered by age': 1, 'the sum with two results ordered by age': 2, 'the sum with one result ordered by descending age': 1,
     ]
 
     private static final Map<String, Closure> OPERATORS = [

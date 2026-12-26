@@ -30,6 +30,7 @@ import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.boot.context.event.ApplicationStartedEvent
 import org.springframework.context.ApplicationListener
+import org.springframework.http.HttpHeaders
 import org.springframework.web.filter.GenericFilterBean
 
 /**
@@ -47,10 +48,20 @@ import org.springframework.web.filter.GenericFilterBean
  * the chains, because an application event multicaster with a task executor runs the listeners on
  * other threads, and then nothing orders this one after the one that calls
  * <code>doWithApplicationContext()</code>.
+ * <br>
+ * The response carries <code>Retry-After</code>, which is how a 503 says the unavailability
+ * is temporary (RFC 9110, section 15.6.4). A client can then tell this answer, which changes once
+ * the application has started, from a 503 the application gives for reasons of its own.
  */
 @Slf4j
 @CompileStatic
 class StartupGateFilter extends GenericFilterBean implements ApplicationListener<ApplicationStartedEvent> {
+
+    /**
+     * How many seconds a rejected request is asked to wait before it is made again: one, since the
+     * gate is closed only while the application finishes starting.
+     */
+    private static final String RETRY_AFTER_SECONDS = '1'
 
     private boolean initialized
     private boolean started
@@ -79,7 +90,9 @@ class StartupGateFilter extends GenericFilterBean implements ApplicationListener
             log.debug('Rejecting request to {}, the application has not started yet', ((HttpServletRequest) req).requestURI)
             // set the status rather than calling sendError() so the container does not dispatch
             // the request to an error page in the application, which is not secured yet either
-            ((HttpServletResponse) res).status = HttpServletResponse.SC_SERVICE_UNAVAILABLE
+            HttpServletResponse response = (HttpServletResponse) res
+            response.status = HttpServletResponse.SC_SERVICE_UNAVAILABLE
+            response.setHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
             return
         }
 

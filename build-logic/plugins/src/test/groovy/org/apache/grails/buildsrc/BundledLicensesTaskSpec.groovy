@@ -211,7 +211,7 @@ class BundledLicensesTaskSpec extends Specification {
         }
         new File(projectDir, 'build.gradle').text = """\
             import org.apache.grails.buildsrc.BundledLicensesTask
-            import org.cyclonedx.gradle.CycloneDxTask
+            import org.cyclonedx.gradle.CyclonedxDirectTask
 
             plugins {
                 id 'java'
@@ -235,7 +235,7 @@ class BundledLicensesTaskSpec extends Specification {
             }
 
             tasks.register('bundledLicenses', BundledLicensesTask) {
-                it.sbom = tasks.named('cyclonedxBom', CycloneDxTask).flatMap { it.jsonOutput }
+                it.sbom = tasks.named('cyclonedxDirectBom', CyclonedxDirectTask).flatMap { it.jsonOutput }
                 it.bundle(configurations.${bundled ? 'bundled' : 'runtimeClasspath'}.incoming.artifacts)
                 ${licenseTexts.collect { key, text -> "it.licenseTexts.put('$key', '${text.replace('\n', '\\n')}')" }.join('\n                ')}
                 it.outputFile = layout.buildDirectory.file('bundled-licenses/LICENSE')

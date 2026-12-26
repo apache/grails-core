@@ -50,6 +50,8 @@ Note the use of the `shared` argument, whose value is the name of one of the con
 
 The '*' constraint is a special case: it means that the associated constraints ('nullable' and 'size' in the above example) will be applied to all properties in all validateable classes. These defaults can be overridden by the constraints declared in a validateable class.
 
+`runtime.groovy` is only read when the application also has a `grails-app/conf/application.groovy`, which can be empty (see <<config,Configuration Types>>).
+
 
 === Importing Constraints
 
@@ -93,6 +95,9 @@ class UserCommand {
 ----
 
 This will import all the constraints from the `User` domain class and apply them to `UserCommand`. The import will ignore any constraints in the source class (`User`) that don't have corresponding properties in the importing class (`UserCommand`). In the above example, only the 'firstName' and 'lastName' constraints will be imported into `UserCommand` because those are the only properties shared by the two classes.
+
+A property for which the source domain class declares no `nullable` constraint is imported with the domain class's nullable default.
+It is nullable, unless `grails.gorm.default.nullable` is set to `false` or a `+'*'(nullable: false)+` global constraint is defined, in which case it is required.
 
 If you want more control over which constraints are imported, use the `include` and `exclude` arguments. Both of these accept a list of simple or regular expression strings that are matched against the property names in the source constraints. So for example, if you only wanted to import the 'lastName' constraint you would use:
 

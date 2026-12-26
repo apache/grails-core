@@ -111,7 +111,9 @@ public class GrailsHibernateQueryUtils {
         if (offset > -1) {
             c.setFirstResult(offset);
         }
-        String orderParam = (String) argMap.get(DynamicFinder.ARGUMENT_ORDER);
+        // checked before looking at the sort key, so an invalid direction is rejected even when
+        // there is nothing to sort by rather than being silently ignored
+        final String orderParam = DynamicFinder.normalizeDirection((String) argMap.get(DynamicFinder.ARGUMENT_ORDER));
         Object fetchObj = argMap.get(DynamicFinder.ARGUMENT_FETCH);
         Map fetch = fetchObj instanceof Map ? (Map) fetchObj : null;
         if (fetch != null) {
@@ -148,14 +150,16 @@ public class GrailsHibernateQueryUtils {
             }
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
-                for (Object sort : sortMap.keySet()) {
-                    final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
-                    addOrderPossiblyNested(c, null, entity, (String) sort, order, ignoreCase, fetch);
+                for (Object sortKey : sortMap.keySet()) {
+                    final String sort = (String) sortKey;
+                    DynamicFinder.validateSortProperty(entity, sort);
+                    final String order = DynamicFinder.normalizeDirection((String) sortMap.get(sortKey));
+                    addOrderPossiblyNested(c, null, entity, sort, order, ignoreCase, fetch);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase(orderParam) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
-                addOrderPossiblyNested(c, null, entity, sort, order, ignoreCase, fetch);
+                DynamicFinder.validateSortProperty(entity, sort);
+                addOrderPossiblyNested(c, null, entity, sort, orderParam, ignoreCase, fetch);
             }
         } else if (useDefaultMapping) {
             Mapping m = AbstractGrailsDomainBinder.getMapping(entity.getJavaClass());
@@ -209,6 +213,9 @@ public class GrailsHibernateQueryUtils {
             Map argMap,
             ConversionService conversionService,
             boolean useDefaultMapping) {
+        // checked before looking at the sort key, so an invalid direction is rejected even when
+        // there is nothing to sort by rather than being silently ignored
+        DynamicFinder.normalizeDirection((String) argMap.get(DynamicFinder.ARGUMENT_ORDER));
         Object fetchObj = argMap.get(DynamicFinder.ARGUMENT_FETCH);
         if (fetchObj instanceof Map) {
             Map fetch = (Map) fetchObj;
@@ -264,7 +271,7 @@ public class GrailsHibernateQueryUtils {
     private static void addSortArguments(PersistentEntity entity, CriteriaQuery query, Root queryRoot,
                                          CriteriaBuilder criteriaBuilder, Map argMap, boolean useDefaultMapping,
                                          Map<String, JoinType> deferredFetchJoinTypes) {
-        String orderParam = (String) argMap.get(DynamicFinder.ARGUMENT_ORDER);
+        final String orderParam = DynamicFinder.normalizeDirection((String) argMap.get(DynamicFinder.ARGUMENT_ORDER));
         final Object sortObj = argMap.get(DynamicFinder.ARGUMENT_SORT);
         if (sortObj != null) {
             boolean ignoreCase = true;
@@ -274,14 +281,16 @@ public class GrailsHibernateQueryUtils {
             }
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
-                for (Object sort : sortMap.keySet()) {
-                    final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
-                    addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, (String) sort, order, ignoreCase, deferredFetchJoinTypes);
+                for (Object sortKey : sortMap.keySet()) {
+                    final String sort = (String) sortKey;
+                    DynamicFinder.validateSortProperty(entity, sort);
+                    final String order = DynamicFinder.normalizeDirection((String) sortMap.get(sortKey));
+                    addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, sort, order, ignoreCase, deferredFetchJoinTypes);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase(orderParam) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
-                addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, sort, order, ignoreCase, deferredFetchJoinTypes);
+                DynamicFinder.validateSortProperty(entity, sort);
+                addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, sort, orderParam, ignoreCase, deferredFetchJoinTypes);
             }
         } else if (useDefaultMapping) {
             Mapping m = AbstractGrailsDomainBinder.getMapping(entity.getJavaClass());
@@ -456,6 +465,10 @@ public class GrailsHibernateQueryUtils {
                 addOrderPossiblyNested(c, null, entity, sortTail, order, ignoreCase, fetch);
                 return;
             }
+            if (property == null) {
+                // not a property of the entity, so a sort by it, such as by an alias that the query does not define, can only be a mistake
+                throw new IllegalArgumentException("Invalid sort property");
+            }
             if (property instanceof Embedded) {
                 // embedded objects cannot reference entities (at time of writing), so no more recursion needed
                 addOrder(c, sort, order, ignoreCase);
@@ -467,16 +480,14 @@ public class GrailsHibernateQueryUtils {
                 Criteria subCriteria = findJoinCriteria(c, sortPath);
                 if (subCriteria == null) {
                     boolean requestedLeftJoin = isLeftJoinRequested(fetch, sortPath, a);
-                    boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(entity);
                     CriteriaImpl root = getRootCriteria(c);
                     boolean pagedCollection = requestedLeftJoin && a instanceof ToMany && root != null &&
                             (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
                     // A restricted left join is not a collection fetch in Hibernate. Keep the sort's
                     // rows while loading the complete collection separately when the query is paged.
-                    subCriteria = c.createCriteria(sortHead, null,
-                            leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
+                    subCriteria = c.createCriteria(sortHead, null, org.hibernate.sql.JoinType.LEFT_OUTER_JOIN,
                             pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
-                    if (leftJoin && a instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(c, sortPath)) {
+                    if (a instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(c, sortPath)) {
                         GrailsHibernateUtil.keepCollectionUnfetched(subCriteria);
                     }
                     cacheCriteriaByMapping(associatedEntity.getJavaClass(), subCriteria);
@@ -603,6 +614,10 @@ public class GrailsHibernateQueryUtils {
                 addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, associationPath, sortTail, order, ignoreCase, deferredFetchJoinTypes);
                 return;
             }
+            if (property == null) {
+                // not a property of the entity, so a sort by it, such as by an alias that the query does not define, can only be a mistake
+                throw new IllegalArgumentException("Invalid sort property");
+            }
             if (property instanceof Embedded) {
                 // embedded objects cannot reference entities (at time of writing), so no more recursion needed
                 final PersistentProperty<? extends Property> associatedProperty = ((Embedded<?>) property).getAssociatedEntity().getPropertyByName(sortTail);
@@ -612,7 +627,7 @@ public class GrailsHibernateQueryUtils {
                 final Association<? extends Property> a = (Association<? extends Property>) property;
                 String sortPath = associationPath == null ? sortHead : associationPath + '.' + sortHead;
                 JoinType deferredFetchJoinType = deferredFetchJoinTypes.get(sortPath);
-                boolean leftJoin = deferredFetchJoinType != null ? deferredFetchJoinType == JoinType.LEFT : GrailsHibernateUtil.isLeftJoinAssociationSort(entity);
+                boolean leftJoin = deferredFetchJoinType == null || deferredFetchJoinType == JoinType.LEFT;
                 final Join join = getOrCreateSortJoin(queryRoot, sortHead, leftJoin);
                 PersistentEntity associatedEntity = a.getAssociatedEntity();
                 addOrderPossiblyNested(query, join, criteriaBuilder, associatedEntity, sortPath, sortTail, order, ignoreCase, deferredFetchJoinTypes); // Recurse on nested sort
@@ -623,10 +638,9 @@ public class GrailsHibernateQueryUtils {
     /**
      * Returns the join of an association for a sort: the join or the fetch that the query already has
      * for it, made by the {@code fetch} argument or by an earlier sort property, or, failing that, a
-     * new one, so that the association is joined once. Without the {@code leftJoinAssociationSort}
-     * setting, a new one is an inner join. With it, a new one is a left join, so that the sort keeps the
-     * rows where the association is null. A new one for an association whose fetch was deferred has the
-     * join type of that fetch. Fetches that would multiply bag elements are deferred
+     * new one, so that the association is joined once. A new one is a left join, so that the sort keeps
+     * the rows where the association is null, unless the association's fetch was deferred: it then has
+     * the join type of that fetch. Fetches that would multiply bag elements are deferred
      * before execution by {@link GrailsHibernateUtil#deferSortedCollectionFetches(CriteriaQuery)}.
      */
     @SuppressWarnings({"rawtypes", "unchecked"})

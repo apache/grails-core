@@ -30,13 +30,12 @@ import grails.persistence.Entity
 import org.bson.Document
 import org.bson.types.ObjectId
 import org.slf4j.LoggerFactory
-import org.testcontainers.containers.MongoDBContainer
+import org.testcontainers.mongodb.MongoDBContainer
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
 
 import org.apache.grails.testing.mongo.AbstractMongoGrailsExtension
-import org.grails.datastore.mapping.core.AbstractDatastore
 import org.grails.datastore.mapping.mongo.config.MongoSettings
 
 class MongoDatastoreIndexFailureLogSpec extends Specification {
@@ -48,9 +47,9 @@ class MongoDatastoreIndexFailureLogSpec extends Specification {
     @AutoCleanup
     MongoClient driverClient
 
-    // MongoDatastore logs through the logger it inherits from AbstractDatastore
     ListAppender<ILoggingEvent> appender
     Logger datastoreLogger
+    Level previousLevel
     MongoDatastore datastore
 
     void setupSpec() {
@@ -66,14 +65,16 @@ class MongoDatastoreIndexFailureLogSpec extends Specification {
     void setup() {
         appender = new ListAppender<>()
         appender.start()
-        datastoreLogger = (Logger) LoggerFactory.getLogger(AbstractDatastore)
+        datastoreLogger = (Logger) LoggerFactory.getLogger(MongoDatastore)
+        previousLevel = datastoreLogger.level
         datastoreLogger.addAppender(appender)
         datastoreLogger.level = Level.DEBUG
     }
 
     void cleanup() {
         datastoreLogger.detachAppender(appender)
-        datastoreLogger.level = null
+        datastoreLogger.level = previousLevel
+        appender.stop()
         datastore?.close()
     }
 
@@ -96,7 +97,8 @@ class MongoDatastoreIndexFailureLogSpec extends Specification {
                 (MongoSettings.SETTING_HOST)         : mongoDBContainer.host,
                 (MongoSettings.SETTING_PORT)         : mongoDBContainer.getMappedPort(AbstractMongoGrailsExtension.DEFAULT_MONGO_PORT) as String,
         ], IndexConflictItem)
-        def errors = appender.list.findAll { it.level == Level.ERROR && it.formattedMessage.contains('Failed to create') }
+        datastore.start()
+        def errors = appender.list.findAll { it.level == Level.ERROR && it.formattedMessage.contains('Index conflict') }
         def debugs = appender.list.findAll { it.level == Level.DEBUG && it.throwableProxy != null }
 
         then: 'one ERROR event names the entity and carries the server message but no throwable'

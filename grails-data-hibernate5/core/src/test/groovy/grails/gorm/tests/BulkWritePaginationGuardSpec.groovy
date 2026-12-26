@@ -33,7 +33,7 @@ import spock.lang.Issue
 class BulkWritePaginationGuardSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([TestEntity])
+        manager.registerDomainClasses(TestEntity)
     }
 
     void setup() {

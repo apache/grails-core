@@ -29,6 +29,10 @@ import spock.lang.Unroll
  */
 class FindOrCreateBySortSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
+    void setupSpec() {
+        manager.registerDomainClasses(TestEntity)
+    }
+
     @Unroll
     void "#finder with order #order finds #expected among several matches"() {
         given:

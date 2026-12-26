@@ -38,9 +38,10 @@ import org.slf4j.LoggerFactory
 /**
  * A pool factory that logs error instead of printing them to standard err as is the default in GPars
  *
- * @author Graeme Rocher
  * @since 2.3
+ * @deprecated GPars is superseded by Groovy 6's {@code groovy.concurrent} toolkit; see {@link GparsPromiseFactory}.
  */
+@Deprecated(since = '9.0', forRemoval = true)
 @AutoFinal
 @CompileStatic
 class LoggingPoolFactory implements PoolFactory {
@@ -48,7 +49,7 @@ class LoggingPoolFactory implements PoolFactory {
     private static final long KEEP_ALIVE_TIME = 10L
     public static final Logger LOG = LoggerFactory.getLogger(LoggingPoolFactory)
 
-    public static Method createThreadNameMethod
+    public static final Method createThreadNameMethod
 
     static {
         createThreadNameMethod = DefaultPool.getDeclaredMethod('createThreadName')

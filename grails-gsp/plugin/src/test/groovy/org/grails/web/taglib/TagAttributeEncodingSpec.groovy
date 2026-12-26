@@ -66,8 +66,6 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
         'g:checkBox'           | 'name of a nested field'| '<g:checkBox name="book.${value}"/>'                                                        || '<input type="hidden" name="book._' + ENCODED + '" /><input type="checkbox" name="book.' + ENCODED + '" '
         'g:checkBox'           | 'value'                 | '<g:checkBox name="c" value="${value}"/>'                                                   || ' value="' + ENCODED + '" '
         'g:checkBox'           | 'form'                  | '<g:checkBox name="c" form="${value}"/>'                                                    || '<input type="hidden" name="_c" form="' + ENCODED + '" />'
-        'g:actionSubmit'       | 'value'                 | '<g:actionSubmit value="${value}"/>'                                                        || '<input type="submit" name="_action_' + ENCODED + '" value="' + ENCODED + '" '
-        'g:actionSubmit'       | 'action'                | '<g:actionSubmit value="Go" action="${value}"/>'                                            || '<input type="submit" name="_action_' + ENCODED + '" value="Go" '
         'g:actionSubmitImage'  | 'value'                 | '<g:actionSubmitImage value="${value}" src="/images/go.png"/>'                              || '<input type="image" name="_action_' + ENCODED + '" value="' + ENCODED + '" '
         'g:actionSubmitImage'  | 'action and src'        | '<g:actionSubmitImage value="Go" action="${value}" src="/images/go.png?${value}"/>'         || '<input type="image" name="_action_' + ENCODED + '" value="Go" src="/images/go.png?' + ENCODED + '" '
         'g:datePicker'         | 'name'                  | '<g:datePicker name="${value}" precision="year" years="${2000..2000}"/>'                    || '<select name="' + ENCODED + '_year" id="' + ENCODED + '_year" aria-labelledby="' + ENCODED + ' ' + ENCODED + '_year"'
@@ -94,7 +92,6 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
         where:
         tag                    | template                                                                                || expected
         'g:checkBox'           | '<g:checkBox name="${value.encodeAsHTML()}" value="${value.encodeAsHTML()}"/>'           || '<input type="hidden" name="_' + ENCODED + '" /><input type="checkbox" name="' + ENCODED + '" checked="checked" value="' + ENCODED + '" '
-        'g:actionSubmit'       | '<g:actionSubmit value="${value.encodeAsHTML()}"/>'                                     || '<input type="submit" name="_action_' + ENCODED + '" value="' + ENCODED + '" '
         'g:actionSubmitImage'  | '<g:actionSubmitImage value="${value.encodeAsHTML()}" src="${value.encodeAsHTML()}"/>'  || '<input type="image" name="_action_' + ENCODED + '" value="' + ENCODED + '" src="' + ENCODED + '" '
         'g:datePicker'         | '<g:datePicker name="${value.encodeAsHTML()}" precision="year" years="${2000..2000}"/>' || '<select name="' + ENCODED + '_year" id="' + ENCODED + '_year" '
         'g:select'             | '<g:select name="s" from="${[1]}" noSelection="${[(value.encodeAsHTML()): \'Pick\']}"/>' || '<option value="' + ENCODED + '">Pick</option>'
@@ -135,8 +132,6 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
         tag                   | description          | template                                                                      || expected
         'g:checkBox'          | 'a plain'            | '<g:checkBox name="c" value="${value}"/>'                                     || ' value="' + ENCODED + '" '
         'g:checkBox'          | 'an already encoded' | '<g:checkBox name="c" value="${value.encodeAsHTML()}"/>'                      || ' value="' + ENCODED + '" '
-        'g:actionSubmit'      | 'a plain'            | '<g:actionSubmit value="${value}"/>'                                          || ' value="' + ENCODED + '" '
-        'g:actionSubmit'      | 'an already encoded' | '<g:actionSubmit value="${value.encodeAsHTML()}"/>'                           || ' value="' + ENCODED + '" '
         'g:actionSubmitImage' | 'a plain'            | '<g:actionSubmitImage value="${value}" src="/images/go.png"/>'                || ' value="' + ENCODED + '" '
         'g:actionSubmitImage' | 'an already encoded' | '<g:actionSubmitImage value="${value.encodeAsHTML()}" src="/images/go.png"/>' || ' value="' + ENCODED + '" '
         'g:radio'             | 'a plain'            | '<g:radio name="r" value="${value}"/>'                                        || ' value="' + ENCODED + '" '
@@ -160,7 +155,6 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
         where:
         tag                   | template
         'g:checkBox'          | '<g:checkBox name="c" value="${value}"/>'
-        'g:actionSubmit'      | '<g:actionSubmit value="${value}"/>'
         'g:actionSubmitImage' | '<g:actionSubmitImage value="${value}" src="/images/go.png"/>'
         'g:textField'         | '<g:textField name="t" value="${value}"/>'
     }
@@ -260,7 +254,6 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
         where:
         tag                   | template
         'g:checkBox'          | '<g:checkBox name="c" value="${captured}"/>'
-        'g:actionSubmit'      | '<g:actionSubmit value="${captured}"/>'
         'g:actionSubmitImage' | '<g:actionSubmitImage value="${captured}" src="/images/go.png"/>'
         'g:radio'             | '<g:radio name="r" value="${captured}"/>'
         'g:textField'         | '<g:textField name="t" value="${captured}"/>'
@@ -281,7 +274,6 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
         where:
         tag                   | template
         'g:checkBox'          | '<g:checkBox name="c" value="${fieldValue(bean: book, field: \'title\')}"/>'
-        'g:actionSubmit'      | '<g:actionSubmit value="${fieldValue(bean: book, field: \'title\')}"/>'
         'g:actionSubmitImage' | '<g:actionSubmitImage value="${fieldValue(bean: book, field: \'title\')}" src="/images/go.png"/>'
     }
 

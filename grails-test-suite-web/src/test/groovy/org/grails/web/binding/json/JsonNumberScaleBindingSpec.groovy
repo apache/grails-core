@@ -31,6 +31,13 @@ import spock.lang.Specification
 
 class JsonNumberScaleBindingSpec extends Specification implements ControllerUnitTest<NumberScaleController>, DataTest {
 
+    private static final List<List<String>> COLLECTION_PROPERTIES = [
+            ['shelf', 'books'],
+            ['shelfCommand', 'books'],
+            ['shelfCommand', 'bookArray'],
+            ['shelfCommand', 'bookMap']
+    ]
+
     Class<?>[] getDomainClassesToMock() {
         [Shelf, ShelfBook, ScaleRecord, TreeNode]
     }
@@ -139,35 +146,35 @@ class JsonNumberScaleBindingSpec extends Specification implements ControllerUnit
         given:
         final book = new ShelfBook(title: 'saved').save(flush: true, failOnError: true)
         request.method = 'POST'
-        request.json = /{"name": "shelf", "books": [{"id": ${book.id}}, {"id": ${value}}]}/.toString()
+        request.json = /{"name": "shelf", "${property}": ${elementsWithIds(property, book.id, value)}}/.toString()
 
-        when: 'a domain class with a hasMany and a command object with a list of a domain class are bound'
+        when: 'a domain class with a hasMany and a command object with a list, an array and a map of a domain class are bound'
         final shelf = controller."${action}"().shelf
 
         then: 'the collection is not bound, the other property is'
         shelf.name == 'shelf'
-        shelf.books == null
-        'typeMismatch' in shelf.errors.getFieldError('books').codes
+        shelf."${property}" == null
+        'typeMismatch' in shelf.errors.getFieldError(property).codes
 
         where:
-        [action, value] << [['shelf', 'shelfCommand'], ['1e-1001', '1e1001']].combinations()
+        [action, property, value] << [COLLECTION_PROPERTIES, ['1e-1001', '1e1001']].combinations().collect { List target, String value -> target + value }
     }
 
     void "the id of an element of a collection is bound as before"() {
         given:
         final book = new ShelfBook(title: 'saved').save(flush: true, failOnError: true)
         request.method = 'POST'
-        request.json = /{"name": "shelf", "books": [{"id": ${book.id}}]}/.toString()
+        request.json = /{"name": "shelf", "${property}": ${elementsWithIds(property, book.id)}}/.toString()
 
         when:
         final shelf = controller."${action}"().shelf
 
         then:
         !shelf.hasErrors()
-        shelf.books*.title == ['saved']
+        (property == 'bookMap' ? shelf.bookMap.values() : shelf."${property}")*.title == ['saved']
 
         where:
-        action << ['shelf', 'shelfCommand']
+        [action, property] << COLLECTION_PROPERTIES
     }
 
     void "a JSON number with a scale beyond 1000 either way as the id of a domain class argument is not looked up"() {
@@ -340,6 +347,13 @@ class JsonNumberScaleBindingSpec extends Specification implements ControllerUnit
         where:
         depth << [0, 10, 20]
     }
+
+    private static String elementsWithIds(String property, Object... ids) {
+        final elements = ids.toList().withIndex().collect { Object id, int i ->
+            property == 'bookMap' ? /"b${i}": {"id": ${id}}/ : /{"id": ${id}}/
+        }
+        property == 'bookMap' ? "{${elements.join(', ')}}" : "[${elements.join(', ')}]"
+    }
 }
 
 class OrderCommand implements Validateable {
@@ -400,6 +414,13 @@ class ShelfCommand implements Validateable {
 
     String name
     List<ShelfBook> books
+    ShelfBook[] bookArray
+    Map<String, ShelfBook> bookMap
+
+    static constraints = {
+        bookArray nullable: true
+        bookMap nullable: true
+    }
 }
 
 @Entity

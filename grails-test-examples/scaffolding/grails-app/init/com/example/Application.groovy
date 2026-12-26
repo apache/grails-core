@@ -22,7 +22,7 @@ import grails.boot.GrailsApp
 import grails.boot.config.GrailsAutoConfiguration
 
 import groovy.transform.CompileStatic
-import org.springframework.context.annotation.Bean
+import org.grails.datastore.gorm.timestamp.AuditorAware
 import org.springframework.security.config.Customizer
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.web.SecurityFilterChain
@@ -33,15 +33,18 @@ class Application extends GrailsAutoConfiguration {
         GrailsApp.run(Application, args)
     }
 
-    // Spring Security's login page declares no icon, so the browser falls back to /favicon.ico
-    @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) {
-        http.authorizeHttpRequests { requests ->
-            requests.requestMatchers('/favicon.ico', '/assets/**').permitAll()
-                    .anyRequest().authenticated()
+    def beans = {
+        bean('auditorAware', AuditorAware, SpringSecurityAuditorAware)
+
+        // Spring Security's login page declares no icon, so the browser falls back to /favicon.ico
+        bean('securityFilterChain', SecurityFilterChain) { HttpSecurity http ->
+            http.authorizeHttpRequests { requests ->
+                requests.requestMatchers('/favicon.ico', '/assets/**').permitAll()
+                        .anyRequest().authenticated()
+            }
+            http.formLogin(Customizer.withDefaults())
+            http.httpBasic(Customizer.withDefaults())
+            http.build()
         }
-        http.formLogin(Customizer.withDefaults())
-        http.httpBasic(Customizer.withDefaults())
-        http.build()
     }
 }

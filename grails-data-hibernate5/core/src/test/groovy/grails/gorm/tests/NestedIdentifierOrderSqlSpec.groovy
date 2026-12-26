@@ -35,22 +35,20 @@ import jakarta.persistence.ManyToOne
 /**
  * The SQL of a criteria query that sorts by the identifier of an association after an alias of the Hibernate
  * criteria, as {@code offer.release.id}: the order reads the foreign key that the aliased class has and does not
- * join the association, with and without the {@code grails.gorm.leftJoinAssociationSort} setting. Hibernate reads
- * the identifier from the foreign key under the name of the identifier property and under the name {@code id}, also
- * for a GORM entity that gives its identifier another name. A foreign key that refers to a unique key of the
- * associated class does not hold the identifier, so that association is joined for the order. It holds that unique
- * key, which an order reads from it without a join.
+ * join the association. Hibernate reads the identifier from the foreign key under the name of the identifier
+ * property and under the name {@code id}, also for a GORM entity that gives its identifier another name. A foreign
+ * key that refers to a unique key of the associated class does not hold the identifier, so that association is
+ * joined for the order. It holds that unique key, which an order reads from it without a join.
  */
 class NestedIdentifierOrderSqlSpec extends Specification {
 
     private final SqlCapture sqlCapture = new SqlCapture()
 
-    private HibernateDatastore createDatastore(boolean leftJoinSort) {
+    private HibernateDatastore createDatastore() {
         Map config = [
-                'dataSource.url'                               : "jdbc:h2:mem:nestedIdOrderSql${leftJoinSort};LOCK_TIMEOUT=10000".toString(),
+                'dataSource.url'                               : 'jdbc:h2:mem:nestedIdOrderSql;LOCK_TIMEOUT=10000',
                 'hibernate.hbm2ddl.auto'                       : 'create-drop',
                 'hibernate.session_factory.statement_inspector': sqlCapture,
-                'grails.gorm.leftJoinAssociationSort'          : leftJoinSort,
         ]
         final datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config),
                 NestedIdQuote, NestedIdOffer, NestedIdRelease, NestedIdKeyedRelease, NestedIdCompositeRelease, NestedIdJpaQuote, NestedIdJpaOffer, NestedIdJpaRelease, NestedIdJpaEdition)
@@ -77,9 +75,9 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         datastore
     }
 
-    void 'with leftJoinAssociationSort #leftJoinSort, a criteria query with a Hibernate left join alias offer, the arguments #arguments and order(#path) reads the foreign key of the offer and does not join the release'() {
+    void 'a criteria query with a Hibernate left join alias offer, the arguments #arguments and order(#path) reads the foreign key of the offer and does not join the release'() {
         given:
-        final datastore = createDatastore(leftJoinSort)
+        final datastore = createDatastore()
         sqlCapture.statements.clear()
 
         when:
@@ -108,17 +106,16 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         datastore?.close()
 
         where:
-        [leftJoinSort, path, arguments] << [
-                [false, true],
+        [path, arguments] << [
                 ['offer.release.id', 'offer.renamedRelease.id', 'offer.renamedRelease.releaseKey'],
                 [[:], [max: 10, offset: 0]]
         ].combinations()
         column = path.startsWith('offer.release.') ? 'release_id' : 'renamed_release_id'
     }
 
-    void 'with leftJoinAssociationSort #leftJoinSort, a criteria query with #form reads the foreign key of that identifier and does not join the association'() {
+    void 'a criteria query with #form reads the foreign key of that identifier and does not join the association'() {
         given:
-        final datastore = createDatastore(leftJoinSort)
+        final datastore = createDatastore()
         sqlCapture.statements.clear()
 
         when:
@@ -136,21 +133,18 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         datastore?.close()
 
         where:
-        [leftJoinSort, [form, criteria, orderBy]] << [
-                [false, true],
-                [
-                        ['order(renamed.id)', { order('renamed.id') }, /order by this_\.renamed_id asc/],
-                        ['order(composite.id)', { order('composite.id') }, /order by this_\.\w*code asc, this_\.\w*revision asc/],
-                        ['order(composite.code)', { order('composite.code') }, /order by this_\.\w*code asc$/],
-                        ['a left join alias o and order(o.renamedRelease.id)', { createAlias('offer', 'o', 1); order('o.renamedRelease.id') }, /order by o1_\.renamed_release_id asc/],
-                        ['a left join alias o and order(o.composite.id)', { createAlias('offer', 'o', 1); order('o.composite.id') }, /order by o1_\.\w*code asc, o1_\.\w*revision asc/]
-                ]
-        ].combinations()
+        [form, criteria, orderBy] << [
+                ['order(renamed.id)', { order('renamed.id') }, /order by this_\.renamed_id asc/],
+                ['order(composite.id)', { order('composite.id') }, /order by this_\.\w*code asc, this_\.\w*revision asc/],
+                ['order(composite.code)', { order('composite.code') }, /order by this_\.\w*code asc$/],
+                ['a left join alias o and order(o.renamedRelease.id)', { createAlias('offer', 'o', 1); order('o.renamedRelease.id') }, /order by o1_\.renamed_release_id asc/],
+                ['a left join alias o and order(o.composite.id)', { createAlias('offer', 'o', 1); order('o.composite.id') }, /order by o1_\.\w*code asc, o1_\.\w*revision asc/]
+        ]
     }
 
-    void 'with leftJoinAssociationSort #leftJoinSort, a criteria query on JPA entities with a Hibernate left join alias offer, the arguments #arguments and order(#path) reads #reads'() {
+    void 'a criteria query on JPA entities with a Hibernate left join alias offer, the arguments #arguments and order(#path) reads #reads'() {
         given:
-        final datastore = createDatastore(leftJoinSort)
+        final datastore = createDatastore()
         sqlCapture.statements.clear()
 
         when:
@@ -185,22 +179,17 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         datastore?.close()
 
         where:
-        leftJoinSort | path                       | arguments              | joined               || reads             | expected
-        false        | 'offer.release.id'         | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
-        false        | 'offer.release.id'         | [max: 10, offset: 0]   | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
-        false        | 'offer.release.releaseKey' | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
-        false        | 'offer.edition.id'         | [:]                    | 'nestedidjpaedition' || 'the joined class' | ['B', 'A']
-        false        | 'offer.edition.id'         | [max: 10, offset: 0]   | 'nestedidjpaedition' || 'the joined class' | ['B', 'A']
-        true         | 'offer.release.id'         | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
-        true         | 'offer.release.id'         | [max: 10, offset: 0]   | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
-        true         | 'offer.release.releaseKey' | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
-        true         | 'offer.edition.id'         | [:]                    | 'nestedidjpaedition' || 'the joined class' | ['C', 'D', 'B', 'A']
-        true         | 'offer.edition.id'         | [max: 10, offset: 0]   | 'nestedidjpaedition' || 'the joined class' | ['C', 'D', 'B', 'A']
+        path                       | arguments              | joined               || reads             | expected
+        'offer.release.id'         | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
+        'offer.release.id'         | [max: 10, offset: 0]   | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
+        'offer.release.releaseKey' | [:]                    | 'nestedidjparelease' || 'the foreign key' | ['C', 'D', 'B', 'A']
+        'offer.edition.id'         | [:]                    | 'nestedidjpaedition' || 'the joined class' | ['C', 'D', 'B', 'A']
+        'offer.edition.id'         | [max: 10, offset: 0]   | 'nestedidjpaedition' || 'the joined class' | ['C', 'D', 'B', 'A']
     }
 
-    void 'with leftJoinAssociationSort #leftJoinSort, a criteria query on a JPA entity with the arguments #arguments and order(edition.code) reads the unique key from the foreign key and does not join the edition'() {
+    void 'a criteria query on a JPA entity with the arguments #arguments and order(edition.code) reads the unique key from the foreign key and does not join the edition'() {
         given:
-        final datastore = createDatastore(leftJoinSort)
+        final datastore = createDatastore()
         sqlCapture.statements.clear()
 
         when:
@@ -226,7 +215,7 @@ class NestedIdentifierOrderSqlSpec extends Specification {
         datastore?.close()
 
         where:
-        [leftJoinSort, arguments] << [[false, true], [[:], [max: 10]]].combinations()
+        arguments << [[:], [max: 10]]
     }
 
     static class SqlCapture implements StatementInspector {

@@ -75,6 +75,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.config.GormProperties;
@@ -157,7 +158,9 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         if (offset > -1) {
             c.setFirstResult(offset);
         }
-        String orderParam = (String) argMap.get(ARGUMENT_ORDER);
+        // checked before looking at the sort key, so an invalid direction is rejected even when
+        // there is nothing to sort by rather than being silently ignored
+        final String orderParam = DynamicFinder.normalizeDirection((String) argMap.get(ARGUMENT_ORDER));
         Object fetchObj = argMap.get(ARGUMENT_FETCH);
         if (fetchObj instanceof Map) {
             Map fetch = (Map) fetchObj;
@@ -192,16 +195,20 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             if (caseArg instanceof Boolean) {
                 ignoreCase = (Boolean) caseArg;
             }
+            PersistentEntity sortEntity = datastore == null || targetClass == null ? null :
+                    datastore.getMappingContext().getPersistentEntity(targetClass.getName());
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
-                for (Object sort : sortMap.keySet()) {
-                    final String order = ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? ORDER_DESC : ORDER_ASC;
-                    addOrderPossiblyNested(datastore, c, targetClass, (String) sort, order, ignoreCase);
+                for (Object sortKey : sortMap.keySet()) {
+                    final String sort = (String) sortKey;
+                    DynamicFinder.validateSortProperty(sortEntity, sort);
+                    final String order = DynamicFinder.normalizeDirection((String) sortMap.get(sortKey));
+                    addOrderPossiblyNested(datastore, c, targetClass, sort, order, ignoreCase);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = ORDER_DESC.equalsIgnoreCase(orderParam) ? ORDER_DESC : ORDER_ASC;
-                addOrderPossiblyNested(datastore, c, targetClass, sort, order, ignoreCase);
+                DynamicFinder.validateSortProperty(sortEntity, sort);
+                addOrderPossiblyNested(datastore, c, targetClass, sort, orderParam, ignoreCase);
             }
         }
         else if (useDefaultMapping) {
@@ -219,7 +226,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     /**
      * @deprecated No replacement. Do not use.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public static void setBinder(GrailsDomainBinder binder) {
     }
 
@@ -231,7 +238,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
      * @param argMap The arguments map
      *
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     @SuppressWarnings("rawtypes")
     public static void populateArgumentsForCriteria(Class<?> targetClass, Criteria c, Map argMap, ConversionService conversionService) {
         populateArgumentsForCriteria(null, targetClass, c, argMap, conversionService);
@@ -282,6 +289,11 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
                     property = property.substring(firstDotPos + 1);
                     continue;
                 }
+                if (aliased == null) {
+                    // neither a property of the queried class nor an alias that the criteria define, so a sort by it
+                    // can only be a mistake
+                    throw new IllegalArgumentException("Invalid sort property");
+                }
             }
             if (persistentProperty instanceof Embedded) {
                 // embedded objects cannot reference entities (at time of writing), so the rest is a component path
@@ -291,8 +303,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
                 return;
             }
             associationPath = associationPath == null ? sortHead : associationPath + '.' + sortHead;
-            criteria = getOrCreateSortCriteria(c, criteria, associationPath, sortHead, persistentProperty instanceof ToMany,
-                    isLeftJoinAssociationSort(persistentProperty.getOwner()));
+            criteria = getOrCreateSortCriteria(c, criteria, associationPath, sortHead, persistentProperty instanceof ToMany);
             currentClass = ((Association) persistentProperty).getAssociatedEntity().getJavaClass();
             GrailsHibernateUtil.cacheCriteriaByMapping(datastore, currentClass, criteria);
             property = property.substring(firstDotPos + 1);
@@ -322,20 +333,16 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
      * because the count of a paged list recreates each join from the root criteria by its path, and
      * an association after the first one on the path is joined through the alias of the join before
      * it, so that Hibernate does not read the first association of the path as an alias of the same
-     * name. Without the <code>grails.gorm.leftJoinAssociationSort</code> setting it is an inner join.
-     * With the setting it is a left join, so that the sort keeps the rows where the association is
-     * null, and a collection is joined without being fetched, unless the query fetches it: see
+     * name. It is a left join, so that the sort keeps the rows where the association is null, and a
+     * collection is joined without being fetched, unless the query fetches it: see
      * {@link #keepsSortedCollectionUnfetched(Criteria, String)} and
      * {@link #deferSortedCollectionFetches(Criteria)}.
      */
-    private static Criteria getOrCreateSortCriteria(Criteria root, Criteria parent, String associationPath, String associationName, boolean collection,
-                                                    boolean leftJoin) {
+    private static Criteria getOrCreateSortCriteria(Criteria root, Criteria parent, String associationPath, String associationName,
+                                                    boolean collection) {
         Criteria existing = findCriteria(root, associationPath);
         if (existing != null) {
             return existing;
-        }
-        if (!leftJoin) {
-            return root.createCriteria(getJoinPath(parent, associationPath, associationName), newJoinAlias(root, associationPath, "_sort"), JoinType.INNER_JOIN);
         }
         Criteria join = root.createCriteria(getJoinPath(parent, associationPath, associationName), newJoinAlias(root, associationPath, "_sort"), JoinType.LEFT_OUTER_JOIN);
         if (collection && keepsSortedCollectionUnfetched(root, associationPath)) {
@@ -833,21 +840,6 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     }
 
     /**
-     * Whether a sort by a property of an association joins the association with a left join, so that the
-     * sort keeps the instances whose association is null. That is the case when the
-     * <code>grails.gorm.leftJoinAssociationSort</code> setting is enabled. The association is otherwise
-     * joined with an inner join.
-     *
-     * @param entity an entity of the datastore that runs the query
-     * @return whether a sort joins an association with a left join
-     * @since 7.0.18
-     */
-    public static boolean isLeftJoinAssociationSort(PersistentEntity entity) {
-        return entity != null && entity.getMappingContext() instanceof HibernateMappingContext &&
-                ((HibernateMappingContext) entity.getMappingContext()).isLeftJoinAssociationSort();
-    }
-
-    /**
      * Returns a path from the queried class for a path that can start with the alias of the queried
      * class, as {@code t.club} does for the alias {@code t}. The alias is stripped once, and not at
      * all when the whole path is a path of the queried class, as when the alias is also the name of
@@ -1228,7 +1220,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
      * @param target The GroovyObject
      * @param persistentClass The persistent class
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public static void ensureCorrectGroovyMetaClass(Object target, Class<?> persistentClass) {
         if (target instanceof GroovyObject) {
             GroovyObject go = ((GroovyObject) target);
@@ -1278,25 +1270,25 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
     }
 
     /**
-     * @deprecated Use {@link  MultipleDataSourceSupport#getDefaultDataSource(PersistentEntity)} instead
+     * @deprecated Use {@link MultipleDataSourceSupport#getDefaultDataSource(PersistentEntity)} instead.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public static String getDefaultDataSource(PersistentEntity domainClass) {
         return MultipleDataSourceSupport.getDefaultDataSource(domainClass);
     }
 
     /**
-     * @deprecated Use {@link  MultipleDataSourceSupport#getDatasourceNames(PersistentEntity)} instead
+     * @deprecated Use {@link MultipleDataSourceSupport#getDatasourceNames(PersistentEntity)} instead.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public static List<String> getDatasourceNames(PersistentEntity domainClass) {
         return MultipleDataSourceSupport.getDatasourceNames(domainClass);
     }
 
     /**
-     * @deprecated Use {@link  MultipleDataSourceSupport#getDefaultDataSource(PersistentEntity)} instead
+     * @deprecated Use {@link MultipleDataSourceSupport#usesDatasource(PersistentEntity, String)} instead.
      */
-    @Deprecated
+    @Deprecated(forRemoval = true)
     public static boolean usesDatasource(PersistentEntity domainClass, String dataSourceName) {
         return MultipleDataSourceSupport.usesDatasource(domainClass, dataSourceName);
     }

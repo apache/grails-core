@@ -40,7 +40,7 @@ import org.grails.orm.hibernate.HibernateDatastore
 
 /**
  * A tenant id equal to the name of the default connection source, which a tenant resolver can return from request
- * input such as the host {@code DEFAULT.example.com}, restricts GORM for Hibernate to that tenant. Queries don't return
+ * input such as the host {@code default.example.com}, restricts GORM for Hibernate to that tenant. Queries don't return
  * the instances of every tenant, and a saved instance doesn't keep a tenant id that data binding set on it. Only
  * {@code withoutId} runs without a tenant.
  */

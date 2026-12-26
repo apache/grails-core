@@ -35,7 +35,7 @@ class MongoConfigurationMetadataSpec extends Specification {
      * Published by the grails-plugin module, which has no tests of its own; read from its sources.
      */
     private static final File METADATA =
-            new File('../grails-plugin/src/main/resources/META-INF/spring-configuration-metadata.json')
+            new File('../grails-plugin/src/main/resources/META-INF/additional-spring-configuration-metadata.json')
 
     @Shared
     Map<String, Object> publishedDefaults
@@ -58,6 +58,8 @@ class MongoConfigurationMetadataSpec extends Specification {
         setting                            | property
         'grails.mongodb.stateless'         | 'stateless'
         'grails.mongodb.decimalType'       | 'decimalType'
+        'grails.mongodb.buildIndexes'      | 'buildIndexes'
+        'grails.mongodb.buildIndexesAsync' | 'buildIndexesAsync'
         'grails.mongodb.host'              | 'host'
         'grails.mongodb.port'              | 'port'
     }

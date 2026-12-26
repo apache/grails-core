@@ -29,11 +29,11 @@ import spock.lang.Issue
 class IdentityLengthSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
+        manager.registerDomainClasses(BuilderIdLength, ClosureIdLength, BuilderIdLengthWildcard, ClosureIdLengthWildcard,
                                       IdLengthThenColumn, IdLengthReferenced, IdLengthReferrer, IdLengthExplicitColumn,
                                       IdLengthLaterWildcard, IdLengthRenamed, IdLengthInvalid, IdLengthSharedMaxSize,
                                       IdLengthSqlType, IdLengthSqlTypeReferrer, IdLengthFraction, IdLengthFractionAboveOne, IdLengthFractionAboveTwenty,
-                                      IdLengthWholeDecimal, IdLengthUuidInList, IdLengthEmptyInList])
+                                      IdLengthWholeDecimal, IdLengthUuidInList, IdLengthEmptyInList)
     }
 
     private Map columnType(String table, String column) {

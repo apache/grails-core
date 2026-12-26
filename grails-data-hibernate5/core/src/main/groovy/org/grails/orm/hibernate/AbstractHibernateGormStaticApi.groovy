@@ -42,6 +42,7 @@ import org.springframework.core.convert.ConversionService
 import org.springframework.transaction.PlatformTransactionManager
 
 import org.grails.datastore.gorm.GormStaticApi
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -101,16 +102,29 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
         return hibernateTemplate
     }
 
+    /**
+     * Hibernate saves an instance through the datastore this API is bound to, inside a tenant block as well, so this
+     * is that datastore's listener.
+     */
+    @Override
+    AutoTimestampEventListener getAutoTimestampEventListener() {
+        autoTimestampEventListenerOf(getDatastore())
+    }
+
     @Override
     <T> T withNewSession(Closure<T> callable) {
         AbstractHibernateDatastore hibernateDatastore = (AbstractHibernateDatastore) datastore
-        hibernateDatastore.withNewSession(callable)
+        inConnectionScope {
+            hibernateDatastore.withNewSession(callable)
+        }
     }
 
     @Override
     def <T> T withSession(Closure<T> callable) {
         AbstractHibernateDatastore hibernateDatastore = (AbstractHibernateDatastore) datastore
-        hibernateDatastore.withSession(callable)
+        inConnectionScope {
+            hibernateDatastore.withSession(callable)
+        }
     }
 
     @Override
@@ -209,10 +223,10 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     @Override
-    Integer count() {
-        (Integer) hibernateTemplate.execute({ Session session ->
+    Long count() {
+        (Long) hibernateTemplate.execute({ Session session ->
             CriteriaBuilder criteriaBuilder = session.getCriteriaBuilder()
-            CriteriaQuery criteriaQuery = criteriaBuilder.createQuery(persistentEntity.javaClass)
+            CriteriaQuery<Long> criteriaQuery = criteriaBuilder.createQuery(Long)
             criteriaQuery.select(criteriaBuilder.count(criteriaQuery.from(persistentEntity.javaClass)))
             Query criteria = session.createQuery(criteriaQuery)
             HibernateHqlQuery hibernateHqlQuery = new HibernateHqlQuery(
@@ -224,7 +238,7 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
             }
             hibernateTemplate.applySettings(criteria)
             def result = hibernateHqlQuery.singleResult()
-            Number num = result == null ? 0 : (Number)result
+            Number num = result == null ? 0L : (Number)result
             return num
         })
     }
@@ -251,7 +265,7 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
         id = convertIdentifier(id)
         hibernateTemplate.execute  { Session session ->
             CriteriaBuilder criteriaBuilder = session.getCriteriaBuilder()
-            CriteriaQuery criteriaQuery = criteriaBuilder.createQuery(persistentEntity.javaClass)
+            CriteriaQuery<Long> criteriaQuery = criteriaBuilder.createQuery(Long)
             Root queryRoot = criteriaQuery.from(persistentEntity.javaClass)
             def idProp = queryRoot.get(persistentEntity.identity.name)
             criteriaQuery = criteriaQuery.where(
@@ -264,8 +278,8 @@ abstract class AbstractHibernateGormStaticApi<D> extends GormStaticApi<D> {
                     hibernateSession, persistentEntity, criteria)
 
             hibernateTemplate.applySettings(criteria)
-            Boolean result = hibernateHqlQuery.singleResult()
-            return result
+            Number result = (Number) hibernateHqlQuery.singleResult()
+            return result > 0
         }
     }
 

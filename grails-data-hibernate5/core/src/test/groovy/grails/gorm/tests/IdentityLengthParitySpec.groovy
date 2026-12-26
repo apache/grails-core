@@ -34,7 +34,7 @@ import spock.lang.Unroll
 @Issue('https://github.com/apache/grails-core/issues/14497')
 class IdentityLengthParitySpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
     void setupSpec() {
-        manager.domainClasses.addAll([ParStringNoneB, ParStringNoneC, ParStringNoneBRef, ParStringNoneCRef, ParStringMaxSizeB, ParStringMaxSizeC, ParStringSizeB, ParStringSizeC, ParStringInListB, ParStringInListC, ParStringEmptyInListB, ParStringEmptyInListC, ParStringWildcardSqlTypeB, ParStringWildcardSqlTypeC, ParUUIDNoneB, ParUUIDNoneC, ParUUIDNoneBRef, ParUUIDNoneCRef, ParUUIDInListB, ParUUIDInListC, ParLongNoneB, ParLongNoneC, ParLongNoneBRef, ParLongNoneCRef, ParLongInListB, ParLongInListC, ParEnumNoneB, ParEnumNoneC, ParEnumNoneBRef, ParEnumNoneCRef])
+        manager.registerDomainClasses(ParStringNoneB, ParStringNoneC, ParStringNoneBRef, ParStringNoneCRef, ParStringMaxSizeB, ParStringMaxSizeC, ParStringSizeB, ParStringSizeC, ParStringInListB, ParStringInListC, ParStringEmptyInListB, ParStringEmptyInListC, ParStringWildcardSqlTypeB, ParStringWildcardSqlTypeC, ParUUIDNoneB, ParUUIDNoneC, ParUUIDNoneBRef, ParUUIDNoneCRef, ParUUIDInListB, ParUUIDInListC, ParLongNoneB, ParLongNoneC, ParLongNoneBRef, ParLongNoneCRef, ParLongInListB, ParLongInListC, ParEnumNoneB, ParEnumNoneC, ParEnumNoneBRef, ParEnumNoneCRef)
     }
 
     private String column(String entity, String column) {

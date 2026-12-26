@@ -21,16 +21,25 @@ package grails.gsp.boot;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.io.Resource;
+import org.springframework.util.ClassUtils;
 
 import grails.config.Config;
 import grails.core.ArtefactHandler;
 import grails.core.ArtefactInfo;
 import grails.core.GrailsClass;
+import org.grails.commons.CodecArtefactHandler;
 import org.grails.config.PropertySourcesConfig;
 import org.grails.core.AbstractGrailsApplication;
 import org.grails.datastore.mapping.model.MappingContext;
+import org.grails.taglib.encoder.OutputEncodingSettings;
 
 public class StandaloneGrailsApplication extends AbstractGrailsApplication {
+
+    private static final boolean CODECS_PRESENT = ClassUtils.isPresent(
+            "org.grails.commons.DefaultGrailsCodecClass", StandaloneGrailsApplication.class.getClassLoader());
+
+    private static final String EXPRESSION_CODEC_SETTING =
+            OutputEncodingSettings.CONFIG_PROPERTY_GSP_CODECS + '.' + OutputEncodingSettings.EXPRESSION_CODEC_NAME;
 
     public Config getConfig() {
         if (config == null) {
@@ -111,7 +120,27 @@ public class StandaloneGrailsApplication extends AbstractGrailsApplication {
 
     @Override
     public GrailsClass[] getArtefacts(String artefactType) {
+        if (CODECS_PRESENT && CodecArtefactHandler.TYPE.equals(artefactType) && selectsExpressionCodec()) {
+            return StandaloneCodecs.codecs(this);
+        }
         return new GrailsClass[0];
+    }
+
+    /**
+     * Whether the application chooses a codec for expressions, which makes the codecs a Grails
+     * application has available to it. GSP names the HTML codec for expressions when nothing is
+     * chosen, and a Spring Boot application had no codecs to find it with, so it wrote expressions
+     * unencoded; that stays so until it chooses one. The setting is read as GSP reads it: the
+     * expression setting, otherwise grails.views.default.codec. A blank value or none chooses none,
+     * so a page compiled at build time, which names the HTML codec, still finds no codec.
+     */
+    private boolean selectsExpressionCodec() {
+        Config config = getConfig();
+        String codec = config.getProperty(EXPRESSION_CODEC_SETTING, String.class);
+        if (codec == null) {
+            codec = config.getProperty(OutputEncodingSettings.CONFIG_PROPERTY_DEFAULT_CODEC, String.class);
+        }
+        return codec != null && !codec.isBlank() && !"none".equalsIgnoreCase(codec.trim());
     }
 
     @Override
