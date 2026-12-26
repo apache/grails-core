@@ -18,12 +18,17 @@
  */
 package org.grails.gsp.jsp
 
+import java.time.LocalDate
+
 import spock.lang.Specification
 
 import grails.artefact.Artefact
 import grails.testing.web.taglib.TagLibUnitTest
 import org.grails.plugins.web.taglib.FormTagLib
 import org.grails.plugins.web.taglib.JavascriptTagLib
+import org.grails.taglib.encoder.OutputEncodingStack
+import org.grails.taglib.encoder.OutputEncodingStackAttributes
+import org.grails.taglib.encoder.WithCodecHelper
 import org.grails.web.taglib.jsp.JspActionSubmitTag
 import org.grails.web.taglib.jsp.JspFormTag
 import org.grails.web.taglib.jsp.JspInvokeGrailsTagLibTag
@@ -31,7 +36,7 @@ import org.grails.web.taglib.jsp.JspInvokeGrailsTagLibTag
 class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTest<FormTagLib> {
 
     void setup() {
-        mockTagLibs(FormTagLib, JavascriptTagLib, JspFacadeTestTagLib, JspFacadeHtmlTestTagLib)
+        mockTagLibs(FormTagLib, JavascriptTagLib, JspFacadeTestTagLib, JspFacadeHtmlTestTagLib, JspFacadeCodecsTestTagLib)
         webRequest.controllerName = 'book'
     }
 
@@ -81,11 +86,52 @@ class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTe
         'htmlClosureTag'   | '&lt;p&gt;it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;&lt;/p&gt;'
         'htmlMethodTag'    | '&lt;p&gt;it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;&lt;/p&gt;'
         'encodedBodyTag'   | '<p>it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;</p>'
+        'twiceEncodedTag'  | '<p>it\\u0026#39\\u003bs \\u0026lt\\u003bi\\u0026gt\\u003b\\u0026quot\\u003ba \\u0026amp\\u003b b\\u0026quot\\u003b\\u0026lt\\u003b\\u002fi\\u0026gt\\u003b</p>'
+        'allCodecsTag'     | '&lt;p&gt;it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;&lt;/p&gt;'
     }
 
     void 'a body that the tag marks as raw is not encoded'() {
         expect:
         renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'rawBodyTag'], '<i>x</i>') == '&lt;p&gt;<i>x</i>&lt;/p&gt;'
+    }
+
+    void 'each use of one body gets its own encoding'() {
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'reusedBodyTag'], 'a\nb') == 'a\nb|a\\nb'
+    }
+
+    void 'the body gets the default codec of the page'() {
+        given:
+        def stack = OutputEncodingStack.currentStack()
+        stack.push(new OutputEncodingStackAttributes.Builder()
+                .inheritPreviousEncoders(true)
+                .defaultTaglibEncoder(WithCodecHelper.lookupEncoder(grailsApplication, 'html'))
+                .build())
+
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'closureTag', name: 'x'], '<i>x</i>') ==
+                '&lt;b name=&quot;x&quot;&gt;&lt;i&gt;x&lt;/i&gt;&lt;/b&gt;'
+
+        cleanup:
+        stack.pop()
+    }
+
+    void 'a codec that the tag does not use is not run'() {
+        given:
+        mockCodec(LocalDateCodec)
+
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: tagName], '<i>x</i>') == expected
+
+        where:
+        tagName          | expected
+        'closureTag'     | '<b name="null"><i>x</i></b>'
+        'encodedBodyTag' | '<p>&lt;i&gt;x&lt;/i&gt;</p>'
+    }
+
+    void 'a tag that turns its body into a string keeps the body'() {
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'stringBodyTag'], 'the body') == '<p>the body.</p>'
     }
 
     void 'a tag that checks its body before it renders it keeps its output'() {
@@ -173,6 +219,19 @@ class JspFacadeTestTagLib {
         out << '<p>' << body().encodeAsHTML() << '</p>'
     }
 
+    Closure twiceEncodedTag = { attrs, body ->
+        out << '<p>' << body().encodeAsHTML().encodeAsJavaScript() << '</p>'
+    }
+
+    Closure reusedBodyTag = { attrs, body ->
+        def content = body()
+        out << content.encodeAsHTML() << '|' << content.encodeAsJavaScript()
+    }
+
+    Closure stringBodyTag = { attrs, body ->
+        out << '<p>' << "${body()}.".encodeAsHTML() << '</p>'
+    }
+
     Closure checkedBodyTag = { attrs, body ->
         if (body()) {
             out << '<p>' << body() << '</p>'
@@ -204,4 +263,19 @@ class JspFacadeHtmlTestTagLib {
     Closure rawBodyTag = { attrs, body ->
         out << '<p>' << raw(body()) << '</p>'
     }
+}
+
+@Artefact('TagLib')
+class JspFacadeCodecsTestTagLib {
+
+    static defaultEncodeAs = 'html'
+
+    Closure allCodecsTag = { attrs, body ->
+        out << '<p>' << body() << '</p>'
+    }
+}
+
+class LocalDateCodec {
+
+    static encode = { LocalDate date -> date.toString() }
 }

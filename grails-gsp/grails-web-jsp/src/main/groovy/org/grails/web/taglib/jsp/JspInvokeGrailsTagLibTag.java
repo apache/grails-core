@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,10 +42,9 @@ import jakarta.servlet.jsp.tagext.DynamicAttributes;
 import org.springframework.beans.BeanWrapper;
 import org.springframework.beans.BeanWrapperImpl;
 
-import grails.core.GrailsClass;
 import grails.util.Holders;
 import org.grails.buffer.FastStringPrintWriter;
-import org.grails.encoder.CodecFactory;
+import org.grails.encoder.Encodeable;
 import org.grails.encoder.Encoder;
 import org.grails.taglib.TagLibraryLookup;
 import org.grails.taglib.TagOutput;
@@ -77,7 +77,8 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
     protected Map<String, Object> attributes = new HashMap<>();
     private FastStringPrintWriter sw;
     private PrintWriter out;
-    private Encoder tagEncoder;
+    private final String markerPrefix = "jspBody" + UUID.randomUUID().toString().replace("-", "") + "n";
+    private final List<BodyMarker> bodyMarkers = new ArrayList<>();
 
     public JspInvokeGrailsTagLibTag() {
         bean = new BeanWrapperImpl(this);
@@ -156,43 +157,79 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
 
             @Override
             public Object call(Object... args) {
-                invocationCount++;
                 invocationArgs.add(args.length > 0 ? args[0] : ZERO_ARGUMENTS);
                 OutputEncodingStack stack = OutputEncodingStack.currentStack(outputContext);
-                tagEncoder = stack.getTaglibEncoder() != null ? stack.getTaglibEncoder() : stack.getDefaultTaglibEncoder();
-                return bodyMarker(invocationCount);
+                Encoder outputEncoder = stack.getTaglibEncoder() != null ? stack.getTaglibEncoder() : stack.getDefaultTaglibEncoder();
+                return new BodyMarker(invocationCount++, Collections.emptyList(), outputEncoder);
             }
         };
     }
 
-    private static String bodyMarker(int invocation) {
-        return "<jsp-body-gen" + invocation + ">";
+    /**
+     * Replaces each marker with the content of its JSP body. A body that JSP did not evaluate is empty.
+     */
+    private String insertBodies(String content) {
+        return Pattern.compile(markerPrefix + "(\\d+)x").matcher(content).replaceAll(match -> {
+            BodyMarker marker = bodyMarkers.get(Integer.parseInt(match.group(1)));
+            String body = marker.invocation < invocationBodyContent.size() ? invocationBodyContent.get(marker.invocation) : "";
+            return Matcher.quoteReplacement(marker.encodeBody(body));
+        });
     }
 
     /**
-     * Replaces each marker with the content of its JSP body. The tag may have encoded the marker, with its own codec or
-     * by calling one, so the content gets the encoding that the marker has. A body that JSP did not evaluate is empty.
+     * Stands for the content of a JSP body, which is evaluated after the tag has run. It records the encoders that the
+     * tag applies to it, so that the content gets the same ones. It has only letters and digits, which codecs that
+     * escape characters leave as they are.
      */
-    private String insertBodies(String content) {
-        List<Encoder> encoders = new ArrayList<>();
-        encoders.add(tagEncoder);
-        for (GrailsClass codec : Holders.getGrailsApplication().getArtefacts("Codec")) {
-            encoders.add(((CodecFactory) codec).getEncoder());
+    private final class BodyMarker implements CharSequence, Encodeable {
+        private final int invocation;
+        private final List<Encoder> encoders;
+        private final Encoder outputEncoder;
+        private final String text;
+
+        BodyMarker(int invocation, List<Encoder> encoders, Encoder outputEncoder) {
+            this.invocation = invocation;
+            this.encoders = encoders;
+            this.outputEncoder = outputEncoder;
+            this.text = markerPrefix + bodyMarkers.size() + "x";
+            bodyMarkers.add(this);
         }
-        for (int i = 0; i < invocationArgs.size(); i++) {
-            String marker = bodyMarker(i + 1);
-            String body = i < invocationBodyContent.size() ? invocationBodyContent.get(i) : "";
-            content = content.replace(marker, body);
+
+        @Override
+        public CharSequence encode(Encoder encoder) {
+            List<Encoder> applied = new ArrayList<>(encoders);
+            applied.add(encoder);
+            return new BodyMarker(invocation, applied, outputEncoder);
+        }
+
+        private String encodeBody(String body) {
+            // the encoding state belongs to the instance, and one body can have several markers
+            Object encoded = new String(body);
             for (Encoder encoder : encoders) {
-                if (encoder != null) {
-                    String encodedMarker = String.valueOf(encoder.encode(marker));
-                    if (content.contains(encodedMarker)) {
-                        content = content.replace(encodedMarker, String.valueOf(encoder.encode(body)));
-                    }
-                }
+                encoded = encoder.encode(encoded);
             }
+            return String.valueOf(outputEncoder != null ? outputEncoder.encode(encoded) : encoded);
         }
-        return content;
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return text.subSequence(start, end);
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
     }
 
     private void setCurrentArgument() {
