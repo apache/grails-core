@@ -40,7 +40,7 @@ public class Near extends MethodExpression {
         int argumentsConsumed = getArgumentsRequired();
         if (arguments.length > argumentsConsumed) {
             Object optionalDistance = arguments[argumentsConsumed];
-            if (optionalDistance instanceof Number || optionalDistance instanceof Distance) {
+            if (!(optionalDistance instanceof Map)) {
                 argumentsConsumed++;
             }
         }
