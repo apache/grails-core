@@ -1053,6 +1053,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - A versioned instance whose row was changed throws `OptimisticLockingException`. Setting `version` in application code is not supported.
 - A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before.
 - A detached instance saved inside `withDatabase` / `withCollection`, or after `useDatabase` / `useCollection`, is inserted, as before. Under another tenant with a database per tenant, it updates the row there, or is inserted where there is none.
+- With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+  - An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+  - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+  - When a flush fails, every instance it updated gets its old `version` back, also one whose row was written. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
 
 ## In-memory datastore: a block on an association that is mapped under another key
 

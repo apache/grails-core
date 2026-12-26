@@ -597,6 +597,9 @@ class Summit implements MongoEntity<Summit> {
     static mapping = {
         id generator: 'assigned'
     }
+    static constraints = {
+        country nullable: false
+    }
 }
 
 @Entity

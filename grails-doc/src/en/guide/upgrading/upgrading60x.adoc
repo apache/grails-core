@@ -1657,7 +1657,13 @@ With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the 
 * Saving a detached instance inside `withDatabase` or `withCollection`, or after `useDatabase` or `useCollection`, inserts it, as before. Under another tenant with a database per tenant, it updates the row with its identifier and version there, and inserts it where there is none.
 * An entity with `version false` or an unacknowledged write concern is inserted, as before.
 
-An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`, and leaves the instance out of the session.
+An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`.
+
+With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+
+* An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+* An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+* When a flush fails, every instance it updated gets its old `version` back, also one whose row was written. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
 
 ==== In-memory datastore: a block on an association that is mapped under another key
 
