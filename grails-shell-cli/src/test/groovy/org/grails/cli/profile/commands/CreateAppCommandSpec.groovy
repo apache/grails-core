@@ -111,6 +111,35 @@ class CreateAppCommandSpec extends Specification {
         sps.toString() == "Warning |\nFeature mongo does not exist in the profile web! Possible solutions: mongodb\n"
     }
 
+    void "test evaluateFeatures - unknown feature names"() {
+        given:
+        Feature bar = Mock(Feature) {
+            2 * getName() >> "bar"
+        }
+        Feature baz = Mock(Feature) {
+            2 * getName() >> "baz"
+        }
+        Profile profile = Mock(Profile) {
+            1 * getName() >> "web"
+            2 * getFeatures() >> [bar, baz]
+            1 * getRequiredFeatures() >> []
+        }
+
+        when:
+        Iterable<Feature> features = new CreateAppCommand().evaluateFeatures(profile, requested)
+
+        then:
+        features.size() == 1
+        features[0] == bar
+        sps.toString() == expectedOutput
+
+        where:
+        requested   | expectedOutput
+        ['', 'bar'] | "Warning |\nFeature  does not exist in the profile web!\n"
+        ['x', 'bar'] | "Warning |\nFeature x does not exist in the profile web!\n"
+        ['b', 'bar'] | "Warning |\nFeature b does not exist in the profile web! Possible solutions: bar, baz\n"
+    }
+
     class StringPrintStream extends StringMessagePrintStream {
         StringBuilder stringBuilder = new StringBuilder()
         @Override

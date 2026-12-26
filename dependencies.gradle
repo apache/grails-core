@@ -127,7 +127,7 @@ ext {
             // now enables by default. It also fixes CVE-2026-148633 in FastInfoset, which no Grails module pulls in.
             // Hibernate 5 and Ehcache, which the Spring Security plugins use, depend on the runtime.
             'glassfish-jaxb.version'        : '4.0.10',
-            'groovy.version'                : '4.0.33',
+            'groovy.version'                : '4.0.34',
             // Security: 33.8.0 fixes CVE-2026-118042 (GHSA-v5x9-67m3-7m56), hash flooding of HashBiMap and
             // LinkedHashMultimap, and retains the 33.7.2 fix for CVE-2026-102554, unbounded allocation when
             // deserializing CompactHashMap, CompactHashSet and MapMakerInternalMap.
@@ -142,7 +142,8 @@ ext {
             // pulls 1.0.1, so the BOM has to manage at least that - see micrometer.version.
             'jspecify.version'              : '1.0.1',
             // Security: pulled transitively via groovy-console. 2.6.0 fixes CVE-2026-26032, a path traversal in the
-            // PackagerResolver where '../' in module coordinates escapes the configured buildRoot.
+            // PackagerResolver where '../' in module coordinates escapes the configured buildRoot. groovy-console
+            // depends on 2.6.0 itself since Groovy 4.0.34.
             'ivy.version'                   : '2.6.0',
             'hibernate-groovy-proxy.version': '1.1',
             // Security: overrides spring-boot-dependencies (8.0.3.Final). 8.0.6.Final fixes CVE-2026-93879 (HV-2256)
@@ -216,6 +217,9 @@ ext {
     ]
 
     // Note: the name of the dependency must be the prefix of the property name so properties in the pom are resolved correctly
+    // grails-base-bom imports these, after log4j2-bom, before spring-boot-dependencies, so that a version set here wins where
+    // Spring Boot manages the same artifact: Maven, and the Spring dependency management plugin that Grails applications
+    // apply by default, keep the first import that manages an artifact. Gradle picks the highest version whatever the order.
     bomPlatformDependencies = [
             'asset-pipeline-bom': "cloud.wondrify:asset-pipeline-bom:${bomDependencyVersions['asset-pipeline-bom.version']}",
             'spock-bom'         : "org.spockframework:spock-bom:${bomDependencyVersions['spock.version']}",
@@ -272,7 +276,7 @@ ext {
             'groovy-yaml'                 : "org.apache.groovy:groovy-yaml:${bomDependencyVersions['groovy.version']}",
             // end - restate the groovy-bom here because the spring dependency management
             'guava'                       : "com.google.guava:guava:${bomDependencyVersions['guava.version']}",
-            // Security override of the version groovy-console pulls in - see ivy.version
+            // Security: keeps Ivy, which groovy-console pulls in, at a fixed version - see ivy.version
             'ivy'                         : "org.apache.ivy:ivy:${bomDependencyVersions['ivy.version']}",
             'jquery'                      : "org.webjars.npm:jquery:${bomDependencyVersions['jquery.version']}",
             // Security override of the version jedis pulls in - see json.version
