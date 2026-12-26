@@ -1648,6 +1648,28 @@ When the application runs in an embedded server, the Spring Security plugin now 
 
 === Grails 7.0.19
 
+==== In-memory datastore: a block on an association that is mapped under another key
+
+With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 7.0.19 it reads the association under the key of its mapping, as any other property is read.
+
+The same query before and after, with two owners whose holders are named `h1` and `h2`:
+
+[source,groovy]
+----
+Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
+// before: [], the association was looked up under `holder`
+// as of 7.0.19: ['o1']
+----
+
+* A unit test that expected that query to return no owners, and passed for that reason, now finds the owners the block matches. Search the tests for association blocks on an association with a `key` in its mapping.
+* A query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before.
+* In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
+* A negated block, such as `holder { not { eq('name', 'h1') } }`, on an association with a `key` returned every owner. It now leaves out the matching ones, so a test on such a block may get fewer owners.
+* On the other side of a `hasOne` whose child maps the property under a `key`, a child linked or moved to another parent only by saving the parent may keep its old stored key. An association block now answers from that key, as `findAllBy` does.
+* Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
+* A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
+* There is no setting to restore the earlier results.
+
 ==== A where query held by a static field is on the class it names
 
 As of Grails 7.0.19, a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class that a static field or static property of a domain class holds, such as `static recent = Author.where { name == 'x' }` in `Book`, queries `Author`. It queried `Book`, the class that holds it, and could fail to compile when `Book` lacked a property that the query names. To query `Book` as before, name it: `Book.where { ... }`. In a chain, as in `Author.where { name == 'x' }.where { age > 3 }`, a held query still queries `Book`, as before; write such a chain in a method.
@@ -1669,6 +1691,18 @@ A comparison against a subquery that returns no row matches no row, as in SQL, w
 As of Grails 7.0.19, with GORM for Hibernate 5 and `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map, such as an entity that is not `MultiTenant` and declares no datasource, fails with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out (issue https://github.com/apache/grails-core/issues/14345[#14345]). Before, the message named the table and the class and not the schema.
 
 The exception is still Hibernate's `MappingException`, at startup and from `addTenantForSchema`, with the original as its cause, so no code has to change. No application that started on 7.0.18 stops starting, and none that failed starts. A `hasOne` keeps the message of Hibernate, `persistent class not known`. Make the target `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
+
+==== A cascadeValidate that names no mode is refused when the mapping is read
+
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 7.0.19, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. This holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`.
+
+Before, such a value was not checked when the mapping was read:
+
+* On an association, `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` when validation reached it: at every validation of the owner of a `hasMany`, and whenever a to-one was set. Such an application now fails at startup instead.
+* Where validation never reached the value, the application ran, and now fails to start: on a to-one that was null at every validation, on an entity that was never validated or was validated with `deepValidate: false`, and on the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
+* A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
+
+Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
 ==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
 
@@ -1712,6 +1746,14 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
+==== The total of a paged criteria with groupProperty counts the groups
+
+With Hibernate 5, the `totalCount` of a paged criteria result that uses a `groupProperty` projection, for example
+`Item.createCriteria().list(max: 10) { projections { groupProperty('city') } }`, is now the number of groups, as the page it
+belongs to is. Previously it was the number of rows before grouping, so a page of 3 groups from 6 rows reported a total of 6.
+Code that paged through such a result by `totalCount` now stops after the last group, and code that worked around the
+larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that 7.0.x gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
+
 ==== Bulk deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
@@ -1723,6 +1765,7 @@ To keep writing every matching row, as before, call `deleteAll()` or `updateAll(
 List<Long> ids = Person.where { age > 18 }.max(2).property('id').list()
 Person.where { id in ids }.deleteAll()
 ----
+
 ==== JAXB 4.0.10 rejects a DOCTYPE and leaves a number that does not fit its type unset
 
 Grails 7.0.19 manages JAXB 4.0.10, `org.glassfish.jaxb:jaxb-runtime`, which unmarshals XML differently from 4.0.9 in
