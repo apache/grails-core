@@ -77,9 +77,9 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         GrailsCompileStaticOptions compileStatic = options()
         compileStatic.interceptors.set(true)
 
-        expect:
+        expect: 'the name the compiler reads, which is written out in another module'
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() ==
-                ["-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString()]
+                ['-Dgrails.compile.artefacts.interceptors.static=true']
     }
 
     void 'interceptors can be held back from the all shortcut'() {
