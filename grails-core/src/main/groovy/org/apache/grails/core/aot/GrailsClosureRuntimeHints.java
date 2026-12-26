@@ -19,6 +19,7 @@
 package org.apache.grails.core.aot;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -114,11 +115,10 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
             }
             for (Resource resource : resources) {
                 String className = classNameOf(metadataReaderFactory, resource);
-                if (className != null && !found.contains(className) && registrable(className, resource, loader)) {
+                if (className != null && found.add(className) && registrable(className, loader)) {
                     hints.reflection().registerTypeIfPresent(loader, className,
                             MemberCategory.INVOKE_DECLARED_METHODS,
                             MemberCategory.INVOKE_DECLARED_CONSTRUCTORS);
-                    found.add(className);
                     registered++;
                 }
             }
@@ -146,17 +146,17 @@ public class GrailsClosureRuntimeHints implements RuntimeHintsRegistrar {
      * Ant type absent at run time and its closures reach it through invokedynamic, so nothing in
      * their own bytecode reveals it, while the JSP closures load cleanly and name an absent class in
      * a method body.
+     *
+     * <p>The bytecode read is what the class loader gives for the name, which need not be the file that was found:
+     * a multi-release JAR has several of one name, and only the one for this version of Java is used.</p>
      */
-    private boolean registrable(String className, Resource resource, ClassLoader loader) {
+    private boolean registrable(String className, ClassLoader loader) {
         if (!RegistrableTypes.loads(className, loader) || !enclosingLoads(className, loader)) {
             return false;
         }
-        try {
-            return RegistrableTypes.referencesLoad(resource.getInputStream(), loader);
-        }
-        catch (IOException ex) {
-            return false;
-        }
+        InputStream bytecode = loader.getResourceAsStream(
+                ClassUtils.convertClassNameToResourcePath(className) + ClassUtils.CLASS_FILE_SUFFIX);
+        return bytecode != null && RegistrableTypes.referencesLoad(bytecode, loader);
     }
 
     /**

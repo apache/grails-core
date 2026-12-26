@@ -191,6 +191,39 @@ class GrailsClosureRuntimeHintsSpec extends Specification {
                                                                                                        'META-INF/versions/17/com/acme/thumbnails/ThumbnailsGrailsPlugin.class': new byte[0]]
     }
 
+    void 'a closure a JAR has twice is judged by the one that is used: #description'() {
+        given: 'one of the two needs a dependency the application does not have'
+            Map<Boolean, Path> variants = [true, false].collectEntries { boolean complete ->
+                [(complete): compile(directory.resolve("variant ${complete}"), 'com.acme.thumbnails.ThumbnailsGrailsPlugin', PLUGIN, '''
+                    package com.acme.optional
+                    class Dependency { static void use() { } }
+                ''', """
+                    package com.acme.images
+                    @groovy.transform.CompileStatic
+                    class Variant { def run = { ${complete ? '1' : 'com.acme.optional.Dependency.use()'} } }
+                """)]
+            }
+            variants.values().each { Files.delete(it.resolve('com/acme/optional/Dependency.class')) }
+            String closure = 'com/acme/images/Variant$_closure1.class'
+            def loader = PluginClassFixtures.loaderOver(with(jar(variants[!used], directory.resolve('plugin.jar')), [
+                    'META-INF/MANIFEST.MF': 'Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n'.bytes,
+                    ('META-INF/versions/17/' + closure): Files.readAllBytes(variants[used].resolve(closure))]))
+
+        when:
+            new GrailsClosureRuntimeHints().registerHints(hints, loader)
+
+        then:
+            registeredTypes().contains('com.acme.images.Variant$_closure1') == used
+
+        cleanup:
+            loader?.close()
+
+        where:
+            used  | description
+            true  | 'kept where only the other needs an absent class'
+            false | 'skipped where it needs an absent class'
+    }
+
     void 'the closures of a library that is not a plugin are not registered'() {
         given: 'a library without a descriptor beside a plugin with one'
             def loader = PluginClassFixtures.loaderOver(
