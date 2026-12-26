@@ -33,7 +33,7 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder, DottedRoot, DottedChild])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder, DottedRoot, DottedChild, DottedScalar])
     }
 
     private void seed() {
@@ -208,6 +208,39 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedRoot.createCriteria().count { eq('team.name', 'red') } == 1
     }
 
+    @Unroll
+    void 'the own field of an association stays refused when another property is stored under its name: #query'() {
+        when:
+        run()
+
+        then:
+        UnsupportedOperationException error = thrown()
+        error.message.contains('teamKey.name')
+
+        where:
+        query                                | run
+        'a count of ne'                      | { DottedHolder.createCriteria().count { ne('teamKey.name', 'red') } }
+        'a sort'                             | { DottedHolder.createCriteria().list { order('teamKey.name') } }
+        'deleteAll of a detached criteria'   | { new DetachedCriteria(DottedHolder).build { ne('teamKey.name', 'red') }.deleteAll() }
+        'updateAll of a detached criteria'   | { new DetachedCriteria(DottedHolder).build { ne('teamKey.name', 'red') }.updateAll(label: 'x') }
+        'a property that a subclass stores'  | { DottedRoot.createCriteria().count { eq('teamKey.name', 'red') } }
+    }
+
+    @Unroll
+    void 'a single value stored under the name of an association has no property to reach: #query'() {
+        when:
+        run()
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        where:
+        query                   | run
+        'a count of eq'         | { DottedScalar.createCriteria().count { eq('team.name', 'red') } }
+        'a count of ne'         | { DottedScalar.createCriteria().count { ne('team.name', 'red') } }
+        'the own field'         | { DottedScalar.createCriteria().count { eq('teamKey.name', 'red') } }
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -334,5 +367,21 @@ class DottedChild extends DottedRoot {
     static embedded = ['snapshot']
     static mapping = {
         snapshot field: 'team'
+    }
+}
+
+@Entity
+class DottedScalar {
+
+    DottedTeam team
+    String title
+
+    static mapping = {
+        team field: 'teamKey'
+        title field: 'team'
+    }
+    static constraints = {
+        team nullable: true
+        title nullable: true
     }
 }

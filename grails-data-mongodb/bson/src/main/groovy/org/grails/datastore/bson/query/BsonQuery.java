@@ -19,6 +19,7 @@
 
 package org.grails.datastore.bson.query;
 
+import java.time.temporal.Temporal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
@@ -36,6 +37,7 @@ import org.bson.BsonType;
 import org.bson.Document;
 import org.bson.codecs.EncoderContext;
 import org.bson.codecs.configuration.CodecRegistry;
+import org.bson.types.ObjectId;
 
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 
@@ -49,6 +51,7 @@ import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
+import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Custom;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.EmbeddedCollection;
@@ -744,9 +747,10 @@ public abstract class BsonQuery extends Query {
     private static void rejectPropertyOfAssociation(PersistentEntity entity, String propertyName) {
         int dot = propertyName == null ? -1 : propertyName.indexOf('.');
         if (dot > 0) {
-            PersistentProperty first = entity.getPropertyByName(propertyName.substring(0, dot));
+            String firstSegment = propertyName.substring(0, dot);
+            PersistentProperty first = entity.getPropertyByName(firstSegment);
             if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection) &&
-                    !isFieldOfAnotherProperty(entity, first)) {
+                    !isFieldOfAnotherProperty(entity, first, firstSegment)) {
                 PersistentEntity associated = ((Association) first).getAssociatedEntity();
                 if (associated != null) {
                     String rest = propertyName.substring(dot + 1);
@@ -775,27 +779,38 @@ public abstract class BsonQuery extends Query {
     /**
      * A mapping can store the association under another field and give its name to another property, such as an embedded
      * value. The dotted name then reaches the field of that property. A subclass can declare that property, and a query of
-     * this entity reads the documents of its subclasses too.
+     * this entity reads the documents of its subclasses too. The name the association itself is stored under stays refused.
      */
-    private static boolean isFieldOfAnotherProperty(PersistentEntity entity, PersistentProperty association) {
-        if (storesAnotherPropertyAs(entity, association)) {
+    private static boolean isFieldOfAnotherProperty(PersistentEntity entity, PersistentProperty association, String field) {
+        if (storesAnotherPropertyAs(entity, association, field)) {
             return true;
         }
         for (PersistentEntity child : entity.getMappingContext().getChildEntities(entity)) {
-            if (storesAnotherPropertyAs(child, association)) {
+            if (storesAnotherPropertyAs(child, association, field)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean storesAnotherPropertyAs(PersistentEntity entity, PersistentProperty association) {
+    private static boolean storesAnotherPropertyAs(PersistentEntity entity, PersistentProperty association, String field) {
         for (PersistentProperty property : entity.getPersistentProperties()) {
-            if (!property.getName().equals(association.getName()) && association.getName().equals(MappingUtils.getTargetKey(property))) {
+            if (!property.getName().equals(association.getName()) && field.equals(MappingUtils.getTargetKey(property)) &&
+                    canHoldDocument(property)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean canHoldDocument(PersistentProperty property) {
+        if (property instanceof Association) {
+            return property instanceof Embedded || property instanceof EmbeddedCollection || property instanceof Basic;
+        }
+        Class<?> type = property.getType();
+        return !(type.isPrimitive() || type.isEnum() || type == Boolean.class || type == Character.class || type == ObjectId.class ||
+                Number.class.isAssignableFrom(type) || CharSequence.class.isAssignableFrom(type) ||
+                Date.class.isAssignableFrom(type) || Temporal.class.isAssignableFrom(type));
     }
 
     protected static String getPropertyName(PersistentEntity entity, String propertyName) {
