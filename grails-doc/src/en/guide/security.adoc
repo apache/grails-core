@@ -29,7 +29,7 @@ Grails has a few built in safety mechanisms by default.
 
 * All standard database access via link:GORM.html[GORM] domain objects is automatically SQL escaped to prevent SQL injection attacks
 * The default link:scaffolding.html[scaffolding] templates HTML escape all data fields when displayed
-* Grails link creating tags (link:{gspTagsRef}link.html[link], link:{gspTagsRef}form.html[form], link:{gspTagsRef}createLink.html[createLink], link:{gspTagsRef}resource.html[resource] and others) all use appropriate escaping mechanisms to prevent code injection
+* The link:{gspTagsRef}link.html[link] and link:{gspTagsRef}form.html[form] tags HTML-encode the URLs they render in attributes. When using URLs returned by link:{gspTagsRef}createLink.html[createLink] or link:{gspTagsRef}resource.html[resource], ensure they are encoded for the output context.
 * Grails provides <<codecs,codecs>> to let you trivially escape data when rendered as HTML, JavaScript and URLs to prevent injection attacks here.
 
 ==== HTTP Security Headers

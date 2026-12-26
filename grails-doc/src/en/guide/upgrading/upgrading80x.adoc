@@ -4839,6 +4839,21 @@ These deprecated tags no longer exist in Grails 8. A page that uses `<g:actionSu
 <g:formActionSubmit value="Delete" action="delete" />
 ----
 
+`<g:actionSubmit>` submitted to the URL of the enclosing `<g:form>`. `<g:formActionSubmit>` builds its own URL from its own attributes and ignores those of the form: without a `controller` it uses the controller of the current request, and it does not add the `id` or the `params` of the form. When the form sets any of these, repeat them in the `url` attribute of the button. Do not use the `id` attribute of the button for the record, because it sets the DOM id of the `<input>` element:
+
+[source,xml]
+----
+<!-- before -->
+<g:form controller="book" id="${book.id}" params="[lang: 'en']">
+    <g:actionSubmit value="Delete" />
+</g:form>
+
+<!-- after -->
+<g:form controller="book" id="${book.id}" params="[lang: 'en']">
+    <g:formActionSubmit value="Delete" url="[controller: 'book', action: 'delete', id: book.id, params: [lang: 'en']]" />
+</g:form>
+----
+
 [[grails-8-0-1]]
 === Grails 8.0.1
 
