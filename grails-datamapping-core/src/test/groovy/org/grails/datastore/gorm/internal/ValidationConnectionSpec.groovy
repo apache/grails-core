@@ -16,148 +16,197 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-
 package org.grails.datastore.gorm.internal
+
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
+import java.util.function.Predicate
+
+import spock.lang.Specification
+import spock.lang.Unroll
 
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.core.connections.ConnectionSources
 import org.grails.datastore.mapping.core.connections.ConnectionSourcesProvider
-import spock.lang.Specification
 
 class ValidationConnectionSpec extends Specification {
 
-    private static final Object BOOK = new Object()
-    private static final Object OTHER = new Object()
+    static final Predicate<String> MAPPED = { String name -> true } as Predicate<String>
+    static final Predicate<String> NOT_MAPPED = { String name -> false } as Predicate<String>
 
-    void 'no connection is named outside a call'() {
+    Object saved = new Object()
+    Object other = new Object()
+
+    void 'without a call there is no connection'() {
         expect:
-        ValidationConnection.current() == null
+        ValidationConnection.ofInstance(saved) == null
+        ValidationConnection.ofCheck(saved, MAPPED) == null
     }
 
-    void 'a named connection is current inside the call and gone after it'() {
-        when:
-        String inside = ValidationConnection.callNamed('second', BOOK) { ValidationConnection.current() }
-
-        then:
-        inside == 'second'
-        ValidationConnection.current() == null
-    }
-
-    void 'the connection of a datastore is the one the call names, and the default connection names none'() {
+    @Unroll
+    void 'inside a call that names #named, the instance of the call is on #expected'() {
         expect:
-        ValidationConnection.call(datastoreOf(name), BOOK) { ValidationConnection.current() } == expected
+        ValidationConnection.call((String) named, saved) { ValidationConnection.ofInstance(saved) } == expected
+        ValidationConnection.call((String) named, saved) { ValidationConnection.ofCheck(saved, NOT_MAPPED) } == expected
 
         where:
-        name                     | expected
-        'third'                  | 'third'
-        ConnectionSource.DEFAULT | null
+        named                    || expected
+        'second'                 || 'second'
+        'third'                  || 'third'
+        ConnectionSource.DEFAULT || null
+        null                     || null
     }
 
-    void 'a datastore that has no connection sources names none'() {
+    @Unroll
+    void 'a call for #described is a call for #expected'() {
+        given:
+        Datastore datastore = null
+        if (kind == 'named') {
+            Object source = answering([getName: name], ConnectionSource)
+            Object sources = answering([getDefaultConnectionSource: source], ConnectionSources)
+            datastore = (Datastore) answering([getConnectionSources: sources], Datastore, ConnectionSourcesProvider)
+        } else if (kind == 'no sources') {
+            datastore = (Datastore) answering([:], Datastore, ConnectionSourcesProvider)
+        } else if (kind == 'no provider') {
+            datastore = Stub(Datastore)
+        }
+
         expect:
-        ValidationConnection.call(Stub(Datastore), BOOK) { ValidationConnection.current() } == null
+        ValidationConnection.call(datastore, saved) { ValidationConnection.ofInstance(saved) } == expected
+
+        where:
+        described                                     | kind          | name                     || expected
+        'the datastore of the second connection'      | 'named'       | 'second'                 || 'second'
+        'the datastore of the default connection'     | 'named'       | ConnectionSource.DEFAULT || null
+        'a datastore whose connections are not there' | 'no sources'  | null                     || null
+        'a datastore that has no connections'         | 'no provider' | null                     || null
+        'no datastore'                                | 'none'        | null                     || null
     }
 
-    void 'a call made on the default connection inside a call on another one names none, and the outer one is restored'() {
+    private static Object answering(Map<String, Object> answers, Class... types) {
+        Proxy.newProxyInstance(ValidationConnectionSpec.classLoader, types, { Object proxy, Method method, Object[] args ->
+            answers[method.name]
+        } as InvocationHandler)
+    }
+
+    void 'another instance is not the instance of the call'() {
+        expect:
+        ValidationConnection.call('second', saved) { ValidationConnection.ofInstance(other) } == null
+    }
+
+    @Unroll
+    void 'the check of another instance, whose class #mapping the connection of the call, runs on #expected'() {
+        expect:
+        ValidationConnection.call('second', saved) { ValidationConnection.ofCheck(other, mapped) } == expected
+
+        where:
+        mapping               | mapped     || expected
+        'is mapped to'        | MAPPED     || 'second'
+        'is not mapped to'    | NOT_MAPPED || null
+    }
+
+    void 'the check of another instance is asked about the connection of the call'() {
+        given:
+        List<String> asked = []
+
         when:
-        List seen = ValidationConnection.callNamed('third', BOOK) {
-            [ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), BOOK) { ValidationConnection.current() },
-             ValidationConnection.current()]
+        ValidationConnection.call('second', saved) {
+            ValidationConnection.ofCheck(other, { String name -> asked << name; true } as Predicate<String>)
         }
 
         then:
-        seen == [null, 'third']
+        asked == ['second']
     }
 
-    void 'the connection is restored when the call throws'() {
+    @Unroll
+    void 'a call for #inner made inside a call for second answers #expected, and second again after it'() {
+        given:
+        Object nested = sameInstance ? saved : other
+        String during = null
+        String after = null
+
         when:
-        ValidationConnection.callNamed('second', BOOK) { throw new IllegalStateException('boom') }
-
-        then:
-        thrown(IllegalStateException)
-        ValidationConnection.current() == null
-    }
-
-    void 'a pinned call keeps its connection against the calls of the validation it runs'() {
-        when:
-        List seen = ValidationConnection.callPinned('second', BOOK) {
-            [ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), BOOK) { ValidationConnection.current() },
-             ValidationConnection.call(datastoreOf('third'), BOOK) { ValidationConnection.current() },
-             ValidationConnection.current()]
-        }
-
-        then: 'neither the default connection nor another one replaces it'
-        seen == ['second', 'second', 'second']
-
-        and: 'a call made after it is no longer pinned'
-        ValidationConnection.call(datastoreOf('third'), BOOK) { ValidationConnection.current() } == 'third'
-        ValidationConnection.current() == null
-    }
-
-    void 'a pinned call inside another one leaves the pin of the outer call in place'() {
-        when:
-        List seen = ValidationConnection.callPinned('second', BOOK) {
-            ValidationConnection.callPinned('second', BOOK) { }
-            [ValidationConnection.call(datastoreOf('third'), BOOK) { ValidationConnection.current() },
-             ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), BOOK) { ValidationConnection.current() }]
-        }
-
-        then: 'the calls the outer validation makes after the inner one are still pinned'
-        seen == ['second', 'second']
-
-        and: 'nothing stays pinned after the outer call'
-        ValidationConnection.call(datastoreOf('third'), BOOK) { ValidationConnection.current() } == 'third'
-    }
-
-    void 'a pinned call without a connection runs as an ordinary call'() {
-        expect:
-        ValidationConnection.callPinned(null, BOOK) {
-            ValidationConnection.call(datastoreOf('third'), BOOK) { ValidationConnection.current() }
-        } == 'third'
-    }
-
-    void 'a validation of another instance made inside a pinned call names its own connection, and the pinned one is restored'() {
-        when:
-        List seen = ValidationConnection.callPinned('second', BOOK) {
-            [ValidationConnection.call(datastoreOf('third'), OTHER) { ValidationConnection.current() },
-             ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), OTHER) { ValidationConnection.current() },
-             ValidationConnection.current()]
-        }
-
-        then:
-        seen == ['third', null, 'second']
-    }
-
-    void 'the pinned instance keeps its connection when it is validated again inside the validation of another one'() {
-        expect:
-        ValidationConnection.callPinned('second', BOOK) {
-            ValidationConnection.call(datastoreOf('third'), OTHER) {
-                ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), BOOK) { ValidationConnection.current() }
+        ValidationConnection.call('second', saved) {
+            ValidationConnection.call((String) inner, nested) {
+                during = ValidationConnection.ofInstance(nested)
             }
-        } == 'second'
-    }
-
-    void 'two instances pinned one inside the other keep their own connections'() {
-        when:
-        List seen = ValidationConnection.callPinned('second', BOOK) {
-            ValidationConnection.callPinned('third', OTHER) {
-                [ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), BOOK) { ValidationConnection.current() },
-                 ValidationConnection.call(datastoreOf(ConnectionSource.DEFAULT), OTHER) { ValidationConnection.current() }]
-            }
+            after = ValidationConnection.ofInstance(saved)
         }
 
         then:
-        seen == ['second', 'third']
-        ValidationConnection.call(datastoreOf('third'), BOOK) { ValidationConnection.current() } == 'third'
+        during == expected
+        after == 'second'
+
+        where:
+        inner                    | sameInstance || expected
+        'third'                  | false        || 'third'
+        'third'                  | true         || 'third'
+        ConnectionSource.DEFAULT | false        || null
+        ConnectionSource.DEFAULT | true         || null
+        null                     | false        || null
     }
 
-    private Datastore datastoreOf(String connection) {
-        ConnectionSource source = Stub(ConnectionSource) { getName() >> connection }
-        ConnectionSources sources = Stub(ConnectionSources) { getDefaultConnectionSource() >> source }
-        return Stub(TestDatastore) { getConnectionSources() >> sources }
+    void 'a call for the default connection hides the connection of the call around it from a check'() {
+        expect:
+        ValidationConnection.call('second', saved) {
+            ValidationConnection.call(ConnectionSource.DEFAULT, other) { ValidationConnection.ofCheck(saved, MAPPED) }
+        } == null
     }
 
-    interface TestDatastore extends Datastore, ConnectionSourcesProvider {
+    void 'the outer instance is not the instance of an inner call'() {
+        expect:
+        ValidationConnection.call('second', saved) {
+            ValidationConnection.call('third', other) { ValidationConnection.ofInstance(saved) }
+        } == null
+    }
+
+    @Unroll
+    void 'the connection of the call is gone after work that #outcome'() {
+        when:
+        try {
+            ValidationConnection.call('second', saved, work)
+        } catch (IllegalStateException ignored) {
+        }
+
+        then:
+        ValidationConnection.ofInstance(saved) == null
+        ValidationConnection.ofCheck(other, MAPPED) == null
+
+        where:
+        outcome   | work
+        'returns' | { 'done' }
+        'throws'  | { throw new IllegalStateException('refused') }
+    }
+
+    void 'the result of the work is returned'() {
+        expect:
+        ValidationConnection.call('second', saved) { 42 } == 42
+    }
+
+    void 'two instances that are equal are still two instances'() {
+        given:
+        String one = new String('same')
+        String two = new String('same')
+
+        expect:
+        one == two
+        ValidationConnection.call('second', one) { ValidationConnection.ofInstance(two) } == null
+    }
+
+    void 'a call on another thread does not answer for this one'() {
+        given:
+        String seenHere = 'unset'
+        Thread started = null
+
+        when:
+        ValidationConnection.call('second', saved) {
+            started = Thread.start { seenHere = ValidationConnection.ofInstance(saved) }
+            started.join()
+        }
+
+        then:
+        seenHere == null
     }
 }

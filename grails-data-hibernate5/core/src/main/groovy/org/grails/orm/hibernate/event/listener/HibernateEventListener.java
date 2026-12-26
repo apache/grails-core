@@ -115,11 +115,15 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
     }
 
     /**
-     * The connection whose session factory raised the event, so that the validation at the flush and at the commit checks that
-     * connection, as the validation of a save that names it does.
+     * The connection whose session factory raised the event: the validation at a flush or at a commit runs on the connection
+     * of the session that flushes. The name is the one the default datastore has for it. The datastore of a tenant schema
+     * is its own default, so its session factory has no name here: GORM reaches a tenant schema through the default connection.
      */
     private String connectionOf(SessionFactory sessionFactory) {
-        ConnectionSources<?, ?> sources = getDatastore().getConnectionSources();
+        ConnectionSources<?, ?> sources = getDatastore().getDatastoreForConnection(ConnectionSource.DEFAULT).getConnectionSources();
+        if (sources.getDefaultConnectionSource().getSource() == sessionFactory) {
+            return null;
+        }
         for (ConnectionSource<?, ?> source : sources.getAllConnectionSources()) {
             if (source.getSource() == sessionFactory) {
                 return source.getName();
@@ -135,14 +139,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
             EventSource session = event.getSession();
             eventListener = findEventListener(entity, (SessionFactoryImplementor) session.getSessionFactory());
             if (eventListener != null) {
-                final ClosureEventListener listener = eventListener;
-                ValidationConnection.callNamed(connectionOf(session.getSessionFactory()), entity, new Closure<Object>(this) {
-                    @Override
-                    public Object call() {
-                        listener.onSaveOrUpdate(event);
-                        return null;
-                    }
-                });
+                eventListener.onSaveOrUpdate(event);
             }
         }
     }
@@ -174,7 +171,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
             final ClosureEventListener listener = eventListener;
-            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+            evict = ValidationConnection.call(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
                 @Override
                 public Boolean call() {
                     return listener.onPreInsert(event);
@@ -189,7 +186,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
             final ClosureEventListener listener = eventListener;
-            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+            evict = ValidationConnection.call(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
                 @Override
                 public Boolean call() {
                     return listener.onPreUpdate(event);

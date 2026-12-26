@@ -61,7 +61,6 @@ import org.springframework.util.ReflectionUtils;
 import org.springframework.validation.Errors;
 
 import org.grails.datastore.gorm.GormValidateable;
-import org.grails.datastore.gorm.internal.ValidationConnection;
 import org.grails.datastore.gorm.support.BeforeValidateHelper.BeforeValidateEventTriggerCaller;
 import org.grails.datastore.gorm.support.EventTriggerCaller;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
@@ -303,7 +302,8 @@ public class ClosureEventListener implements SaveOrUpdateEventListener,
     protected boolean doValidate(Object entity) {
         boolean evict = false;
         GormValidateable validateable = (GormValidateable) entity;
-        if (!validateable.shouldSkipValidation() && !validatedOnItsConnection(validateable)) {
+        if (!validateable.shouldSkipValidation() &&
+                !validateable.validate(validateParams)) {
             evict = true;
             if (failOnErrorEnabled) {
                 Errors errors = validateable.getErrors();
@@ -312,16 +312,6 @@ public class ClosureEventListener implements SaveOrUpdateEventListener,
             }
         }
         return evict;
-    }
-
-    private boolean validatedOnItsConnection(final GormValidateable validateable) {
-        // on the connection of the session that raised the event, which the validate API of the default connection would not name
-        return ValidationConnection.callPinned(ValidationConnection.current(), validateable, new Closure<Boolean>(this) {
-            @Override
-            public Boolean call() {
-                return validateable.validate(validateParams);
-            }
-        });
     }
 
     private EventTriggerCaller buildCaller(String eventName, Class<?> domainClazz) {
