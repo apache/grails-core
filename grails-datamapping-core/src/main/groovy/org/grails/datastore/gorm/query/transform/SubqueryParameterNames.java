@@ -22,9 +22,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import org.codehaus.groovy.ast.CodeVisitorSupport;
-import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.VariableScope;
-import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
@@ -42,9 +40,9 @@ final class SubqueryParameterNames {
     private SubqueryParameterNames() {
     }
 
-    static String choose(VariableScope variableScope, Set<String> reserved, Set<String> alsoReserved) {
+    static String choose(VariableScope variableScope, Set<String> reserved) {
         String name = BASE_NAME;
-        while (reserved.contains(name) || alsoReserved.contains(name) || isDeclaredInScope(variableScope, name)) {
+        while (reserved.contains(name) || isDeclaredInScope(variableScope, name)) {
             name = name + '$';
         }
         return name;
@@ -88,25 +86,6 @@ final class SubqueryParameterNames {
                 public void visitForLoop(ForStatement forLoop) {
                     names.add(forLoop.getVariable().getName());
                     super.visitForLoop(forLoop);
-                }
-            });
-        }
-        return names;
-    }
-
-    /** The names of the parameters of the closures inside a statement, which a closure around it must not repeat. */
-    static Set<String> parameterNamesIn(Statement code) {
-        Set<String> names = new HashSet<>();
-        if (code != null) {
-            code.visit(new CodeVisitorSupport() {
-                @Override
-                public void visitClosureExpression(ClosureExpression expression) {
-                    if (expression.getParameters() != null) {
-                        for (Parameter parameter : expression.getParameters()) {
-                            names.add(parameter.getName());
-                        }
-                    }
-                    super.visitClosureExpression(expression);
                 }
             });
         }
