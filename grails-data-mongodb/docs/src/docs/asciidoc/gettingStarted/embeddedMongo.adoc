@@ -122,7 +122,8 @@ otherwise `in-memory`.
 this; the `in-memory` backend reports an error rather than discarding the data silently.
 
 |`embedded.mongodb.version`
-|The MongoDB version for backends that can choose one, such as `V8_0` for flapdoodle.
+|The MongoDB version for backends that can choose one. For flapdoodle, a release line such as
+`V8_0` or an exact version such as `9.0.9`. See <<embeddedMongoVersion,Choosing a MongoDB version>>.
 
 |`embedded.mongodb.replica-set`
 |The name of the replica set to run as, such as `rs0`. Unset, the server is standalone
@@ -132,6 +133,28 @@ unless `grails.mongodb.transactional` is `true`, which asks for one implicitly.
 |Comma separated properties that may name an embedded server. Defaults to
 `grails.mongodb.url`.
 |===
+
+[[embeddedMongoVersion]]
+==== Choosing a MongoDB version
+
+The flapdoodle backend runs MongoDB 8.0 unless `embedded.mongodb.version` asks for another one, in
+either of two ways:
+
+* A release line, such as `V7_0` or `V8_0`, runs the newest release of that line the flapdoodle
+library on the classpath knows.
+* An exact version, such as `9.0.9`, runs that release. The flapdoodle library does not need to know
+it, so a MongoDB released after the library can be used without waiting for an update of it.
+
+[source,yaml]
+----
+embedded:
+    mongodb:
+        version: 9.0.9
+----
+
+An exact version needs all three numbers. MongoDB has to offer it for the operating system the
+application runs on: MongoDB 9.0 has no build for Ubuntu 20.04, for example. The start fails with an
+error naming the download when there is none.
 
 ==== Transactions
 
