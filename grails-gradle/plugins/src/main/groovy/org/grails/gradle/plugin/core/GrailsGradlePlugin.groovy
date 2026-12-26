@@ -112,7 +112,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
     /** The plugin that compiles the pages, which are half of what a native image has to be told about. */
     private static final String GSP_PLUGIN = 'org.apache.grails.gradle.grails-gsp'
 
-    private static final String SPRING_BOOT_PLUGIN = 'org.springframework.boot'
+    protected static final String SPRING_BOOT_PLUGIN = 'org.springframework.boot'
 
     private static final String ASSET_PIPELINE_PLUGIN = 'cloud.wondrify.asset-pipeline'
 
@@ -1685,7 +1685,7 @@ ${importStatements}
      * <p>Read as a task that consumes the archive is configured, by which time the build has applied
      * its plugins and configured its archives.</p>
      */
-    private static TaskProvider<?> executableArchive(Project project) {
+    protected static TaskProvider<?> executableArchive(Project project) {
         if (project.pluginManager.hasPlugin(WAR_PLUGIN)) {
             TaskProvider<?> bootWar = project.tasks.named('bootWar')
             if (bootWar.get().enabled) {
