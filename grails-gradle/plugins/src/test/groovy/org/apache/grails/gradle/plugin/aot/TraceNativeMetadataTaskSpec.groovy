@@ -546,6 +546,34 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
             requested.containsAll(['GET /token', 'GET /cover'])
     }
 
+    void 'a trace that #outcome leaves no client of its own running in the daemon'() {
+        given:
+            TraceNativeMetadataTask task = task([path], [])
+            Set<Thread> before = clientThreads()
+
+        when:
+            try {
+                task.trace()
+            }
+            catch (GradleException ignored) {
+                assert path == '/broken'
+            }
+
+        then:
+            requested.contains("GET ${path}".toString())
+            (clientThreads() - before).empty
+
+        where:
+            path      | outcome
+            '/'       | 'succeeds'
+            '/broken' | 'fails'
+    }
+
+    /** The thread each open HTTP client has. */
+    private static Set<Thread> clientThreads() {
+        Thread.allStackTraces.keySet().findAll { it.name ==~ /HttpClient-\d+-SelectorManager/ }
+    }
+
     void 'the headers a request names follow a redirect #where'() {
         given:
             TraceNativeMetadataTask task = task([], [])

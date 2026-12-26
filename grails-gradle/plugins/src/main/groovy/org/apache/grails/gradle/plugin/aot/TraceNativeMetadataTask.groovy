@@ -262,12 +262,12 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             paths.get().each { String path -> answered << ask(path) }
         }
         finally {
-            stop(process)
-            // Closed with the run that needed it. The client owns a selector thread and an executor,
-            // and the daemon outlives the build -- so a client left open is a set of threads left
-            // running, and another set for every later build that traces again.
-            client.close()
-            client = null
+            try {
+                stop(process)
+            }
+            finally {
+                closeClients()
+            }
         }
 
         answered.each { Answer answer -> logger.lifecycle('  {}', answer.line) }
@@ -863,6 +863,22 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         }
         catch (NumberFormatException ignored) {
             null
+        }
+    }
+
+    /**
+     * Closes the clients with the run that needed them. Each owns a selector thread and an executor, and the daemon
+     * outlives the build -- so a client left open is a set of threads left running, and another set for every later
+     * build that traces again.
+     */
+    private void closeClients() {
+        try {
+            client.close()
+        }
+        finally {
+            client = null
+            clientStayingPut.close()
+            clientStayingPut = null
         }
     }
 
