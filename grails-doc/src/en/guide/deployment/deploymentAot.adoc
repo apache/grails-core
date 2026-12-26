@@ -213,6 +213,47 @@ Where the wanted form is not the fullest, name it by its `id`:
 forms = ['/book/create#bookForm']
 ----
 
+==== Finding what an image is missing
+
+An image fails where it first needs something that was not registered, so fixing one failure at a time costs a build for each. An image built with GraalVM's `--exact-reachability-metadata` can instead report what it misses and go on. Build one for that purpose only, for example when a property is given:
+
+[source,groovy]
+----
+graalvmNative {
+    binaries {
+        main {
+            if (project.hasProperty('exactMetadata')) {
+                buildArgs.add('--exact-reachability-metadata')
+            }
+        }
+    }
+}
+----
+
+Start it with `-XX:MissingRegistrationReportingMode=Warn`, make the requests the application has to answer, and read what it printed to its standard output:
+
+[source,bash]
+----
+./gradlew nativeCompile -PexactMetadata
+build/native/nativeCompile/myapp -XX:MissingRegistrationReportingMode=Warn > image.log
+
+grep -oE "Cannot .*\. To allow" image.log | sort -u |
+    grep -vE "BeanInfo'|Customizer'|groovy\.runtime\.metaclass\.|com\.oracle\.svm|views\.properties'|plugin\.(yml|groovy)'|config/application-"
+----
+
+Each report names a class, a member or a resource, and in the log it is followed by the metadata that registers it and the first lines of its stack trace. `-XX:MissingRegistrationWarnContextLines=200` prints more of them, which a call from dynamically compiled Groovy needs before the application's own code appears.
+
+A report is not always a fault. Spring, Groovy and Grails look for many classes and resources that are optional, and an image in this mode reports each one that is not registered, although the application works without it. The second `grep` leaves out the most common of these. Start with what remains of the requests that failed. It goes by names alone, so it can leave out one of your own as well, such as a `com.example.InvoiceCustomizer`: read the log without it when nothing that remains explains a failure.
+
+The report does not replace a run through the application:
+
+* `Warn` does not supply what is missing. A request that needs it still fails, and reports nothing it would have needed later, while the requests after it are answered and reported as usual. A startup that fails for it still ends the application.
+* For a class, the metadata printed is often its type alone, which lets it be looked up but not used: the next image then reports its constructor. Register the members with it, as in `{ "type": "com.example.Report", "allPublicConstructors": true, "allPublicMethods": true }`, or list the request in `grails.nativeMetadata` and trace it.
+
+Do not deploy such an image. Without `Warn` it throws an error for the optional lookups as well, and usually does not start. Without `--exact-reachability-metadata` the option reports very little, because a class that is not registered is then simply not found, and Groovy fails with an error of its own, such as `Could not find matching constructor`.
+
+NOTE: This was verified with GraalVM 25.6.5.1. An image built this way with GraalVM 25.2.4 does not start, even with `Warn`: it fails with `Grails was unable to load plugins dynamically`, because of an error in that GraalVM.
+
 ==== When the trace fails
 
 The task fails if what was recorded is not what was asked for: a request that answers with an error or a not-found, a page listed under `forms` that carries no form, a named form that is not on the page, or a form page that answered from somewhere else.
