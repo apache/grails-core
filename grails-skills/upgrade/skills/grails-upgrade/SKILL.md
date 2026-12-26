@@ -710,6 +710,13 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
   }
   ```
 
+## Data Binding: a Name With Two Indexers
+
+A request parameter or map key with two indexers, such as `columns[0][data]`, is gathered with the names that share its first indexer into a map, and that map is bound as the element at the first indexer, the way an element that the request supplies as a map is bound. Before, the value was ignored without an error.
+
+- A map that the request supplies for the same element is extended by the names with a second indexer. An element that the request supplies as anything but a map keeps its names as they were. Names are grouped only for a `List` whose elements are maps, untyped, or public beans with a public constructor without arguments, at a position from 0 up to what an `int` holds, and for a bean only when the second index names one of its properties; a name for an array, a `Set`, a `Map`, a list of lists, numbers, enums or other value types, a position that is not a whole number, or an entry that the bean has no property for, is ignored as before.
+- Search the application for forms and API clients that send names with two indexers: their values were ignored and are now written. No setting restores the previous result, because that result was that the value had no effect. Keep a property out with the include list, the exclude list or `bindable: false`.
+
 # After the Upgrade
 
 ## Verification Checklist
