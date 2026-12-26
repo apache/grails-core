@@ -68,6 +68,11 @@ class OrderBySpec extends GrailsDataTckSpec<GrailsDataCoreTckManager> {
         TestEntity.countByAgeGreaterThanEquals(40, [max: 0]) == 6
     }
 
+    def 'Test max zero returns no projected count rows'() {
+        expect:
+        new DetachedCriteria<>(TestEntity).projections { count() }.list(max: 0).empty
+    }
+
     def 'Test order by with list() method using max'() {
         when:
         def results = TestEntity.list(sort: "age", order: 'desc', max: 1)
