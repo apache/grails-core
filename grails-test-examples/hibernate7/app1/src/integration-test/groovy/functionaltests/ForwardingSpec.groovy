@@ -71,7 +71,8 @@ class ForwardingSpec extends ContainerGebSpec {
         go('/forwarding/forwardToList')
 
         then:
-        $('li', text: 'Jeff')
+        // waitFor guards against asserting on the outgoing document before the new page has loaded
+        waitFor { $('li', text: 'Jeff') }
         $('li', text: 'Zack')
         $('li', text: 'Jake')
         $('li', text: 'Betsy')
