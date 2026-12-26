@@ -34,7 +34,6 @@ import groovy.lang.Closure;
 
 import jakarta.servlet.jsp.JspException;
 import jakarta.servlet.jsp.JspTagException;
-import jakarta.servlet.jsp.JspWriter;
 import jakarta.servlet.jsp.tagext.BodyContent;
 import jakarta.servlet.jsp.tagext.BodyTagSupport;
 import jakarta.servlet.jsp.tagext.DynamicAttributes;
@@ -42,12 +41,16 @@ import jakarta.servlet.jsp.tagext.DynamicAttributes;
 import org.springframework.beans.BeanWrapper;
 import org.springframework.beans.BeanWrapperImpl;
 
+import grails.core.GrailsClass;
 import grails.util.Holders;
 import org.grails.buffer.FastStringPrintWriter;
+import org.grails.encoder.CodecFactory;
+import org.grails.encoder.Encoder;
 import org.grails.taglib.TagLibraryLookup;
 import org.grails.taglib.TagOutput;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputContextLookupHelper;
+import org.grails.taglib.encoder.OutputEncodingStack;
 
 /**
  * A tag that invokes a tag defined in a the Grails dynamic tag library. Authors of Grails tags
@@ -74,9 +77,7 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
     protected Map<String, Object> attributes = new HashMap<>();
     private FastStringPrintWriter sw;
     private PrintWriter out;
-    private JspWriter jspWriter;
-    private String tagContent;
-    private boolean bodyInvokation;
+    private Encoder tagEncoder;
 
     public JspInvokeGrailsTagLibTag() {
         bean = new BeanWrapperImpl(this);
@@ -121,7 +122,7 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
         Writer enclosingWriter = outputContext.getCurrentWriter();
         try {
             out.print(TagOutput.captureTagOutput(getTagLibraryLookup(), TagOutput.DEFAULT_NAMESPACE, getTagName(),
-                    attributes, createBody(), outputContext));
+                    attributes, createBody(outputContext), outputContext));
         }
         finally {
             // the capture leaves its own writer behind, and pageContext.getOut() may read the current writer
@@ -141,9 +142,10 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
     }
 
     /**
-     * Creates a body that returns a marker, which {@link #doAfterBody()} replaces with the content of the JSP body.
+     * Creates a body that returns a marker, which {@link #insertBodies(String)} replaces with the content of the JSP
+     * body.
      */
-    private Closure<?> createBody() {
+    private Closure<?> createBody(OutputContext outputContext) {
         return new Closure<Object>(this) {
             private static final long serialVersionUID = 1861498565854341886L;
 
@@ -156,9 +158,41 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
             public Object call(Object... args) {
                 invocationCount++;
                 invocationArgs.add(args.length > 0 ? args[0] : ZERO_ARGUMENTS);
-                return "<jsp-body-gen" + invocationCount + ">";
+                OutputEncodingStack stack = OutputEncodingStack.currentStack(outputContext);
+                tagEncoder = stack.getTaglibEncoder() != null ? stack.getTaglibEncoder() : stack.getDefaultTaglibEncoder();
+                return bodyMarker(invocationCount);
             }
         };
+    }
+
+    private static String bodyMarker(int invocation) {
+        return "<jsp-body-gen" + invocation + ">";
+    }
+
+    /**
+     * Replaces each marker with the content of its JSP body. The tag may have encoded the marker, with its own codec or
+     * by calling one, so the content gets the encoding that the marker has. A body that JSP did not evaluate is empty.
+     */
+    private String insertBodies(String content) {
+        List<Encoder> encoders = new ArrayList<>();
+        encoders.add(tagEncoder);
+        for (GrailsClass codec : Holders.getGrailsApplication().getArtefacts("Codec")) {
+            encoders.add(((CodecFactory) codec).getEncoder());
+        }
+        for (int i = 0; i < invocationArgs.size(); i++) {
+            String marker = bodyMarker(i + 1);
+            String body = i < invocationBodyContent.size() ? invocationBodyContent.get(i) : "";
+            content = content.replace(marker, body);
+            for (Encoder encoder : encoders) {
+                if (encoder != null) {
+                    String encodedMarker = String.valueOf(encoder.encode(marker));
+                    if (content.contains(encodedMarker)) {
+                        content = content.replace(encodedMarker, String.valueOf(encoder.encode(body)));
+                    }
+                }
+            }
+        }
+        return content;
     }
 
     private void setCurrentArgument() {
@@ -181,9 +215,7 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
         BodyContent b = getBodyContent();
         if (invocationCount > 0) {
             if (b != null) {
-                jspWriter = b.getEnclosingWriter();
                 invocationBodyContent.add(b.getString());
-                bodyInvokation = true;
                 b.clearBody();
             }
         }
@@ -191,30 +223,6 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
         invocationCount--;
         setCurrentArgument();
         if (invocationCount < 1) {
-            tagContent = sw.toString();
-            int i = 1;
-            StringBuilder buf = new StringBuilder();
-            for (String body : invocationBodyContent) {
-                String replaceFlag = "<jsp-body-gen" + i + ">";
-                int j = tagContent.indexOf(replaceFlag);
-                if (j > -1) {
-                    buf.append(tagContent.substring(0, j))
-                        .append(body)
-                        .append(tagContent.substring(j + replaceFlag.length(), tagContent.length()));
-                    tagContent = buf.toString();
-                    if (tagContent != null) {
-                        try {
-                            jspWriter.write(tagContent);
-                            out.close();
-                        }
-                        catch (IOException e) {
-                            throw new JspTagException("I/O error writing tag contents [" + tagContent +
-                                    "] to response out");
-                        }
-                    }
-                    buf.delete(0, buf.length());
-                }
-            }
             return SKIP_BODY;
         }
 
@@ -223,22 +231,13 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
 
     @Override
     public int doEndTag() throws JspException {
-        if (!bodyInvokation) {
-            if (tagContent == null) {
-                tagContent = sw.toString();
-            }
-
-            if (tagContent != null) {
-                try {
-                    jspWriter = pageContext.getOut();
-                    jspWriter.write(tagContent);
-                    out.close();
-                }
-                catch (IOException e) {
-                    throw new JspTagException("I/O error writing tag contents [" + tagContent +
-                            "] to response out");
-                }
-            }
+        String tagContent = insertBodies(sw.toString());
+        try {
+            pageContext.getOut().write(tagContent);
+            out.close();
+        }
+        catch (IOException e) {
+            throw new JspTagException("I/O error writing tag contents [" + tagContent + "] to response out");
         }
         return SKIP_BODY;
     }

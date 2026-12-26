@@ -23,6 +23,7 @@ import spock.lang.Specification
 import grails.artefact.Artefact
 import grails.testing.web.taglib.TagLibUnitTest
 import org.grails.plugins.web.taglib.FormTagLib
+import org.grails.plugins.web.taglib.JavascriptTagLib
 import org.grails.web.taglib.jsp.JspActionSubmitTag
 import org.grails.web.taglib.jsp.JspFormTag
 import org.grails.web.taglib.jsp.JspInvokeGrailsTagLibTag
@@ -30,7 +31,7 @@ import org.grails.web.taglib.jsp.JspInvokeGrailsTagLibTag
 class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTest<FormTagLib> {
 
     void setup() {
-        mockTagLibs(FormTagLib, JspFacadeTestTagLib)
+        mockTagLibs(FormTagLib, JavascriptTagLib, JspFacadeTestTagLib, JspFacadeHtmlTestTagLib)
         webRequest.controllerName = 'book'
     }
 
@@ -66,6 +67,52 @@ class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTe
         'method'  | 'methodTagWithoutBodyCall'
     }
 
+    void 'the body gets the encoding that #tagName applies to it, as in a GSP'() {
+        given:
+        def body = 'it\'s <i>"a & b"</i>'
+
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: tagName], body) == expected
+        applyTemplate("<g:$tagName>\${body}</g:$tagName>", [body: body]) == expected
+
+        where:
+        tagName            | expected
+        'escapeJavascript' | 'it\\u0027s \\u003ci\\u003e\\u0022a \\u0026 b\\u0022\\u003c\\u002fi\\u003e'
+        'htmlClosureTag'   | '&lt;p&gt;it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;&lt;/p&gt;'
+        'htmlMethodTag'    | '&lt;p&gt;it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;&lt;/p&gt;'
+        'encodedBodyTag'   | '<p>it&#39;s &lt;i&gt;&quot;a &amp; b&quot;&lt;/i&gt;</p>'
+    }
+
+    void 'a body that the tag marks as raw is not encoded'() {
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'rawBodyTag'], '<i>x</i>') == '&lt;p&gt;<i>x</i>&lt;/p&gt;'
+    }
+
+    void 'a tag that checks its body before it renders it keeps its output'() {
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'checkedBodyTag'], 'the body') == '<p>the body</p>'
+    }
+
+    void 'each call of the body is rendered once and in order'() {
+        given:
+        def pageContext = PageContextFactory.getCurrent()
+
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: 'repeatedBodyTag']) {
+            "[${pageContext.getAttribute('it')}]"
+        } == '<p>[1][2]</p>'
+    }
+
+    void 'a tag without a JSP body renders its body as empty'() {
+        expect:
+        renderJspTag(JspInvokeGrailsTagLibTag, [tagName: tagName]) == expected
+
+        where:
+        tagName          | expected
+        'methodTag'      | '<b name="null"></b>'
+        'htmlClosureTag' | '&lt;p&gt;&lt;/p&gt;'
+    }
+
     void 'a tag restores the output writer when it #outcome'() {
         given:
         def writer = PageContextFactory.getCurrent().getOut()
@@ -88,9 +135,13 @@ class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTe
         'fails'    | 'failingMethodTag'
     }
 
-    private String renderJspTag(Class<?> tagClass, Map<String, Object> attributes, String body = null) {
+    private String renderJspTag(Class<?> tagClass, Map<String, Object> attributes, String body) {
+        renderJspTag(tagClass, attributes) { body }
+    }
+
+    private String renderJspTag(Class<?> tagClass, Map<String, Object> attributes, Closure<?> body = null) {
         def target = new StringWriter()
-        new JspTagImpl(tagClass).doTag(target, attributes, body == null ? null : { body })
+        new JspTagImpl(tagClass).doTag(target, attributes, body)
         target.toString()
     }
 }
@@ -118,7 +169,39 @@ class JspFacadeTestTagLib {
         out << '<i/>'
     }
 
+    Closure encodedBodyTag = { attrs, body ->
+        out << '<p>' << body().encodeAsHTML() << '</p>'
+    }
+
+    Closure checkedBodyTag = { attrs, body ->
+        if (body()) {
+            out << '<p>' << body() << '</p>'
+        }
+    }
+
+    Closure repeatedBodyTag = { attrs, body ->
+        out << '<p>' << body(1) << body(2) << '</p>'
+    }
+
     def failingMethodTag(Map attrs) {
         throw new IllegalStateException('failed')
+    }
+}
+
+@Artefact('TagLib')
+class JspFacadeHtmlTestTagLib {
+
+    static defaultEncodeAs = [taglib: 'html']
+
+    Closure htmlClosureTag = { attrs, body ->
+        out << '<p>' << body() << '</p>'
+    }
+
+    def htmlMethodTag(Map attrs, Closure body) {
+        out << '<p>' << body() << '</p>'
+    }
+
+    Closure rawBodyTag = { attrs, body ->
+        out << '<p>' << raw(body()) << '</p>'
     }
 }
