@@ -27,6 +27,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
 import java.util.concurrent.TimeUnit
+import java.util.jar.JarFile
 import java.util.regex.Matcher
 import java.util.regex.Pattern
 
@@ -117,6 +118,9 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     /** How the agent is asked for, and the only way its output can be merged with what is there. */
     private static final String AGENT = 'native-image-agent'
 
+    /** Where an executable jar and an executable war have the classes of the application. */
+    private static final List<String> CLASSES_LOCATIONS = ['BOOT-INF/classes/', 'WEB-INF/classes/']
+
     /** The names the agent library goes by, one of which is beside a GraalVM's java. */
     private static final List<String> AGENT_LIBRARIES = [
             'libnative-image-agent.dylib', 'libnative-image-agent.so', 'native-image-agent.dll'
@@ -168,6 +172,10 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     @Input
     abstract Property<String> getJavaExecutable()
 
+    /**
+     * Arguments for the JVM that runs the archive. Given after {@code -Dspring.aot.enabled=true}, which an archive that
+     * holds the output of AOT processing is run with, so one that sets the same property is the one that counts.
+     */
     @Input
     abstract ListProperty<String> getJvmArguments()
 
@@ -212,6 +220,12 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         List<String> command = []
         command << java.absolutePath
         command << "-agentlib:${AGENT}=config-merge-dir=${metadata.absolutePath}".toString()
+        // An image always starts from the generated bean definitions, so what starts it any other way would record
+        // what an image never does, and miss what it does instead. Before the arguments the build gives, because
+        // the last of two values for a property is the one the JVM keeps.
+        if (holdsGeneratedDefinitions(archiveFile.get().asFile)) {
+            command << '-Dspring.aot.enabled=true'
+        }
         command.addAll(jvmArguments.get())
         command << '-jar' << archiveFile.get().asFile.absolutePath
         command << "--server.port=${port.get()}".toString()
@@ -748,6 +762,19 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
 
     private URI uriOf(String path) {
         URI.create("http://localhost:${port.get()}${path.startsWith('/') ? path : '/' + path}")
+    }
+
+    /**
+     * Whether the archive can start from generated bean definitions. That needs the class Spring Boot looks up by the
+     * name of the class it starts, and fails to start without: one generated for another main class does not do.
+     */
+    private static boolean holdsGeneratedDefinitions(File archive) {
+        new JarFile(archive).withCloseable { JarFile jar ->
+            String startClass = jar.manifest?.mainAttributes?.getValue('Start-Class')
+            startClass && CLASSES_LOCATIONS.any { String location ->
+                jar.getEntry("${location}${startClass.replace('.', '/')}__ApplicationContextInitializer.class")
+            }
+        }
     }
 
     /**

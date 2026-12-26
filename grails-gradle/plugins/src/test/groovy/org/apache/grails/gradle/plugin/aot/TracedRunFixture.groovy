@@ -148,6 +148,8 @@ class TracedRunFixture {
         File requested = new File(args[1])
         String behaviour = args.length > 2 ? args[2] : 'ok'
 
+        requested << "AOT ${System.getProperty('spring.aot.enabled')}\n"
+
         long openAt = System.currentTimeMillis() + 1500
 
         HttpServer server = HttpServer.create(new InetSocketAddress('localhost', port), 0)
