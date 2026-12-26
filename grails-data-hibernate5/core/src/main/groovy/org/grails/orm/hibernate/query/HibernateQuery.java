@@ -209,7 +209,9 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
             if (timeout != null) {
                 newCriteria.setTimeout(timeout);
             }
-            return new HibernateQuery(newCriteria, hibernateSession, entity);
+            HibernateQuery newQuery = new HibernateQuery(newCriteria, hibernateSession, entity);
+            copyProjectionsTo(newQuery);
+            return newQuery;
         });
     }
 }

@@ -755,6 +755,12 @@ public abstract class AbstractHibernateQuery extends Query {
         return hibernateProjectionList;
     }
 
+    protected void copyProjectionsTo(AbstractHibernateQuery query) {
+        if (hibernateProjectionList != null) {
+            query.hibernateProjectionList = query.new HibernateProjectionList(hibernateProjectionList);
+        }
+    }
+
     @Override
     public Query max(int max) {
         if (criteria != null)
@@ -1518,6 +1524,16 @@ public abstract class AbstractHibernateQuery extends Query {
 
         org.hibernate.criterion.ProjectionList projectionList = Projections.projectionList();
         private boolean rowCount = false;
+
+        protected HibernateProjectionList() {
+        }
+
+        protected HibernateProjectionList(HibernateProjectionList source) {
+            for (int i = 0; i < source.projectionList.getLength(); i++) {
+                projectionList.add(source.projectionList.getProjection(i));
+            }
+            rowCount = source.rowCount;
+        }
 
         public boolean isRowCount() {
             return rowCount;
