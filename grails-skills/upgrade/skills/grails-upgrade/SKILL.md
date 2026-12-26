@@ -1056,7 +1056,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 - With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
   - An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
   - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
-  - When a flush fails, every instance it updated gets its old `version` back, also one whose row was written. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+  - When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
 
 ## In-memory datastore: a block on an association that is mapped under another key
 
