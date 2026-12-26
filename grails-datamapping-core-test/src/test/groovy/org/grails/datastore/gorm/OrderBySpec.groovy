@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.gorm
 
+import grails.gorm.DetachedCriteria
+
 import org.apache.grails.data.testing.tck.domains.ChildEntity
 import org.apache.grails.data.testing.tck.domains.TestEntity
 import org.apache.grails.data.simple.core.GrailsDataCoreTckManager
@@ -58,6 +60,12 @@ class OrderBySpec extends GrailsDataTckSpec<GrailsDataCoreTckManager> {
 
         expect:
         TestEntity.findAllByAge(30, [sort: "name", offset: 1, max: 0]).empty
+    }
+
+    def 'Test max zero preserves count projection results'() {
+        expect:
+        new DetachedCriteria<>(TestEntity).count(max: 0) == 6
+        TestEntity.countByAgeGreaterThanEquals(40, [max: 0]) == 6
     }
 
     def 'Test order by with list() method using max'() {
