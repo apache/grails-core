@@ -114,12 +114,16 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             GradleRunner runner = setupTestResourceProject('native-metadata-projects')
 
         when:
-            BuildResult result = runner.withArguments(['generateNativeMetadata', '--configuration-cache', '--stacktrace']).forwardOutput().build()
+            BuildResult result = runner.withArguments(
+                    [':plugin:testClasses', 'generateNativeMetadata', '--configuration-cache', '--stacktrace']).forwardOutput().build()
             File metadata = new File(runner.projectDir, 'build/generated-resources/grails-native/META-INF/native-image/grails/reachability-metadata.json')
             List<Map> reflection = new JsonSlurper().parse(metadata).reflection as List<Map>
 
         then: 'their classes were compiled for it'
             result.task(':plugin:compileJava').outcome == TaskOutcome.SUCCESS
+
+        and: 'so were the tests beside them'
+            new File(runner.projectDir, 'plugin/build/classes/java/test/plugin/RemoteCheck.class').exists()
 
         and: 'also those reached through another project, but no tests and nothing that is not there at run time'
             reflection*.type == ['app.Shelf', 'library.Transport', 'plugin.Remote', 'plugin.Remote$Saved']
