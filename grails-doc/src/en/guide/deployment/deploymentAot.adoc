@@ -145,7 +145,7 @@ grails {
 
 The result is merged into `src/native/resources/META-INF/native-image`, alongside the source rather than under `build`, because which paths an image was built to cover is worth reviewing and worth committing. `nativeCompile` builds the image with it. A different `outputDirectory` has to be under a `META-INF/native-image` directory, which is where an image reads metadata from, and the build fails if it is not.
 
-In a build with several projects, only an application is traced. A Grails plugin builds no executable jar, so the task is skipped there, and `./gradlew traceNativeMetadata` at the root of the build traces the application.
+In a build with several projects, only an application is traced. A Grails plugin builds no executable jar unless its `bootJar` is enabled again, so the task is skipped there, and `./gradlew traceNativeMetadata` at the root of the build traces the application.
 
 `paths` are asked for. `forms` are asked for *and submitted*: the page is read, the fields the form declares are filled in, and they are posted to the action the form names. Submitting matters separately from rendering, because binding a form is a different half of the framework from rendering one — and it is the half that converts. A checkbox arrives as a string and lands on a boolean property, so a form submitted without one never asks the conversion service anything, and the image is built without the answer.
 
