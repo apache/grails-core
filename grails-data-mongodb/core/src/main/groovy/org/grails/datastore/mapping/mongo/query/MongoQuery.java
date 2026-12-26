@@ -1147,7 +1147,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
      * @param arguments The query arguments
      */
     public void setArguments(Map arguments) {
-        this.queryArguments = arguments;
+        this.queryArguments = arguments == null ? Collections.emptyMap() : arguments;
     }
 
     /**
