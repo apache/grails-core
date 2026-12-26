@@ -203,8 +203,7 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
         }
 
         private String encodeBody(String body) {
-            // the encoding state belongs to the instance, and one body can have several markers
-            Object encoded = new String(body);
+            Object encoded = body;
             for (Encoder encoder : encoders) {
                 encoded = encoder.encode(encoded);
             }
