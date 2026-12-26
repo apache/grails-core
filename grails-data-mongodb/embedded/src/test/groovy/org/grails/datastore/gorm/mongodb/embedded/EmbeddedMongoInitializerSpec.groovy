@@ -530,7 +530,7 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         then: 'the constant it needed, rather than a download that fails halfway'
         IllegalStateException e = thrown()
-        e.message.contains('is not a Version.Main constant')
+        e.message.contains('is neither a Version.Main constant nor an exact version')
         e.message.contains('V8_0')
 
         and:

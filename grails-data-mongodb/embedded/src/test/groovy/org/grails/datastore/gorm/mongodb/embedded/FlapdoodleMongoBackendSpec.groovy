@@ -18,6 +18,11 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded
 
+import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoClients
+
+import org.bson.Document
+
 import spock.lang.Specification
 
 /**
@@ -41,16 +46,49 @@ class FlapdoodleMongoBackendSpec extends Specification {
         backend.isAvailable()
     }
 
-    void 'starting with an unrecognised version fails before any mongod is started'() {
-        given: 'a version string that is not a Version.Main constant'
-        EmbeddedMongoSettings settings = new EmbeddedMongoSettings(0, 'not-a-real-version', null)
+    void 'starting with the unrecognised version #version fails before any mongod is started'() {
+        given: 'a version string that is neither a Version.Main constant nor an exact version'
+        EmbeddedMongoSettings settings = new EmbeddedMongoSettings(0, version, null)
 
         when:
         backend.start(settings)
 
         then:
         IllegalStateException ex = thrown(IllegalStateException)
-        ex.message == "${EmbeddedMongoInitializer.VERSION}=not-a-real-version is not a Version.Main constant. " +
-                'Use a name such as V8_0 or V7_0.'
+        ex.message == "${EmbeddedMongoInitializer.VERSION}=$version is neither a Version.Main constant nor an exact version. " +
+                'Use a name such as V8_0 or V7_0, or a full version number such as 9.0.9.'
+
+        where:
+        version << ['not-a-real-version', '9.0', '9', '9.0.x']
+    }
+
+    void 'MongoDB #version is run when asked for by its number'() {
+        when:
+        RunningEmbeddedMongo running = backend.start(new EmbeddedMongoSettings(port, version, null, replicaSet))
+        MongoClient client = MongoClients.create("mongodb://$running.host:$running.port")
+        client.getDatabase('bookstore').getCollection('books').insertOne(new Document('title', 'Grails in Action'))
+
+        then:
+        client.getDatabase('admin').runCommand(new Document('buildInfo', 1)).version == version
+        client.getDatabase('admin').runCommand(new Document('hello', 1)).setName == replicaSet
+        client.getDatabase('bookstore').getCollection('books').countDocuments() == 1
+
+        cleanup:
+        client?.close()
+        running?.stop()
+
+        where: 'the first is a release flapdoodle lists, the second is one it has no line for'
+        version  | port  | replicaSet
+        '8.0.23' | 27967 | null
+        '9.0.9'  | 27966 | 'rs0'
+    }
+
+    void 'a release MongoDB does not offer for this platform is reported as such'() {
+        when:
+        backend.start(new EmbeddedMongoSettings(27965, '9.0.999', null))
+
+        then: 'rather than as a port something else is using'
+        IllegalStateException ex = thrown(IllegalStateException)
+        ex.message.startsWith("${EmbeddedMongoInitializer.VERSION}=9.0.999 could not be downloaded")
     }
 }

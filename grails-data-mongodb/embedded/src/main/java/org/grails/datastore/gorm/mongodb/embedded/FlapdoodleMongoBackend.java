@@ -22,15 +22,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.regex.Pattern;
 
 import de.flapdoodle.embed.mongo.commands.ImmutableMongodArguments;
 import de.flapdoodle.embed.mongo.commands.MongodArguments;
 import de.flapdoodle.embed.mongo.commands.ServerAddress;
 import de.flapdoodle.embed.mongo.config.Net;
 import de.flapdoodle.embed.mongo.config.Storage;
+import de.flapdoodle.embed.mongo.distribution.IFeatureAwareVersion;
 import de.flapdoodle.embed.mongo.distribution.Version;
+import de.flapdoodle.embed.mongo.distribution.Versions;
 import de.flapdoodle.embed.mongo.transitions.ImmutableMongod;
 import de.flapdoodle.embed.mongo.transitions.Mongod;
+import de.flapdoodle.embed.mongo.transitions.PackageOfCommandDistribution;
 import de.flapdoodle.embed.mongo.transitions.RunningMongodProcess;
 import de.flapdoodle.embed.mongo.types.DatabaseDir;
 import de.flapdoodle.reverse.TransitionWalker;
@@ -65,6 +69,9 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     private static final String DEFAULT_VERSION = "V8_0";
 
+    /** The number of one release, such as {@code 9.0.9} or {@code 9.1.0-rc0}. */
+    private static final Pattern EXACT_VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+(-rc\\d+)?");
+
     /** What runs {@code replSetInitiate}, which only a driver can send. */
     private static final String MONGO_CLIENTS_CLASS = "com.mongodb.client.MongoClients";
 
@@ -85,17 +92,13 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     public RunningEmbeddedMongo start(EmbeddedMongoSettings settings) {
         String versionName = settings.getVersion() != null ? settings.getVersion() : DEFAULT_VERSION;
 
-        Version.Main version;
-        try {
-            version = Version.Main.valueOf(versionName);
-        }
-        catch (IllegalArgumentException ex) {
-            throw new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
-                    " is not a Version.Main constant. Use a name such as V8_0 or V7_0.", ex);
-        }
+        IFeatureAwareVersion version = versionNamed(versionName);
 
         ImmutableMongod mongod = Mongod.instance()
-                .withNet(Start.to(Net.class).initializedWith(Net.of("localhost", settings.getPort(), false)));
+                .withNet(Start.to(Net.class).initializedWith(Net.of("localhost", settings.getPort(), false)))
+                .withPackageOfDistribution(PackageOfCommandDistribution.builder()
+                        .commandPackageResolver(ExactVersionPackageResolver::new)
+                        .build());
 
         ImmutableMongodArguments arguments = MongodArguments.defaults();
         if (settings.isPersistent()) {
@@ -110,7 +113,50 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         }
         mongod = mongod.withMongodArguments(Start.to(MongodArguments.class).initializedWith(arguments));
 
-        return new RunningMongod(this, mongod, version, settings.getReplicaSet());
+        try {
+            return new RunningMongod(this, mongod, version, settings.getReplicaSet());
+        }
+        catch (RuntimeException ex) {
+            String failedDownload = failedDownload(ex);
+            if (failedDownload == null) {
+                throw ex;
+            }
+            throw new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    " could not be downloaded. Either MongoDB does not offer it for this platform or its " +
+                    "download server cannot be reached: " + failedDownload, ex);
+        }
+    }
+
+    /**
+     * What flapdoodle says of a download that failed, or null when something else went wrong. It has
+     * no exception of its own for this. Left to the caller, the failure would be reported as a port
+     * that is already in use, which is the usual reason a server does not start.
+     */
+    private static String failedDownload(RuntimeException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause.getMessage() != null && cause.getMessage().startsWith("could not download ")) {
+                return cause.getMessage();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A version is either the name flapdoodle has for a release line, which is the newest release of
+     * that line it knows, or the exact number of a release, which it need not know.
+     */
+    private static IFeatureAwareVersion versionNamed(String versionName) {
+        if (EXACT_VERSION.matcher(versionName).matches()) {
+            return Versions.withFeatures(de.flapdoodle.embed.process.distribution.Version.of(versionName));
+        }
+        try {
+            return Version.Main.valueOf(versionName);
+        }
+        catch (IllegalArgumentException ex) {
+            throw new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    " is neither a Version.Main constant nor an exact version. Use a name such as V8_0 or V7_0, " +
+                    "or a full version number such as 9.0.9.", ex);
+        }
     }
 
     /**
@@ -157,7 +203,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
         private final FlapdoodleMongoBackend backend;
 
-        private final Version.Main version;
+        private final IFeatureAwareVersion version;
 
         private final String replicaSet;
 
@@ -166,7 +212,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         private final ServerAddress address;
 
         private RunningMongod(FlapdoodleMongoBackend backend, ImmutableMongod mongod,
-                Version.Main version, String replicaSet) {
+                IFeatureAwareVersion version, String replicaSet) {
             this.backend = backend;
             this.mongod = mongod;
             this.version = version;
