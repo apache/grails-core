@@ -60,9 +60,54 @@ class ControllerLogMessagesSpec extends Specification {
                 ['Registering controller: namespace=admin, name=shelved, plugin=null, actions=[index]']
     }
 
+    void 'both messages name the plugin of the domain class a controller was generated for, here #plugin'() {
+        given: 'a controller that does not name it, as the one @Resource generates does not'
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass('package grails.rest\n@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface Resource { }')
+        loader.parseClass("package shelves\n${annotations}\nclass Shelf { }")
+        Class<?> controller = loader.parseClass('package shelves\nclass ShelfController { @grails.web.Action def index() { [:] } }')
+        GrailsApplication application = new DefaultGrailsApplication([controller] as Class[], loader)
+        application.initialise()
+
+        when:
+        new GrailsControllerUrlMappings(application, Mock(UrlMappings))
+        invoke(new DefaultGrailsControllerClass(controller), 'index')
+
+        then:
+        registrations.events*.formattedMessage ==
+                ["Registering controller: namespace=null, name=shelf, plugin=${plugin}, actions=[index]"]
+        invocations.events*.formattedMessage ==
+                ["Invoking controller: namespace=null, name=shelf, plugin=${plugin}, action=[index]"]
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where: 'a controller written for a domain class of a plugin is not one of the plugin'
+        annotations                                                                              | plugin
+        "@grails.rest.Resource @grails.plugins.metadata.GrailsPlugin(name='lib', version='1')"   | 'lib'
+        '@grails.rest.Resource'                                                                  | null
+        "@grails.plugins.metadata.GrailsPlugin(name='lib', version='1')"                         | null
+    }
+
     void 'a controller is named in the same way as one of its actions is invoked, also as the default action'() {
         given:
         GrailsControllerClass controllerClass = new DefaultGrailsControllerClass(ShelvedController)
+
+        when:
+        invoke(controllerClass, action)
+
+        then:
+        invocations.events*.formattedMessage ==
+                ['Invoking controller: namespace=admin, name=shelved, plugin=null, action=[index]']
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        action << ['index', null]
+    }
+
+    private void invoke(GrailsControllerClass controllerClass, String action) {
         GrailsControllerUrlMappingInfo info = Mock(GrailsControllerUrlMappingInfo) {
             getControllerClass() >> controllerClass
             getActionName() >> action
@@ -70,19 +115,7 @@ class ControllerLogMessagesSpec extends Specification {
         MockHttpServletRequest request = new MockHttpServletRequest(new MockServletContext())
         MockHttpServletResponse response = new MockHttpServletResponse()
         WebUtils.storeGrailsWebRequest(new GrailsWebRequest(request, response, request.servletContext))
-
-        when:
         new UrlMappingsInfoHandlerAdapter().handle(request, response, info)
-
-        then:
-        invocations.events*.formattedMessage ==
-                ['Invoking controller: namespace=admin, name=shelved, plugin=null, action=index']
-
-        cleanup:
-        RequestContextHolder.resetRequestAttributes()
-
-        where:
-        action << ['index', null]
     }
 }
 

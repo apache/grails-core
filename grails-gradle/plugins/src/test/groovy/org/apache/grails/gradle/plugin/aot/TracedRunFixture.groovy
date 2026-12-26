@@ -256,7 +256,7 @@ class TracedRunFixture {
     private static void saysItInvokes(String path) {
         String controller = path == '/shelf' ? 'namespace=admin, name=shelf' : 'namespace=null, name=book'
         String action = [('/'): 'index', ('/save'): 'save', ('/shelf'): 'list'][path]
-        debug('UrlMappingsInfoHandlerAdapter', "Invoking controller: ${controller}, plugin=null, action=${action}")
+        debug('UrlMappingsInfoHandlerAdapter', "Invoking controller: ${controller}, plugin=null, action=[${action}]")
     }
 
     /** What a Grails application prints of a debug message: nothing, unless it was started with that logger at debug. */

@@ -50,7 +50,7 @@ final class TracedActions {
             /Registering controller: namespace=([^,]*), name=([^,]*), plugin=null, actions=\[([^\]]*)]/)
 
     private static final Pattern INVOKED = Pattern.compile(
-            /Invoking controller: namespace=([^,]*), name=([^,]*), plugin=null, action=(\p{javaJavaIdentifierPart}+)/)
+            /Invoking controller: namespace=([^,]*), name=([^,]*), plugin=null, action=\[([^\]]*)]/)
 
     /** What is printed for every action that is run, those of plugins included. */
     private static final String INVOKING = 'Invoking controller: namespace='

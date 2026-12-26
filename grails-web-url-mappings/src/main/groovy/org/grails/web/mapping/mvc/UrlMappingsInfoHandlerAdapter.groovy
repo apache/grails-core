@@ -141,7 +141,7 @@ class UrlMappingsInfoHandlerAdapter implements HandlerAdapter, ApplicationContex
                 request.setAttribute(GrailsApplicationAttributes.CONTROLLER, controller)
                 // Names the controller as AbstractGrailsControllerUrlMappings does when it registers one. The Gradle
                 // plugin's traceNativeMetadata reads both messages to say which actions a trace did not run.
-                log.debug('Invoking controller: namespace={}, name={}, plugin={}, action={}', controllerClass.namespace, controllerClass.logicalPropertyName, controllerClass.pluginName, action)
+                log.debug('Invoking controller: namespace={}, name={}, plugin={}, action=[{}]', controllerClass.namespace, controllerClass.logicalPropertyName, ControllerOwner.pluginOf(controllerClass), action)
                 Object result = null
                 def obsRegistry = this.observationRegistry
                 if (obsRegistry == null || obsRegistry.isNoop()) {

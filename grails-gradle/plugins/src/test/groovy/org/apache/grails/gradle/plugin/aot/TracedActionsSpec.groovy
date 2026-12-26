@@ -41,8 +41,8 @@ class TracedActionsSpec extends Specification {
             TracedActions actions = printed(
                     'Registering controller: namespace=null, name=book, plugin=null, actions=[show, save, index]',
                     'Registering controller: namespace=null, name=author, plugin=null, actions=[index]',
-                    'Invoking controller: namespace=null, name=book, plugin=null, action=index',
-                    'Invoking controller: namespace=null, name=book, plugin=null, action=index')
+                    'Invoking controller: namespace=null, name=book, plugin=null, action=[index]',
+                    'Invoking controller: namespace=null, name=book, plugin=null, action=[index]')
 
         then: 'in an order that does not change from one trace to the next'
             actions.total == 4
@@ -55,7 +55,7 @@ class TracedActionsSpec extends Specification {
             TracedActions actions = printed(
                     'Registering controller: namespace=null, name=book, plugin=null, actions=[index]',
                     'Registering controller: namespace=admin, name=book, plugin=null, actions=[index]',
-                    'Invoking controller: namespace=null, name=book, plugin=null, action=index')
+                    'Invoking controller: namespace=null, name=book, plugin=null, action=[index]')
 
         then:
             actions.total == 2
@@ -88,12 +88,22 @@ class TracedActionsSpec extends Specification {
         when:
             TracedActions actions = printed(
                     '[Registering controller: namespace=null, name=book, plugin=null, actions=[index, save$draft]]',
-                    '[Invoking controller: namespace=null, name=book, plugin=null, action=index]',
-                    '"Invoking controller: namespace=null, name=book, plugin=null, action=save$draft"}')
+                    '[Invoking controller: namespace=null, name=book, plugin=null, action=[index]]',
+                    '"Invoking controller: namespace=null, name=book, plugin=null, action=[save$draft]"}')
 
         then:
             actions.total == 2
             actions.missed.isEmpty()
+    }
+
+    void 'an action named as the URL converter of the application names it is read whole'() {
+        when:
+            TracedActions actions = printed(
+                    'Registering controller: namespace=null, name=book, plugin=null, actions=[show, show-book]',
+                    'Invoking controller: namespace=null, name=book, plugin=null, action=[show-book]')
+
+        then:
+            actions.missed == [book: ['show'] as Set]
     }
 
     void 'whether the application printed what it ran is known, also when that was an action of a plugin'() {
@@ -103,7 +113,7 @@ class TracedActionsSpec extends Specification {
         where:
             more                                                                                 | known
             []                                                                                   | false
-            ['Invoking controller: namespace=null, name=login, plugin=security, action=auth']   | true
+            ['Invoking controller: namespace=null, name=login, plugin=security, action=[auth]']   | true
     }
 
     void 'an application that printed neither message has no known actions'() {
