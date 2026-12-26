@@ -745,7 +745,8 @@ public abstract class BsonQuery extends Query {
         int dot = propertyName == null ? -1 : propertyName.indexOf('.');
         if (dot > 0) {
             PersistentProperty first = entity.getPropertyByName(propertyName.substring(0, dot));
-            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection)) {
+            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection) &&
+                    !isFieldOfAnotherProperty(entity, first)) {
                 PersistentEntity associated = ((Association) first).getAssociatedEntity();
                 if (associated != null) {
                     String rest = propertyName.substring(dot + 1);
@@ -769,6 +770,19 @@ public abstract class BsonQuery extends Query {
                 }
             }
         }
+    }
+
+    /**
+     * A mapping can store the association under another field and give its name to another property, such as an embedded
+     * value. The dotted name then reaches the field of that property.
+     */
+    private static boolean isFieldOfAnotherProperty(PersistentEntity entity, PersistentProperty association) {
+        for (PersistentProperty property : entity.getPersistentProperties()) {
+            if (property != association && association.getName().equals(MappingUtils.getTargetKey(property))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     protected static String getPropertyName(PersistentEntity entity, String propertyName) {

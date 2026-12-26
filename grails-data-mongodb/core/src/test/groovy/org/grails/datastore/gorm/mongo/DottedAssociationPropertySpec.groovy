@@ -33,7 +33,7 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder])
     }
 
     private void seed() {
@@ -181,6 +181,24 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         DottedMember.createCriteria().get { eq('name', 'Ann'); order('team.name') }.name == 'Ann'
     }
 
+    @Unroll
+    void 'a name that another property maps to a field of the document reaches that field: #query'() {
+        given: 'the association team is stored as teamKey, and the embedded value snapshot as team'
+        new DottedHolder(label: 'h', team: new DottedTeam(name: 'blue').save(failOnError: true),
+                snapshot: new DottedSnapshot(name: 'red')).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        run() == expected
+
+        where:
+        query                        | expected | run
+        'a count of eq'              | 1        | { DottedHolder.createCriteria().count { eq('team.name', 'red') } }
+        'a count of ne'              | 0        | { DottedHolder.createCriteria().count { ne('team.name', 'red') } }
+        'a count of a detached one'  | 1        | { new DetachedCriteria(DottedHolder).build { eq('team.name', 'red') }.count() }
+        'a projection'               | ['h']    | { DottedHolder.createCriteria().list { eq('team.name', 'red'); projections { property('label') } } }
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -264,4 +282,23 @@ class DottedDog {
     String name
 
     static belongsTo = [owner: DottedOwner]
+}
+
+@Entity
+class DottedHolder {
+
+    String label
+    DottedTeam team
+    DottedSnapshot snapshot
+
+    static embedded = ['snapshot']
+    static mapping = {
+        team field: 'teamKey'
+        snapshot field: 'team'
+    }
+}
+
+class DottedSnapshot {
+
+    String name
 }
