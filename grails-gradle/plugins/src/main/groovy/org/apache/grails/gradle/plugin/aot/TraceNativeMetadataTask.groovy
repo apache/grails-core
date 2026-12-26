@@ -278,6 +278,12 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
                     'some, those the trace did not run are not known')
             return
         }
+        if (!actions.invocationsPrinted) {
+            logger.lifecycle('The application did not print that it ran any controller action. Either the trace reached ' +
+                    'none of its {}, or its logging keeps that from the console, so those it did not run are not known',
+                    actions.total)
+            return
+        }
         Map<String, Set<String>> missed = actions.missed
         if (!missed) {
             logger.lifecycle('The trace ran every one of the {} controller actions of the application', actions.total)

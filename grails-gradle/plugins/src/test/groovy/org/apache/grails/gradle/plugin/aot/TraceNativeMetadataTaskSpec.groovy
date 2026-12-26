@@ -149,6 +149,19 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
             !printed.contains('did not run')
     }
 
+    void 'an application that does not say what it ran is not reported as missing every action'() {
+        given: 'one whose logging keeps only that from the console'
+            TraceNativeMetadataTask task = task(['/', '/save', '/shelf'], [], 'silentActions')
+
+        when:
+            String printed = printedBy { task.trace() }
+
+        then:
+            printed.contains('none of its 3')
+            !printed.contains('did not run 3')
+            !printed.contains('ran every one')
+    }
+
     void 'an application that does not say what its actions are is not reported as covered'() {
         given:
             TraceNativeMetadataTask task = task(['/'], [])

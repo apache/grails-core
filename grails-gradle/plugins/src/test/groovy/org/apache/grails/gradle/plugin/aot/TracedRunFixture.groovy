@@ -243,7 +243,7 @@ class TracedRunFixture {
             }
         }
         server.start()
-        if (behaviour == 'actions') {
+        if (behaviour in ['actions', 'silentActions']) {
             debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=null, name=book, plugin=null, actions=[save, index]')
             debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=admin, name=shelf, plugin=null, actions=[list]')
             debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=null, name=login, plugin=security, actions=[auth]')

@@ -232,7 +232,7 @@ It is a list of what is missing and not a measure of what is covered:
 * A URL mapped to a view, a redirect, or anything other than a controller is not named, and neither are the controllers of plugins, those developed in the same build included.
 * It is about this trace alone. What earlier traces recorded is still in the metadata.
 
-The names are read from what the application logs, for which the trace starts it with two loggers of the framework at `debug`. An application whose logging configuration keeps those messages from the console is traced as before, and the trace says that it cannot tell.
+The names are read from what the application logs, for which the trace starts it with two loggers of the framework at `debug`. An application whose logging configuration keeps those messages from the console is traced as before, and the trace says that it cannot tell. It says so too when no request reached a controller at all.
 
 ==== When the trace fails
 

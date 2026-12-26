@@ -84,6 +84,28 @@ class TracedActionsSpec extends Specification {
             actions.missed == [book: ['index'] as Set]
     }
 
+    void 'what a console pattern puts around a message is not taken for a part of the action'() {
+        when:
+            TracedActions actions = printed(
+                    '[Registering controller: namespace=null, name=book, plugin=null, actions=[index, save$draft]]',
+                    '[Invoking controller: namespace=null, name=book, plugin=null, action=index]',
+                    '"Invoking controller: namespace=null, name=book, plugin=null, action=save$draft"}')
+
+        then:
+            actions.total == 2
+            actions.missed.isEmpty()
+    }
+
+    void 'whether the application printed what it ran is known, also when that was an action of a plugin'() {
+        expect:
+            printed('Registering controller: namespace=null, name=book, plugin=null, actions=[index]', *more).invocationsPrinted == known
+
+        where:
+            more                                                                                 | known
+            []                                                                                   | false
+            ['Invoking controller: namespace=null, name=login, plugin=security, action=auth']   | true
+    }
+
     void 'an application that printed neither message has no known actions'() {
         expect:
             printed('Started Application in 0.05 seconds').total == 0

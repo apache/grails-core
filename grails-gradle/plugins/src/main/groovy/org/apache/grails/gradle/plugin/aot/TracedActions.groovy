@@ -50,16 +50,24 @@ final class TracedActions {
             /Registering controller: namespace=([^,]*), name=([^,]*), plugin=null, actions=\[([^\]]*)]/)
 
     private static final Pattern INVOKED = Pattern.compile(
-            /Invoking controller: namespace=([^,]*), name=([^,]*), plugin=null, action=([^\s",]+)/)
+            /Invoking controller: namespace=([^,]*), name=([^,]*), plugin=null, action=(\p{javaJavaIdentifierPart}+)/)
+
+    /** What is printed for every action that is run, those of plugins included. */
+    private static final String INVOKING = 'Invoking controller: namespace='
 
     /** The actions of each controller, by the controller's name with its namespace before it. */
     private final Map<String, Set<String>> registered = new TreeMap<>()
 
     private final Map<String, Set<String>> invoked = [:]
 
+    /** Whether the application printed that it ran any action, without which nothing says what it did not run. */
+    final boolean invocationsPrinted
+
     /** What the run printed, read once the run has ended. */
     TracedActions(File log) {
+        boolean printed = false
         log.eachLine(StandardCharsets.UTF_8.name()) { String line ->
+            printed |= line.contains(INVOKING)
             Matcher registration = REGISTERED.matcher(line)
             if (registration.find()) {
                 add(registered, registration, registration.group(3).tokenize(', '))
@@ -69,6 +77,7 @@ final class TracedActions {
                 add(invoked, invocation, [invocation.group(3)])
             }
         }
+        invocationsPrinted = printed
     }
 
     /** How many actions the application has, or 0 where it has none or did not print them. */
