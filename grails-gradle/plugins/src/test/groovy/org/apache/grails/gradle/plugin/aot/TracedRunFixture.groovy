@@ -172,6 +172,9 @@ class TracedRunFixture {
             if (!(method in ['GET', 'POST'])) {
                 requested << "HEADERS ${exchange.requestHeaders.getFirst('Content-Type')} ${exchange.requestHeaders.getFirst('Accept')}\n"
             }
+            if (behaviour == 'actions') {
+                saysItInvokes(path)
+            }
             boolean signedIn = exchange.requestHeaders.getFirst('Cookie')?.contains('session=in')
 
             int status = 200
@@ -240,8 +243,27 @@ class TracedRunFixture {
             }
         }
         server.start()
+        if (behaviour == 'actions') {
+            debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=null, name=book, plugin=null, actions=[save, index]')
+            debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=admin, name=shelf, plugin=null, actions=[list]')
+            debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=null, name=login, plugin=security, actions=[auth]')
+        }
         println 'Started Application in 0.05 seconds'
         System.out.flush()
         new CountDownLatch(1).await()
+    }
+
+    private static void saysItInvokes(String path) {
+        String controller = path == '/shelf' ? 'namespace=admin, name=shelf' : 'namespace=null, name=book'
+        String action = [('/'): 'index', ('/save'): 'save', ('/shelf'): 'list'][path]
+        debug('UrlMappingsInfoHandlerAdapter', "Invoking controller: ${controller}, plugin=null, action=${action}")
+    }
+
+    /** What a Grails application prints of a debug message: nothing, unless it was started with that logger at debug. */
+    private static void debug(String logger, String message) {
+        if (System.getenv('TRACED_ARGUMENTS').contains("--logging.level.org.grails.web.mapping.mvc.${logger}=debug")) {
+            println "DEBUG 1 --- [main] ${logger} : ${message}"
+            System.out.flush()
+        }
     }
 }

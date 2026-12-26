@@ -168,6 +168,8 @@ abstract class AbstractGrailsControllerUrlMappings implements UrlMappings {
         if (urlConverter != null) {
             controller.registerUrlConverter(urlConverter)
         }
+        // Read by the Gradle plugin's traceNativeMetadata, with what UrlMappingsInfoHandlerAdapter logs, to say which
+        // actions a trace did not run
         log.debug('Registering controller: namespace={}, name={}, plugin={}, actions={}', controller.namespace, controller.logicalPropertyName, controller.pluginName, controller.actions)
         synchronized (registeredControllers) {
             registeredControllers.put(controller.fullName, controller)

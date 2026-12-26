@@ -21,6 +21,7 @@ package org.grails.web.mapping.mvc
 import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileStatic
+import groovy.util.logging.Slf4j
 
 import io.micrometer.observation.Observation
 import io.micrometer.observation.ObservationRegistry
@@ -53,6 +54,7 @@ import org.grails.web.util.WebUtils
  * @author Graeme Rocher
  * @since 3.0
  */
+@Slf4j
 @CompileStatic
 class UrlMappingsInfoHandlerAdapter implements HandlerAdapter, ApplicationContextAware {
 
@@ -137,6 +139,9 @@ class UrlMappingsInfoHandlerAdapter implements HandlerAdapter, ApplicationContex
                 }
                 webRequest.controllerNamespace = controllerClass.namespace
                 request.setAttribute(GrailsApplicationAttributes.CONTROLLER, controller)
+                // Names the controller as AbstractGrailsControllerUrlMappings does when it registers one. The Gradle
+                // plugin's traceNativeMetadata reads both messages to say which actions a trace did not run.
+                log.debug('Invoking controller: namespace={}, name={}, plugin={}, action={}', controllerClass.namespace, controllerClass.logicalPropertyName, controllerClass.pluginName, action)
                 Object result = null
                 def obsRegistry = this.observationRegistry
                 if (obsRegistry == null || obsRegistry.isNoop()) {

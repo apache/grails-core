@@ -215,6 +215,7 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         command.addAll(jvmArguments.get())
         command << '-jar' << archiveFile.get().asFile.absolutePath
         command << "--server.port=${port.get()}".toString()
+        command.addAll(TracedActions.ARGUMENTS)
 
         File output = new File(temporaryDir, 'trace.log')
         Process process = new ProcessBuilder(command)
@@ -264,6 +265,29 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         }
         logger.lifecycle('Traced {} forms, {} requests and {} paths into {}',
                 forms.get().size(), requests.get().size(), paths.get().size(), metadata)
+        reportMissedActions(new TracedActions(output))
+    }
+
+    /**
+     * Says which of the application's actions nothing in the trace ran. A warning rather than a failure, because an
+     * application can have actions it does not want traced, such as one that calls another service.
+     */
+    private void reportMissedActions(TracedActions actions) {
+        if (!actions.total) {
+            logger.lifecycle('The application did not print the actions of any controller of its own, so if it has ' +
+                    'some, those the trace did not run are not known')
+            return
+        }
+        Map<String, Set<String>> missed = actions.missed
+        if (!missed) {
+            logger.lifecycle('The trace ran every one of the {} controller actions of the application', actions.total)
+            return
+        }
+        int left = (int) missed.values().sum(0) { Set<String> names -> names.size() }
+        logger.warn('The trace did not run {} of the {} controller actions of the application. An image can fail on ' +
+                'those that no earlier trace ran either. List requests that reach them in grails.nativeMetadata:\n{}',
+                left, actions.total,
+                missed.collect { String controller, Set<String> names -> "  ${controller}: ${names.join(', ')}" }.join('\n'))
     }
 
     /** What one request recorded, and whether it recorded the thing it was asked for. */

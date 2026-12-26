@@ -213,6 +213,27 @@ Where the wanted form is not the fullest, name it by its `id`:
 forms = ['/book/create#bookForm']
 ----
 
+==== What the trace did not run
+
+When it is done, the trace names the controller actions of the application that nothing in it ran, those a controller inherits included:
+
+[source]
+----
+The trace did not run 3 of the 12 controller actions of the application. An image can fail on those that no earlier trace ran either. List requests that reach them in grails.nativeMetadata:
+  admin/report: export
+  book: delete, update
+----
+
+A controller in a namespace is named with it, as `admin/report` is. An action an interceptor kept a request from has not run, and one that was forwarded to has. This is a warning and does not fail the build, since an application can have actions it does not want traced, such as one that takes a payment.
+
+It is a list of what is missing and not a measure of what is covered:
+
+* An action that ran is not named, although only the branches its request took were recorded.
+* A URL mapped to a view, a redirect, or anything other than a controller is not named, and neither are the controllers of plugins, those developed in the same build included.
+* It is about this trace alone. What earlier traces recorded is still in the metadata.
+
+The names are read from what the application logs, for which the trace starts it with two loggers of the framework at `debug`. An application whose logging configuration keeps those messages from the console is traced as before, and the trace says that it cannot tell.
+
 ==== When the trace fails
 
 The task fails if what was recorded is not what was asked for: a request that answers with an error or a not-found, a page listed under `forms` that carries no form, a named form that is not on the page, or a form page that answered from somewhere else.

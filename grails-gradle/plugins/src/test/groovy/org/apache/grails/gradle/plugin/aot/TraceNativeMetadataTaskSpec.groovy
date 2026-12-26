@@ -31,7 +31,12 @@ import org.apache.commons.validator.routines.RegexValidator
 import org.apache.commons.validator.routines.UrlValidator
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.internal.logging.events.LogEvent
+import org.gradle.internal.logging.events.OutputEvent
+import org.gradle.internal.logging.events.OutputEventListener
+import org.gradle.internal.logging.slf4j.OutputEventListenerBackedLoggerContext
 import org.gradle.testfixtures.ProjectBuilder
+import org.slf4j.LoggerFactory
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -82,6 +87,7 @@ class TraceNativeMetadataTaskSpec extends Specification {
         new File(home, 'lib/libnative-image-agent.dylib').text = 'stands in for the agent'
         File script = new File(home, 'bin/java')
         script.text = """#!/bin/sh
+export TRACED_ARGUMENTS="\$*"
 port=""
 for arg in "\$@"; do
   case "\$arg" in
@@ -116,6 +122,62 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
         then: 'the agent records what ran, so what is not asked for is not in the image'
             requested.contains('GET /')
             requested.contains('GET /login')
+    }
+
+    void 'the actions nothing in the trace ran are named'() {
+        given: 'an application whose home page is one of its three actions'
+            TraceNativeMetadataTask task = task(['/'], [], 'actions')
+
+        when:
+            String printed = printedBy { task.trace() }
+
+        then: 'without failing the trace'
+            noExceptionThrown()
+            printed.contains('did not run 2 of the 3 controller actions')
+            printed.contains('  admin/shelf: list\n  book: save')
+    }
+
+    void 'a trace that ran every action says so'() {
+        given:
+            TraceNativeMetadataTask task = task(['/', '/save', '/shelf'], [], 'actions')
+
+        when:
+            String printed = printedBy { task.trace() }
+
+        then:
+            printed.contains('ran every one of the 3 controller actions')
+            !printed.contains('did not run')
+    }
+
+    void 'an application that does not say what its actions are is not reported as covered'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+
+        when:
+            String printed = printedBy { task.trace() }
+
+        then:
+            printed.contains('those the trace did not run are not known')
+            !printed.contains('ran every one')
+    }
+
+    /** What is logged meanwhile, taken from Gradle's own logger, since a project built for a test prints nothing. */
+    private static String printedBy(Closure<?> run) {
+        OutputEventListenerBackedLoggerContext context = (OutputEventListenerBackedLoggerContext) LoggerFactory.ILoggerFactory
+        OutputEventListener previous = context.outputEventListener
+        List<String> messages = [].asSynchronized()
+        context.outputEventListener = { OutputEvent event ->
+            if (event instanceof LogEvent) {
+                messages << event.message
+            }
+        } as OutputEventListener
+        try {
+            run.call()
+        }
+        finally {
+            context.outputEventListener = previous
+        }
+        messages.join('\n')
     }
 
     void 'a form is submitted with the fields it declares'() {
