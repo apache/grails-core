@@ -42,8 +42,6 @@ import org.hibernate.SessionFactory;
 import org.hibernate.type.BasicTypeReference;
 import org.hibernate.type.StandardBasicTypes;
 
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-
 import grails.gorm.DetachedCriteria;
 import grails.gorm.MultiTenant;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
@@ -67,7 +65,6 @@ import org.grails.orm.hibernate.query.SqlGroupProjection;
 import org.grails.orm.hibernate.query.SqlProjection;
 import org.grails.orm.hibernate.query.SqlRestriction;
 import org.grails.orm.hibernate.query.SqlSyntax;
-import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
 
 /**
  * Implements the GORM criteria DSL for Hibernate 7+. The builder exposes a Groovy-closure DSL that
@@ -137,7 +134,7 @@ import org.grails.orm.hibernate.support.hibernate7.SessionHolder;
 @SuppressWarnings("PMD.AvoidDuplicateLiterals")
 public class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableCriteria, ProjectionList {
     private final SessionFactory sessionFactory;
-    private final boolean participate;
+    private final CriteriaSession criteriaSession;
     private final org.hibernate.query.criteria.HibernateCriteriaBuilder cb;
     private HibernateQuery hibernateQuery;
     private Class<?> targetClass;
@@ -163,13 +160,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
         setDatastore(datastore);
         this.sessionFactory = sessionFactory;
         this.cb = sessionFactory.getCriteriaBuilder();
-        if (TransactionSynchronizationManager.hasResource(sessionFactory)) {
-            this.participate = true;
-        } else {
-            this.participate = false;
-            var session = sessionFactory.openSession();
-            TransactionSynchronizationManager.bindResource(sessionFactory, new SessionHolder(session));
-        }
+        this.criteriaSession = CriteriaSession.open(sessionFactory);
         HibernateSession session = (HibernateSession) datastore.connect();
         hibernateQuery = new HibernateQuery(
                 session, (GrailsHibernatePersistentEntity) datastore.getMappingContext().getPersistentEntity(targetClass.getName()));
@@ -1603,7 +1594,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
     }
 
     public boolean isParticipate() {
-        return participate;
+        return criteriaSession.isParticipating();
     }
 
     public SessionFactory getSessionFactory() {
@@ -1635,13 +1626,7 @@ public class HibernateCriteriaBuilder extends GroovyObjectSupport implements Bui
 
     /** Closes the session if it is copen */
     public void closeSession() {
-        if (!participate) {
-            SessionHolder sessionHolder =
-                    (SessionHolder) TransactionSynchronizationManager.unbindResource(sessionFactory);
-            if (sessionHolder.getSession().isOpen()) {
-                sessionHolder.getSession().close();
-            }
-        }
+        criteriaSession.close();
         hibernateQuery.getSession().disconnect();
     }
 
