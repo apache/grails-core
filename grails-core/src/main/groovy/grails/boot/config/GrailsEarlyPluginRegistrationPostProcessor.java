@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanRegistrar;
+import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
@@ -268,6 +269,9 @@ public class GrailsEarlyPluginRegistrationPostProcessor
                 pending = direct.definitions();
                 RootBeanDefinition boundary = new RootBeanDefinition(DirectDefinitions.class, () -> direct);
                 boundary.setRole(BeanDefinition.ROLE_INFRASTRUCTURE);
+                // AOT writes the resulting definitions. The callback captures this registry's
+                // definitions and must never be recreated in the generated application.
+                boundary.setAttribute(BeanRegistrationAotProcessor.IGNORE_REGISTRATION_ATTRIBUTE, Boolean.TRUE);
                 String name = DirectDefinitions.class.getName() + "." + plugin.getName();
                 registry.registerBeanDefinition(name, boundary);
                 previous.put(name, boundary);

@@ -18,13 +18,17 @@
  */
 package org.grails.plugins.web
 
-import org.springframework.aot.hint.RuntimeHints
+import org.springframework.aot.generate.DefaultGenerationContext
+import org.springframework.aot.generate.InMemoryGeneratedFiles
+import org.springframework.aot.generate.NameGenerator
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.PropertiesFactoryBean
 import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
 import org.springframework.beans.factory.support.BeanRegistryAdapter
+import org.springframework.context.aot.ApplicationContextAotGenerator
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.javapoet.ClassName
 
 import grails.boot.config.GrailsAutoConfiguration
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
@@ -50,7 +54,7 @@ class GroovyPagesGrailsPluginPrecompiledSpec extends Specification {
 
     private static final String LOCATOR = 'groovyPageLocator'
 
-    void 'a later registrar directly replaces the page locator contributed by groovyPages'() {
+    void 'AOT generation preserves a later registrar override of the groovyPages page locator'() {
         given:
         def context = new GenericApplicationContext()
         def override = new GroovyClassLoader(getClass().classLoader).parseClass('''
@@ -74,7 +78,10 @@ class GroovyPagesGrailsPluginPrecompiledSpec extends Specification {
         new GrailsPluginLifecycleInitializer().initialize(context)
 
         when:
-        context.refreshForAotProcessing(new RuntimeHints())
+        def generation = new DefaultGenerationContext(
+                new NameGenerator(ClassName.get('example', 'LocatorApplication')), new InMemoryGeneratedFiles())
+        new ApplicationContextAotGenerator().processAheadOfTime(context, generation)
+        generation.writeGeneratedContent()
 
         then:
         context.containsBeanDefinition('groovyPagesTemplateEngine')
