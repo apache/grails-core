@@ -21,10 +21,13 @@ under the License.
 <%@ model="Project project" %>
 ## Building a native executable
 
-This requires a GraalVM for Java 25, with `GRAALVM_HOME` set to it. Run the two tasks one after the other, not in one
+This requires GraalVM 25.2 or later, such as `25.2.4-graalce` of SDKMAN. Earlier releases, those for Java 25 included,
+do not compile Groovy. Both tasks need it, so Gradle has to run with it as well. Run them one after the other, not in one
 command, because the image is built with what the first one has recorded:
 
 ```bash
+export GRAALVM_HOME=/path/to/graalvm
+export JAVA_HOME=$GRAALVM_HOME
 ./gradlew traceNativeMetadata
 ./gradlew nativeCompile
 build/native/nativeCompile/${project.getName()}
@@ -33,6 +36,9 @@ build/native/nativeCompile/${project.getName()}
 `traceNativeMetadata` runs the application, asks it for what `grails.nativeMetadata` in `build.gradle` lists, and records
 what that needs in `src/native/resources`, which belongs under version control. What is not listed may fail in the
 executable, so extend the list with the application, and run the task again when it changes.
+
+Where the build configures a Java toolchain that is not a GraalVM, set `grails.nativeMetadata.javaExecutable` to the `java`
+of one, because the trace runs with the toolchain otherwise.
 
 The trace and the executable run with the production configuration, so they need the MongoDB it names: the one at
 `MONGO_HOST` and `MONGO_PORT`, or else at `localhost:27017`.

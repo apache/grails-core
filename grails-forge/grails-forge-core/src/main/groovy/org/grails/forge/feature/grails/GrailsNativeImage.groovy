@@ -66,7 +66,7 @@ class GrailsNativeImage implements Feature {
     @Override
     String getDescription() {
         return 'Builds the application as a native executable with GraalVM, and compiles it statically by adding the ' +
-                'grails-compile-static feature. Requires MongoDB as the Grails Data implementation, and a GraalVM for Java 25 to build the executable.'
+                'grails-compile-static feature. Requires MongoDB as the Grails Data implementation, and GraalVM 25.2 or later to build the executable.'
     }
 
     @Override

@@ -34,7 +34,7 @@ Grails Forge prepares a new application for a native image with the `grails-nati
 grails -t forge create-app --data=mongodb --features=grails-native-image com.example.demo
 ----
 
-It applies GraalVM's Gradle plugin, compiles the application statically by adding the `grails-compile-static` feature, and lists the first paths for `traceNativeMetadata`, which <<recordingNativeMetadata,Recording reflection for a native image>> describes. The generated `README.md` names the commands. The feature is for web applications and REST APIs, and requires MongoDB as the Grails Data implementation, because Hibernate does not start in a native image yet.
+It applies GraalVM's Gradle plugin, compiles the application statically by adding the `grails-compile-static` feature, and lists the first paths for `traceNativeMetadata`, which <<recordingNativeMetadata,Recording reflection for a native image>> describes. The generated `README.md` names the commands. Building the image takes GraalVM 25.2 or later. The feature is for web applications and REST APIs with an embedded server, and requires MongoDB as the Grails Data implementation, because Hibernate does not start in a native image yet.
 
 In an existing application, apply GraalVM's plugin after the Grails plugins and the asset pipeline. The build does not configure when it is applied before them, as it is from the `plugins` block unless `apply false` is given there:
 

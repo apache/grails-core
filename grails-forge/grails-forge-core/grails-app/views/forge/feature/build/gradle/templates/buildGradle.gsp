@@ -129,6 +129,16 @@ grails {
 }
 
 <% } %>
+<% if (features.contains('grails-native-image')) { %>
+graalvmNative {
+    binaries {
+        main {
+            imageName = '${project.getName()}'
+        }
+    }
+}
+
+<% } %>
 <% if (features.contains('asset-pipeline-grails')) { %>
 assets {
     <% if (applicationType == ApplicationType.WEB_PLUGIN) { %>

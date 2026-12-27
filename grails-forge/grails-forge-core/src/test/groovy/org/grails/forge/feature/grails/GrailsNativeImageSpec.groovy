@@ -26,6 +26,7 @@ import org.grails.forge.application.ApplicationType
 import org.grails.forge.fixture.CommandOutputFixture
 import org.grails.forge.options.GormImpl
 import org.grails.forge.options.Options
+import org.grails.forge.options.ServletImpl
 
 class GrailsNativeImageSpec extends ApplicationContextSpec implements CommandOutputFixture {
 
@@ -79,11 +80,17 @@ class GrailsNativeImageSpec extends ApplicationContextSpec implements CommandOut
         ApplicationType.REST_API | "['/']"
     }
 
-    void 'the README names the executable of the application'() {
+    void 'the README names the executable of the application, which does not depend on the directory of the project'() {
         when:
-        String readme = generate(ApplicationType.WEB, MONGODB, ['grails-native-image'])['README.md']
+        Map<String, String> output = generate(ApplicationType.WEB, MONGODB, ['grails-native-image'])
+        String readme = output['README.md']
 
-        then:
+        then: 'without a settings file Gradle names the project after its directory'
+        output['build.gradle'].contains("            imageName = 'foo'\n")
+
+        and: 'the trace runs with the JVM of Gradle'
+        readme.contains('export JAVA_HOME=$GRAALVM_HOME')
+        readme.contains('GraalVM 25.2 or later')
         readme.contains('./gradlew traceNativeMetadata')
         readme.contains('./gradlew nativeCompile\nbuild/native/nativeCompile/foo\n')
     }
@@ -103,6 +110,28 @@ class GrailsNativeImageSpec extends ApplicationContextSpec implements CommandOut
         GormImpl.HIBERNATE7     | ['grails-native-image']
         // the implementation of the options is added next to the one given as a feature
         GormImpl.DEFAULT_OPTION | ['grails-native-image', 'gorm-mongodb']
+    }
+
+    @Unroll
+    void 'a #type application without an embedded server is refused, but only with the feature'() {
+        given:
+        Options options = MONGODB.withServletImpl(ServletImpl.NONE)
+
+        when:
+        generate(type, options, ['grails-native-image'])
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('--servlet=tomcat')
+
+        when:
+        generate(type, options, [])
+
+        then:
+        noExceptionThrown()
+
+        where:
+        type << [ApplicationType.WEB, ApplicationType.REST_API]
     }
 
     void 'only applications have the feature'() {

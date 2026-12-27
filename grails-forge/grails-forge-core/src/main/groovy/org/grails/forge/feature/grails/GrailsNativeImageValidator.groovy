@@ -26,12 +26,13 @@ import org.grails.forge.feature.Feature
 import org.grails.forge.feature.database.GrailsDataHibernate5
 import org.grails.forge.feature.database.GrailsDataHibernate7
 import org.grails.forge.feature.database.GrailsDataMongoDB
+import org.grails.forge.feature.spring.SpringBootEmbeddedServlet
 import org.grails.forge.feature.validation.FeatureValidator
 import org.grails.forge.options.Options
 
 /**
  * Refuses a native image for an application whose data access does not start in one: Hibernate generates classes as it
- * starts, which an image cannot do.
+ * starts, which an image cannot do. Also refuses one without a server of its own, which cannot be traced.
  *
  * @since 9.0
  */
@@ -53,6 +54,10 @@ class GrailsNativeImageValidator implements FeatureValidator {
         if (hibernate || !features.any { it instanceof GrailsDataMongoDB }) {
             throw new IllegalArgumentException("The ${GrailsNativeImage.NAME} feature requires MongoDB as the " +
                     'Grails Data implementation (--data=mongodb), because Hibernate does not start in a native image yet.')
+        }
+        if (!features.any { it instanceof SpringBootEmbeddedServlet }) {
+            throw new IllegalArgumentException("The ${GrailsNativeImage.NAME} feature requires an embedded server " +
+                    '(--servlet=tomcat, jetty or undertow), because traceNativeMetadata makes requests to the application.')
         }
     }
 }
