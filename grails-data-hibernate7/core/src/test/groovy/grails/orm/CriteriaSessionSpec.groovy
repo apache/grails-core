@@ -90,4 +90,35 @@ class CriteriaSessionSpec extends Specification {
         0 * session.close()
         TransactionSynchronizationManager.getResource(sessionFactory).is(holder)
     }
+
+    void "a second close does nothing"() {
+        given:
+        sessionFactory.openSession() >> session
+        CriteriaSession criteriaSession = CriteriaSession.open(sessionFactory)
+        criteriaSession.close()
+
+        when:
+        criteriaSession.close()
+
+        then:
+        0 * session.close()
+        !criteriaSession.ownsBoundSession()
+    }
+
+    void "close leaves a session that was bound later"() {
+        given:
+        sessionFactory.openSession() >> session
+        CriteriaSession criteriaSession = CriteriaSession.open(sessionFactory)
+        TransactionSynchronizationManager.unbindResource(sessionFactory)
+        SessionHolder later = new SessionHolder(Mock(Session))
+        TransactionSynchronizationManager.bindResource(sessionFactory, later)
+
+        when:
+        criteriaSession.close()
+
+        then:
+        0 * session.close()
+        !criteriaSession.ownsBoundSession()
+        TransactionSynchronizationManager.getResource(sessionFactory).is(later)
+    }
 }
