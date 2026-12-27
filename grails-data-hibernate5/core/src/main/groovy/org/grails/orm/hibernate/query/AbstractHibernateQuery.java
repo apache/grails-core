@@ -110,6 +110,7 @@ public abstract class AbstractHibernateQuery extends Query {
     private Boolean cacheableBeforeLock;
     protected org.hibernate.criterion.DetachedCriteria detachedCriteria;
     protected AbstractHibernateQuery.HibernateProjectionList hibernateProjectionList;
+    protected boolean preserveProjectedRowMultiplicity;
     protected String alias;
     protected int aliasCount;
     protected Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
@@ -1270,7 +1271,10 @@ public abstract class AbstractHibernateQuery extends Query {
             }
         }
 
-        if (projectionLength < 2) {
+        if (preserveProjectedRowMultiplicity && projectionLength > 0) {
+            criteria.setResultTransformer(CriteriaSpecification.PROJECTION);
+        }
+        else if (projectionLength < 2) {
             criteria.setResultTransformer(CriteriaSpecification.DISTINCT_ROOT_ENTITY);
         }
 

@@ -114,7 +114,7 @@ public class PagedResultList<E> implements Serializable, List<E> {
             if (query == null) {
                 totalCount = 0;
             } else {
-                Query newQuery = (Query) query.clone();
+                Query newQuery = (Query) (countProjectedResults ? query.cloneWithProjections() : query.clone());
                 if (countProjectedResults && !newQuery.projections().isEmpty()) {
                     totalCount = newQuery.list().size();
                 } else {

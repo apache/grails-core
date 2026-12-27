@@ -19,6 +19,7 @@
 
 package grails.gorm.tests
 
+import grails.gorm.CriteriaBuilder
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
@@ -29,12 +30,15 @@ import spock.lang.Issue
 class DetachedCriteriaGroupedTotalCountSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.add(DetachedCriteriaGroupedItem)
+        manager.domainClasses.addAll([DetachedCriteriaGroupedItem, DetachedCriteriaScalarItem])
     }
 
     void setup() {
         ['a', 'a', 'b', 'b', 'c', 'c'].eachWithIndex { String city, int i ->
             new DetachedCriteriaGroupedItem(name: "item$i", city: city, region: 'same').save(failOnError: true)
+        }
+        [[false, null], [false, null], [true, 'value']].eachWithIndex { List values, int i ->
+            new DetachedCriteriaScalarItem(name: "scalar$i", enabled: values[0], nullableValue: values[1]).save(failOnError: true)
         }
         manager.session.flush()
         manager.session.clear()
@@ -128,6 +132,43 @@ class DetachedCriteriaGroupedTotalCountSpec extends GrailsDataTckSpec<GrailsData
         results.size() == 2
         results.totalCount == 6
     }
+
+    void "totalCount of a property projection preserves repeated scalar values"() {
+        when:
+        def firstPage = new DetachedCriteria(DetachedCriteriaScalarItem).property('enabled').list(max: 1, sort: 'id')
+        def thirdPage = new DetachedCriteria(DetachedCriteriaScalarItem).property('enabled').list(max: 1, offset: 2, sort: 'id')
+
+        then:
+        firstPage == [false]
+        firstPage.totalCount == 3
+        thirdPage == [true]
+    }
+
+    void "totalCount of a property projection preserves repeated null values"() {
+        when:
+        def firstPage = new DetachedCriteria(DetachedCriteriaScalarItem).property('nullableValue').list(max: 1, sort: 'id')
+        def thirdPage = new DetachedCriteria(DetachedCriteriaScalarItem).property('nullableValue').list(max: 1, offset: 2, sort: 'id')
+
+        then:
+        firstPage == [null]
+        firstPage.totalCount == 3
+        thirdPage == ['value']
+    }
+
+    void "generic criteria builder replaces a property projection with its scalar count"() {
+        when:
+        def results = DetachedCriteriaGroupedItem.withDatastoreSession { session ->
+            new CriteriaBuilder(DetachedCriteriaGroupedItem, session).list([max: 2, sort: 'name']) {
+                projections {
+                    property('name')
+                }
+            }
+        }
+
+        then:
+        results == ['item0', 'item1']
+        results.totalCount == 6
+    }
 }
 
 @Entity
@@ -138,5 +179,16 @@ class DetachedCriteriaGroupedItem {
 
     static mapping = {
         sort 'name'
+    }
+}
+
+@Entity
+class DetachedCriteriaScalarItem {
+    String name
+    Boolean enabled
+    String nullableValue
+
+    static constraints = {
+        nullableValue nullable: true
     }
 }

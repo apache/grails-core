@@ -88,6 +88,16 @@ public abstract class Query implements Cloneable {
     }
 
     /**
+     * Clones this query with any projections needed to reproduce its projected result rows.
+     * Datastores whose ordinary clone preserves projections can inherit this implementation.
+     *
+     * @return A clone suitable for listing the complete projected result
+     */
+    public Object cloneWithProjections() {
+        return clone();
+    }
+
+    /**
      * @return The criteria defined by this query
      */
     public Junction getCriteria() {

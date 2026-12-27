@@ -184,6 +184,15 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
 
     @Override
     public Object clone() {
+        return clone(false);
+    }
+
+    @Override
+    public Object cloneWithProjections() {
+        return clone(true);
+    }
+
+    private Object clone(boolean copyProjections) {
         applyDeferredJoins();
         final CriteriaImpl impl = (CriteriaImpl) criteria;
         final HibernateSession hibernateSession = (HibernateSession) getSession();
@@ -210,7 +219,10 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
                 newCriteria.setTimeout(timeout);
             }
             HibernateQuery newQuery = new HibernateQuery(newCriteria, hibernateSession, entity);
-            copyProjectionsTo(newQuery);
+            if (copyProjections) {
+                copyProjectionsTo(newQuery);
+                newQuery.preserveProjectedRowMultiplicity = true;
+            }
             return newQuery;
         });
     }
