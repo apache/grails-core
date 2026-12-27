@@ -152,6 +152,15 @@ class FetchJoinToOneSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManage
         flights.every { !Hibernate.isInitialized(it.destination) }
     }
 
+    void "a locking list that names the mapped association to fetch with a join still fetches it"() {
+        when:
+        List<FjFlight> flights = FjFlight.withTransaction { FjFlight.list([lock: true, fetch: [destination: 'join']]) }
+
+        then:
+        flights.size() == 3
+        flights.every { Hibernate.isInitialized(it.destination) }
+    }
+
     private static List readFlights(String route, Map args) {
         route == 'list' ? FjFlight.list(args) : FjFlight.findAll(args)
     }

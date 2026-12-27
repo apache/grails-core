@@ -181,7 +181,9 @@ public class GrailsHibernateQueryUtils {
         for (PersistentProperty property : entity.getPersistentProperties()) {
             if (property instanceof ToOne && !(property instanceof Embedded) && !explicitFetches.contains(property.getName()) &&
                     property.getMapping() != null && property.getMapping().getMappedForm() instanceof PropertyConfig &&
-                    ((PropertyConfig) property.getMapping().getMappedForm()).getFetchMode() == FetchMode.JOIN) {
+                    ((PropertyConfig) property.getMapping().getMappedForm()).getFetchMode() == FetchMode.JOIN &&
+                    // a custom type maps a property of a domain type to a column, which cannot be joined
+                    queryRoot.getModel().getAttribute(property.getName()).isAssociation()) {
                 getOrCreateFetch(queryRoot, property.getName(), JoinType.LEFT);
             }
         }
