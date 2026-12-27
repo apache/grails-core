@@ -95,6 +95,13 @@ class CriterionContext {
         return criteriaBuilder;
     }
 
+    /**
+     * What the criteria of this query require of the associations that are left-joined for an {@code or}.
+     */
+    OrBranchRequirements getOrBranchRequirements() {
+        return generator.getOrBranchRequirements();
+    }
+
     boolean isComparedAsStatement() {
         return comparedAsStatement;
     }
