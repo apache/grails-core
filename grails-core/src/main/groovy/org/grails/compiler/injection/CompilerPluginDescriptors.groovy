@@ -63,6 +63,10 @@ final class CompilerPluginDescriptors {
                 .definitions(version, grailsVersion, PluginDefinition.defaultGrailsVersionRange(grailsVersion))
         List<String> names = definitions ?
                 PluginDescriptorWriter.writeDescriptors(definitions, configFiles(), directory) : List.<String>of()
+        // The imports writer leaves no generated resource when the project supplies its own.
+        if (new File(directory, PluginDescriptorWriter.AUTO_CONFIG_IMPORTS_PATH).isFile()) {
+            PluginDescriptorWriter.writeAutoConfigurationImports(definitions, directory)
+        }
         for (String line : previous.drop(1)) {
             if (line ==~ /[A-Za-z0-9][A-Za-z0-9._-]*/ && !line.contains('..') && !names.contains(line)) {
                 new File(directory, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + line).deleteDir()

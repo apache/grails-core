@@ -47,10 +47,10 @@ class PluginAutoConfigurationOrderSpec extends Specification {
 
         when:
         compile(output, [], [
-                Alpha  : plugin('Alpha', ''),
+                Alpha  : plugin('Alpha', "before = ['delta']"),
                 Beta   : plugin('Beta', "dependsOn = ['alpha']"),
                 Gamma  : plugin('Gamma', "before = ['alpha'], after = ['absent']"),
-                Delta  : '''@grails.plugins.metadata.GrailsPluginDescriptor(after = ['alpha'])
+                Delta  : '''@grails.plugins.metadata.GrailsPluginDescriptor
                             class DeltaGrailsPlugin extends grails.plugins.Plugin { }''',
                 Epsilon: plugin('Epsilon', "after = ['delta', 'beta']")
         ])
@@ -61,11 +61,12 @@ class PluginAutoConfigurationOrderSpec extends Specification {
                 new CachingMetadataReaderFactory(new DefaultResourceLoader(loader)), orderMap)
 
         then: 'each sibling is ordered against the others as the plugins are via MetadataReaderFactory'
-        readOrder(readerFactory, 'AlphaAutoConfiguration') == [after: [], before: []]
-        readOrder(readerFactory, 'BetaAutoConfiguration') == [after: ['AlphaAutoConfiguration'], before: []]
+        readOrder(readerFactory, 'AlphaAutoConfiguration').after == ['GammaAutoConfiguration']
+        readOrder(readerFactory, 'AlphaAutoConfiguration').before.toSorted() == ['BetaAutoConfiguration', 'EpsilonAutoConfiguration']
+        readOrder(readerFactory, 'BetaAutoConfiguration') == [after: ['AlphaAutoConfiguration'], before: ['EpsilonAutoConfiguration']]
         readOrder(readerFactory, 'GammaAutoConfiguration') == [after: [], before: ['AlphaAutoConfiguration']]
 
-        and: 'a plugin without a sibling is looked through to the siblings of the plugins it comes after'
+        and: 'before and after edges meet at Delta even though it has no sibling or ordering declarations'
         readOrder(readerFactory, 'EpsilonAutoConfiguration') == [after: ['AlphaAutoConfiguration', 'BetaAutoConfiguration'], before: []]
 
         and: 'the descriptor names a plugin\'s sibling, and nothing for a plugin without one'
@@ -145,6 +146,45 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         '@AutoConfiguration(beforeName)'  | plugin('Beta', '', "(beforeName = ['AlphaAutoConfiguration'])")
         '@AutoConfigureAfter(name)'       | plugin('Beta', '', '', "@org.springframework.boot.autoconfigure.AutoConfigureAfter(name = 'AlphaAutoConfiguration')")
         '@AutoConfigureBefore(name)'      | plugin('Beta', '', '', "@org.springframework.boot.autoconfigure.AutoConfigureBefore(name = 'AlphaAutoConfiguration')")
+    }
+
+    void 'Spring Boot loads a Java configuration owned by a separately compiled Groovy plugin'() {
+        given:
+        File javaDir = new File(project, 'java')
+        File groovyDir = new File(project, 'groovy')
+        File source = new File(project, 'AuditAutoConfiguration.java')
+        source.text = '''
+            package audit;
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            public class AuditAutoConfiguration {
+                @org.springframework.context.annotation.Bean
+                public String auditMarker() { return "audited"; }
+            }
+        '''
+        assert javax.tools.ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none',
+                '-classpath', System.getProperty('java.class.path'), '-d', javaDir.path, source.path) == 0
+        compile(groovyDir, [javaDir], [Audit: '''
+            @grails.plugins.metadata.GrailsPluginDescriptor(autoConfigurations = [audit.AuditAutoConfiguration])
+            class AuditGrailsPlugin extends grails.plugins.Plugin { }
+        '''])
+        def classLoader = loader(javaDir, groovyDir)
+        def previous = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = classLoader
+        def context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+
+        when:
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+
+        then:
+        context.getBean('auditMarker') == 'audited'
+
+        cleanup:
+        context?.close()
+        Thread.currentThread().contextClassLoader = previous
+        classLoader?.close()
     }
 
     void 'Spring Boot AutoConfigurationImportSelector orders optional plugin siblings via GrailsPluginLifecycleInitializer'() {

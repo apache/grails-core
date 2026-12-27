@@ -46,6 +46,7 @@ import grails.plugins.metadata.PluginDefinition
 @CompileStatic
 final class PluginDescriptorWriter {
 
+    static final String AUTO_CONFIG_IMPORTS_PATH = 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports'
     static final String PLUGINS_IMPORTS_PATH = 'META-INF/grails/plugins.imports'
     static final String PLUGIN_DESCRIPTORS_PREFIX = 'META-INF/grails/plugins/'
     static final String PLUGIN_JSON_FILE = 'plugin.json'
@@ -83,6 +84,19 @@ final class PluginDescriptorWriter {
             this.artefactsByType = artefactsByType
         }
 
+        Map<String, List<String>> includedArtefacts(List<String> basePackages, List<String> excludes) {
+            Map<String, List<String>> result = new TreeMap<>()
+            artefactsByType.each { String type, SortedSet<String> names ->
+                List<String> included = names.findAll { String name ->
+                    matchesBasePackages(name, basePackages) && !isExcluded(name, excludes)
+                }.toList()
+                if (included) {
+                    result.put(type, included)
+                }
+            }
+            result
+        }
+
         /**
          * The definitions of the plugins found. Every plugin of a directory is given the artefacts
          * compiled there, except those its {@code pluginExcludes} match.
@@ -106,15 +120,7 @@ final class PluginDescriptorWriter {
             List<PluginDefinition> definitions = plugins.collect { DeclaredPlugin plugin ->
                 List<String> excludes = (List<String>) plugin.attributes.get('pluginExcludes') ?: List.<String>of()
                 List<String> basePackages = (List<String>) plugin.attributes.get('basePackages') ?: List.<String>of()
-                Map<String, List<String>> artefacts = new TreeMap<>()
-                artefactsByType.each { String type, SortedSet<String> names ->
-                    List<String> included = names.findAll { String name ->
-                        matchesBasePackages(name, basePackages) && !isExcluded(name, excludes)
-                    }.toList()
-                    if (included) {
-                        artefacts.put(type, included)
-                    }
-                }
+                Map<String, List<String>> artefacts = includedArtefacts(basePackages, excludes)
                 PluginDefinition.fromDeclaration(plugin.className, plugin.attributes, pluginVersion, grailsVersion, defaultGrailsVersion, artefacts)
             }
             Map<String, PluginDefinition> byName = new TreeMap<>()
@@ -205,6 +211,20 @@ final class PluginDescriptorWriter {
         importsFile.parentFile.mkdirs()
         importsFile.setText(([GENERATED_HEADER] + names).join('\n') + '\n', StandardCharsets.UTF_8.name())
         names
+    }
+
+    /** A class may outlive the declaration that imported it. Only live owners contribute entries. */
+    static void writeAutoConfigurationImports(Collection<PluginDefinition> definitions, File outDir) {
+        File imports = new File(outDir, AUTO_CONFIG_IMPORTS_PATH)
+        SortedSet<String> names = new TreeSet<>()
+        definitions.each { PluginDefinition definition -> names.addAll(definition.allAutoConfigurations) }
+        if (!names) {
+            Files.deleteIfExists(imports.toPath())
+        }
+        else if (!imports.isFile() || imports.readLines('UTF-8') != names.toList()) {
+            imports.parentFile.mkdirs()
+            imports.setText(names.join('\n') + '\n', 'UTF-8')
+        }
     }
 
     static boolean matchesBasePackages(String className, List<String> basePackages) {

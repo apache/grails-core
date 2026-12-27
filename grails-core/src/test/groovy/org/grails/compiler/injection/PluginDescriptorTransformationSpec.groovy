@@ -247,6 +247,23 @@ class PluginDescriptorTransformationSpec extends Specification {
                 core   : expectedGrailsVersion ? "${expectedGrailsVersion} > *" : '*'
         ]
         new File(output, 'META-INF/grails/plugins/javaProbe/plugin.yml').text.contains('enabled: true')
+
+        when: 'the source set also has Groovy sources'
+        File mixed = new File(project, 'mixed')
+        File staged = new File(project, 'generated')
+        def compiler = javax.tools.ToolProvider.systemJavaCompiler
+        def manager = compiler.getStandardFileManager(null, null, null)
+        def options = ['-classpath', System.getProperty('java.class.path'), '-d', mixed.path, '-s', staged.path,
+                       '-Agrails.plugin.stageDescriptors=true', '-Agrails.plugin.version=3.0']
+        def task = compiler.getTask(null, manager, null, options, null, manager.getJavaFileObjects(pluginSource, serviceSource))
+        task.processors = [new JavaPluginDescriptorProcessor()]
+        assert task.call()
+        manager.close()
+
+        then:
+        descriptors(staged) == descriptors(output)
+        !new File(mixed, 'META-INF/grails/plugins.imports').exists()
+        new File(mixed, 'JavaPlugin.class').isFile()
     }
 
     void 'JavaPluginDescriptorProcessor declares itself as a Gradle aggregating incremental processor'() {
@@ -431,6 +448,17 @@ class PluginDescriptorTransformationSpec extends Specification {
         defs.audit.providedClasses == ['com.example.audit.AuditService']
         defs.metrics.providedClasses == ['com.example.metrics.MetricsService']
         defs.audit.allAutoConfigurations == ['com.example.audit.AuditCustomAutoConfiguration']
+        File imports = new File(output, 'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports')
+        imports.readLines() == defs.audit.allAutoConfigurations
+
+        when: 'the configuration still exists but its declaration is removed'
+        auditPlugin.text = auditPlugin.text.replace('autoConfigurations = [AuditCustomAutoConfiguration]', 'autoConfigurations = []')
+        compile(output, auditPlugin)
+
+        then:
+        new File(output, 'com/example/audit/AuditCustomAutoConfiguration.class').isFile()
+        !imports.exists()
+        definitionsOf(output).audit.allAutoConfigurations.empty
     }
 
     private void writeService(File output, String name) {

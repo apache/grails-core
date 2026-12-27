@@ -20,22 +20,27 @@ package grails.boot.config;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanRegistrar;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.beans.factory.support.BeanRegistryAdapter;
 import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry;
+import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.core.PriorityOrdered;
 import org.springframework.core.convert.support.ConfigurableConversionService;
 import org.springframework.core.env.AbstractEnvironment;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -226,15 +231,66 @@ public class GrailsEarlyPluginRegistrationPostProcessor
      * order, so a later plugin's post-processor of the same order also runs later.
      */
     private void applyBeanRegistrars(DefaultGrailsPluginManager pluginManager, BeanDefinitionRegistry registry) {
+        Map<String, BeanDefinition> previous = new LinkedHashMap<>();
+        for (String name : registry.getBeanDefinitionNames()) {
+            previous.put(name, registry.getBeanDefinition(name));
+        }
+        // Spring runs the highest-precedence registry processors in registration order. At each
+        // boundary replay just the direct definitions displaced by earlier deferred registrations.
+        // Leave the processors themselves to Spring for normal instantiation and factory callbacks.
+        Map<String, BeanDefinition> pending = null;
         for (GrailsPlugin plugin : pluginManager.getAllPlugins()) {
             if (!plugin.supportsCurrentScopeAndEnvironment()) {
                 continue;
             }
             BeanRegistrar registrar = plugin.getBeanRegistrar();
-            if (registrar != null) {
-                new BeanRegistryAdapter(registry, applicationContext.getBeanFactory(),
-                        applicationContext.getEnvironment(), registrar.getClass()).register(registrar);
+            if (registrar == null) {
+                continue;
             }
+            new BeanRegistryAdapter(registry, applicationContext.getBeanFactory(),
+                    applicationContext.getEnvironment(), registrar.getClass()).register(registrar);
+            boolean deferred = false;
+            for (String name : registry.getBeanDefinitionNames()) {
+                BeanDefinition definition = registry.getBeanDefinition(name);
+                if (previous.put(name, definition) == definition) {
+                    continue;
+                }
+                Class<?> type = definition.getResolvableType().resolve();
+                if (type != null && BeanDefinitionRegistryPostProcessor.class.isAssignableFrom(type)) {
+                    deferred = true;
+                }
+                else if (pending != null) {
+                    pending.put(name, definition);
+                }
+            }
+            if (deferred) {
+                DirectDefinitions direct = new DirectDefinitions(new LinkedHashMap<>());
+                pending = direct.definitions();
+                RootBeanDefinition boundary = new RootBeanDefinition(DirectDefinitions.class, () -> direct);
+                boundary.setRole(BeanDefinition.ROLE_INFRASTRUCTURE);
+                String name = DirectDefinitions.class.getName() + "." + plugin.getName();
+                registry.registerBeanDefinition(name, boundary);
+                previous.put(name, boundary);
+            }
+        }
+    }
+
+    private record DirectDefinitions(Map<String, BeanDefinition> definitions)
+            implements BeanDefinitionRegistryPostProcessor, PriorityOrdered {
+
+        @Override
+        public int getOrder() {
+            return HIGHEST_PRECEDENCE;
+        }
+
+        @Override
+        public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) {
+            definitions.forEach((name, definition) -> {
+                if (!registry.containsBeanDefinition(name) || registry.getBeanDefinition(name) != definition) {
+                    registry.registerBeanDefinition(name, definition);
+                }
+            });
+            definitions.clear();
         }
     }
 

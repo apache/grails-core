@@ -102,16 +102,37 @@ public final class GrailsPluginAutoConfigurationOrder {
                 capabilityProviders.computeIfAbsent(capability, ignored -> new ArrayList<>()).add(definition.getPluginName());
             }
         }
+        Map<String, Set<String>> predecessors = new LinkedHashMap<>();
+        Map<String, Set<String>> successors = new LinkedHashMap<>();
+        for (String name : byName.keySet()) {
+            predecessors.put(name, new LinkedHashSet<>());
+            successors.put(name, new LinkedHashSet<>());
+        }
+        for (PluginDefinition definition : definitions) {
+            String name = definition.getPluginName();
+            for (String earlier : expandAfterRefs(definition, capabilityProviders)) {
+                if (byName.containsKey(earlier)) {
+                    predecessors.get(name).add(earlier);
+                    successors.get(earlier).add(name);
+                }
+            }
+            for (String later : expandBeforeRefs(definition, capabilityProviders)) {
+                if (byName.containsKey(later)) {
+                    successors.get(name).add(later);
+                    predecessors.get(later).add(name);
+                }
+            }
+        }
         Map<String, SiblingOrder> result = new LinkedHashMap<>();
         for (PluginDefinition definition : definitions) {
             List<String> autoConfigs = definition.getAllAutoConfigurations();
             if (autoConfigs.isEmpty()) {
                 continue;
             }
-            Set<String> after = collectSiblings(expandAfterRefs(definition, capabilityProviders), byName, capabilityProviders,
-                    true, new LinkedHashSet<>(List.of(definition.getPluginName())));
-            Set<String> before = collectSiblings(expandBeforeRefs(definition, capabilityProviders), byName, capabilityProviders,
-                    false, new LinkedHashSet<>(List.of(definition.getPluginName())));
+            Set<String> after = collectSiblings(predecessors.get(definition.getPluginName()), byName, predecessors,
+                    new LinkedHashSet<>(List.of(definition.getPluginName())));
+            Set<String> before = collectSiblings(successors.get(definition.getPluginName()), byName, successors,
+                    new LinkedHashSet<>(List.of(definition.getPluginName())));
             for (String sibling : autoConfigs) {
                 Set<String> siblingAfter = new LinkedHashSet<>(after);
                 Set<String> siblingBefore = new LinkedHashSet<>(before);
@@ -165,10 +186,9 @@ public final class GrailsPluginAutoConfigurationOrder {
     }
 
     private static Set<String> collectSiblings(
-            List<String> names,
+            Set<String> names,
             Map<String, PluginDefinition> byName,
-            Map<String, List<String>> capabilityProviders,
-            boolean after,
+            Map<String, Set<String>> edges,
             Set<String> visited) {
         Set<String> found = new LinkedHashSet<>();
         for (String name : names) {
@@ -184,8 +204,7 @@ public final class GrailsPluginAutoConfigurationOrder {
                 found.addAll(siblings);
             }
             else {
-                List<String> next = after ? expandAfterRefs(other, capabilityProviders) : expandBeforeRefs(other, capabilityProviders);
-                found.addAll(collectSiblings(next, byName, capabilityProviders, after, visited));
+                found.addAll(collectSiblings(edges.get(name), byName, edges, visited));
             }
         }
         return found;

@@ -59,7 +59,7 @@ import org.grails.compiler.beans.AutoConfigurationImportsWriter
  */
 @CompileStatic
 @SupportedAnnotationTypes(['grails.plugins.metadata.GrailsPluginDescriptor', 'grails.artefact.Artefact'])
-@SupportedOptions([BuildSettings.PLUGIN_VERSION, BuildSettings.PLUGIN_CONFIG_DIR])
+@SupportedOptions([BuildSettings.PLUGIN_VERSION, BuildSettings.PLUGIN_CONFIG_DIR, 'grails.plugin.stageDescriptors'])
 class JavaPluginDescriptorProcessor extends AbstractProcessor {
 
     private static final String PLUGIN_CLASS = 'grails.plugins.Plugin'
@@ -248,19 +248,23 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
         allOrigins.addAll(artefactElements)
         Element[] originArray = allOrigins.toArray(new Element[0])
 
+        // Mixed source sets publish one index from the last compiler. Keep javac's resolved
+        // descriptors in its tracked generated sources until the Groovy task merges them.
+        boolean stage = processingEnv.options.containsKey('grails.plugin.stageDescriptors')
+        StandardLocation destination = stage ? StandardLocation.SOURCE_OUTPUT : StandardLocation.CLASS_OUTPUT
         List<File> configFiles = configFiles()
         try {
             for (PluginDefinition definition : byName.values()) {
                 String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + definition.pluginName + '/'
                 FileObject propsResource = processingEnv.filer.createResource(
-                        StandardLocation.CLASS_OUTPUT, '', prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE, originArray)
+                        destination, '', prefix + PluginDescriptorWriter.PLUGIN_JSON_FILE, originArray)
                 propsResource.openWriter().withCloseable { Writer writer ->
                     definition.write(writer)
                 }
                 for (File configFile : configFiles) {
                     if (configFile.isFile()) {
                         FileObject configResource = processingEnv.filer.createResource(
-                                StandardLocation.CLASS_OUTPUT, '', prefix + configFile.name, originArray)
+                                destination, '', prefix + configFile.name, originArray)
                         configResource.openOutputStream().withCloseable { OutputStream out ->
                             out.write(configFile.bytes)
                         }
@@ -270,7 +274,7 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
 
             List<String> names = byName.values()*.pluginName
             FileObject importsResource = processingEnv.filer.createResource(
-                    StandardLocation.CLASS_OUTPUT, '', PluginDescriptorWriter.PLUGINS_IMPORTS_PATH, originArray)
+                    destination, '', PluginDescriptorWriter.PLUGINS_IMPORTS_PATH, originArray)
             importsResource.openWriter().withCloseable { Writer writer ->
                 writer.write(([PluginDescriptorWriter.GENERATED_HEADER] + names).join('\n') + '\n')
             }
@@ -279,9 +283,9 @@ class JavaPluginDescriptorProcessor extends AbstractProcessor {
             for (PluginDefinition definition : byName.values()) {
                 autoConfigs.addAll(definition.autoConfigurations)
             }
-            if (!autoConfigs.isEmpty() && !hasHandAuthoredAutoConfigImports()) {
+            if (!stage && !autoConfigs.isEmpty() && !hasHandAuthoredAutoConfigImports()) {
                 FileObject autoConfigResource = processingEnv.filer.createResource(
-                        StandardLocation.CLASS_OUTPUT, '', AutoConfigurationImportsWriter.IMPORTS_LOCATION, originArray)
+                        destination, '', AutoConfigurationImportsWriter.IMPORTS_LOCATION, originArray)
                 autoConfigResource.openWriter().withCloseable { Writer writer ->
                     writer.write(autoConfigs.join('\n') + '\n')
                 }

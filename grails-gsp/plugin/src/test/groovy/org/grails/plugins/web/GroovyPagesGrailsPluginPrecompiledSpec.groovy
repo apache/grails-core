@@ -18,6 +18,7 @@
  */
 package org.grails.plugins.web
 
+import org.springframework.aot.hint.RuntimeHints
 import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.PropertiesFactoryBean
 import org.springframework.beans.factory.support.AbstractBeanDefinition
@@ -25,7 +26,15 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProce
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.context.support.GenericApplicationContext
 
+import grails.boot.config.GrailsAutoConfiguration
+import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
+import grails.boot.config.GrailsPluginLifecycleInitializer
 import grails.core.DefaultGrailsApplication
+import grails.util.Environment
+import grails.util.Holders
+import org.apache.grails.core.plugins.DefaultPluginDiscovery
+import org.apache.grails.core.plugins.PluginDiscovery
+import org.grails.plugins.CoreGrailsPlugin
 import spock.lang.Specification
 
 /**
@@ -40,6 +49,45 @@ import spock.lang.Specification
 class GroovyPagesGrailsPluginPrecompiledSpec extends Specification {
 
     private static final String LOCATOR = 'groovyPageLocator'
+
+    void 'a later registrar directly replaces the page locator contributed by groovyPages'() {
+        given:
+        def context = new GenericApplicationContext()
+        def override = new GroovyClassLoader(getClass().classLoader).parseClass('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(after = ['groovyPages'])
+            class LocatorOverrideGrailsPlugin extends grails.plugins.Plugin {
+                org.springframework.beans.factory.BeanRegistrar beanRegistrar() {
+                    { registry, environment ->
+                        registry.registerBean('groovyPageLocator', org.grails.web.gsp.io.CachingGrailsConventionGroovyPageLocator) {
+                            it.primary()
+                        }
+                    } as org.springframework.beans.factory.BeanRegistrar
+                }
+            }
+        ''')
+        def discovery = new DefaultPluginDiscovery([override, GroovyPagesGrailsPlugin, CoreGrailsPlugin] as Class[])
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(context.environment)
+        context.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
+        context.beanFactory.registerSingleton(GrailsEarlyPluginRegistrationPostProcessor.APPLICATION_SOURCE_CLASSES_BEAN_NAME,
+                [LocatorApplication] as Class[])
+        new GrailsPluginLifecycleInitializer().initialize(context)
+
+        when:
+        context.refreshForAotProcessing(new RuntimeHints())
+
+        then:
+        context.containsBeanDefinition('groovyPagesTemplateEngine')
+        context.getBeanDefinition(LOCATOR).primary
+
+        cleanup:
+        context.close()
+        Holders.clear()
+        Environment.setInitializing(false)
+    }
+
+    static class LocatorApplication extends GrailsAutoConfiguration {
+    }
 
     private AbstractBeanDefinition locatorFrom(boolean developmentMode) {
         def application = new DefaultGrailsApplication()

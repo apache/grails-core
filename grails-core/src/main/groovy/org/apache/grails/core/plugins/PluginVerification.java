@@ -68,13 +68,15 @@ public final class PluginVerification {
      * @return the names of the plugins the application loads in that environment, in plugin order
      * @throws PluginException if the application would not start because of its plugins
      */
-    public static List<String> verify(ClassLoader classLoader, String environmentName) {
+    public static synchronized List<String> verify(ClassLoader classLoader, String environmentName) {
         Thread thread = Thread.currentThread();
         ClassLoader previousLoader = thread.getContextClassLoader();
         String previousEnvironment = System.getProperty(Environment.KEY);
-        thread.setContextClassLoader(classLoader);
-        System.setProperty(Environment.KEY, environmentName);
+        String previousCustomName = Environment.CUSTOM.getName();
         try {
+            thread.setContextClassLoader(classLoader);
+            System.setProperty(Environment.KEY, environmentName);
+            Environment.reset();
             DefaultPluginDiscovery discovery = new DefaultPluginDiscovery();
             discovery.init(configuration(classLoader, environmentName));
             return discovery.getPluginsInTopologicalOrder().stream().map(PluginInfo::getName).toList();
@@ -86,6 +88,8 @@ public final class PluginVerification {
             else {
                 System.setProperty(Environment.KEY, previousEnvironment);
             }
+            Environment.reset();
+            Environment.CUSTOM.setName(previousCustomName);
             thread.setContextClassLoader(previousLoader);
         }
     }

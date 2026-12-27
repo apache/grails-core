@@ -172,6 +172,44 @@ class PluginVerificationSpec extends Specification {
         !orders.test.contains('prodProfile')
     }
 
+    void 'verification isolates consecutive custom environments and restores the caller even after failure'() {
+        given:
+        String previous = System.getProperty(Environment.KEY)
+        String custom = Environment.CUSTOM.name
+        System.setProperty(Environment.KEY, 'sandbox')
+        Environment.reset()
+        assert Environment.current.name == 'sandbox'
+        plugin('previewOnly', '', "@grails.compiler.beans.ConditionalOnGrailsEnv('preview')")
+        plugin('broken', "dependsOn = ['missing']", "@grails.compiler.beans.ConditionalOnGrailsEnv('staging')")
+        ClassLoader path = classPath()
+
+        when:
+        def orders = PluginVerification.verify(path, ['preview', 'qa'])
+
+        then:
+        orders.preview.contains('previewOnly')
+        !orders.qa.contains('previewOnly')
+        Environment.current.name == 'sandbox'
+
+        when:
+        PluginVerification.verify(path, ['qa', 'staging'])
+
+        then:
+        PluginException failure = thrown()
+        failure.message.startsWith('In the staging environment: ')
+        Environment.current.name == 'sandbox'
+        System.getProperty(Environment.KEY) == 'sandbox'
+
+        cleanup:
+        if (previous == null) {
+            System.clearProperty(Environment.KEY)
+        } else {
+            System.setProperty(Environment.KEY, previous)
+        }
+        Environment.reset()
+        Environment.CUSTOM.name = custom
+    }
+
     void 'fails on a circular plugin order'() {
         given:
         plugin('chicken', "after = ['egg']")

@@ -316,10 +316,11 @@ class EarlyPluginRegistrationOrderingSpec extends Specification {
             Environment.setInitializing(false)
     }
 
-    void 'a plugin loaded later replaces the bean of the same name an earlier plugin registers from a post-processor: #description'() {
-        given: 'two plugins whose post-processors register sharedProbe, discovered in the order given'
+    void 'the later plugin wins for #direct direct registrations: #description'() {
+        given: 'two plugins registering myResolver, discovered in the order given'
             def ctx = new AnnotationConfigApplicationContext()
-            def plugins = sharedProbePluginClasses(secondLoadsAfterFirst)
+            ctx.register(EarlyOrderingAutoConfigLikeConfig)
+            def plugins = sharedProbePluginClasses(secondLoadsAfterFirst, direct)
             promoteDiscovery(ctx, discoveryOrder.collect { plugins[it] } as Class<?>[])
             ctx.beanFactory.registerSingleton(GrailsEarlyPluginRegistrationPostProcessor.APPLICATION_SOURCE_CLASSES_BEAN_NAME,
                     [EarlyOrderingApplication] as Class<?>[])
@@ -329,7 +330,8 @@ class EarlyPluginRegistrationOrderingSpec extends Specification {
             ctx.refresh()
 
         then: 'the bean is the one of the plugin that loads last'
-            ctx.getBean('sharedProbe').class.simpleName == expected
+            ctx.getBean('myResolver').class.simpleName == expected
+            ctx.getBeansOfType(EarlyOrderingBootDefaultResolver).isEmpty()
 
         and: 'the load order is what decided it'
             ctx.getBean(GrailsPluginManager.BEAN_NAME, GrailsPluginManager).allPlugins*.name.findAll { it.startsWith('earlyOrderingShared') } ==
@@ -346,6 +348,9 @@ class EarlyPluginRegistrationOrderingSpec extends Specification {
             'second loads after first, discovered second'    | true                  | ['first', 'second']   || 'EarlyOrderingSecondResolver'
             'first loads after second, discovered first'     | false                 | ['first', 'second']   || 'EarlyOrderingFirstResolver'
             'first loads after second, discovered second'    | false                 | ['second', 'first']   || 'EarlyOrderingFirstResolver'
+
+        combined:
+            direct << [[], ['First'], ['Second'], ['First', 'Second']]
     }
 
     void 'an application doWithSpring bean still overrides a plugin bean of the same name under the default settings'() {
@@ -583,26 +588,31 @@ class EarlyOrderingOverrideGrailsPlugin extends grails.plugins.Plugin {
     }
 
     /**
-     * Two plugins, compiled here, whose post-processors both register {@code sharedProbe}; the one the
+     * Two plugins, compiled here, that both register {@code myResolver}; the one the
      * flag names loads after the other.
      */
-    private static Map<String, Class<?>> sharedProbePluginClasses(boolean secondLoadsAfterFirst) {
+    private static Map<String, Class<?>> sharedProbePluginClasses(boolean secondLoadsAfterFirst, List<String> direct) {
         def loader = new GroovyClassLoader(EarlyPluginRegistrationOrderingSpec.classLoader)
         String template = '''
 @grails.plugins.metadata.GrailsPluginDescriptor(after = LOAD_AFTER)
 class EarlyOrderingSharedNAMEGrailsPlugin extends grails.plugins.Plugin {
     org.springframework.beans.factory.BeanRegistrar beanRegistrar() {
-        new grails.boot.config.EarlyOrderingPostProcessorRegistrar('earlyOrderingSharedNAMEPostProcessor', 'sharedProbe',
-                grails.boot.config.EarlyOrderingNAMEResolver)
+        REGISTRATION
     }
 }
 '''
-        [
-                first : loader.parseClass(template.replace('NAME', 'First')
-                        .replace('LOAD_AFTER', secondLoadsAfterFirst ? '[]' : "['earlyOrderingSharedSecond']")),
-                second: loader.parseClass(template.replace('NAME', 'Second')
-                        .replace('LOAD_AFTER', secondLoadsAfterFirst ? "['earlyOrderingSharedFirst']" : '[]'))
-        ]
+        ['First', 'Second'].collectEntries { String name ->
+            String registration = direct.contains(name) ?
+                    '''{ registry, environment ->
+                        registry.registerBean('myResolver', grails.boot.config.EarlyOrderingNAMEResolver)
+                    } as org.springframework.beans.factory.BeanRegistrar''' :
+                    '''new grails.boot.config.EarlyOrderingPostProcessorRegistrar('earlyOrderingSharedNAMEPostProcessor',
+                            'myResolver', grails.boot.config.EarlyOrderingNAMEResolver)'''
+            String after = (name == 'Second') == secondLoadsAfterFirst ?
+                    (name == 'Second' ? "['earlyOrderingSharedFirst']" : "['earlyOrderingSharedSecond']") : '[]'
+            [(name.toLowerCase()): loader.parseClass(template.replace('REGISTRATION', registration)
+                    .replace('NAME', name).replace('LOAD_AFTER', after))]
+        }
     }
 
     /** Stands in for a Spring Boot auto-configuration: a name-guarded conditional bean. */

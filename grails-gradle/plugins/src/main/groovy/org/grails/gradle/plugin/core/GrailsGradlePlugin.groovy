@@ -254,6 +254,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
     }
 
     private void configureGroovyCompiler(Project project) {
+        ReconcilePluginDescriptors.register(project)
         project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
             if (c.name == 'compileGroovy') {
                 // Resource-only changes do not ordinarily invalidate compilation. These files change
@@ -273,8 +274,6 @@ class GrailsGradlePlugin implements Plugin<Project> {
                 PruneGeneratedFactories.register(project, c, PruneGeneratedFactories.CLI_FACTORIES_LOCATION,
                         FactoriesCompileInput.CLI_FACTORIES_PATHS)
             }
-            // A plugin can be compiled in any source set, an application's own included
-            ReconcilePluginDescriptors.register(c)
             // Publish the project base directory to the Groovy compiler's worker daemon JVM so the
             // GlobalGrailsClassInjectorTransformation AST transform can locate
             // src/main/resources/META-INF/grails.factories without relying on hardcoded

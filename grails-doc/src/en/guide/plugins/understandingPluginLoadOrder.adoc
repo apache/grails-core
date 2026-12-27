@@ -146,7 +146,8 @@ The rules for beans of the same name, or of the same type where an auto-configur
   of the plugins' `beans` blocks: the registrars run before Spring reads any configuration class, so a
   `@ConditionalOnMissingBean` default backs off, and an unconditional bean of the same name is skipped.
 . Between the registrars of two plugins, the later plugin's bean wins. A plugin that replaces a bean of another plugin
-  declares `after` (or `dependsOn`) on it.
+  declares `after` (or `dependsOn`) on it. For example, a registrar ordered after `groovyPages` can register
+  `groovyPageLocator` directly even though `groovyPages` registers it through a highest-precedence registry post-processor.
 . Between the auto-configurations of two plugins' `beans` blocks, the one of the plugin that builds on another comes
   later, so its `@ConditionalOnMissingBean` beans back off to those of the plugin it builds on.
 . To replace a bean that another plugin's `beans` block declares, register it from your plugin's `beanRegistrar()`.
@@ -158,6 +159,10 @@ names in `before` — including optional plugins that were absent when the plugi
 `afterName` and `beforeName` of `@AutoConfiguration`: the compiler reports it as an error, asking for `after` or `before`
 on `@GrailsPluginDescriptor`. Ordering against a Spring Boot auto-configuration that belongs to no Grails plugin, such
 as `WebMvcAutoConfiguration`, stays allowed, and Grails merges the plugin order with it.
+
+The order also passes through active plugins without auto-configurations. If `first` declares `before = ['bridge']`
+and `last` declares `after = ['bridge']`, Spring processes the configurations of `first` before those of `last`
+even when `bridge` has no configuration of its own.
 
 An application that runs on code generated ahead of time made its beans with the plugins in the order of the build.
 It checks at startup that it runs with the plugins in that same order, and stops with an exception naming both orders
@@ -222,3 +227,19 @@ compile to a class directory with `-d`, and supply the version with `-Agrails.pl
 `-Agrails.plugin.config.dir=grails-app/conf` to package `plugin.yml` or `plugin.groovy`). Package the complete output
 directory. With Gradle, add `grails-core` to the `annotationProcessor` configuration; the Grails Gradle plugin passes
 the version and configuration directory automatically.
+
+In a mixed Java and Groovy source set, build with `classes` to include both compiler outputs. A Java plugin can
+own Groovy services and a Groovy plugin can own Java artefacts or auto-configurations. The same `basePackages`
+and `pluginExcludes` rules apply to both languages. Removing a declaration also removes its generated Spring import
+unless another plugin still declares it. If you supply your own Spring imports file, maintain its entries yourself.
+
+If you enable Gradle's incremental Groovy compilation, keep Java annotation processors on the Java task only.
+For example, when no joint compilation needs annotation processing, configure the Groovy task as follows.
+
+[source,groovy]
+----
+tasks.named('compileGroovy', GroovyCompile) {
+    options.annotationProcessorPath = files()
+    options.incremental = true
+}
+----

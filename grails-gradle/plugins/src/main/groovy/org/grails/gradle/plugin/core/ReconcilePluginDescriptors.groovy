@@ -19,14 +19,22 @@
 package org.grails.gradle.plugin.core
 
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 import groovy.transform.CompileStatic
 
 import org.gradle.api.Action
+import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.Directory
 import org.gradle.api.provider.Provider
-import org.gradle.api.tasks.compile.AbstractCompile
+import org.gradle.api.tasks.GroovySourceDirectorySet
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.SourceSet
+import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.compile.GroovyCompile
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.process.CommandLineArgumentProvider
 
 import grails.plugins.metadata.PluginDefinition
 import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
@@ -35,82 +43,128 @@ import org.apache.grails.plugin.descriptor.PluginDescriptorWriter
  * Reconciles compiler-written plugin descriptors ({@code META-INF/grails/plugins.imports} and
  * {@code META-INF/grails/plugins/<name>/plugin.json}) after incremental compilation.
  *
- * <p>When the only change is a deleted plugin or artefact source file that nothing else depends on,
- * Gradle's incremental Groovy compiler deletes the {@code .class} file and returns without invoking
- * {@code groovyc}, so {@code PluginDescriptorTransformation} never runs. This action removes what is
- * gone from the descriptors the compiler wrote: the artefacts without a class file, the plugins
- * without one, and {@code plugins.imports} when the last plugin is gone.</p>
- *
- * <p>It only removes. Everything else in a descriptor (the plugin version, the resolved version ranges,
- * the configuration files beside it) stays as the compiler wrote it, because the build cannot derive it
- * again: the Grails version a plugin is compiled against is the one on its compile class path, not the
- * one of this Gradle plugin. Nothing else can be out of date either, since a compilation that runs
- * {@code groovyc} writes the descriptors itself.</p>
- *
- * <p>On ordinary builds where every listed class still exists, this action performs only file-existence
- * checks and writes nothing.</p>
+ * <p>In mixed source sets javac stages resolved declarations in its generated sources. The
+ * Groovy task owns the single published index and applies package filters across both outputs.
+ * Keep the compiler's version ranges even when a deletion runs no compiler.</p>
  *
  * @since 10.0
  */
 @CompileStatic
 class ReconcilePluginDescriptors implements Action<Task> {
 
-    private static final String REGISTERED = 'grailsReconcilePluginDescriptors'
-
     private final Provider<Directory> destinationDirectory
+    private final Provider<Directory> javaClasses
+    private final Provider<Directory> staged
+    private final File sourceImports
 
-    ReconcilePluginDescriptors(Provider<Directory> destinationDirectory) {
+    ReconcilePluginDescriptors(Provider<Directory> destinationDirectory, Provider<Directory> javaClasses = null,
+                               Provider<Directory> staged = null, File sourceImports = null) {
         this.destinationDirectory = destinationDirectory
+        this.javaClasses = javaClasses
+        this.staged = staged
+        this.sourceImports = sourceImports
     }
 
-    static void register(AbstractCompile task) {
-        if (task.extensions.extraProperties.has(REGISTERED)) {
-            return
+    static void register(Project project) {
+        SourceSetContainer sets = project.extensions.getByType(SourceSetContainer)
+        project.tasks.withType(JavaCompile).configureEach { JavaCompile task ->
+            SourceSet source = sets.find { SourceSet candidate -> candidate.compileJavaTaskName == task.name }
+            GroovySourceDirectorySet groovy = source?.extensions?.findByType(GroovySourceDirectorySet)
+            if (groovy != null) {
+                Provider<Boolean> mixed = project.provider { !groovy.empty }
+                task.inputs.property('grailsStagePluginDescriptors', mixed)
+                def options = task.options
+                options.compilerArgumentProviders.add({
+                    mixed.get() && options.annotationProcessorPath && !options.annotationProcessorPath.empty ?
+                            ['-Agrails.plugin.stageDescriptors=true'] : []
+                } as CommandLineArgumentProvider)
+            }
         }
-        task.extensions.extraProperties.set(REGISTERED, true)
-        task.doLast(new ReconcilePluginDescriptors(task.destinationDirectory))
+        project.tasks.withType(GroovyCompile).configureEach { GroovyCompile task ->
+            SourceSet source = sets.find { SourceSet candidate -> candidate.getCompileTaskName('groovy') == task.name }
+            if (source == null) {
+                task.doLast(new ReconcilePluginDescriptors(task.destinationDirectory))
+                return
+            }
+            def javac = project.tasks.named(source.compileJavaTaskName, JavaCompile)
+            Provider<Directory> classes = javac.flatMap { JavaCompile c -> c.destinationDirectory }
+            Provider<Directory> metadata = javac.flatMap { JavaCompile c -> c.options.generatedSourceOutputDirectory }
+            File imports = project.file("src/${source.name}/resources/${PluginDescriptorWriter.AUTO_CONFIG_IMPORTS_PATH}")
+            task.inputs.files(classes, metadata, imports).withPropertyName('grailsPluginMetadata')
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+            task.doLast(new ReconcilePluginDescriptors(task.destinationDirectory, classes, metadata, imports))
+        }
     }
 
     @Override
     void execute(Task task) {
-        File classesDir = destinationDirectory.get().asFile
-        File importsFile = new File(classesDir, PluginDescriptorWriter.PLUGINS_IMPORTS_PATH)
-        if (!importsFile.isFile()) {
-            return
-        }
-        List<String> lines = importsFile.readLines('UTF-8')
-        if (!lines || lines.first() != PluginDescriptorWriter.GENERATED_HEADER) {
+        File output = destinationDirectory.get().asFile
+        File javaDir = javaClasses?.orNull?.asFile
+        File stage = staged?.orNull?.asFile
+        File index = new File(output, PluginDescriptorWriter.PLUGINS_IMPORTS_PATH)
+        List<String> local = generatedNames(index)
+        List<String> javaNames = stage ? generatedNames(new File(stage, PluginDescriptorWriter.PLUGINS_IMPORTS_PATH)) : []
+        if (!local && !javaNames) {
             return
         }
 
-        boolean stale = false
+        def scan = javaDir?.isDirectory() ? PluginDescriptorWriter.scan([output, javaDir] as Set<File>) : null
         List<PluginDefinition> kept = []
         List<File> gone = []
-        for (String pluginName : lines.drop(1).collect { String line -> line.trim() }.findAll()) {
-            File pluginDir = new File(classesDir, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + pluginName)
-            PluginDefinition.Builder published = new File(pluginDir, PluginDescriptorWriter.PLUGIN_JSON_FILE)
-                    .withReader('UTF-8') { Reader reader -> PluginDefinition.readBuilder(pluginName, reader) }
-            Map<String, List<String>> present = published.artefactsByType.collectEntries { String type, List<String> names ->
-                [(type): names.findAll { String name -> classFileExists(classesDir, name) }]
+        boolean changed = false
+        for (String name : (local + javaNames).toSorted().unique()) {
+            File dir = new File(output, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name)
+            File origin = javaNames.contains(name) ? new File(stage, PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name) : dir
+            PluginDefinition.Builder published = readDescriptor(origin, name)
+            if (origin != dir && local.contains(name)) {
+                String other = readDescriptor(dir, name).pluginClass
+                if (other != published.pluginClass && classFileExists(output, other)) {
+                    throw new IllegalArgumentException("Duplicate Grails plugin name '${name}' declared by ${other} and ${published.pluginClass}")
+                }
             }
-            stale |= present != published.artefactsByType
+            if (!classFileExists(origin == dir ? output : javaDir, published.pluginClass)) {
+                gone.add(dir)
+                continue
+            }
+            Map<String, List<String>> present = scan != null ?
+                    scan.includedArtefacts(published.basePackages, published.pluginExcludes) :
+                    published.artefactsByType.collectEntries { String type, List<String> names ->
+                        [(type): names.findAll { String className -> classFileExists(output, className) }]
+                    }
+            changed |= origin != dir || present != published.artefactsByType
             published.artefactsByType = present
-            // building checks the name and the class, and nothing is deleted until every descriptor has been read
-            PluginDefinition definition = published.build()
-            if (classFileExists(classesDir, definition.pluginClass)) {
-                kept.add(definition)
-            }
-            else {
-                gone.add(pluginDir)
-            }
+            kept.add(published.build())
         }
 
-        gone.each { File pluginDir -> pluginDir.deleteDir() }
+        gone.each { File dir -> dir.deleteDir() }
         if (!kept) {
-            Files.delete(importsFile.toPath())
+            Files.deleteIfExists(index.toPath())
         }
-        else if (stale || gone) {
-            PluginDescriptorWriter.writeDescriptors(kept, List.<File>of(), classesDir)
+        else if (changed || gone) {
+            PluginDescriptorWriter.writeDescriptors(kept, List.<File>of(), output)
+            for (String name : javaNames) {
+                String prefix = PluginDescriptorWriter.PLUGIN_DESCRIPTORS_PREFIX + name + '/'
+                for (String config : ['plugin.yml', 'plugin.groovy']) {
+                    File from = new File(stage, prefix + config)
+                    if (from.isFile()) {
+                        Files.copy(from.toPath(), new File(output, prefix + config).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
+                }
+            }
+        }
+        if (!sourceImports?.isFile()) {
+            PluginDescriptorWriter.writeAutoConfigurationImports(kept, output)
+        }
+    }
+
+    private static List<String> generatedNames(File index) {
+        List<String> lines = index.isFile() ? index.readLines('UTF-8') : []
+        lines && lines.first() == PluginDescriptorWriter.GENERATED_HEADER ? lines.drop(1).findAll() : []
+    }
+
+    private static PluginDefinition.Builder readDescriptor(File dir, String name) {
+        new File(dir, PluginDescriptorWriter.PLUGIN_JSON_FILE).withReader('UTF-8') { Reader reader ->
+            PluginDefinition.readBuilder(name, reader)
         }
     }
 
