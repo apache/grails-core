@@ -562,7 +562,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             return
         }
         ((Map) fetch).each { Object path, Object mode ->
-            if (!(mode instanceof JoinType) && persistentEntity.getPropertyByName(path.toString()) instanceof ToOne &&
+            PersistentProperty property = persistentEntity.getPropertyByName(path.toString())
+            // a select of an embedded property would be a projection of its value
+            if (!(mode instanceof JoinType) && property instanceof ToOne && !(property instanceof Embedded) &&
                     (mode instanceof FetchType ? mode : DynamicFinder.getFetchMode(mode)) == FetchType.LAZY) {
                 query.select(path.toString())
             }

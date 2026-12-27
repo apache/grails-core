@@ -29,6 +29,11 @@ class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
     }
 
     EcKind wantedKind = EcKind.Email
+    EcKind query = EcKind.Phone
+
+    private static EcKind apply() {
+        EcKind.None
+    }
 
     private static EcKind otherKind() {
         EcKind.None
@@ -119,20 +124,40 @@ class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
         EcContact.createCriteria().list { kinds { eq('elements', EcKind.Email); eq('elements', null) } }.isEmpty()
     }
 
-    void "#restriction inside the block is refused, not applied to the owner"() {
+    void "#call inside the block does not restrict the owner"() {
         when:
         EcContact.createCriteria().list { kinds(block) }
 
         then:
-        IllegalArgumentException e = thrown()
-        e.message.contains(restriction)
+        MissingMethodException e = thrown()
+        e.method == call
 
         where:
-        restriction | block
-        'or'        | { or { eq('elements', EcKind.Email); eq('elements', EcKind.None) } }
-        'not'       | { not { eq('elements', EcKind.Email) } }
-        'ne'        | { ne('elements', EcKind.Email) }
-        'isNull'    | { isNull('elements') }
+        call          | block
+        'or'          | { or { eq('elements', EcKind.Email); eq('elements', EcKind.None) } }
+        'not'         | { not { eq('elements', EcKind.Email) } }
+        'ne'          | { ne('elements', EcKind.Email) }
+        'gte'         | { gte('name', 'a') }
+        'eq'          | { eq('name', 'b', [ignoreCase: true]) }
+        'order'       | { order('name') }
+        'maxResults'  | { maxResults(1) }
+    }
+
+    void "the names of the class around the block are not those of the block itself"() {
+        expect:
+        EcContact.createCriteria().list { kinds { eq('elements', query) } }*.name == ['a']
+        EcContact.createCriteria().list { kinds { eq('elements', apply()) } }*.name == ['b']
+    }
+
+    void "the values of an inList may be listed one by one, and only for elements"() {
+        expect:
+        EcContact.createCriteria().list { kinds { inList('elements', EcKind.Phone, EcKind.Email) } }*.name == ['a']
+
+        when:
+        EcContact.createCriteria().list { kinds { inList('name', 'a', 'b') } }
+
+        then:
+        thrown(IllegalArgumentException)
     }
 
     void "a property other than elements is rejected"() {

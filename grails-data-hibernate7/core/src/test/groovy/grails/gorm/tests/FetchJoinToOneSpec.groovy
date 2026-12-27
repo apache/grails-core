@@ -38,7 +38,7 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
         manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
-        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip)
+        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip, FjHotel)
     }
 
     private long statements() {
@@ -232,6 +232,21 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         'sorted findAllWhere'                    | { FjFlight.findAllWhere([number: 'F1'], [sort: 'number', fetch: [destination: 'select']]) } || 1
     }
 
+    void "a select of an embedded property still lists instances: #request"() {
+        given:
+        new FjHotel(name: 'h', address: new FjAddress(city: 'c'), place: new FjLocation(city: 'p').save()).save(flush: true)
+        session.clear()
+
+        expect:
+        call.call()*.getClass() == [FjHotel]
+
+        where:
+        request             | call
+        'list'              | { FjHotel.list(fetch: [address: 'select', place: JoinType.LEFT]) }
+        'findAllWhere'      | { FjHotel.findAllWhere([name: 'h'], [fetch: [address: 'select']]) }
+        'sorted by name'    | { FjHotel.findAllWhere([name: 'h'], [sort: 'name', fetch: [address: 'lazy']]) }
+    }
+
     void "an association without fetch join stays lazy"() {
         when:
         long before = statements()
@@ -271,4 +286,17 @@ class FjTrip {
     static constraints = {
         destination nullable: true
     }
+}
+
+@Entity
+class FjHotel {
+    String name
+    FjAddress address
+    FjLocation place
+
+    static embedded = ['address']
+}
+
+class FjAddress {
+    String city
 }

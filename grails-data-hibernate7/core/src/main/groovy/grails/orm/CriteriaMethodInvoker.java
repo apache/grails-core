@@ -28,7 +28,6 @@ import java.util.Map;
 import java.util.Set;
 
 import groovy.lang.GroovyObjectSupport;
-import groovy.lang.MissingMethodException;
 import groovy.lang.Closure;
 import groovy.lang.MetaMethod;
 
@@ -37,6 +36,8 @@ import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
+
+import org.codehaus.groovy.runtime.InvokerHelper;
 
 import org.springframework.beans.BeanUtils;
 
@@ -314,11 +315,11 @@ public class CriteriaMethodInvoker {
                     attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
 
             if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION) {
-                ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(hibernateQuery, name);
+                ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(name, callable.getThisObject());
                 callable.setDelegate(restrictions);
-                callable.setResolveStrategy(Closure.DELEGATE_FIRST);
+                callable.setResolveStrategy(Closure.DELEGATE_ONLY);
                 callable.call();
-                restrictions.apply();
+                applyElementRestrictions(hibernateQuery, name, restrictions.restrictions);
                 return name;
             }
 
@@ -760,31 +761,40 @@ public class CriteriaMethodInvoker {
     }
 
     /**
+     * Adds the restrictions of a block over a collection of basic values to the query. A block with one restriction is a
+     * test of its values. A block with several is a test of one element: the database looks for an element that is one of
+     * the values of each, so it compares them as it compares the column, with the collation of the column, and numbers as
+     * the numbers they store (1.0 and 1.00 are not equal as Java values).
+     */
+    private static void applyElementRestrictions(HibernateQuery query, String collection, java.util.List<Collection<?>> restrictions) {
+        if (restrictions.isEmpty()) {
+            return;
+        }
+        if (restrictions.size() == 1) {
+            query.in(collection, new java.util.ArrayList<>(new java.util.LinkedHashSet<>(restrictions.get(0))));
+            return;
+        }
+        query.getDetachedCriteria().add(new ElementsInAll(collection, restrictions));
+    }
+
+    /**
      * The criteria available inside a block over a collection of basic values (for example enums):
      * the values are addressed through the {@code elements} pseudo property, as in Hibernate 5.
+     * Any other name is one of the class around the block, never one of the query of the owner of the collection.
      */
     private static final class ElementCollectionRestrictions extends GroovyObjectSupport {
 
         private static final String ELEMENTS = "elements";
 
-        // the criteria of the builder that a block over basic values does not have: without a refusal, the call would
-        // resolve against the class around the block and restrict the owner of the collection
-        private static final java.util.Set<String> UNSUPPORTED = java.util.Set.of(
-                "allEq", "and", "between", "eqAll", "eqProperty", "exists", "ge", "geAll", "geProperty", "geSome", "gt",
-                "gtAll", "gtProperty", "gtSome", "idEq", "idEquals", "ilike", "isEmpty", "isNotEmpty",
-                "isNotNull", "isNull", "le", "leAll", "leProperty", "leSome", "like", "lt", "ltAll", "ltProperty", "ltSome",
-                "ne", "neProperty", "not", "notExists", "notIn", "or", "rlike", "sizeEq", "sizeGe", "sizeGt", "sizeLe",
-                "sizeLt", "sizeNe", "sqlRestriction");
-
-        private final HibernateQuery query;
         private final String collection;
+        private final Object caller;
         // The values that each restriction of the block accepts: every restriction is a test of the same element, as in
         // Hibernate 5, so an element has to satisfy all of them and no element has to be found for each.
         private final java.util.List<Collection<?>> restrictions = new java.util.ArrayList<>();
 
-        private ElementCollectionRestrictions(HibernateQuery query, String collection) {
-            this.query = query;
+        private ElementCollectionRestrictions(String collection, Object caller) {
             this.collection = collection;
+            this.caller = caller;
         }
 
         public Object eq(String property, Object value) {
@@ -792,7 +802,10 @@ public class CriteriaMethodInvoker {
         }
 
         public Object in(String property, Collection<?> values) {
-            requireElements(property);
+            if (!ELEMENTS.equals(property)) {
+                throw new IllegalArgumentException("Only the [" + ELEMENTS + "] property can be queried on the collection of basic values [" +
+                        collection + "], not [" + property + "]");
+            }
             // no element of a collection is null, so a null among the values matches nothing
             restrictions.add(values.stream().filter(Objects::nonNull).toList());
             return this;
@@ -802,45 +815,22 @@ public class CriteriaMethodInvoker {
             return in(property, java.util.Arrays.asList(values));
         }
 
+        public Object inList(String property, Collection<?> values) {
+            return in(property, values);
+        }
+
         public Object inList(String property, Object[] values) {
             return in(property, values);
         }
 
         @Override
         public Object invokeMethod(String name, Object args) {
-            if (UNSUPPORTED.contains(name)) {
-                throw new IllegalArgumentException("[" + name + "] is not available on the collection of basic values [" +
-                        collection + "]: use eq, in or inList");
-            }
-            throw new MissingMethodException(name, getClass(), (Object[]) args);
+            return InvokerHelper.invokeMethod(caller, name, args);
         }
 
-        /**
-         * Adds the restriction of the block to the query. A block with one restriction is a test of its values. A block
-         * with several is a test of one element: the database looks for an element that is one of the values of each, so
-         * it compares them as it compares the column, with the collation of the column, and numbers as the numbers they store
-         * (1.0 and 1.00 are not equal as Java values).
-         */
-        private void apply() {
-            if (restrictions.isEmpty()) {
-                return;
-            }
-            if (restrictions.size() == 1) {
-                query.in(collection, new java.util.ArrayList<>(new java.util.LinkedHashSet<>(restrictions.get(0))));
-                return;
-            }
-            query.getDetachedCriteria().add(new ElementsInAll(collection, restrictions));
-        }
-
-        public Object inList(String property, Collection<?> values) {
-            return in(property, values);
-        }
-
-        private void requireElements(String property) {
-            if (!ELEMENTS.equals(property)) {
-                throw new IllegalArgumentException("Only the [" + ELEMENTS + "] property can be queried on the collection of basic values [" +
-                        collection + "], not [" + property + "]");
-            }
+        @Override
+        public Object getProperty(String name) {
+            return InvokerHelper.getProperty(caller, name);
         }
     }
 }
