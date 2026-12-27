@@ -85,6 +85,21 @@ class CreateAppSpec extends CommandSpec {
         []                               | ApplicationType.REST_API | GormImpl.HIBERNATE7 | ['compileGroovy']
     }
 
+    void "a #applicationType application with grails-native-image is processed ahead of time"() {
+        given:
+        generateProject(OperatingSystem.MACOS_ARCH64, ['grails-native-image'], applicationType,
+                DevelopmentReloading.DEFAULT_OPTION, JdkVersion.DEFAULT_OPTION, GormImpl.MONGODB)
+
+        when: 'as far as an image is prepared without a GraalVM'
+        final String output = executeGradle('aotClasses', 'generateNativeMetadata').getOutput()
+
+        then:
+        output.contains('BUILD SUCCESSFUL')
+
+        where:
+        applicationType << [ApplicationType.WEB, ApplicationType.REST_API]
+    }
+
     void "test create-app contains i18n files"() {
         given:
         generateProject(OperatingSystem.MACOS_ARCH64)

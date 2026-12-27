@@ -24,6 +24,34 @@ Two things follow from it: startup does less work, and the application becomes e
 AOT is opt-in.
 
 
+=== Generating an application for a native image
+
+
+Grails Forge prepares a new application for a native image with the `grails-native-image` feature:
+
+[source,console]
+----
+grails -t forge create-app --data=mongodb --features=grails-native-image com.example.demo
+----
+
+It applies GraalVM's Gradle plugin, compiles the application statically by adding the `grails-compile-static` feature, and lists the first paths for `traceNativeMetadata`, which <<recordingNativeMetadata,Recording reflection for a native image>> describes. The generated `README.md` names the commands. The feature is for web applications and REST APIs, and requires MongoDB as the Grails Data implementation, because Hibernate does not start in a native image yet.
+
+In an existing application, apply GraalVM's plugin after the Grails plugins and the asset pipeline. The build does not configure when it is applied before them, as it is from the `plugins` block unless `apply false` is given there:
+
+[source,groovy]
+.build.gradle
+----
+plugins {
+    id 'org.graalvm.buildtools.native' version '1.1.12' apply false
+}
+
+apply plugin: 'org.apache.grails.gradle.grails-web'
+apply plugin: 'org.apache.grails.gradle.grails-gsp'
+apply plugin: 'cloud.wondrify.asset-pipeline'
+apply plugin: 'org.graalvm.buildtools.native'
+----
+
+
 === Enabling AOT
 
 
@@ -120,6 +148,7 @@ Starting an application needs reflection the framework does on its own behalf, a
 
 The list covers starting the application. What a request reaches is still recorded, as described below, and that covers two things: the framework's own reflection along the request's path, and the reflection the application's own dynamically compiled code does. A call written without static compilation is resolved where it is made, against whatever it is made on, and only a run shows what that is. That includes a closure such code passes to a method taking an interface: the closure becomes that interface through a proxy, and nothing in the compiled call names which. Compiling the application's code statically, as a generated application's `Application` class is, takes its own calls out of what has to be recorded, but not the framework's reflection on a request's path.
 
+[[recordingNativeMetadata]]
 ==== Recording reflection for a native image
 
 Some of that metadata is written for you. The build reads its own output — the compiled artefacts, and the manifest naming each compiled page — and registers them, so a controller, a domain class or a GSP survives into an image without anything having to run.
@@ -143,7 +172,7 @@ grails {
 ./gradlew traceNativeMetadata
 ----
 
-The result is merged into `src/native/resources/META-INF/native-image`, alongside the source rather than under `build`, because which paths an image was built to cover is worth reviewing and worth committing. `nativeCompile` builds the image with it. A different `outputDirectory` has to be under a `META-INF/native-image` directory, which is where an image reads metadata from, and the build fails if it is not.
+The result is merged into `src/native/resources/META-INF/native-image`, alongside the source rather than under `build`, because which paths an image was built to cover is worth reviewing and worth committing. `nativeCompile` builds the image with it, when it is run after the trace has finished, in a command of its own. A different `outputDirectory` has to be under a `META-INF/native-image` directory, which is where an image reads metadata from, and the build fails if it is not.
 
 `paths` are asked for. `forms` are asked for *and submitted*: the page is read, the fields the form declares are filled in, and they are posted to the action the form names. Submitting matters separately from rendering, because binding a form is a different half of the framework from rendering one — and it is the half that converts. A checkbox arrives as a string and lands on a boolean property, so a form submitted without one never asks the conversion service anything, and the image is built without the answer.
 

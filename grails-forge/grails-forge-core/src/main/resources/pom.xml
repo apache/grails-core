@@ -60,6 +60,11 @@
             <version>9.2.2</version>
         </dependency>
         <dependency>
+            <groupId>org.graalvm.buildtools</groupId>
+            <artifactId>native-gradle-plugin</artifactId>
+            <version>1.1.12</version>
+        </dependency>
+        <dependency>
             <groupId>org.zeroturnaround</groupId>
             <artifactId>gradle-jrebel-plugin</artifactId>
             <version>1.2.1</version>

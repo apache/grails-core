@@ -115,6 +115,17 @@ grails {
         gsp = true
         <% } %>
     }
+    <% if (features.contains('grails-native-image')) { %>
+    nativeMetadata {
+        // What traceNativeMetadata asks the application for. What is not listed here, or in forms and requests, may not
+        // work in the native image, so extend it with the application.
+        <% if (features.contains('asset-pipeline-grails')) { %>
+        paths = ['/', '/assets/application.css']
+        <% } else { %>
+        paths = ['/']
+        <% } %>
+    }
+    <% } %>
 }
 
 <% } %>
