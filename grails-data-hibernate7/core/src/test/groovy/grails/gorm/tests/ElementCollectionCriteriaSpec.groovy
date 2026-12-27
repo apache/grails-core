@@ -111,6 +111,14 @@ class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
         EcContact.createCriteria().list { kinds { eq('elements', otherKind()) } }*.name == ['b']
     }
 
+    void "the block assigns a field of the class around it"() {
+        when:
+        EcContact.createCriteria().list { kinds { wantedKind = EcKind.None; eq('elements', wantedKind) } }
+
+        then:
+        wantedKind == EcKind.None
+    }
+
     void "in and inList take an array"() {
         expect:
         EcContact.createCriteria().list { kinds { 'in'('elements', [EcKind.None] as EcKind[]) } }*.name == ['b']

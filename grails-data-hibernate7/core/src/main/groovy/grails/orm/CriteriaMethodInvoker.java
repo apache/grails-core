@@ -831,5 +831,10 @@ public class CriteriaMethodInvoker {
         public Object getProperty(String name) {
             return InvokerHelper.getProperty(caller, name);
         }
+
+        @Override
+        public void setProperty(String name, Object value) {
+            InvokerHelper.setProperty(caller, name, value);
+        }
     }
 }
