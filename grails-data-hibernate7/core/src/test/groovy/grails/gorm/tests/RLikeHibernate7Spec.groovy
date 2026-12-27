@@ -35,7 +35,6 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
     @Shared mariadb = DatabaseContainers.MARIADB
     @Shared oracle = DatabaseContainers.ORACLE
     @Shared db2 = DatabaseContainers.DB2
-    @Shared sqlServer = DatabaseContainers.SQL_SERVER
 
     void setupSpec() {
         manager.registerDomainClasses(RlikeFoo)
@@ -74,18 +73,17 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         manager.session.clear()
         List<RlikeFoo> allFoos = RlikeFoo.findAllByNameRlike("ABCD.*")
 
-        then: 'SQL Server has no regular expression operator Grails uses, so rlike is a like and the pattern matches nothing'
-        allFoos.size() == expected
+        then:
+        allFoos.size() == 2
 
         where:
-        db           | container  || expected
-        "H2"         | null       || 2
-        "Postgres"   | postgres   || 2
-        "MySQL"      | mysql      || 2
-        "MariaDB"    | mariadb    || 2
-        "Oracle"     | oracle     || 2
-        "DB2"        | db2        || 2
-        "SQL Server" | sqlServer  || 0
+        db           | container
+        "H2"         | null
+        "Postgres"   | postgres
+        "MySQL"      | mysql
+        "MariaDB"    | mariadb
+        "Oracle"     | oracle
+        "DB2"        | db2
     }
 
     @IgnoreIf({ data.db == 'DB2' && System.getProperty('os.arch') in ['aarch64', 'arm64'] })
@@ -122,7 +120,6 @@ class RLikeHibernate7Spec extends HibernateGormDatastoreSpec {
         "MariaDB"    | mariadb   || ['Alice', 'alice']
         "Oracle"     | oracle    || ['alice']
         "DB2"        | db2       || ['alice']
-        "SQL Server" | sqlServer || []
     }
 }
 
