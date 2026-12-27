@@ -256,6 +256,35 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             compiled < recorded
     }
 
+    void '#task waits for the trace when both are asked for'() {
+        given:
+            setupTestResourceProject('native-metadata-ordering')
+
+        when: 'the image is asked for first, without the cache that would resolve the JUnit of the test image'
+            BuildResult result = executeTask(task, ['traceNativeMetadata', '--dry-run', '--no-configuration-cache'])
+
+        then:
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int built = result.output.indexOf(":${task} SKIPPED")
+            traced >= 0
+            built > traced
+
+        where: 'the tasks that read what is recorded'
+            task << ['nativeCompile', 'generateResourcesConfigFile', 'nativeTestCompile']
+    }
+
+    void 'an image is built without running the trace'() {
+        given:
+            setupTestResourceProject('native-metadata-ordering')
+
+        when:
+            BuildResult result = executeTask('nativeCompile', ['--dry-run'])
+
+        then: 'from what was recorded before'
+            result.output.contains(':nativeCompile SKIPPED')
+            !result.output.contains(':traceNativeMetadata')
+    }
+
     void 'the recorded metadata is not reached through processResources'() {
         given: 'which would put it ahead of the pages, since compiling those runs the classes task'
             setupTestResourceProject('native-metadata-ordering')

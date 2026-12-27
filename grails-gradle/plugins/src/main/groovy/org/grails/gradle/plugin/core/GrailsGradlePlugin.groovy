@@ -106,6 +106,9 @@ import javax.inject.Inject
 class GrailsGradlePlugin implements Plugin<Project> {
 
     private static final String NATIVE_IMAGE_PLUGIN = 'org.graalvm.buildtools.native'
+
+    /** The tasks of that plugin that read the classpath of a binary, whose name is part of theirs unless it is main. */
+    private static final String NATIVE_IMAGE_CLASSPATH_TASKS = /native\w*Compile(ClasspathJar)?|generate\w*ResourcesConfigFile/
     private static final String NATIVE_IMAGE_NEEDS_INDY = 'A native image needs every Groovy class compiled with ' +
             'invokedynamic: a classic call site defines a class at run time, which a native image cannot do. '
 
@@ -1270,7 +1273,7 @@ ${importStatements}
             TaskProvider<?> bootJar = project.tasks.named('bootJar')
             Provider<JavaLauncher> launcher = trainingLauncher(project)
 
-            project.tasks.register('traceNativeMetadata', TraceNativeMetadataTask) { TraceNativeMetadataTask task ->
+            TaskProvider<TraceNativeMetadataTask> trace = project.tasks.register('traceNativeMetadata', TraceNativeMetadataTask) { TraceNativeMetadataTask task ->
                 task.group = BasePlugin.BUILD_GROUP
                 task.description = 'Runs the application under the tracing agent and records the reflection it does'
                 task.dependsOn(bootJar)
@@ -1286,6 +1289,24 @@ ${importStatements}
                 task.port.set(extension.port)
                 task.startTimeoutSeconds.set(extension.startTimeoutSeconds)
                 task.outputDirectory.set(extension.outputDirectory)
+            }
+            project.pluginManager.withPlugin(NATIVE_IMAGE_PLUGIN) {
+                runImageTasksAfterTrace(project, trace)
+            }
+        }
+    }
+
+    /**
+     * Has the tasks that read the classpath of an image wait for the trace when both are asked for in one build.
+     * Gradle would otherwise build the image first or at the same time, with the metadata of the trace before, as the
+     * two share no declared input.
+     *
+     * <p>An order rather than a dependency: an image is also built from what was recorded earlier.</p>
+     */
+    private static void runImageTasksAfterTrace(Project project, TaskProvider<TraceNativeMetadataTask> trace) {
+        project.tasks.configureEach { Task task ->
+            if (task.name ==~ NATIVE_IMAGE_CLASSPATH_TASKS) {
+                task.mustRunAfter(trace)
             }
         }
     }
