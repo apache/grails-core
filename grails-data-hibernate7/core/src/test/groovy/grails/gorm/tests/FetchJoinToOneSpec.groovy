@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import jakarta.persistence.criteria.JoinType
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.hibernate.FetchMode
@@ -209,6 +210,26 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
             case 'map sort': return FjTrip.list(sort: 'destination.city', order: 'asc')
             default: return FjTrip.findAllByLabelNotEqual('none', [sort: 'destination.city'])
         }
+    }
+
+    void "a select that the caller names keeps the mapped join off: #request"() {
+        given:
+        long before = statements()
+
+        when:
+        List<FjFlight> flights = call.call()
+        long used = statements() - before
+
+        then: 'one statement for the flights and one for each destination'
+        flights.size() == expected
+        used == expected + 1
+
+        where:
+        request                                  | call || expected
+        'list with a join type for another path' | { FjFlight.list(fetch: [destination: 'select', origin: JoinType.LEFT]) } || 3
+        'sorted list with a join of another'     | { FjFlight.list(sort: 'number', fetch: [destination: 'select', origin: 'join']) } || 3
+        'findAllWhere'                           | { FjFlight.findAllWhere([number: 'F1'], [fetch: [destination: 'select']]) } || 1
+        'sorted findAllWhere'                    | { FjFlight.findAllWhere([number: 'F1'], [sort: 'number', fetch: [destination: 'select']]) } || 1
     }
 
     void "an association without fetch join stays lazy"() {

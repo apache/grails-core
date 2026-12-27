@@ -28,6 +28,12 @@ class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
         manager.registerDomainClasses(EcContact, EcMeasure)
     }
 
+    EcKind wantedKind = EcKind.Email
+
+    private static EcKind otherKind() {
+        EcKind.None
+    }
+
     void setup() {
         new EcContact(name: 'a', kinds: [EcKind.Email, EcKind.Phone]).save(flush: true)
         new EcContact(name: 'b', kinds: [EcKind.None]).save(flush: true)
@@ -92,6 +98,41 @@ class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
             eq('name', 'b')
             kinds { eq('elements', EcKind.Email) }
         }.isEmpty()
+    }
+
+    void "the block reads a field and calls a method of the class around it"() {
+        expect:
+        EcContact.createCriteria().list { kinds { eq('elements', wantedKind) } }*.name == ['a']
+        EcContact.createCriteria().list { kinds { eq('elements', otherKind()) } }*.name == ['b']
+    }
+
+    void "in and inList take an array"() {
+        expect:
+        EcContact.createCriteria().list { kinds { 'in'('elements', [EcKind.None] as EcKind[]) } }*.name == ['b']
+        EcContact.createCriteria().list { kinds { inList('elements', [EcKind.Phone] as Object[]) } }*.name == ['a']
+    }
+
+    void "no element is null"() {
+        expect:
+        EcContact.createCriteria().list { kinds { eq('elements', null) } }.isEmpty()
+        EcContact.createCriteria().list { kinds { 'in'('elements', [null, EcKind.None]) } }*.name == ['b']
+        EcContact.createCriteria().list { kinds { eq('elements', EcKind.Email); eq('elements', null) } }.isEmpty()
+    }
+
+    void "#restriction inside the block is refused, not applied to the owner"() {
+        when:
+        EcContact.createCriteria().list { kinds(block) }
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains(restriction)
+
+        where:
+        restriction | block
+        'or'        | { or { eq('elements', EcKind.Email); eq('elements', EcKind.None) } }
+        'not'       | { not { eq('elements', EcKind.Email) } }
+        'ne'        | { ne('elements', EcKind.Email) }
+        'isNull'    | { isNull('elements') }
     }
 
     void "a property other than elements is rejected"() {

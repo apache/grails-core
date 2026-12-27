@@ -19,6 +19,7 @@
 package grails.orm;
 
 import java.beans.PropertyDescriptor;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -26,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import groovy.lang.GroovyObjectSupport;
+import groovy.lang.MissingMethodException;
 import groovy.lang.Closure;
 import groovy.lang.MetaMethod;
 
@@ -313,7 +316,7 @@ public class CriteriaMethodInvoker {
             if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION) {
                 ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(hibernateQuery, name);
                 callable.setDelegate(restrictions);
-                callable.setResolveStrategy(Closure.DELEGATE_ONLY);
+                callable.setResolveStrategy(Closure.DELEGATE_FIRST);
                 callable.call();
                 restrictions.apply();
                 return name;
@@ -760,9 +763,18 @@ public class CriteriaMethodInvoker {
      * The criteria available inside a block over a collection of basic values (for example enums):
      * the values are addressed through the {@code elements} pseudo property, as in Hibernate 5.
      */
-    private static final class ElementCollectionRestrictions {
+    private static final class ElementCollectionRestrictions extends GroovyObjectSupport {
 
         private static final String ELEMENTS = "elements";
+
+        // the criteria of the builder that a block over basic values does not have: without a refusal, the call would
+        // resolve against the class around the block and restrict the owner of the collection
+        private static final java.util.Set<String> UNSUPPORTED = java.util.Set.of(
+                "allEq", "and", "between", "eqAll", "eqProperty", "exists", "ge", "geAll", "geProperty", "geSome", "gt",
+                "gtAll", "gtProperty", "gtSome", "idEq", "idEquals", "ilike", "isEmpty", "isNotEmpty",
+                "isNotNull", "isNull", "le", "leAll", "leProperty", "leSome", "like", "lt", "ltAll", "ltProperty", "ltSome",
+                "ne", "neProperty", "not", "notExists", "notIn", "or", "rlike", "sizeEq", "sizeGe", "sizeGt", "sizeLe",
+                "sizeLt", "sizeNe", "sqlRestriction");
 
         private final HibernateQuery query;
         private final String collection;
@@ -776,13 +788,31 @@ public class CriteriaMethodInvoker {
         }
 
         public Object eq(String property, Object value) {
-            return in(property, java.util.List.of(value));
+            return in(property, java.util.Collections.singletonList(value));
         }
 
         public Object in(String property, Collection<?> values) {
             requireElements(property);
-            restrictions.add(new java.util.ArrayList<>(values));
+            // no element of a collection is null, so a null among the values matches nothing
+            restrictions.add(values.stream().filter(Objects::nonNull).toList());
             return this;
+        }
+
+        public Object in(String property, Object[] values) {
+            return in(property, java.util.Arrays.asList(values));
+        }
+
+        public Object inList(String property, Object[] values) {
+            return in(property, values);
+        }
+
+        @Override
+        public Object invokeMethod(String name, Object args) {
+            if (UNSUPPORTED.contains(name)) {
+                throw new IllegalArgumentException("[" + name + "] is not available on the collection of basic values [" +
+                        collection + "]: use eq, in or inList");
+            }
+            throw new MissingMethodException(name, getClass(), (Object[]) args);
         }
 
         /**
