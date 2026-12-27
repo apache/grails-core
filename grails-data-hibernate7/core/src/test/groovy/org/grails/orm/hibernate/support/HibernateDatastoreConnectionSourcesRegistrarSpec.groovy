@@ -25,6 +25,7 @@ import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.hibernate.SessionFactory
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.expression.StandardBeanExpressionResolver
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.Unroll
@@ -87,6 +88,32 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         // (they are usually registered elsewhere for the default connection)
         !registry.containsBeanDefinition("sessionFactory_dataSource")
         !registry.containsBeanDefinition("transactionManager_dataSource")
+    }
+
+    def "looking up beans by type does not create the datastore to learn what the registered beans are"() {
+        given:
+        def registry = new DefaultListableBeanFactory()
+        registry.beanExpressionResolver = new StandardBeanExpressionResolver()
+        boolean created = false
+        registry.registerBeanDefinition('hibernateDatastore', new RootBeanDefinition(Object, {
+            created = true
+            new Object()
+        }))
+        new HibernateDatastoreConnectionSourcesRegistrar([Settings.SETTING_DATASOURCE, 'readOnly'])
+                .postProcessBeanDefinitionRegistry(registry)
+
+        when: 'a type is looked up that none of them has, as it is while the datastore is being created'
+        String[] names = registry.getBeanNamesForType(CharSequence)
+
+        then:
+        names.length == 0
+        !created
+
+        and: 'their own types are known as well'
+        registry.getBeanNamesForType(DataSource) as Set == ['dataSource', 'dataSource_readOnly'] as Set
+        registry.getBeanNamesForType(SessionFactory) as List == ['sessionFactory_readOnly']
+        registry.getBeanNamesForType(PlatformTransactionManager) as List == ['transactionManager_readOnly']
+        !created
     }
 
     @Unroll

@@ -26,6 +26,7 @@ import groovy.transform.CompileStatic
 import org.hibernate.SessionFactory
 
 import org.springframework.beans.BeansException
+import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
@@ -73,6 +74,7 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
                 dataSourceBean.setConstructorArgumentValues(
                         args
                 )
+                dataSourceBean.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, DataSource)
                 registry.registerBeanDefinition(dataSourceBeanName, dataSourceBean)
             }
 
@@ -89,6 +91,7 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
                 sessionFactoryBean.setConstructorArgumentValues(
                         args
                 )
+                sessionFactoryBean.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, SessionFactory)
                 registry.registerBeanDefinition(
                         sessionFactoryName,
                         sessionFactoryBean
@@ -102,6 +105,7 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
                 transactionManagerBean.setConstructorArgumentValues(
                         txMgrArgs
                 )
+                transactionManagerBean.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, PlatformTransactionManager)
                 registry.registerBeanDefinition(
                         transactionManagerBeanName,
                         transactionManagerBean
