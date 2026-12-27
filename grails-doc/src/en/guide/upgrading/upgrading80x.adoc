@@ -5692,7 +5692,7 @@ Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `ins
 
 ==== An enum stored as a string takes the length of its maxSize constraint with Hibernate 7
 
-With Hibernate 7, an enum property stored as a string ignored a `maxSize` constraint too, so its column had the default
+With Hibernate 7, an enum property stored as a string ignored a `maxSize` constraint, so its column had the default
 length of a `VARCHAR` while a `String` property honoured the constraint. For a scalar enum property with the `default` or the
 `string` `enumType`, the generated column now takes the length of its `maxSize`, as a `String` property does. For example, on PostgreSQL
 an enum whose constant names are shorter than 100 characters, with `maxSize: 100` and no column length of its own, is now created as

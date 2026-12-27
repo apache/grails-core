@@ -32,7 +32,6 @@ import org.slf4j.LoggerFactory;
 import org.grails.orm.hibernate.cfg.ColumnConfig;
 import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy;
 import org.grails.orm.hibernate.cfg.PropertyConfig;
-import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateBasicProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateEnumProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.util.ColumnNameForPropertyAndPathFetcher;
 import org.grails.orm.hibernate.cfg.domainbinding.util.CreateKeyForProps;
@@ -124,7 +123,7 @@ public class EnumTypeBinder {
         simpleValue.addColumn(column);
         // on a collection of enum values the constraints are those of the collection: maxSize is the number of its values,
         // and an allowed value is a whole collection, so neither is the length of the column of one value
-        if ((enumType == GrailsEnumType.DEFAULT || enumType == GrailsEnumType.STRING) && !(property instanceof HibernateBasicProperty)) {
+        if ((enumType == GrailsEnumType.DEFAULT || enumType == GrailsEnumType.STRING) && !property.isCollectionElement()) {
             stringColumnConstraintsBinder.bindStringColumnConstraints(column, pc, null);
             // maxSize does not validate an enum value, so a value whose name is longer than the column would pass validation and
             // fail in the database: the column holds the longest name of the enum at least

@@ -27,7 +27,8 @@ import spock.lang.Specification
 import grails.testing.mixin.integration.Integration
 
 /**
- * maxSize on an enum property is honoured like it is on a string property (#14505).
+ * A smoke test of an application with a maxSize on an enum and on a string property (#14505). It does not check the
+ * length of the enum column, which H2 declares as a native enum; EnumTypeBinderSpec and EnumMaxSizeSchemaSpec do.
  */
 @Integration(applicationClass = Application)
 class EnumMaxSizeScenarioSpec extends Specification {

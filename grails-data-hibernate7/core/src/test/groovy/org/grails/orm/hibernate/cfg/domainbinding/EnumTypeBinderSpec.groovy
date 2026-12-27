@@ -153,6 +153,50 @@ class EnumTypeBinderSpec extends HibernateGormDatastoreSpec {
     }
 
     @Unroll
+    def "a column length of #length in the mapping is not replaced by maxSize or the longest constant name"() {
+        given: 'a binder that applies the column mapping, and a property with a maxSize of 42'
+        def grailsDomainBinder = getGrailsDomainBinder()
+        def namingStrategy = grailsDomainBinder.getNamingStrategy()
+        def columnNameFetcher = new ColumnNameForPropertyAndPathFetcher(namingStrategy,
+                new DefaultColumnNameFetcher(namingStrategy, new BackticksRemover()), new BackticksRemover())
+        def mappingBinder = new EnumTypeBinder(grailsDomainBinder.getMetadataBuildingContext(), columnNameFetcher, namingStrategy)
+        def property = setupProperty(clazz, "status", new Table("person"))
+
+        when:
+        def simpleValue = mappingBinder.bindEnumType(property as HibernateEnumProperty, "")
+
+        then: 'the length of the mapping applies, also when it is shorter than OUT_OF_STOCK'
+        simpleValue.getColumns()[0].getLength() == length
+
+        where:
+        clazz                  || length
+        PersonSizedShortColumn || 5L
+        PersonSizedWideColumn  || 300L
+    }
+
+    @Unroll
+    def "a column length of #length in the mapping is not replaced by maxSize or the longest constant name"() {
+        given: 'a binder that applies the column mapping, and a property with a maxSize of 42'
+        def grailsDomainBinder = getGrailsDomainBinder()
+        def namingStrategy = grailsDomainBinder.getNamingStrategy()
+        def columnNameFetcher = new ColumnNameForPropertyAndPathFetcher(namingStrategy,
+                new DefaultColumnNameFetcher(namingStrategy, new BackticksRemover()), new BackticksRemover())
+        def mappingBinder = new EnumTypeBinder(grailsDomainBinder.getMetadataBuildingContext(), columnNameFetcher, namingStrategy)
+        def property = setupProperty(clazz, "status", new Table("person"))
+
+        when:
+        def simpleValue = mappingBinder.bindEnumType(property as HibernateEnumProperty, "")
+
+        then: 'the length of the mapping applies, also when it is shorter than OUT_OF_STOCK'
+        simpleValue.getColumns()[0].getLength() == length
+
+        where:
+        clazz                  || length
+        PersonSizedShortColumn || 5L
+        PersonSizedWideColumn  || 300L
+    }
+
+    @Unroll
     def "should set column nullability"() {
         given: "A root entity and its enum property"
         def table = new Table("person")
@@ -333,6 +377,16 @@ class UserTypeEnumType implements UserType {
 @Entity class PersonSizedCollection {
     Long id; Set<Status01> status
     static constraints = { status maxSize: 42 }
+}
+@Entity class PersonSizedShortColumn {
+    Long id; Status01 status
+    static constraints = { status maxSize: 42 }
+    static mapping = { status length: 5 }
+}
+@Entity class PersonSizedWideColumn {
+    Long id; Status01 status
+    static constraints = { status maxSize: 42 }
+    static mapping = { status length: 300 }
 }
 @Entity class PersonSizedShort {
     Long id; Status01 status

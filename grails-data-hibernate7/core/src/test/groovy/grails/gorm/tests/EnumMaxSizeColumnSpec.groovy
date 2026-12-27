@@ -22,6 +22,10 @@ package grails.gorm.tests
 import grails.gorm.annotation.Entity
 import spock.lang.Issue
 
+/**
+ * Enum properties with constraints store, read and validate their values. H2 declares the enum columns as native enums,
+ * so the length of an enum column is checked by EnumTypeBinderSpec and EnumMaxSizeSchemaSpec.
+ */
 @Issue('https://github.com/apache/grails-core/issues/14505')
 class EnumMaxSizeColumnSpec extends HibernateGormDatastoreSpec {
 

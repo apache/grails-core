@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.cfg.domainbinding.binder;
 
 import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 
 import org.hibernate.Length;
@@ -57,7 +58,7 @@ public class StringColumnConstraintsBinder {
     private Optional<Integer> getMax(Property mappedForm) {
         // an allowed value is a string only when the property is one: an enum property lists its constants, and a
         // collection lists whole collections, which have no text to read
-        return Optional.ofNullable(mappedForm.getInList()).flatMap(list -> ((java.util.List<?>) list).stream()
+        return Optional.ofNullable(mappedForm.getInList()).flatMap(list -> ((List<?>) list).stream()
                 .filter(String.class::isInstance)
                 .map(String.class::cast)
                 .map(this::parseInt)
