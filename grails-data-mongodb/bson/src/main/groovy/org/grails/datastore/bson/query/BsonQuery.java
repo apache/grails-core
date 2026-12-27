@@ -804,6 +804,10 @@ public abstract class BsonQuery extends Query {
     }
 
     private static boolean canHoldDocument(PersistentProperty property) {
+        if (property instanceof Custom) {
+            // the marshaller decides what is stored, whatever the class is
+            return true;
+        }
         if (property instanceof Association) {
             return property instanceof Embedded || property instanceof EmbeddedCollection || property instanceof Basic;
         }
