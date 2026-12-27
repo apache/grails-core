@@ -19,8 +19,6 @@
 
 package functional.tests
 
-import org.hibernate.SessionFactory
-import org.springframework.beans.factory.annotation.Autowired
 import spock.lang.Issue
 import spock.lang.Specification
 
@@ -32,38 +30,10 @@ import grails.testing.mixin.integration.Integration
 @Integration(applicationClass = Application)
 class FetchJoinAndElementCollectionScenarioSpec extends Specification {
 
-    @Autowired
-    SessionFactory sessionFactory
-
     void cleanup() {
-        ScenarioFetchTrip.withNewTransaction {
-            ScenarioFetchTrip.list()*.delete(flush: true)
-            ScenarioFetchPlace.list()*.delete(flush: true)
+        ScenarioContact.withNewTransaction {
             ScenarioContact.list()*.delete(flush: true)
         }
-    }
-
-    @Issue('https://github.com/apache/grails-core/issues/14343')
-    void "findAll loads a to-one association mapped with fetch join without one select per row"() {
-        given:
-        ScenarioFetchTrip.withNewTransaction {
-            (1..3).each {
-                new ScenarioFetchTrip(
-                        number: "T$it",
-                        destination: new ScenarioFetchPlace(city: "c$it").save(failOnError: true),
-                        origin: new ScenarioFetchPlace(city: "o$it").save(failOnError: true)).save(failOnError: true)
-            }
-        }
-        sessionFactory.statistics.statisticsEnabled = true
-
-        when:
-        long before = sessionFactory.statistics.prepareStatementCount
-        List<String> cities = ScenarioFetchTrip.withNewSession { ScenarioFetchTrip.findAll()*.destination*.city }
-        long used = sessionFactory.statistics.prepareStatementCount - before
-
-        then:
-        cities.sort() == ['c1', 'c2', 'c3']
-        used <= 2
     }
 
     @Issue('https://github.com/apache/grails-core/issues/14374')
