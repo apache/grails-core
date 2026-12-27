@@ -59,6 +59,37 @@ class WhereNestedQuerySpec extends Specification {
     }
 
     @Rollback
+    void 'the methods and properties of the service are called on the service'() {
+        expect: 'the count of all five items and not the one of the criteria so far'
+        service.listEitherBelowCount()*.qty.sort() == [1, 4]
+        service.listBelowBothCounts()*.qty.sort() == [1, 2, 3]
+        service.listEitherBelowBothCounts()*.qty.sort() == [1]
+        service.listBelowInnerCount()*.qty.sort() == [1, 2, 3]
+
+        and: 'the alias of the service and not the one of the criteria'
+        service.listAboveAlias()*.qty.sort() == [3]
+
+        and: 'an argument and not the property of the service'
+        service.listAboveArgument('1')*.qty.sort() == [2, 3]
+    }
+
+    @Rollback
+    void 'a delete compares with the count of the service'() {
+        when:
+        service.deleteEitherAboveCount()
+        service.deleteEitherAboveBothCounts()
+
+        then:
+        NestedItem.list()*.qty.sort() == [1, 2, 3, 4, 10]
+    }
+
+    @Rollback
+    void 'the migration in the upgrade guide gives the earlier results'() {
+        expect:
+        service.listAsBefore()*.qty.sort() == [2, 3, 4]
+    }
+
+    @Rollback
     void 'a where query inside the closure does not filter a delete'() {
         when:
         service.delete()
@@ -99,6 +130,39 @@ abstract class NestedItemService {
 
     @Where({ qty < (NestedItem.where { qty > 1 }.count() as Integer) })
     abstract void delete()
+
+    abstract Long count()
+
+    String getAlias() {
+        '2'
+    }
+
+    @Where({ or { eq('qty', 1); eq('qty', 4) }; qty < (count() as Integer) })
+    abstract List<NestedItem> listEitherBelowCount()
+
+    @Where({ qty < (NestedItem.where { qty > 1 }.count() as Integer); qty < (count() as Integer) })
+    abstract List<NestedItem> listBelowBothCounts()
+
+    @Where({ or { eq('qty', 1); eq('qty', 4) }; qty < (NestedItem.where { qty > 1 }.count() as Integer); qty < (count() as Integer) })
+    abstract List<NestedItem> listEitherBelowBothCounts()
+
+    @Where({ qty < (NestedItem.where { qty > 1; qty < 20; qty <= (count() as Integer) * 2 }.count() as Integer) })
+    abstract List<NestedItem> listBelowInnerCount()
+
+    @Where({ qty < (NestedItem.where { qty > 1 }.count() as Integer); qty > (alias as Integer) })
+    abstract List<NestedItem> listAboveAlias()
+
+    @Where({ qty < (NestedItem.where { qty > 1 }.count() as Integer); qty > (alias as Integer) })
+    abstract List<NestedItem> listAboveArgument(String alias)
+
+    @Where({ or { eq('qty', 1); eq('qty', 4) }; qty > (count() as Integer) })
+    abstract void deleteEitherAboveCount()
+
+    @Where({ or { eq('qty', 1); eq('qty', 4) }; qty > (NestedItem.where { qty > 3 }.count() as Integer); qty > (count() as Integer) })
+    abstract void deleteEitherAboveBothCounts()
+
+    @Where({ qty > 1; qty < NestedItem.count() })
+    abstract List<NestedItem> listAsBefore()
 
     Integer limit(Number count) {
         count.intValue()

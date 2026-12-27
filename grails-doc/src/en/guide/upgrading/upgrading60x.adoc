@@ -1684,9 +1684,9 @@ List<Item> list()
 // as of 7.0.19: 1, 2 and 3
 ----
 
-* Search data services for a `@Where` whose closure contains another closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query.
+* Search data services for a `@Where` that builds another query inside its closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query. That alone does not restore the earlier results: the inner query is filtered as well now, so its count can differ. In the example, `@Where({ qty > 1; qty < Item.count() })` gives 2, 3 and 4 again.
 * The method generated for such a `@Where` is no longer compiled statically, so a type error in its closure is reported when the method is called, not when the service is compiled.
-* A `@Where` without a closure inside its closure is compiled as before and gives the same results.
+* A `@Where` without such a query, also one with blocks such as `or { .. }`, is compiled as before and gives the same results.
 * There is no setting to restore the earlier results.
 
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column

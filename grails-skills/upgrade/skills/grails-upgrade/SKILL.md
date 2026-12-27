@@ -1065,9 +1065,9 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 In the `@Where` of a data service, the criteria of a query built inside the closure were also applied to the enclosing query, so a method listed, counted or deleted the wrong rows, without an error. As of 7.0.19 they apply to the inner query only, as they do in `Item.where { .. }` with the same closure.
 
 - Before and after, with items whose `qty` is 1, 2, 3, 4 and 10: `@Where({ qty < (Item.where { qty > 1 }.count() as Integer) }) List<Item> list()` returned 2, 3 and 4, and returns 1, 2 and 3.
-- Search data services for a `@Where` whose closure contains another closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query.
+- Search data services for a `@Where` that builds another query inside its closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query. That alone does not restore the earlier results: the inner query is filtered as well now, so its count can differ. In the example, `@Where({ qty > 1; qty < Item.count() })` gives 2, 3 and 4 again.
 - The method generated for such a `@Where` is no longer compiled statically, so a type error in its closure is reported when the method is called, not when the service is compiled.
-- A `@Where` without a closure inside its closure is compiled as before and gives the same results. No setting restores the earlier results.
+- A `@Where` without such a query, also one with blocks such as `or { .. }`, is compiled as before and gives the same results. No setting restores the earlier results.
 
 ## `length` on the id in `MappingBuilder.orm`
 
