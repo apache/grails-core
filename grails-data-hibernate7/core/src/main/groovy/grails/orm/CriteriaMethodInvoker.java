@@ -19,25 +19,24 @@
 package grails.orm;
 
 import java.beans.PropertyDescriptor;
-import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
-import groovy.lang.GroovyObjectSupport;
 import groovy.lang.Closure;
+import groovy.lang.GroovyObjectSupport;
 import groovy.lang.MetaMethod;
+import org.codehaus.groovy.runtime.InvokerHelper;
 
 import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
-
-import org.codehaus.groovy.runtime.InvokerHelper;
 
 import org.springframework.beans.BeanUtils;
 
