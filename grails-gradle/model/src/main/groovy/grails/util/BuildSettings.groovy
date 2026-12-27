@@ -203,6 +203,23 @@ class BuildSettings {
     public static final String COMPILE_STATIC_INTERCEPTORS = 'grails.compile.artefacts.interceptors.static'
 
     /**
+     * The name of the file in the build directory of a project that records the values of
+     * {@link #COMPILE_STATIC_CONTROLLERS}, {@link #COMPILE_STATIC_SERVICES}, {@link #COMPILE_STATIC_TAGLIBS} and
+     * {@link #COMPILE_STATIC_INTERCEPTORS} the project is compiled with. Development reloading compiles changed classes
+     * of the application and of its exploded plugins in one JVM, and reads there what applies to each.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_FILE = 'grails-compile-static.properties'
+
+    /**
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the directory of the project it belongs to.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_PROJECT = 'project.directory'
+
+    /**
      * A property name that, when set to {@code true}, compiles every GSP page statically.
      *
      * <p>Unlike the artefact opt-ins above this is not a name of its own: it is the configuration

@@ -31,8 +31,8 @@ import grails.util.BuildSettings
  * {@link BuildSettings#COMPILE_STATIC_TAGLIBS} and {@link BuildSettings#COMPILE_STATIC_INTERCEPTORS}) to the
  * Groovy compiler's worker JVM as system properties so the {@code CompileStaticArtefactInjector} AST transform can stamp
  * {@code @GrailsCompileStatic} onto the matching artefacts. The {@code compileStatic { all }} shortcut
- * is folded into all four. The JVM running the application gets them too, because development reloading compiles
- * a changed class there.
+ * is folded into all four. The JVM running the application is not given them, because it also compiles the changed
+ * classes of exploded plugins, which have options of their own: see {@link GrailsCompileStaticOptionsTask}.
  *
  * <p>The lazy {@link GrailsCompileStaticOptions} properties are read in {@link #asArguments} (at compile
  * time, not configuration time). The effective values are also exposed as {@link Input} getters so
@@ -73,20 +73,25 @@ class GrailsCompileStaticArtefactsProvider implements CommandLineArgumentProvide
         compileStatic.interceptors.getOrElse(compileStatic.all.getOrElse(false))
     }
 
+    /**
+     * @return whether each artefact type is opted in, by the name of its system property
+     */
+    Map<String, Boolean> optIns() {
+        [
+                (BuildSettings.COMPILE_STATIC_CONTROLLERS): isCompileStaticControllers(),
+                (BuildSettings.COMPILE_STATIC_SERVICES): isCompileStaticServices(),
+                (BuildSettings.COMPILE_STATIC_TAGLIBS): isCompileStaticTagLibs(),
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): isCompileStaticInterceptors()
+        ]
+    }
+
     @Override
     Iterable<String> asArguments() {
         List<String> args = []
-        if (isCompileStaticControllers()) {
-            args.add("-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString())
-        }
-        if (isCompileStaticServices()) {
-            args.add("-D${BuildSettings.COMPILE_STATIC_SERVICES}=true".toString())
-        }
-        if (isCompileStaticTagLibs()) {
-            args.add("-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString())
-        }
-        if (isCompileStaticInterceptors()) {
-            args.add("-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString())
+        optIns().each { String property, Boolean optedIn ->
+            if (optedIn) {
+                args.add("-D${property}=true".toString())
+            }
         }
         args
     }

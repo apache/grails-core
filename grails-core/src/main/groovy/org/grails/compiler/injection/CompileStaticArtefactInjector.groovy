@@ -42,7 +42,8 @@ import org.grails.core.artefact.ServiceArtefactHandler
  *
  * <p>The opt-ins are surfaced as system properties by the Grails Gradle plugin (see the nested
  * {@code grails { compileStatic { controllers = true; services = true; tagLibs = true; interceptors = true } }}
- * block). When enabled, every matching artefact is compiled statically unless it already declares its
+ * block), and while an application runs read from what the project of a changed class recorded (see
+ * {@link ProjectCompilerConfiguration}). When enabled, every matching artefact is compiled statically unless it already declares its
  * own {@code @CompileStatic}, {@code @CompileDynamic},
  * {@code @TypeChecked}, {@code @GrailsCompileStatic} or {@code @GrailsTypeChecked} annotation - an
  * explicit choice on the class always wins.</p>
@@ -108,16 +109,16 @@ class CompileStaticArtefactInjector implements GrailsArtefactClassInjector {
         if (artefactType == null) {
             return
         }
-        if (artefactType == ControllerArtefactHandler.TYPE && Boolean.getBoolean(COMPILE_STATIC_CONTROLLERS_PROPERTY)) {
+        if (artefactType == ControllerArtefactHandler.TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_CONTROLLERS_PROPERTY)) {
             GrailsASTUtils.addGrailsCompileStaticAnnotation(classNode)
         }
-        else if (artefactType == ServiceArtefactHandler.TYPE && Boolean.getBoolean(COMPILE_STATIC_SERVICES_PROPERTY)) {
+        else if (artefactType == ServiceArtefactHandler.TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_SERVICES_PROPERTY)) {
             GrailsASTUtils.addGrailsCompileStaticAnnotation(classNode)
         }
-        else if (artefactType == INTERCEPTOR_TYPE && Boolean.getBoolean(COMPILE_STATIC_INTERCEPTORS_PROPERTY)) {
+        else if (artefactType == INTERCEPTOR_TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_INTERCEPTORS_PROPERTY)) {
             GrailsASTUtils.addGrailsCompileStaticAnnotation(classNode)
         }
-        else if (artefactType == TAGLIB_TYPE && Boolean.getBoolean(COMPILE_STATIC_TAGLIBS_PROPERTY)) {
+        else if (artefactType == TAGLIB_TYPE && ProjectCompilerConfiguration.isOptedIn(source.configuration, COMPILE_STATIC_TAGLIBS_PROPERTY)) {
             if (hasClosureFieldTag(classNode)) {
                 GrailsASTUtils.warning(source, classNode, legacyTagLibWarning(classNode))
                 return

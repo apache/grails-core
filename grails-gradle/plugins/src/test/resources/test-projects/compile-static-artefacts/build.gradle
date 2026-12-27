@@ -1,5 +1,5 @@
-// Verifies that grails { compileStatic { } } reaches the JVM the application runs in, where development
-// reloading compiles a changed class, as well as the compiler of the build.
+// Verifies where grails { compileStatic { } } is published: to the compiler of the build, and to a file in the build
+// directory of each project, where development reloading reads what applies to a changed class.
 plugins {
     id 'org.apache.grails.gradle.grails-app'
 }
@@ -10,6 +10,12 @@ tasks.register('runsTheApplication', JavaExec) {
 }
 
 tasks.register('inspectCompileStatic') {
+    dependsOn 'generateCompileStaticOptions', ':plugin:generateCompileStaticOptions'
+    def files = [
+            layout.buildDirectory.file('grails-compile-static.properties').get().asFile,
+            project(':plugin').file('output/grails-compile-static.properties')
+    ]
+    def owners = [projectDir, project(':plugin').projectDir]
     def report = providers.provider {
         def published = { providers -> providers.collectMany { it.asArguments().toList() }.findAll { it.contains('.artefacts.') }.sort() }
         [
@@ -19,6 +25,11 @@ tasks.register('inspectCompileStatic') {
     }
     doLast {
         report.get().each { println it }
+        def recorded = files.collect { file -> file.withReader('UTF-8') { new Properties().tap { p -> p.load(it) } } }
+        def types = { options -> options.findAll { it.value == 'true' }.keySet().collect { it.split('[.]')[-2] }.sort() }
+        println "RECORDED=${types(recorded[0])}"
+        println "PLUGIN_RECORDED=${types(recorded[1])}"
+        println "OWNERS=${[0, 1].collect { new File(recorded[it]['project.directory']).canonicalFile == owners[it].canonicalFile }}"
     }
 }
 

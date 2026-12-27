@@ -30,11 +30,13 @@ import spock.util.environment.RestoreSystemProperties
 
 import grails.artefact.Interceptor
 import grails.boot.GrailsApp
+import grails.util.BuildSettings
 
 /**
  * Compiles interceptors from a {@code grails-app/controllers} directory with the transformations an
  * application's build runs, to verify what the {@code grails { compileStatic { interceptors } }} opt-in does
- * to them. The Grails Gradle plugin publishes the opt-in to the compiler as the system property set here.
+ * to them. The Grails Gradle plugin publishes the opt-in to the compiler as the system property set here, and records it
+ * in the build directory of the project for the classes development reloading compiles.
  */
 @RestoreSystemProperties
 class InterceptorCompileStaticSpec extends Specification {
@@ -70,33 +72,57 @@ class InterceptorCompileStaticSpec extends Specification {
         Interceptor.isAssignableFrom(interceptor)
     }
 
-    void 'an interceptor changed while the application runs follows the opt-in, here #optIn'() {
-        given:
-        if (optIn) {
-            System.setProperty(INTERCEPTORS_PROPERTY, optIn)
+    void 'an interceptor changed while the application runs follows its own project: recorded #recorded, system property #property'() {
+        given: 'the opt-in the build of the project recorded, and one of the JVM'
+        if (property) {
+            System.setProperty(INTERCEPTORS_PROPERTY, property)
         }
-        Path source = Files.createDirectories(tempDir.resolve('grails-app/controllers/demo')).resolve('ReloadedInterceptor.groovy')
-        Files.writeString(source, brokenInterceptor('ReloadedInterceptor'))
-        CompilerConfiguration configuration = new CompilerConfiguration()
-        configuration.targetDirectory = Files.createDirectories(tempDir.resolve('out')).toFile()
-
-        when: 'development reloading compiles it'
-        String failure = null
-        try {
-            new GrailsApp(Object).compileGroovyFile(configuration, source.toFile())
-        }
-        catch (MultipleCompilationErrorsException e) {
-            failure = e.message
+        Path project = Files.createDirectories(tempDir.resolve('plugin'))
+        if (recorded) {
+            record(project.resolve('build'), project, recorded)
         }
 
-        then:
-        (failure != null) == refused
-        !refused || failure.contains('noSuchMethodHere')
+        expect:
+        reloadFails(project) == refused
 
         where:
-        optIn  | refused
-        'true' | true
-        null   | false
+        recorded | property | refused
+        'true'   | null     | true
+        'false'  | null     | false
+        'false'  | 'true'   | false
+        null     | 'true'   | true
+        null     | null     | false
+    }
+
+    void 'an application and a plugin with different opt-ins are each reloaded with their own, application #application'() {
+        given:
+        Path applicationProject = Files.createDirectories(tempDir.resolve('application'))
+        Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
+        record(applicationProject.resolve('build'), applicationProject, application)
+        record(pluginProject.resolve('build'), pluginProject, plugin)
+
+        expect: 'whichever is changed first'
+        reloadFails(applicationProject) == application.toBoolean()
+        reloadFails(pluginProject) == plugin.toBoolean()
+        reloadFails(applicationProject) == application.toBoolean()
+
+        where:
+        application | plugin
+        'true'      | 'false'
+        'false'     | 'true'
+    }
+
+    void 'a build directory of the application outside its project does not decide for a plugin next to it'() {
+        given: 'a path that leads to the same directory from both projects'
+        System.setProperty(BuildSettings.PROJECT_TARGET_DIR, '../output')
+        Path applicationProject = Files.createDirectories(tempDir.resolve('application'))
+        Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
+        record(tempDir.resolve('output'), applicationProject, 'true')
+        record(pluginProject.resolve('build'), pluginProject, 'false')
+
+        expect:
+        reloadFails(applicationProject)
+        !reloadFails(pluginProject)
     }
 
     void 'the controllers opt-in does not cover interceptors'() {
@@ -222,5 +248,29 @@ class InterceptorCompileStaticSpec extends Specification {
         unit.compile()
 
         new URLClassLoader([outputDir.toUri().toURL()] as URL[], getClass().classLoader).loadClass("demo.${className}")
+    }
+
+    private static void record(Path buildDirectory, Path project, String optIn) {
+        Files.createDirectories(buildDirectory)
+        Files.writeString(buildDirectory.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), """\
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}
+            ${INTERCEPTORS_PROPERTY}=${optIn}
+        """.stripIndent())
+    }
+
+    /** Whether development reloading refuses a changed interceptor that has a type error. */
+    private static boolean reloadFails(Path project) {
+        Path source = Files.createDirectories(project.resolve('grails-app/controllers/demo')).resolve('ReloadedInterceptor.groovy')
+        Files.writeString(source, brokenInterceptor('ReloadedInterceptor'))
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = Files.createDirectories(project.resolve('out')).toFile()
+        try {
+            new GrailsApp(Object).compileGroovyFile(configuration, source.toFile())
+        }
+        catch (MultipleCompilationErrorsException e) {
+            assert e.message.contains('noSuchMethodHere')
+            return true
+        }
+        false
     }
 }

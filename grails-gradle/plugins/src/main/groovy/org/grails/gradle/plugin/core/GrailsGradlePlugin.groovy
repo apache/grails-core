@@ -292,6 +292,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
             }
         }
 
+        configureCompileStaticOptionsFile(project)
         configureGroovyCompilerConfigScript(project)
 
         // Configure indy and log status after evaluation so user's grails { } block has been applied
@@ -388,6 +389,30 @@ class GrailsGradlePlugin implements Plugin<Project> {
             userGroovyCompilerConfigScripts.remove(c.name)
         }
         configurationScriptFile.set(combinedFile)
+    }
+
+    /**
+     * Has {@code compileGroovy} leave the artefact opt-ins of the project in its build directory. Development reloading
+     * compiles a changed class in the JVM running the application, whether it is one of the application or of an exploded
+     * plugin, and finds there what the project of that class is compiled with.
+     */
+    private static void configureCompileStaticOptionsFile(Project project) {
+        GrailsExtension grailsExtension = project.extensions.findByType(GrailsExtension)
+        if (grailsExtension == null) {
+            return
+        }
+        TaskProvider<GrailsCompileStaticOptionsTask> optionsTask = project.tasks.register('generateCompileStaticOptions',
+                GrailsCompileStaticOptionsTask) { GrailsCompileStaticOptionsTask t ->
+            t.description = 'Records the compileStatic options of the project for development reloading'
+            t.artefacts.set(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic))
+            t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
+            t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
+        }
+        project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
+            if (c.name == 'compileGroovy') {
+                c.dependsOn(optionsTask)
+            }
+        }
     }
 
     private TaskProvider<GrailsCompilerConfigScriptTask> groovyCompilerConfigGenerator(Project project, String compileTaskName) {
@@ -1075,10 +1100,6 @@ ${importStatements}
             // The application compiles a page again when it changes, so the page opt-in has to reach
             // the JVM running it as well as the one the build compiles pages in.
             task.jvmArgumentProviders.add(new GrailsGspCompileStaticProvider(
-                    project.extensions.getByType(GrailsExtension).compileStatic))
-            // The same goes for the other opt-ins: development reloading compiles a changed controller, service,
-            // tag library or interceptor in the JVM running the application.
-            task.jvmArgumentProviders.add(new GrailsCompileStaticArtefactsProvider(
                     project.extensions.getByType(GrailsExtension).compileStatic))
             // The build directory itself, where development keeps its restart marker (.grailspid): passed as a
             // path relative to the project, not its name, so that two instances of one checkout have one each

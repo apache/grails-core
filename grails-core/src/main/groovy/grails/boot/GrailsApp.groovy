@@ -48,6 +48,7 @@ import org.grails.boot.internal.JavaCompiler
 import org.grails.boot.internal.RedefinedClassWatch
 import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
 import org.grails.compiler.injection.GrailsAwareInjectionOperation
+import org.grails.compiler.injection.ProjectCompilerConfiguration
 import org.grails.core.util.BeanCreationProfilingPostProcessor
 import org.grails.io.watch.DirectoryWatcher
 import org.grails.io.watch.FileExtensionFileChangeListener
@@ -403,17 +404,7 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
-        File appDir = null
-        def changedPath = changedFile.path
-
-        String grailsAppDir = "${File.separator}grails-app"
-        String sourceMainGroovy = "${File.separator}src${File.separator}main${File.separator}groovy"
-
-        if (changedPath.contains(grailsAppDir)) {
-            appDir = new File(changedPath.substring(0, changedPath.indexOf(grailsAppDir)))
-        } else if (changedPath.contains(sourceMainGroovy)) {
-            appDir = new File(changedPath.substring(0, changedPath.indexOf(sourceMainGroovy)))
-        }
+        File appDir = findProjectDirectory(changedFile)
         def baseFileLocation = appDir?.absolutePath ?: location
         compilerConfig.setTargetDirectory(new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH))
         println("File $changedFile changed, recompiling...")
@@ -428,6 +419,23 @@ class GrailsApp extends SpringApplication {
         }
     }
 
+    /**
+     * The directory of the project, the application or an exploded plugin, a source file belongs to, or null
+     */
+    private static File findProjectDirectory(File sourceFile) {
+        String path = sourceFile.path
+        String grailsAppDir = "${File.separator}grails-app"
+        String sourceMainGroovy = "${File.separator}src${File.separator}main${File.separator}groovy"
+
+        if (path.contains(grailsAppDir)) {
+            return new File(path.substring(0, path.indexOf(grailsAppDir)))
+        }
+        if (path.contains(sourceMainGroovy)) {
+            return new File(path.substring(0, path.indexOf(sourceMainGroovy)))
+        }
+        null
+    }
+
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
         ClassInjector[] classInjectors = GrailsAwareInjectionOperation.getClassInjectors()
         for (ClassInjector classInjector in classInjectors) {
@@ -436,7 +444,9 @@ class GrailsApp extends SpringApplication {
             }
         }
         // only one change, just to a simple recompile and propagate the change
-        def unit = new CompilationUnit(compilerConfig)
+        File projectDirectory = findProjectDirectory(changedFile)
+        def unit = new CompilationUnit(projectDirectory == null ? compilerConfig :
+                ProjectCompilerConfiguration.forProject(compilerConfig, projectDirectory))
         unit.addSource(changedFile)
         unit.compile()
     }

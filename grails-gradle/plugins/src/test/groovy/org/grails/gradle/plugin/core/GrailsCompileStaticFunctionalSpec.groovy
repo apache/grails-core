@@ -25,17 +25,23 @@ package org.grails.gradle.plugin.core
  */
 class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
 
-    void 'the opt-ins reach the compiler of the build and the JVM running the application, with #arguments'() {
+    void 'the compiler gets the opt-ins and the project records them, but the JVM running the application gets none, with #arguments'() {
         given:
         setupTestResourceProject('compile-static-artefacts')
 
         when:
         String output = executeTask('inspectCompileStatic', arguments).output
 
-        then: 'the application compiles a changed class again as the build would'
-        String published = types.collect { "-Dgrails.compile.artefacts.${it}.static=true" }
-        output.contains("COMPILER=${published}")
-        output.contains("RUNNING_APPLICATION=${published}")
+        then:
+        output.contains("COMPILER=${types.collect { "-Dgrails.compile.artefacts.${it}.static=true" }}")
+
+        and: 'that JVM compiles changed classes of exploded plugins too, so it reads what each project recorded'
+        output.contains('RUNNING_APPLICATION=[]')
+        output.contains("RECORDED=${types}")
+
+        and: 'a plugin records its own, whatever the application has'
+        output.contains("PLUGIN_RECORDED=[services]")
+        output.contains('OWNERS=[true, true]')
 
         where:
         arguments                                        | types
