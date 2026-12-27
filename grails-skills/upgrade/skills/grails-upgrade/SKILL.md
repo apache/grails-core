@@ -2050,6 +2050,11 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - With Hibernate 7, an `rlike` query on SQL Server threw `Incorrect syntax near '='`. It now runs as a `like`: `%`, `_` and bracket expressions such as `[12]`, `[a-z]` and `[^12]` are the wildcards, so `KIT[12]` matches `KIT1` and `KIT2` and not the text `KIT[12]`, and a negated `rlike` leaves out a row whose value is null.
 - Search for code that catches that failure, or that avoids `rlike` on SQL Server because of it. A regular expression pattern is matched there as a `like` pattern, not as a regular expression.
 
+## GORM for Hibernate 7: Query Arguments and Criteria get
+
+- `readOnly`, `fetchSize`, `timeout` and `flushMode` now apply to criteria queries (`where`, `findAll(args) { }`, dynamic finders with a map, `withCriteria(args)`, `createCriteria().list(args)`), as they do with Hibernate 5; before, Hibernate 7 ignored them there. A `fetchSize` or `timeout` that is not a whole number throws `NumberFormatException` (an `IllegalArgumentException`).
+- `createCriteria().get { }` throws `NonUniqueResultException` when several rows match; on 8.0.0 it returned the first. To keep the first row, add an `order` and `maxResults(1)` to the closure.
+
 # After the Upgrade
 
 ## Verification Checklist
