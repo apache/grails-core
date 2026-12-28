@@ -163,6 +163,35 @@ class GrailsPluginGradlePlugin extends GrailsGradlePlugin {
         }
     }
 
+    /**
+     * Nothing to trace unless the plugin turned its executable jar back on. That jar is not built, and what is at
+     * its path is the plugin's own, which {@link #configureJarTask} writes there: a trace reading it would be using
+     * the output of the {@code jar} task without depending on it, which fails the build.
+     */
+    @Override
+    protected void configureNativeMetadataTrace(Project project) {
+        super.configureNativeMetadataTrace(project)
+        skipWithoutExecutableArchive(project, 'traceNativeMetadata') { project.tasks.named('bootJar') }
+    }
+
+    /** Nothing to train a cache for either, for the reason there is nothing to trace. */
+    @Override
+    protected void configureAotCache(Project project) {
+        super.configureAotCache(project)
+        ['extractAotCacheApplication', 'trainAotCache'].each { String name ->
+            skipWithoutExecutableArchive(project, name) { executableArchive(project) }
+        }
+    }
+
+    private static void skipWithoutExecutableArchive(Project project, String taskName, Closure<TaskProvider<?>> archive) {
+        project.pluginManager.withPlugin(SPRING_BOOT_PLUGIN) {
+            project.tasks.named(taskName).configure { Task task ->
+                Provider<Boolean> built = project.provider { archive.call().get().enabled }
+                task.onlyIf('the project builds an executable archive') { built.get() }
+            }
+        }
+    }
+
     @CompileDynamic
     protected void configureAstSources(Project project) {
         SourceSetContainer sourceSets = SourceSets.findSourceSets(project)
