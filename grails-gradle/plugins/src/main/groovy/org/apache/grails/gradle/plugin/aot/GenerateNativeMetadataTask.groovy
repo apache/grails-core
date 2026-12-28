@@ -31,7 +31,8 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 /**
- * Records the application's own classes so they survive into a native image.
+ * Records the application's own classes, and those of the projects of its build that it depends on, so they
+ * survive into a native image.
  *
  * <p>Grails reaches an application's artefacts reflectively -- a controller's actions, a domain
  * class's properties, a tag library's methods -- and a precompiled page is looked up by the name
@@ -56,7 +57,10 @@ abstract class GenerateNativeMetadataTask extends DefaultTask {
     /** The manifest the GSP compiler writes, mapping a view to the class it compiled to. */
     static final String VIEWS_MANIFEST = 'gsp/views.properties'
 
-    /** Compiled application classes. */
+    /**
+     * Compiled classes of the application and of the projects it depends on. What is not a directory is left out,
+     * so a project that offers no classes directory contributes nothing.
+     */
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
     abstract ConfigurableFileCollection getClassesDirs()

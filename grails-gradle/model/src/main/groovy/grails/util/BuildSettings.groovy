@@ -99,6 +99,12 @@ class BuildSettings {
      * The base directory of the application
      */
     public static final String APP_BASE_DIR = 'base.dir'
+
+    /**
+     * The system property that is {@code runtime} in a native image.
+     */
+    private static final String NATIVE_IMAGE_CODE = 'org.graalvm.nativeimage.imagecode'
+
     /**
      * The name of the system property for the Grails work directory.
      */
@@ -260,12 +266,14 @@ class BuildSettings {
     public static final String GORM_DEFAULT_ID_TYPE_NATIVE = 'native'
 
     /**
-     * The base directory of the project
+     * The base directory of the project. A native image has no project, so there it is the directory of the executable,
+     * unless {@link #APP_BASE_DIR} names another.
      */
     public static final File BASE_DIR
 
     /**
-     * Whether the application is running inside the development environment or deployed
+     * Whether the application is running inside the development environment or deployed. A native image never runs
+     * inside it, also when it is started in the directory of the project it was built from.
      */
     public static final boolean GRAILS_APP_DIR_PRESENT
 
@@ -312,7 +320,8 @@ class BuildSettings {
 
     static {
         BUILD_RESOURCES_PATH = System.getProperty(PROJECT_RESOURCES_DIR) ?: 'build/resources/main'
-        boolean grailsAppDirPresent = new File('grails-app').exists() || new File('Application.groovy').exists()
+        boolean nativeImage = System.getProperty(NATIVE_IMAGE_CODE) == 'runtime'
+        boolean grailsAppDirPresent = !nativeImage && (new File('grails-app').exists() || new File('Application.groovy').exists())
         if (!grailsAppDirPresent) {
             CLASSES_DIR = null
             BUILD_CLASSES_PATH = 'build/classes/main'
@@ -335,10 +344,24 @@ class BuildSettings {
                 }
             }
         }
-        BASE_DIR = System.getProperty(APP_BASE_DIR) ? new File(System.getProperty(APP_BASE_DIR)) : (IOUtils.findApplicationDirectoryFile() ?: new File('.'))
-        GRAILS_APP_DIR_PRESENT = new File(BASE_DIR, 'grails-app').exists() || new File(BASE_DIR, 'Application.groovy').exists()
+        BASE_DIR = System.getProperty(APP_BASE_DIR) ? new File(System.getProperty(APP_BASE_DIR)) :
+                ((nativeImage ? executableDir() : IOUtils.findApplicationDirectoryFile()) ?: new File('.'))
+        GRAILS_APP_DIR_PRESENT = !nativeImage &&
+                (new File(BASE_DIR, 'grails-app').exists() || new File(BASE_DIR, 'Application.groovy').exists())
         TARGET_DIR = targetDir(System.getProperty('project.target.dir'), System.getProperty(PROJECT_TARGET_DIR), BASE_DIR)
         RESOURCES_DIR = !GRAILS_APP_DIR_PRESENT ? null : resourcesDir(System.getProperty(PROJECT_RESOURCES_DIR), BASE_DIR, TARGET_DIR)
+    }
+
+    /**
+     * The directory of the executable of a native image, for {@link #BASE_DIR}. The working directory will not do: it is
+     * often that of the project, whose sources and build output would then be taken for the application's, as in
+     * development. What development does with them is not in an image, which would fail to start.
+     *
+     * @return the directory, or null where the operating system does not tell
+     */
+    private static File executableDir() {
+        String executable = ProcessHandle.current().info().command().orElse(null)
+        executable ? new File(executable).absoluteFile.parentFile : null
     }
 
     /**
