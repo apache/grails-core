@@ -23,6 +23,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import spock.lang.Issue
 
 @SuppressWarnings("GrMethodMayBeStatic")
 class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
@@ -83,6 +84,23 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
 
         then:
         result.size() == 5
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/17573')
+    void "test executing detached notIn criteria multiple times"() {
+        given:
+        Organisation organisation = new Organisation(name: 'A')
+        organisation.addToUsers(email: 'user1@a')
+        organisation.addToUsers(email: 'user2@a')
+        organisation.addToUsers(email: 'user3@a')
+        organisation.save(flush: true)
+        DetachedCriteria<User> criteria = User.where {
+            notIn('id', User.where { email == 'user1@a' }.property('id'))
+        }
+
+        expect:
+        criteria.list()*.email.sort() == ['user2@a', 'user3@a']
+        criteria.list()*.email.sort() == ['user2@a', 'user3@a']
     }
 
     void "test that detached criteria subquery should create implicit alias instead of using this_"() {
