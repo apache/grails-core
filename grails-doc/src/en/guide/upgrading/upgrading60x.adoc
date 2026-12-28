@@ -1834,3 +1834,14 @@ Now only a GET that is not an Ajax call and not the request for the login form i
 The filter skips the request cache for a request with another method, an Ajax call and a request for the login form. A GET page request is still saved, also when a subclass or a bean of the application's own sets no success handler and the request goes on down the chain. A request that changes data and carries only the remember-me cookie now can run its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
 
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
+
+==== A joined or union subclass with a `table` schema or catalog, or a formula property
+
+As of Grails 7.0.19, with GORM for Hibernate 5:
+
+* A joined subclass is created in the `schema` and `catalog` of its `table` mapping (issue https://github.com/apache/grails-core/issues/14427[#14427]). The mapping of the base class is inherited, so a `table schema:` that only the base class declares places the subclass table too. Before, the subclass table was created in the default schema and catalog. Where the schema is managed by Hibernate, `update` now creates a new, empty table in the declared schema, and `validate` reports it as missing. Move the existing table to the declared schema before you upgrade.
+* A subclass that also inherits the table name of a base class stays in the default schema and catalog, as before, because the declared ones hold the base class table.
+* A formula property of a joined or union subclass, an enum property with a formula included, is read from the formula and has no column. Before, it was bound as a column that held no value, so it was read as `null`. An enum property with a formula in a root class changes in the same way. The old column is no longer used.
+
+There is no setting to restore the earlier results.
+

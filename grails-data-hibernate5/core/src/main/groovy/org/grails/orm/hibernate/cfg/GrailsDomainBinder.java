@@ -1602,6 +1602,12 @@ public class GrailsDomainBinder implements MetadataContributor {
                                 InFlightMetadataCollector mappings, String sessionFactoryBeanName) {
         evaluateMapping(sub, defaultMapping);
         Mapping m = getMapping(parent.getMappedClass());
+        // A formula property is derived whatever the strategy: a joined or union subclass would otherwise bind it as a
+        // column of its own table, which holds no value for it.
+        Mapping subMapping = getMapping(sub);
+        if (subMapping != null) {
+            configureDerivedProperties(sub, subMapping);
+        }
         Subclass subClass;
         boolean tablePerSubclass = m != null && !m.getTablePerHierarchy() && !m.isTablePerConcreteClass();
         boolean tablePerConcreteClass = m != null && m.isTablePerConcreteClass();
@@ -1617,14 +1623,9 @@ public class GrailsDomainBinder implements MetadataContributor {
             // set the descriminator value as the name of the class. This is the
             // value used by Hibernate to decide what the type of the class is
             // to perform polymorphic queries
-            Mapping subMapping = getMapping(sub);
             DiscriminatorConfig discriminatorConfig = subMapping != null ? subMapping.getDiscriminator() : null;
 
             subClass.setDiscriminatorValue(discriminatorConfig != null && discriminatorConfig.getValue() != null ? discriminatorConfig.getValue() : fullName);
-
-            if (subMapping != null) {
-                configureDerivedProperties(sub, subMapping);
-            }
         }
         Integer bs = (m == null) ? null : m.getBatchSize();
         if (bs != null) {
@@ -1719,11 +1720,22 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         String schemaName = getSchemaName(mappings);
         String catalogName = getCatalogName(mappings);
+        String tableName = getJoinedSubClassTableName(sub, joinedSubclass, null, mappings, sessionFactoryBeanName);
 
-        Table mytable = mappings.addTable(
-                schemaName, catalogName,
-                getJoinedSubClassTableName(sub, joinedSubclass, null, mappings, sessionFactoryBeanName),
-                null, false);
+        // The schema and catalog the subclass declares, or inherits with the mapping of its base class, win over the default,
+        // as they do for the root class. Not where they would put it on the table of a class above it, which happens when
+        // the table name is inherited too: it stays in the default namespace, apart from that table.
+        Mapping subMapping = getMapping(sub);
+        if (subMapping != null && subMapping.getTable() != null) {
+            String declaredSchema = subMapping.getTable().getSchema() != null ? subMapping.getTable().getSchema() : schemaName;
+            String declaredCatalog = subMapping.getTable().getCatalog() != null ? subMapping.getTable().getCatalog() : catalogName;
+            if (!isTableOfSuperclass(joinedSubclass, declaredSchema, declaredCatalog, tableName)) {
+                schemaName = declaredSchema;
+                catalogName = declaredCatalog;
+            }
+        }
+
+        Table mytable = mappings.addTable(schemaName, catalogName, tableName, null, false);
 
         joinedSubclass.setTable(mytable);
         LOG.info("Mapping joined-subclass: " + joinedSubclass.getEntityName() +
@@ -1740,6 +1752,21 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         // properties
         createClassProperties(sub, joinedSubclass, mappings, sessionFactoryBeanName);
+    }
+
+    private boolean isTableOfSuperclass(PersistentClass subclass, String schemaName, String catalogName, String tableName) {
+        for (PersistentClass parent = subclass.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
+            Table table = parent.getTable();
+            if (tableName.equalsIgnoreCase(table.getName()) && equalsName(schemaName, table.getSchema()) &&
+                    equalsName(catalogName, table.getCatalog())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean equalsName(String first, String second) {
+        return first == null ? second == null : first.equalsIgnoreCase(second);
     }
 
     protected String getJoinedSubClassTableName(
@@ -2234,6 +2261,15 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
         else {
             simpleValue.setTypeName(typeName);
+        }
+
+        if (pc != null && pc.isDerived() && !(property instanceof TenantId)) {
+            // the value of a derived enum property is read from its formula, as the value of any other property is, and
+            // there is no column of its own to hold it
+            Formula formula = new Formula();
+            formula.setFormula(pc.getFormula());
+            simpleValue.addFormula(formula);
+            return;
         }
 
         Table t = simpleValue.getTable();
