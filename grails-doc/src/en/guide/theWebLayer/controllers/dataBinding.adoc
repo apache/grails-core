@@ -128,6 +128,22 @@ assert band.albums[1].numberOfTracks == 7
 
 That code would work in the same way if `albums` were an array instead of a `List`.
 
+A name may carry a second index, as form libraries that send `columns[0][data]` do. The first index selects the element and the second one is a key inside that element: the binder gathers the names that share the first index into one map and binds that map as the element, the way it binds an element that the request supplies as a map. A map supplied for the same element is extended by the names with a second index. An element that the request supplies as anything but a map keeps its names with two indexers as they are, and they are ignored as before. Names are grouped only for a `List` whose elements are maps, untyped, or public beans with a public constructor without arguments, at a position from 0 up to what an `int` holds, and for a bean only when the second index names one of its properties; a name for an array, a `Set`, a `Map`, a list of lists, numbers, enums or other value types, a position that is not a whole number, or an entry that the bean has no property for, is ignored as before.
+
+For example:
+
+[source,groovy]
+----
+class Table {
+    List<Map> columns
+}
+
+def table = new Table()
+table.properties = ['columns[0][data]': 'id', 'columns[0][name]': 'Id']
+
+assert table.columns[0] == [data: 'id', name: 'Id']
+----
+
 Note that when binding to a `Set` the structure of the `Map` being bound to the `Set` is the same as that of a `Map` being bound to a `List` but since a `Set` is unordered, the indexes don't necessarily correspond to the order of elements in the `Set`.  In the code example above, if `albums` were a `Set` instead of a `List`, the `bindingMap` could look exactly the same but 'Foxtrot' might be the first album in the `Set` or it might be the second.  When updating existing elements in a `Set` the `Map` being assigned to the `Set` must have `id` elements in it which represent the element in the `Set` being updated, as in the following example:
 
 [source,groovy]
