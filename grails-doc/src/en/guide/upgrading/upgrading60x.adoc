@@ -1836,6 +1836,12 @@ These calls on Hibernate 5 failed. Each now does what it asks:
 
 To keep the earlier result of these calls there is nothing to keep: they threw or failed.
 
+==== Dynamic finders honor joins qualified by the root alias with Hibernate 5
+
+Previously, `findBy`, `findAllBy` and `countBy` called on a `DetachedCriteria` could ignore a join whose path started with the criteria's root alias. For example, `new DetachedCriteria(Team, 't').join('t.club', JoinType.INNER)` now excludes teams without a club, just as `list()` on the same criteria already did.
+
+After upgrading, `findBy` can return `null` where it previously found a team, `findAllBy` can return fewer teams, and `countBy` can report a lower count. If teams without a club should remain eligible, request `JoinType.LEFT` instead of `JoinType.INNER`.
+
 ==== Bulk deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
