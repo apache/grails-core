@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 is in development. It does not differ from Grails 9 yet, so there is nothing to change in an application today. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
+Grails 10 is in development. Each change that an application has to act on is added to this guide and to the `grails-upgrade` agent skill with the pull request that makes it.
 
 [TIP]
 ====
@@ -79,3 +79,22 @@ Grails 9 added settings that keep the Grails 8 behavior by default, and its upgr
 |===
 
 The Grails 9 guide also announces that the web starter and `grails-web-boot` stop bringing `org.apache.grails:grails-xml` in Grails 10, and that `@Resource` then defaults to JSON only. An application that serves or reads XML declares the module itself.
+
+==== 3. Open Hibernate Sessions on Demand (Optional)
+
+With Hibernate 7, Open Session in View (OSIV) still opens a session for each datasource at the start of request handling by default.
+If many requests use only some datasources or serve cached responses, you can defer opening each session until the request first needs it.
+
+[source,yaml]
+.application.yml
+----
+hibernate:
+    osiv:
+        lazy: true
+----
+
+An action and its view still share the same session for each datasource they use.
+Starting a transaction can open a session even if the transaction executes no SQL.
+With lazy opening, session setup and any errors it raises occur on first access.
+Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
+The setting has no effect when `hibernate.osiv.enabled` is `false`.
