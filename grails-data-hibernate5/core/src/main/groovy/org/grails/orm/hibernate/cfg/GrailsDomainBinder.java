@@ -419,6 +419,11 @@ public class GrailsDomainBinder implements MetadataContributor {
 
                 associatedClass = (PersistentClass) persistentClasses.get(associatedClassName);
                 if (associatedClass != null) {
+                    if (propertyToSortBy == null) {
+                        throw new DatastoreConfigurationException("Default sort [" + propConfig.getSort() + "] of the association [" +
+                                property.getOwner().getName() + "->" + property.getName() + "] is not a property of [" + referenced.getName() +
+                                "]. Name a property of the associated entity; a path through another association is not supported.");
+                    }
                     collection.setOrderBy(buildOrderByClause(propertyToSortBy.getName(), associatedClass, collection.getRole(),
                             propConfig.getOrder() != null ? propConfig.getOrder() : "asc"));
                 }
