@@ -103,6 +103,25 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         criteria.list()*.email.sort() == ['user2@a', 'user3@a']
     }
 
+    void "a scalar subquery with notIn in a disjunction can be executed twice"() {
+        given:
+        createUser('blocked@a')
+        User eligible = createUser('eligible@a')
+        createUser('other@a')
+        def blockedIds = User.where { email == 'blocked@a' }.id()
+        def firstEligibleId = new DetachedCriteria(User).build {
+            or {
+                notIn('id', blockedIds)
+                eq('email', 'featured@a')
+            }
+        }.min('id')
+        def criteria = new DetachedCriteria(User).build { eq('id', firstEligibleId) }
+
+        expect:
+        criteria.list()*.id == [eligible.id]
+        criteria.list()*.id == [eligible.id]
+    }
+
     void "test that detached criteria subquery should create implicit alias instead of using this_"() {
 
         setup:
