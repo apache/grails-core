@@ -19,6 +19,7 @@
 package grails.gorm.tests.services
 
 import grails.compiler.GrailsCompileStatic
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
 import grails.gorm.services.Where
@@ -57,9 +58,51 @@ class WhereNestedQueryServiceSpec extends Specification {
         service.listEitherWithCriteria()*.qty.sort() == [1]
         service.listNotInSubquery()*.qty.sort() == [1]
         service.listChained()*.qty.sort() == [1, 2, 3]
-        service.listProjection()*.qty.sort() == [3]
         service.listAssociation()*.qty.sort() == [1]
         service.listEitherAssociation()*.qty.sort() == [1, 2]
+    }
+
+    void 'the projections of a nested query are applied to it'() {
+        given:
+        saveItems()
+
+        expect:
+        service.listBuildProjection()*.qty.sort() == [3]
+        service.listWhereProjection()*.qty.sort() == [3]
+        service.listProjection()*.qty.sort() == [3]
+        service.listExplicitProjection()*.qty.sort() == [3]
+        service.listChainedProjections()*.qty.sort() == [3]
+        service.listNotInProjection()*.qty.sort() == [1]
+        service.listTwoProjections()*.qty.sort() == [4]
+
+        service.listProjectionInProjections()*.qty.sort() == [3]
+        service.listOuterProjection() == [3]
+        service.listProjectionInLoop()*.qty.sort() == [3]
+        service.listProjectionOfArgument('qty')*.qty.sort() == [3]
+        service.listEitherProjectionClosure(true)*.qty.sort() == [3]
+        service.listEitherProjectionClosure(false)*.qty.sort() == [1]
+        service.listEitherProjection()*.qty.sort() == [3]
+
+        and: 'the projection and not the method of the service'
+        service.listCountProjection()*.qty.sort() == [3]
+        service.listCountProjectionWithCriteria()*.qty.sort() == [3]
+        service.listCountProjectionCreateCriteria()*.qty.sort() == [3]
+        service.listCountProjectionChained()*.qty.sort() == [3]
+        service.listSumProjection()*.qty.sort() == [1, 2, 3, 4]
+
+        and: 'the method of the service that is not a projection'
+        service.listProjectionIfEnabled()*.qty.sort() == [3]
+    }
+
+    void 'an aggregate function with its own criteria selects from them'() {
+        given:
+        saveItems()
+
+        expect:
+        service.listFilteredAggregate()*.qty.sort() == [3]
+        service.listEitherFilteredAggregate()*.qty.sort() == [2, 3]
+        service.listNestedFilteredAggregate()*.qty.sort() == [1]
+        service.listAggregate()*.qty.sort() == [10]
     }
 
     void 'a subquery is passed to the criterion and not to the method of the service'() {
@@ -128,6 +171,82 @@ abstract class StockItemService {
 
     @Where({ qty == ((StockItem.withCriteria { lt('qty', 4); projections { max('qty') } } as List)[0] as Integer) })
     abstract List<StockItem> listProjection()
+
+    abstract Long count()
+
+    Integer sum(Object property) {
+        99
+    }
+
+    boolean isEnabled(String property) {
+        property == 'qty'
+    }
+
+    @Where({ qty < 4; projections { max('qty') } })
+    abstract List<StockItem> listOuterProjection()
+
+    @Where({ qty == (StockItem.where { qty < 4; projections { if ((StockItem.where { qty > 1; projections { rowCount() } }.get() as Integer) > 2) { max('qty') } } }.get() as Integer) })
+    abstract List<StockItem> listProjectionInProjections()
+
+    @Where({ qty == ((StockItem.withCriteria { lt('qty', 4); projections { count() } } as List)[0] as Integer) })
+    abstract List<StockItem> listCountProjectionWithCriteria()
+
+    @Where({ qty == ((StockItem.withCriteria { lt('qty', 4).projections { count() } } as List)[0] as Integer) })
+    abstract List<StockItem> listCountProjectionChained()
+
+    @Where({ qty == (StockItem.where { qty < 4; projections { ['qty'].each { max(it) } } }.get() as Integer) })
+    abstract List<StockItem> listProjectionInLoop()
+
+    @Where({ qty == (StockItem.where { qty < 4; projections { if (field instanceof String) { max(field) } } }.get() as Integer) })
+    abstract List<StockItem> listProjectionOfArgument(Object field)
+
+    @Where({ qty == (StockItem.where { qty < 4; projections(highest ? { max('qty') } : { min('qty') }) }.get() as Integer) })
+    abstract List<StockItem> listEitherProjectionClosure(boolean highest)
+
+    @Where({ qty == (StockItem.where { or { eq('qty', 1); eq('qty', 3) }; projections { max('qty') } }.get() as Integer) })
+    abstract List<StockItem> listEitherProjection()
+
+    @Where({ qty == ((StockItem.createCriteria().list { lt('qty', 4); projections { count() } } as List)[0] as Integer) })
+    abstract List<StockItem> listCountProjectionCreateCriteria()
+
+    @Where({ qty < (StockItem.where { qty < 4; projections { sum('qty') } }.get() as Integer) })
+    abstract List<StockItem> listSumProjection()
+
+    @Where({ qty == (StockItem.where { qty < 4; projections { if (isEnabled('qty')) { max('qty') } } }.get() as Integer) })
+    abstract List<StockItem> listProjectionIfEnabled()
+
+    @Where({ qty == (new DetachedCriteria(StockItem).build { lt('qty', 4); projections { max('qty') } }.get() as Integer) })
+    abstract List<StockItem> listBuildProjection()
+
+    @Where({ qty == (StockItem.where { qty < 4; projections { max('qty') } }.get() as Integer) })
+    abstract List<StockItem> listWhereProjection()
+
+    @Where({ qty == (StockItem.where { qty < 4 }.projections { max('qty') }.get() as Integer) })
+    abstract List<StockItem> listExplicitProjection()
+
+    @Where({ qty == ((StockItem.where { qty < 4; projections { max('qty').min('qty') } }.list()[0] as List)[0] as Integer) })
+    abstract List<StockItem> listChainedProjections()
+
+    @Where({ notIn('qty', StockItem.where { qty > 1; projections { property('qty') } }) })
+    abstract List<StockItem> listNotInProjection()
+
+    @Where({ qty == (StockItem.where { qty < (StockItem.where { qty > 1; projections { max('qty') } }.get() as Integer); projections { max('qty') } }.get() as Integer) })
+    abstract List<StockItem> listTwoProjections()
+
+    @Where({ qty == (StockItem.where { qty < 4; projections { count() } }.get() as Integer) })
+    abstract List<StockItem> listCountProjection()
+
+    @Where({ qty == max(qty).of { qty < 4 } })
+    abstract List<StockItem> listFilteredAggregate()
+
+    @Where({ qty == max(qty).of { qty < 4 } || qty == min(qty).of { qty > 1 } })
+    abstract List<StockItem> listEitherFilteredAggregate()
+
+    @Where({ qty <= (StockItem.where { qty == max(qty).of { qty < 4 } }.count() as Integer) })
+    abstract List<StockItem> listNestedFilteredAggregate()
+
+    @Where({ qty == max(qty) })
+    abstract List<StockItem> listAggregate()
 
     @Where({ qty < (StockItem.where { shelf.name == 'top' }.count() as Integer) })
     abstract List<StockItem> listAssociation()

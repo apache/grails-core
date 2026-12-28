@@ -38,6 +38,7 @@ import grails.gorm.api.GormStaticOperations
 import org.grails.datastore.gorm.GormEntity
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria
 import org.grails.datastore.mapping.query.api.Criteria
+import org.grails.datastore.mapping.query.api.ProjectionList
 import org.grails.datastore.mapping.reflect.AstUtils
 
 /**
@@ -49,12 +50,16 @@ import org.grails.datastore.mapping.reflect.AstUtils
  * the delegate such a call is made on and, when that is not a detached criteria, also the method
  * that is called, or it leaves the call to be resolved at runtime. Calls that were resolved to the
  * service, to a parameter or to a local variable are left alone.
+ *
+ * The projections in the projections block of a query are added to that query in the same way. In such a
+ * block a projection such as {@code count()} also hides a method of the service that takes the same arguments.
  */
 @CompileStatic
 class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
 
     private static final ClassNode CRITERIA = ClassHelper.make(Criteria)
     private static final ClassNode DETACHED_CRITERIA = ClassHelper.make(AbstractDetachedCriteria)
+    private static final ClassNode PROJECTION_LIST = ClassHelper.make(ProjectionList)
     private static final List<ClassNode> DOMAIN_TYPES = [ClassHelper.make(GormEntity), ClassHelper.make(GormStaticOperations)]
     private static final Set<String> DOMAIN_QUERY_METHODS = ['where', 'whereLazy', 'whereAny', 'find', 'findAll', 'withCriteria'] as Set
     private static final Set<String> JUNCTION_METHODS = ['and', 'or', 'not'] as Set
@@ -74,40 +79,45 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
 
     private class ReceiverVisitor extends CodeVisitorSupport {
 
-        /** One entry for each enclosing closure, the innermost first: the method it is passed to when that sets a query as the delegate, or null */
-        private final LinkedList<MethodNode> closures = new LinkedList<>()
+        /**
+         * One entry for each enclosing closure, the innermost first: {@link #DETACHED_CRITERIA}, {@link #CRITERIA}
+         * or {@link #PROJECTION_LIST} when the method it is passed to sets one as the delegate, or null
+         */
+        private final LinkedList<ClassNode> delegates = new LinkedList<>()
 
-        /** The calls that were changed by {@link #useCriteriaType}: a call chained to one has the same receiver type */
-        private final Set<Expression> criteriaTypeCalls = Collections.newSetFromMap(new IdentityHashMap<Expression, Boolean>())
+        /** The calls that were changed by {@link #useReceiverType}: a call chained to one has the same receiver type */
+        private final Map<Expression, ClassNode> receiverTypes = new IdentityHashMap<>()
 
         @Override
         void visitMethodCallExpression(MethodCallExpression call) {
             if (call.implicitThis) {
-                useOwnQuery(call)
+                useOwnDelegate(call)
             }
             call.objectExpression.visit(this)
-            if (criteriaTypeCalls.contains(call.objectExpression)) {
-                useCriteriaType(call)
+            ClassNode receiverType = receiverTypes.get(call.objectExpression)
+            if (receiverType != null) {
+                MethodNode resolved = getTargetMethod(call)
+                useReceiverType(call, receiverType, resolved == null ? null : receiverType.getMethod(resolved.name, resolved.parameters))
             }
             call.method.visit(this)
-            MethodNode target = setsQueryDelegate(call) ? getTargetMethod(call) : null
+            ClassNode delegate = findDelegate(call)
             for (Expression argument in ((TupleExpression) call.arguments).expressions) {
-                visitArgument(argument, target)
+                visitArgument(argument, delegate)
             }
         }
 
-        private void visitArgument(Expression argument, MethodNode query) {
+        private void visitArgument(Expression argument, ClassNode delegate) {
             if (argument instanceof ClosureExpression) {
-                visitClosure((ClosureExpression) argument, query)
+                visitClosure((ClosureExpression) argument, delegate)
             }
             else if (argument instanceof CastExpression) {
-                visitArgument(((CastExpression) argument).expression, query)
+                visitArgument(((CastExpression) argument).expression, delegate)
             }
             else if (argument instanceof TernaryExpression) {
                 TernaryExpression ternary = (TernaryExpression) argument
                 ternary.booleanExpression.visit(this)
-                visitArgument(ternary.trueExpression, query)
-                visitArgument(ternary.falseExpression, query)
+                visitArgument(ternary.trueExpression, delegate)
+                visitArgument(ternary.falseExpression, delegate)
             }
             else {
                 argument.visit(this)
@@ -119,64 +129,89 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
             visitClosure(expression, null)
         }
 
-        private void visitClosure(ClosureExpression closure, MethodNode query) {
-            closures.push(query)
-            if (ownQueryUsesCriteriaType()) {
+        private void visitClosure(ClosureExpression closure, ClassNode delegate) {
+            delegates.push(delegate)
+            ClassNode ownDelegate = findOwnDelegate()
+            if (ownDelegate != null && ownDelegate != DETACHED_CRITERIA) {
                 closure.putNodeMetaData(StaticTypesMarker.INFERRED_RETURN_TYPE, ClassHelper.OBJECT_TYPE)
             }
             super.visitClosureExpression(closure)
-            closures.pop()
+            delegates.pop()
         }
 
-        private boolean setsQueryDelegate(MethodCallExpression call) {
+        private ClassNode findDelegate(MethodCallExpression call) {
             MethodNode method = getTargetMethod(call)
             if (method == null) {
-                return false
+                // the criteria builders have a projections method that Criteria does not declare
+                ClassNode receiverType = call.implicitThis ? findOwnDelegate() : receiverTypes.get(call.objectExpression)
+                return call.methodAsString == 'projections' && receiverType == CRITERIA ? PROJECTION_LIST : null
             }
             ClassNode type = method.declaringClass
             if (isType(type, CRITERIA)) {
-                if (JUNCTION_METHODS.contains(method.name)) {
-                    // the blocks of the outermost query are left as they are
-                    return !call.implicitThis || closures.count { MethodNode query -> query != null } > 1
+                boolean detached = isType(type, DETACHED_CRITERIA)
+                if (method.name == 'projections') {
+                    return PROJECTION_LIST
                 }
-                return method.name != 'projections'
+                if (JUNCTION_METHODS.contains(method.name) && call.implicitThis && delegates.count { ClassNode delegate -> isQuery(delegate) } < 2) {
+                    return null // the blocks of the outermost query are left as they are
+                }
+                return detached ? DETACHED_CRITERIA : CRITERIA
             }
-            return DOMAIN_QUERY_METHODS.contains(method.name) &&
-                    (AstUtils.isDomainClass(type) || DOMAIN_TYPES.any { ClassNode domainType -> isType(type, domainType) })
+            if (DOMAIN_QUERY_METHODS.contains(method.name) &&
+                    (AstUtils.isDomainClass(type) || DOMAIN_TYPES.any { ClassNode domainType -> isType(type, domainType) })) {
+                return method.name == 'withCriteria' ? CRITERIA : DETACHED_CRITERIA
+            }
+            return null
+        }
+
+        private ClassNode findOwnDelegate() {
+            delegates.find { ClassNode delegate -> delegate != null }
+        }
+
+        private MethodNode findProjection(MethodCallExpression call) {
+            MethodNode resolved = getTargetMethod(call)
+            MethodNode projection = resolved == null ? null : PROJECTION_LIST.getMethod(resolved.name, resolved.parameters)
+            if (projection != null) {
+                return projection
+            }
+            List<Expression> arguments = ((TupleExpression) call.arguments).expressions
+            // the parameters of all projections are strings
+            if (!arguments.every { Expression argument -> getType(argument) in [ClassHelper.STRING_TYPE, ClassHelper.GSTRING_TYPE] }) {
+                return null
+            }
+            PROJECTION_LIST.getMethods(call.methodAsString).find { MethodNode method -> method.parameters.length == arguments.size() }
+        }
+
+        private boolean isQuery(ClassNode delegate) {
+            delegate != null && delegate != PROJECTION_LIST
         }
 
         /**
          * The receiver is a path from the closure of the call, such as {@code owner.owner.delegate}
          */
-        private void useOwnQuery(MethodCallExpression call) {
+        private void useOwnDelegate(MethodCallExpression call) {
             String receiver = call.getNodeMetaData(StaticTypesMarker.IMPLICIT_RECEIVER)
-            int ownQuery = closures.findIndexOf { MethodNode query -> query != null }
-            if (receiver == null || !receiver.endsWith('delegate') || ownQuery < 0 || receiver.count('owner') <= ownQuery) {
+            boolean onDelegate = receiver != null && receiver.endsWith('delegate')
+            MethodNode projection = findOwnDelegate() == PROJECTION_LIST ? findProjection(call) : null
+            MethodNode target = getTargetMethod(call)
+            if (projection == null && target != null && !isType(target.declaringClass, CRITERIA)) {
+                return // a method of the service, or the delegate of a block such as with { .. }
+            }
+            int own = delegates.findIndexOf { ClassNode delegate -> projection == null ? isQuery(delegate) : delegate != null }
+            if (own < 0 || (onDelegate ? receiver.count('owner') <= own : projection == null)) {
                 return
             }
-            MethodNode target = getTargetMethod(call)
-            if (target != null && !isType(target.declaringClass, CRITERIA)) {
-                return // the delegate of a block such as with { .. }
-            }
-            call.putNodeMetaData(StaticTypesMarker.IMPLICIT_RECEIVER, 'owner.' * ownQuery + 'delegate')
-            if (ownQueryUsesCriteriaType()) {
-                useCriteriaType(call)
+            call.putNodeMetaData(StaticTypesMarker.IMPLICIT_RECEIVER, 'owner.' * own + 'delegate')
+            if (delegates[own] != DETACHED_CRITERIA) {
+                useReceiverType(call, delegates[own], projection ?: (target == null ? null : CRITERIA.getMethod(target.name, target.parameters)))
             }
         }
 
         /**
-         * Whether the delegate of the query is another {@link Criteria} than the detached criteria the calls were resolved to
+         * Calls the method on another type than the one the call was resolved to
          */
-        private boolean ownQueryUsesCriteriaType() {
-            MethodNode query = closures.find { MethodNode method -> method != null }
-            return query != null && !isType(query.declaringClass, DETACHED_CRITERIA) &&
-                    (query.name == 'withCriteria' || !DOMAIN_QUERY_METHODS.contains(query.name))
-        }
-
-        private void useCriteriaType(MethodCallExpression call) {
-            criteriaTypeCalls.add(call)
-            MethodNode resolved = getTargetMethod(call)
-            MethodNode target = resolved == null ? null : CRITERIA.getMethod(resolved.name, resolved.parameters)
+        private void useReceiverType(MethodCallExpression call, ClassNode type, MethodNode target) {
+            receiverTypes.put(call, type)
             call.methodTarget = target
             if (target != null) {
                 call.putNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET, target)
