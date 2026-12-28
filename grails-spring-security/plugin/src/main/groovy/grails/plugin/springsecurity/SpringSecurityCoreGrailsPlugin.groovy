@@ -306,9 +306,14 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             }
 
             /** rememberMeAuthenticationFilter */
-            rememberMeAuthenticationFilter(classFor('rememberMeAuthenticationFilter', GrailsRememberMeAuthenticationFilter),
+            Class rememberMeFilterClass = classFor('rememberMeAuthenticationFilter', GrailsRememberMeAuthenticationFilter)
+            rememberMeAuthenticationFilter(rememberMeFilterClass,
                     ref('authenticationManager'), ref('rememberMeServices'), ref('requestCache')) {
                 authenticationSuccessHandler = ref('authenticationSuccessHandler')
+                // a filter of the application's own that does not extend this one need not have the property
+                if (GrailsRememberMeAuthenticationFilter.isAssignableFrom(rememberMeFilterClass)) {
+                    loginFormUrl = conf.auth.loginFormUrl // /login/auth
+                }
                 createSessionOnSuccess = conf.rememberMe.createSessionOnSuccess // true
             }
 
