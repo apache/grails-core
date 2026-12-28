@@ -31,8 +31,9 @@ import spock.lang.Unroll
 /**
  * Whether a query is put in the query cache, by what asks for it: the mapping of the entity, the cache argument and the
  * cache call inside a criteria, at each way in. An explicit false wins over a mapping that caches, an explicit true over
- * a mapping that does not, and the argument wins over the call inside the criteria. The total
- * count of a paged list is never put in the query cache, also when the list is.
+ * a mapping that does not, and the call inside a criteria wins over the argument. The total
+ * count of a paged list is not put in the query cache when only the mapping caches, also when the list is. With
+ * hibernate.cache.queries it is, as is a static list with cache: false.
  */
 @Issue(['https://github.com/apache/grails-core/issues/14472', 'https://github.com/apache/grails-core/issues/14458'])
 class QueryCacheOptionSpec extends Specification {

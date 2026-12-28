@@ -1144,10 +1144,10 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 
 ## GORM for Hibernate 5: the query cache follows the `cache` option of a criteria
 
-- A query is put in the query cache when the mapping of its entity caches, when `cache: true` or `cache(true)` asks for it, or when `hibernate.cache.queries` is `true`; an explicit `false` keeps it out. With Hibernate 5, some queries were cached against `cache: false` or `cache(false)`, and some were cached only because of the mapping of an entity they sort through.
+- A query is put in the query cache when the mapping of its entity caches, when `cache: true` or `cache(true)` asks for it, or when `hibernate.cache.queries` is `true`; an explicit `false` keeps it out, except that with `hibernate.cache.queries` a static `list(cache: false)` and the count query of a paged list are still cached, as before. With Hibernate 5, some queries were cached against `cache: false` or `cache(false)`, and some were cached only because of the mapping of an entity they sort through.
 - Search for `cache(false)`, `cache: false` and a `sort:` through an association (`sort: 'author.name'`) next to a cached entity. A criteria list with `cache(false)` in the closure, a `list`, `findAllWhere`, `findWhere`, `find(example, args)` or `findAll(example, args)` with `cache: false`, and a sort through a cached association on an entity that does not cache, are not cached now.
 - The closure speaks last: `cache(false)` in the closure wins over `cache: true`, so `list(max: 2, cache: true) { cache(false) }` stays out of the cache and `cache: true` does not restore the old result; remove the `cache(false)` call. `cache(true)` in the closure wins over `cache: false`, so `list(max: 2, cache: false) { cache(true) }` is cached now.
-- To cache a query again, ask for it on that query with `cache: true` or `cache(true)`, and leave out `cache: false` and `cache(false)`.
+- To cache a query again, ask for it on that query with `cache: true` or `cache(true)`, and leave out `cache: false` and `cache(false)`. A query with `lock: true` is not cached, whatever `cache` says.
 
 # After the Upgrade
 
