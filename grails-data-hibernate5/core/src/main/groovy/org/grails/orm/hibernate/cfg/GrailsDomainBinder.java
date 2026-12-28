@@ -1720,22 +1720,11 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         String schemaName = getSchemaName(mappings);
         String catalogName = getCatalogName(mappings);
-        String tableName = getJoinedSubClassTableName(sub, joinedSubclass, null, mappings, sessionFactoryBeanName);
 
-        // The schema and catalog the subclass declares, or inherits with the mapping of its base class, win over the default,
-        // as they do for the root class. Not where they would put it on the table of a class above it, which happens when
-        // the table name is inherited too: it stays in the default namespace, apart from that table.
-        Mapping subMapping = getMapping(sub);
-        if (subMapping != null && subMapping.getTable() != null) {
-            String declaredSchema = subMapping.getTable().getSchema() != null ? subMapping.getTable().getSchema() : schemaName;
-            String declaredCatalog = subMapping.getTable().getCatalog() != null ? subMapping.getTable().getCatalog() : catalogName;
-            if (!isTableOfSuperclass(joinedSubclass, declaredSchema, declaredCatalog, tableName)) {
-                schemaName = declaredSchema;
-                catalogName = declaredCatalog;
-            }
-        }
-
-        Table mytable = mappings.addTable(schemaName, catalogName, tableName, null, false);
+        Table mytable = mappings.addTable(
+                schemaName, catalogName,
+                getJoinedSubClassTableName(sub, joinedSubclass, null, mappings, sessionFactoryBeanName),
+                null, false);
 
         joinedSubclass.setTable(mytable);
         LOG.info("Mapping joined-subclass: " + joinedSubclass.getEntityName() +
@@ -1752,21 +1741,6 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         // properties
         createClassProperties(sub, joinedSubclass, mappings, sessionFactoryBeanName);
-    }
-
-    private boolean isTableOfSuperclass(PersistentClass subclass, String schemaName, String catalogName, String tableName) {
-        for (PersistentClass parent = subclass.getSuperclass(); parent != null; parent = parent.getSuperclass()) {
-            Table table = parent.getTable();
-            if (tableName.equalsIgnoreCase(table.getName()) && equalsName(schemaName, table.getSchema()) &&
-                    equalsName(catalogName, table.getCatalog())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean equalsName(String first, String second) {
-        return first == null ? second == null : first.equalsIgnoreCase(second);
     }
 
     protected String getJoinedSubClassTableName(
