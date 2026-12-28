@@ -26,8 +26,10 @@ import spock.lang.Specification
 import grails.core.DefaultGrailsApplication
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.model.MappingContext
+import org.grails.web.converters.configuration.ConvertersConfigurationHolder
 import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
 
+/** The legacy parser and pretty printer have their own rules for long numbers. */
 class ParsingLongJsonNumbersSpec extends Specification {
 
     void "a number of up to 1000 characters is parsed as a number"() {
@@ -66,9 +68,6 @@ class ParsingLongJsonNumbersSpec extends Specification {
     }
 
     void "pretty printing keeps a number of more than 1000 characters a number"() {
-        given:
-        initConverters()
-
         expect: 'the text that pretty printing gave before the limit'
         new JSON(value).toString(true) == pretty
 
@@ -81,15 +80,17 @@ class ParsingLongJsonNumbersSpec extends Specification {
     }
 
     void "pretty printing keeps a text of more than 1000 digits a text"() {
-        given:
-        initConverters()
-
         expect:
         new JSON([value: '7' * 1001]).toString(true) == '{"value": "' + '7' * 1001 + '"}'
     }
 
-    private void initConverters() {
+    void cleanup() {
+        ConvertersConfigurationHolder.clear()
+    }
+
+    void setup() {
         final grailsApplication = new DefaultGrailsApplication()
+        grailsApplication.config.setAt('grails.converters.json.legacy', true)
         grailsApplication.initialise()
         final mappingContext = new KeyValueMappingContext('json')
         grailsApplication.setApplicationContext(Stub(ApplicationContext) {

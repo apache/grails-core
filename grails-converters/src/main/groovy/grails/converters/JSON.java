@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PushbackInputStream;
 import java.io.Reader;
+import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -32,7 +33,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Stack;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -95,22 +95,25 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
     protected Stack<Object> referenceStack;
 
     /** How many JSON objects and arrays each object on the reference stack is written in, where the writer knows it. */
-    private Map<Object, Integer> referenceDepths = new IdentityHashMap<>();
+    private Map<Object, Integer> referenceDepths;
+
+    private Object currentValue;
+    private ObjectMarshaller<JSON> currentMarshaller;
 
     /** Whether this render wraps the root value in an object, whose key is part of the path of every value in it. */
     private boolean rootWrapped;
 
     /** For each class written in the place of a proxy in this render, the class of the proxy, whose includes apply to it. */
-    private Map<Class<?>, Class<?>> projectedAs = new ConcurrentHashMap<>();
+    private final Map<Class<?>, Class<?>> projectedAs = new HashMap<>();
 
     /** The filters and renderings of the objects being written when a proxy's includes came to apply to their class. */
-    private Map<Object, BiPredicate<String, String>> pinnedFilters = new IdentityHashMap<>();
-    private Map<Object, DomainClassRendering> pinnedRenderings = new IdentityHashMap<>();
+    private Map<Object, BiPredicate<String, String>> pinnedFilters = Collections.emptyMap();
+    private Map<Object, DomainClassRendering> pinnedRenderings = Collections.emptyMap();
     protected JsonMapperSupport jsonMapperSupport;
 
-    private Map<Class<?>, DomainClassRendering> domainClassRenderings = new ConcurrentHashMap<>();
+    private final Map<Class<?>, DomainClassRendering> domainClassRenderings = new HashMap<>();
 
-    private Map<Class<?>, BiPredicate<String, String>> propertyFilters = new ConcurrentHashMap<>();
+    private final Map<Class<?>, BiPredicate<String, String>> propertyFilters = new HashMap<>();
 
     private static final BiPredicate<String, String> NO_FILTER = (property, written) -> true;
     private JSONWriter jsonWriter;
@@ -146,15 +149,16 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
 
     @SuppressWarnings("deprecation")
     private void prepareRender(Writer out) {
-        // a domain class instance is rendered as the converter's marshaller for it asks, with its includes and excludes
-        domainClassRenderings = new ConcurrentHashMap<>();
-        propertyFilters = new ConcurrentHashMap<>();
+        domainClassRenderings.clear();
+        propertyFilters.clear();
+        projectedAs.clear();
+        pinnedFilters = Collections.emptyMap();
+        pinnedRenderings = Collections.emptyMap();
         JsonMapperSupport configured = ConvertersConfigurationHolder.getJsonMapperSupport();
-        // The legacy converter's mapper writes only the JSON text, so neither attribute is read
-        jsonMapperSupport = ConvertersConfigurationHolder.isLegacyJson() ? configured : configured
-                .withAttribute(DomainClassJacksonModule.RENDERINGS, (Function<Object, DomainClassRendering>) this::domainClassRendering)
-                .withAttribute(DomainClassJacksonModule.STAND_INS, (BiConsumer<Object, Object>) this::projectAs)
-                .withAttribute(ConverterJsonModule.PROPERTY_FILTERS, (Function<Object, BiPredicate<String, String>>) this::propertyFilter);
+        jsonMapperSupport = ConvertersConfigurationHolder.isLegacyJson() ? configured : configured.withAttributes(Map.of(
+                DomainClassJacksonModule.RENDERINGS, (Function<Object, DomainClassRendering>) this::domainClassRendering,
+                DomainClassJacksonModule.STAND_INS, (BiConsumer<Object, Object>) this::projectAs,
+                ConverterJsonModule.PROPERTY_FILTERS, (Function<Object, BiPredicate<String, String>>) this::propertyFilter));
         jsonWriter = prettyPrint && ConvertersConfigurationHolder.isLegacyJson() ?
                 new PrettyPrintJSONWriter(out, jsonMapperSupport, PrettyPrintJSONWriter.DEFAULT_INDENT_STR) :
                 new JSONWriter(out, jsonMapperSupport, prettyPrint);
@@ -166,10 +170,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
             writer = new PathCapturingJSONWriterWrapper(writer);
         }
         referenceStack = new Stack<>();
-        referenceDepths = new IdentityHashMap<>();
-        projectedAs = new ConcurrentHashMap<>();
-        pinnedFilters = new IdentityHashMap<>();
-        pinnedRenderings = new IdentityHashMap<>();
+        referenceDepths = new IdentityHashMap<>(4);
     }
 
     private void finalizeRender(Writer out) {
@@ -303,9 +304,19 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
                     if (marshaller == null) {
                         throw new ConverterException("Unconvertable Object of class: " + o.getClass().getName());
                     }
-                    marshaller.marshalObject(o, this);
-                    referenceStack.pop();
-                    referenceDepths.remove(o);
+                    Object previousValue = currentValue;
+                    currentValue = o;
+                    ObjectMarshaller<JSON> previous = currentMarshaller;
+                    currentMarshaller = marshaller;
+                    try {
+                        marshaller.marshalObject(o, this);
+                    }
+                    finally {
+                        currentValue = previousValue;
+                        currentMarshaller = previous;
+                        referenceStack.pop();
+                        referenceDepths.remove(o);
+                    }
                 }
             }
         }
@@ -361,6 +372,10 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
         }
         for (Object being : referenceStack != null ? referenceStack : List.of()) {
             if (being.getClass() == written) {
+                if (pinnedFilters.isEmpty()) {
+                    pinnedFilters = new IdentityHashMap<>();
+                    pinnedRenderings = new IdentityHashMap<>();
+                }
                 pinnedFilters.putIfAbsent(being, propertyFilters.computeIfAbsent(written, this::createPropertyFilter));
                 pinnedRenderings.putIfAbsent(being, domainClassRendering(being));
             }
@@ -412,6 +427,9 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
      * {@code render} and {@code respond} do.
      */
     private BiPredicate<String, String> propertyFilter(Object bean) {
+        if (includes.isEmpty() && excludes.isEmpty()) {
+            return null;
+        }
         BiPredicate<String, String> filter = pinnedFilters.get(bean);
         if (filter == null) {
             filter = propertyFilters.computeIfAbsent(bean.getClass(), this::createPropertyFilter);
@@ -434,10 +452,20 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
         if (pinnedRenderings.containsKey(instance)) {
             return pinnedRenderings.get(instance);
         }
-        if (!(lookupObjectMarshaller(instance) instanceof DomainClassRenderer renderer)) {
+        // Jackson asks for the rendering for each property. Reuse the selection for this exact instance,
+        // even when a custom marshaller decides what it supports by value rather than by class.
+        ObjectMarshaller<JSON> selected = currentValue == instance ?
+                currentMarshaller : lookupObjectMarshaller(instance);
+        if (!(selected instanceof DomainClassRenderer renderer)) {
             return null;
         }
-        return domainClassRenderings.computeIfAbsent(instance.getClass(), type -> renderer.getRendering(this, type));
+        Class<?> type = instance.getClass();
+        DomainClassRendering rendering = domainClassRenderings.get(type);
+        if (rendering == null) {
+            rendering = renderer.getRendering(this, type);
+            domainClassRenderings.put(type, rendering);
+        }
+        return rendering;
     }
 
     /**
@@ -474,6 +502,24 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
         value(value);
     }
 
+    @Override
+    public String toString() {
+        return renderToString();
+    }
+
+    private String renderToString() {
+        // Jackson already buffers the text and writes it in chunks. A StringWriter needs no
+        // second chunk buffer or encoding state to collect those writes into a single string.
+        StringWriter out = new StringWriter();
+        try {
+            render(out);
+        }
+        catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        return out.toString();
+    }
+
     /**
      * Performs the conversion and returns the resulting JSON as String
      *
@@ -484,7 +530,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
     public String toString(boolean prettyPrint) throws JSONException {
         if (ConvertersConfigurationHolder.isLegacyJson()) {
             // as Grails 8 rendered it: with the configured pretty printing, and indented by three spaces for true
-            String json = super.toString();
+            String json = renderToString();
             if (prettyPrint) {
                 Object value = new JSONTokener(json, true).nextValue();
                 if (value instanceof JSONObject jsonObject) {
@@ -499,7 +545,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
         boolean configuredPrettyPrint = this.prettyPrint;
         this.prettyPrint = prettyPrint;
         try {
-            return super.toString();
+            return renderToString();
         }
         finally {
             this.prettyPrint = configuredPrettyPrint;

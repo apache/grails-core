@@ -40,7 +40,7 @@ class MediaTypeSpec extends Specification {
 
         then: 'the resource, the validation errors and the body it binds'
         openApi.paths['/tickets/{id}'].get.responses['200'].content.keySet() as List == ['application/json', 'text/xml']
-        openApi.paths['/tickets'].post.responses['422'].content.keySet() as List == ['application/json', 'text/xml']
+        openApi.paths['/tickets'].post.responses['422'].content.keySet() as List == ['application/problem+json', 'text/xml']
         openApi.paths['/tickets'].post.requestBody.content.keySet() as List == ['application/json', 'text/xml']
 
         and: 'each describes the same shape'

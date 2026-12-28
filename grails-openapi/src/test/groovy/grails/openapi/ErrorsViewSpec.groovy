@@ -53,7 +53,7 @@ class ErrorsViewSpec extends Specification {
 
     void 'describes the errors the converters render, in every data format, without JSON views'() {
         when:
-        def openApi = document()
+        def openApi = document('grails.web.rendering.json.spring': false, 'grails.converters.json.legacy': true)
 
         then:
         errors(openApi, '/kettles')['application/json'].schema.$ref == ERRORS
@@ -83,7 +83,7 @@ class ErrorsViewSpec extends Specification {
         view('errors/_errors.gson', ERRORS_VIEW)
 
         when:
-        def openApi = document()
+        def openApi = document('grails.web.rendering.json.spring': false, 'grails.converters.json.legacy': true)
 
         then: 'the errors view renders the JSON'
         errors(openApi, '/kettles')['application/json'].schema.$ref == ERRORS
@@ -101,7 +101,7 @@ class ErrorsViewSpec extends Specification {
         view('object/_object.gson', OBJECT_VIEW)
 
         when:
-        def openApi = document()
+        def openApi = document('grails.web.rendering.json.spring': false, 'grails.converters.json.legacy': true)
 
         then: 'the JSON and the XML are the 422 of the converters'
         errors(openApi, '/kettles')['application/json'].schema.$ref == ERRORS
@@ -114,7 +114,7 @@ class ErrorsViewSpec extends Specification {
         view('object/_object.gson', OBJECT_VIEW)
 
         when:
-        def openApi = document()
+        def openApi = document('grails.web.rendering.json.spring': false, 'grails.converters.json.legacy': true)
 
         then:
         errors(openApi, '/teapots')['application/json'].schema.$ref == ERRORS
@@ -186,13 +186,14 @@ class ErrorsViewSpec extends Specification {
         openApi.components.schemas['ValidationErrors'].properties.keySet() == ['count'] as Set
 
         and: 'the errors are described apart from it'
-        errors(openApi, '/kettles').values()*.schema*.$ref.every { it == '#/components/schemas/grails.validation.ValidationErrors' }
+        errors(openApi, '/kettles')['text/xml'].schema.$ref == '#/components/schemas/grails.validation.ValidationErrors'
+        errors(openApi, '/kettles')['application/problem+json'].schema.$ref == PROBLEM
         openApi.components.schemas['grails.validation.ValidationErrors'].properties.keySet() == ['errors'] as Set
     }
 
     void 'describes the errors of a JSON client as the problem respond writes with grails.web.rendering.json.spring'() {
         when:
-        def openApi = document('grails.web.rendering.json.spring': true)
+        def openApi = document()
         def problem = openApi.components.schemas['ValidationProblem']
 
         then: 'respond answers a client asking for any JSON type with the problem'
@@ -239,7 +240,7 @@ class ErrorsViewSpec extends Specification {
 
     void 'describes the errors the JSON converter writes with grails.converters.json.legacy false'() {
         when:
-        def openApi = document('grails.converters.json.legacy': false)
+        def openApi = document('grails.web.rendering.json.spring': false)
 
         then: 'with their codes and without the rejected value'
         errors(openApi, '/kettles')['application/json'].schema.$ref == '#/components/schemas/JsonValidationErrors'
@@ -252,7 +253,10 @@ class ErrorsViewSpec extends Specification {
 
     void "settings a generator is created without describe the errors as the converter writes them by default"() {
         expect: 'the default of grails.converters.json.legacy, as the converter reads it, whatever the JVM is started with'
-        new OpenApiSettings().legacyJson == OpenApiSettings.from(new MockEnvironment()).legacyJson
+        !new OpenApiSettings().legacyJson
+        !OpenApiSettings.from(new MockEnvironment()).legacyJson
+        new OpenApiSettings().springJson
+        OpenApiSettings.from(new MockEnvironment()).springJson
     }
 
     void "the errors view and a controller's own view still render the JSON with grails.web.rendering.json.spring"() {

@@ -91,8 +91,9 @@ public class JsonMapperValueMarshaller implements ObjectMarshaller<JSON> {
     private static boolean writeNested(Object nested, JSON converter) {
         // A single value is left to the mapper, but any other goes back through the converter, which keeps track of the
         // objects it is rendering, so that one that contains itself is found
-        if (writesWithMapper(converter.lookupObjectMarshaller(nested)) &&
-                converter.getJsonMapperSupport().rendersValue(nested.getClass())) {
+        // For a bean or container convertAnother will select the marshaller itself.
+        if (converter.getJsonMapperSupport().rendersValue(nested.getClass()) &&
+                writesWithMapper(converter.lookupObjectMarshaller(nested))) {
             return false;
         }
         converter.getWriter().writeNested(() -> converter.convertAnother(nested));

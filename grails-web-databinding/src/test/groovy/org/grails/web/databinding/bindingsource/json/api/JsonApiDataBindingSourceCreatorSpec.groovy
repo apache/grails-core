@@ -33,7 +33,7 @@ import java.nio.charset.StandardCharsets
 class JsonApiDataBindingSourceCreatorSpec extends Specification {
 
     @Shared
-    JsonApiDataBindingSourceCreator creator = new JsonApiDataBindingSourceCreator()
+    JsonApiDataBindingSourceCreator creator = new JsonApiDataBindingSourceCreator(useJackson: false)
 
     void "test create single relationship"() {
         given:
@@ -212,7 +212,7 @@ class JacksonJsonApiDataBindingSourceCreatorSpec extends JsonApiDataBindingSourc
 
     void setupSpec() {
         creator = new JsonApiDataBindingSourceCreator(
-                jsonMapper: JsonMapper.builder().enable(JsonReadFeature.ALLOW_JAVA_COMMENTS).build(), useJackson: true)
+                jsonMapper: JsonMapper.builder().enable(JsonReadFeature.ALLOW_JAVA_COMMENTS).build())
     }
 
     void "the bodies are parsed by the mapper the creator is given, which here reads a comment, as the legacy parser does not"() {

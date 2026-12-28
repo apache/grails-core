@@ -186,11 +186,10 @@ class JsonMapperParsingSpec extends Specification {
         thrown(ConverterException)
     }
 
-    /** Initializes the converters as an application with the mapper and {@code grails.converters.json.legacy: false}. */
+    /** Initializes the converters as an application with the mapper and default settings. */
     private static void use(JsonMapper mapper) {
         ConvertersConfigurationHolder.clear()
         def grailsApplication = new DefaultGrailsApplication()
-        grailsApplication.config.setAt('grails.converters.json.legacy', false)
         grailsApplication.initialise()
         def applicationContext = new GenericApplicationContext()
         applicationContext.registerBean(ProxyHandler, { new DefaultProxyHandler() })

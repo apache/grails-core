@@ -86,6 +86,11 @@ class Grails8JsonRenderingSpec extends Specification {
         rendered == GRAILS_8_VALUES
     }
 
+    void 'the legacy converter omits a null map key'() {
+        expect:
+        new JSON([(null): null]).toString() == '{}'
+    }
+
     void "toString(true) indents as Grails 8 indented it"() {
         expect:
         pretty().collect { new JSON(it).toString(true) } == GRAILS_8_TO_STRING_PRETTY
@@ -105,24 +110,16 @@ class Grails8JsonRenderingSpec extends Specification {
         rendered == GRAILS_8_RENDER_PRETTY.collect { it.replace('\n', PrettyPrintJSONWriter.NEWLINE) }
     }
 
-    void "without the setting, the converter renders JSON as Grails 8 did, as it defaults to true in Grails 9"() {
+    void 'without the legacy setting Jackson handles the byte array and pretty printer'() {
         given:
         ConvertersConfigurationHolder.clear()
-        def application = new DefaultGrailsApplication()
-        application.config
-        application.initialise()
-        def mappingContext = new KeyValueMappingContext('json')
-        application.setApplicationContext(Stub(ApplicationContext) {
-            getBean('grailsDomainClassMappingContext', MappingContext) >> mappingContext
-        })
-        application.setMappingContext(mappingContext)
-        new ConvertersConfigurationInitializer(grailsApplication: application).initialize()
+        new ConvertersConfigurationInitializer(grailsApplication: new DefaultGrailsApplication()).initialize()
+        def value = [bytes: [65, 66] as byte[]]
 
         expect:
-        ConvertersConfigurationHolder.isLegacyJson()
-        (DateTimeValues.all() + other()).collect { new JSON([value: it]).toString() } == GRAILS_8_VALUES
-        pretty().collect { new JSON(it).toString(true) } == GRAILS_8_TO_STRING_PRETTY
-        Grails8DomainRendering.renderAll() == GRAILS_8_DOMAIN
+        !ConvertersConfigurationHolder.isLegacyJson()
+        new JSON(value).toString() == '{"bytes":"QUI="}'
+        new JSON(value).toString(true) == JsonMapper.builder().build().writerWithDefaultPrettyPrinter().writeValueAsString(value)
     }
 
     void "the legacy converter writes as Grails 8 did after the converters were initialized with the setting false"() {

@@ -1136,7 +1136,7 @@ class DefaultJsonRendererSpec extends Specification {
         webRequest.response.status == 400
     }
 
-    void 'without a Spring JSON setting the legacy converter writes the response and warns'() {
+    void 'outside a registry an unset renderer uses the Jackson-backed JSON converter and warns'() {
         given:
         def renderer = new DefaultJsonRenderer<Object>(Object)
         renderer.springHttpMessageConvertersSupplier = { [new JacksonJsonHttpMessageConverter()] }
@@ -1147,13 +1147,13 @@ class DefaultJsonRendererSpec extends Specification {
         }
 
         then:
-        GrailsWebRequest.lookup().response.contentAsString == '[65,66]'
+        GrailsWebRequest.lookup().response.contentAsString == '"QUI="'
         renderer.legacyFallbackReported.get()
 
         and: 'the deprecation is reported once, naming the release that changes the default and the one that removes it'
         log.readLines().count { it.contains(LEGACY_RESPOND_WARNING) } == 1
         log.contains('Migrate to Jackson serializers and set grails.web.rendering.json.spring=true. ' +
-                'Spring JSON becomes the default in Grails 10.')
+                'Spring JSON is the default in Grails 10.')
     }
 
     void 'without a Spring JSON setting a registered JSON marshaller keeps the legacy converter'() {

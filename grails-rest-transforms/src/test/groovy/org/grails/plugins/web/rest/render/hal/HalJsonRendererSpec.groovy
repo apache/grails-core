@@ -109,7 +109,6 @@ class HalJsonRendererSpec extends Specification {
         def registry = new DefaultDataBindingSourceRegistry()
         def renderer = new HalJsonRenderer(Product)
         renderer.dataBindingSourceRegistry = registry
-        renderer.useJackson = true
         renderer.halJsonDataBindingSourceCreator = new HalJsonDataBindingSourceCreator(
                 jsonMapper: JsonMapper.builder().enable(JsonReadFeature.ALLOW_JAVA_COMMENTS).build(), useJackson: true)
         renderer.initialize()
@@ -129,6 +128,7 @@ class HalJsonRendererSpec extends Specification {
         def registry = new DefaultDataBindingSourceRegistry()
         def renderer = new HalJsonRenderer(Product)
         renderer.dataBindingSourceRegistry = registry
+        renderer.useJackson = false
         renderer.halJsonDataBindingSourceCreator = new HalJsonDataBindingSourceCreator(
                 jsonSlurper: new JsonSlurper(type: JsonParserType.LAX), useJackson: false)
         renderer.initialize()

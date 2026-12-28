@@ -17,7 +17,7 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-The default renderers for XML and JSON can be found in the `grails.rest.render.xml` and `grails.rest.render.json` packages respectively. These use the Grails converters (`grails.converters.XML` and `grails.converters.JSON`) by default for response rendering. The XML renderers and `grails.converters.XML` are part of the `grails-xml` module, which the Grails 9 web starter and `grails-web-boot` bring; from Grails 10 it is added explicitly.
+The default renderers for XML and JSON can be found in the `grails.rest.render.xml` and `grails.rest.render.json` packages respectively. By default, `respond` writes JSON through Spring MVC message converters and XML through `grails.converters.XML`. The XML renderers and `grails.converters.XML` are part of the `grails-xml` module, which the Grails 9 web starter and `grails-web-boot` bring; from Grails 10 it is added explicitly.
 
 WARNING: `XmlRenderer`, `XmlCollectionRenderer` and `grails.converters.XML` are deprecated and scheduled for removal in Grails 11. The examples below use `JsonRenderer`; `XmlRenderer` takes the same `includes` and `excludes` until it is removed.
 
@@ -60,11 +60,11 @@ beans = {
 ==== Customizing the Converters
 
 
-As mentioned previously, the default renders use the `grails.converters` package under the covers. In other words, under the covers they essentially do the following:
+With `grails.web.rendering.json.spring` set to `false`, the JSON renderer delegates to the Grails JSON converter. You can also use the converter directly.
 
 [source,groovy]
 ----
-import grails.converters.*
+import grails.converters.JSON
 
 ...
 render book as JSON
@@ -76,8 +76,7 @@ Why the separation between converters and renderers? Well a renderer has more fl
 ==== JSON Rendering With Spring Boot's JsonMapper
 
 
-In Grails 9, the JSON converter renders JSON as Grails 8 did, by default. With `grails.converters.json.legacy` set to
-`false`, which Grails 10 makes the default, it writes JSON through the application's Jackson `JsonMapper`, the one
+Since Grails 10, `grails.converters.json.legacy` defaults to `false`. The JSON converter writes JSON through the application's Jackson `JsonMapper`, the one
 Spring Boot auto-configures, so a Grails application and a Spring Boot application return the same JSON for the same
 values. The mapper then writes every single value it has a dedicated serializer for, such as dates and times, `Month`,
 `UUID`, `Locale`, `byte[]`, types with a `@JsonValue` other than enums and the types of Jackson modules registered with
@@ -86,10 +85,6 @@ the application, and it formats and pretty prints the JSON text. `spring.jackson
 
 [source,yaml]
 ----
-grails:
-    converters:
-        json:
-            legacy: false
 spring:
     jackson:
         time-zone: America/New_York
@@ -117,10 +112,10 @@ object marshaller registered for the type itself takes precedence over the seria
 
 Setting `grails.converters.json.date` to `javascript` renders `java.util.Date` values as JavaScript `new Date(...)`
 expressions instead, which are not JSON and which only Grails' own parser reads back. It requires
-`grails.converters.json.legacy` left `true`, the default in Grails 9, with which the converter renders JSON as Grails 8
+`grails.converters.json.legacy` set to `true`, the default in Grails 9, with which the converter renders JSON as Grails 8
 did; the upgrade guide lists the differences. With `legacy` set to `false`, an application that sets it fails to start.
 
-With `legacy` left `true`, `JSON.parse` and `request.JSON` parse with Grails' own parser, which also accepts JSON that
+With `legacy` set to `true`, `JSON.parse` and `request.JSON` parse with Grails' own parser, which also accepts JSON that
 strict parsers reject, such as single-quoted strings and comments. With `legacy` set to `false`, the application's
 Jackson mapper parses, and the `spring.jackson.json.read.*` properties, such as
 `spring.jackson.json.read.allow-java-comments`, decide what it accepts.

@@ -74,7 +74,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
 
         where:
         parser              | creator
-        'the legacy parser' | new JsonDataBindingSourceCreator()
+        'the legacy parser' | new JsonDataBindingSourceCreator(useJackson: false)
         'Jackson'           | new JsonDataBindingSourceCreator(jsonMapper: JsonMapper.builder().build(), useJackson: true)
     }
 
@@ -85,7 +85,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
 
         when:
         def parsed = jackson.createDataBindingSource(MimeType.JSON, Object, body())['n']
-        def legacy = new JsonDataBindingSourceCreator().createDataBindingSource(MimeType.JSON, Object, body())['n']
+        def legacy = new JsonDataBindingSourceCreator(useJackson: false).createDataBindingSource(MimeType.JSON, Object, body())['n']
 
         then:
         parsed.getClass() == legacy.getClass()
@@ -109,7 +109,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
 
         where:
         parser              | creator
-        'the legacy parser' | new JsonDataBindingSourceCreator()
+        'the legacy parser' | new JsonDataBindingSourceCreator(useJackson: false)
         'Jackson'           | new JsonDataBindingSourceCreator(jsonMapper: JsonMapper.builder().build(), useJackson: true)
     }
 
@@ -234,12 +234,12 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
         sources.dataBindingSources[2]['name'] == 'third'
     }
 
-    void 'Grails 9 accepts legacy syntax by default and Jackson is an explicit opt in'() {
+    void 'Grails 10 rejects legacy syntax by default and accepts it with Jackson disabled'() {
         expect:
-        new JsonDataBindingSourceCreator().createDataBindingSource(MimeType.JSON, Object, new StringReader(body))['a'] != null
+        new JsonDataBindingSourceCreator(useJackson: false).createDataBindingSource(MimeType.JSON, Object, new StringReader(body))['a'] != null
 
         when:
-        new JsonDataBindingSourceCreator(useJackson: true)
+        new JsonDataBindingSourceCreator()
                 .createDataBindingSource(MimeType.JSON, Object, new StringReader(body))
 
         then:
@@ -253,6 +253,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
         given: 'a new application'
         ShutdownOperations.runOperations()
         def context = new AnnotationConfigApplicationContext()
+        context.environment.propertySources.addFirst(new MapPropertySource('test', ['grails.databinding.json.jackson': false]))
         context.registerBean(PropertySourcesPlaceholderConfigurer)
         context.registerBean(JsonDataBindingSourceCreator)
         context.registerBean(HalJsonDataBindingSourceCreator)
@@ -263,7 +264,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
 
         then:
         output.readLines().count { it.contains(LEGACY_PARSING_NOTICE) } == 1
-        output.contains('Set grails.databinding.json.jackson=true to opt into Jackson; it becomes the default in Grails 10.')
+        output.contains('Remove grails.databinding.json.jackson=false to use Jackson.')
 
         cleanup:
         context.close()
@@ -288,7 +289,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
         ShutdownOperations.runOperations()
     }
 
-    void 'an application context logs the legacy parsing notice as it starts the creator bean, unless #description'() {
+    void 'an application context logs the legacy parsing notice as it starts the creator bean when #description'() {
         given: 'a new application'
         ShutdownOperations.runOperations()
         def context = new AnnotationConfigApplicationContext()
@@ -308,7 +309,8 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
 
         where:
         description                 | settings                                  || logged
-        'it is left to its default' | [:]                                       || true
+        'it is left to its default' | [:]                                       || false
+        'it opts out of Jackson'    | ['grails.databinding.json.jackson': false] || true
         'it opts into Jackson'      | ['grails.databinding.json.jackson': true] || false
     }
 
@@ -430,6 +432,7 @@ class JsonDataBindingSourceCreatorSpec extends Specification {
     void 'an application JsonSlurper bean parses bodies on the legacy path, as on Grails 8'() {
         given: 'a lax parser, which accepts unquoted keys'
         def context = new AnnotationConfigApplicationContext()
+        context.environment.propertySources.addFirst(new MapPropertySource('test', ['grails.databinding.json.jackson': false]))
         context.registerBean(PropertySourcesPlaceholderConfigurer)
         context.registerBean(JsonSlurper) { new JsonSlurper().setType(JsonParserType.LAX) }
         context.registerBean(JsonDataBindingSourceCreator)

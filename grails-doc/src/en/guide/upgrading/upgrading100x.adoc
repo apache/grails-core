@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 is in development. It does not differ from Grails 9 yet, so there is nothing to change in an application today. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
+Grails 10 changes how applications render, parse and bind JSON by default. Explicit settings in your application still take precedence.
 
 [TIP]
 ====
@@ -41,16 +41,16 @@ skill 'org.apache.grails.skills:grails-upgrade:{version}'
 
 Upgrade the application to the last Grails 9 release before moving to Grails 10, following <<upgrading90x,Upgrading from Grails 8 to Grails 9>> and <<upgrading91x,Upgrading from Grails 9.0 to Grails 9.1>>. An application on Grails 8 or earlier upgrades one major version at a time.
 
-==== 2. Defaults That Grails 9 Announced for Grails 10
+==== 2. Check JSON Responses and Request Bodies
 
-Grails 9 added settings that keep the Grails 8 behavior by default, and its upgrade guide announces which defaults Grails 10 changes. None of them has changed on Grails 10 yet. Set each one explicitly while the application is on Grails 9, so that the upgrade changes nothing unannounced:
+To test the new defaults before upgrading, set all three properties to their Grails 10 values on Grails 9 and run your application tests.
 
 [options="header",cols="2,3,1,1"]
 |===
 | Setting
 | What it governs
 | Grails 9 default
-| Announced for Grails 10
+| Grails 10 default
 
 | `grails.web.rendering.json.spring`
 | JSON written by `respond`, including validation errors as problems
@@ -66,6 +66,31 @@ Grails 9 added settings that keep the Grails 8 behavior by default, and its upgr
 | JSON request bodies bound to command objects and domain classes
 | `false`
 | `true`
+|===
+
+* Check `respond` responses that use a custom JSON marshaller. Spring MVC now writes JSON by default. Register a Jackson serializer for custom output. Validation errors without an error view are returned as RFC 9457 problems with status 422 and content type `application/problem+json`.
+* Compare dates, byte arrays and annotated properties in `render ... as JSON` responses. The converter uses the application's Jackson settings and still honors `JSON.registerObjectMarshaller`. Remove `grails.converters.json.date: javascript` before switching to Jackson because its `new Date(...)` expressions are invalid JSON.
+* Test the same payloads with `request.JSON`, `JSON.parse` and command object binding. Jackson rejects single quotes, comments and trailing commas by default. Send valid JSON or configure the required Jackson read features.
+
+To keep the Grails 9 behavior during migration, set these values in `application.groovy`.
+
+[source,groovy]
+----
+grails.web.rendering.json.spring = false
+grails.converters.json.legacy = true
+grails.databinding.json.jackson = false
+----
+
+==== 3. Other Defaults Announced by Grails 9
+
+The following settings are still at their Grails 9 defaults.
+
+[options="header",cols="2,3,1,1"]
+|===
+| Setting
+| What it governs
+| Grails 9 default
+| Announced for Grails 10
 
 | `grails.exceptionresolver.springHandlers`
 | Exceptions that actions throw, resolved by Spring MVC `@ExceptionHandler` methods

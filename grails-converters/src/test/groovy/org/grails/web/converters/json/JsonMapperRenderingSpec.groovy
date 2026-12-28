@@ -115,6 +115,24 @@ class JsonMapperRenderingSpec extends Specification {
         description = value instanceof Map ? "${value.keySet().first().class.simpleName} map key" : value.class.simpleName
     }
 
+    void 'string output matches rendering to a writer across generator buffers with legacy #legacy'() {
+        given:
+        initialize(['grails.converters.json.legacy': legacy])
+        def value = [text: 'caf\u00e9 </script> \u6f22\u5b57' * 1000]
+        def json = new JSON(value)
+        def out = new StringWriter()
+
+        when:
+        json.render(out)
+
+        then:
+        json.toString() == out.toString()
+        JSON.parse(json.toString()).text == value.text
+
+        where:
+        legacy << [true, false]
+    }
+
     void "strings are escaped for an HTML script element, as in Grails 8, wherever they are written"() {
         expect: 'keys, values, and values the mapper writes, such as a @JsonValue'
         new JSON(['</b>': '</script>', lines: 'x\u2028y\u2029z', html: new Html('<i>a</i>')]).toString() ==
@@ -792,6 +810,32 @@ class JsonMapperRenderingSpec extends Specification {
         context.close()
     }
 
+    void 'a registered marshaller is selected once for each bean in a list'() {
+        given:
+        def selected = []
+        JSON.registerObjectMarshaller(new ObjectMarshaller<JSON>() {
+            boolean supports(Object object) {
+                if (object instanceof Login) {
+                    selected << object.user()
+                    return true
+                }
+                false
+            }
+
+            void marshalObject(Object object, JSON json) {
+                json.writer.value(object.user())
+            }
+        })
+        def users = (1..25).collect { "user$it".toString() }
+
+        when:
+        def text = new JSON(users.collect { new Login(it, 'secret') }).toString()
+
+        then:
+        JSON.parse(text) == users
+        selected == users
+    }
+
     void "a marshaller registered with JSON.registerObjectMarshaller takes precedence, also inside records and Optionals"() {
         given:
         JSON.registerObjectMarshaller(Date) { Date date -> date.time }
@@ -1210,7 +1254,7 @@ class JsonMapperRenderingSpec extends Specification {
     private void initialize(Map<String, Object> config = [:], ApplicationContext applicationContext = null) {
         ConvertersConfigurationHolder.clear()
         def grailsApplication = new DefaultGrailsApplication()
-        (['grails.converters.json.legacy': false] + config).each { key, value -> grailsApplication.config.setAt(key, value) }
+        config.each { key, value -> grailsApplication.config.setAt(key, value) }
         grailsApplication.initialise()
         def mappingContext = new KeyValueMappingContext('json')
         grailsApplication.setApplicationContext(Stub(ApplicationContext) {

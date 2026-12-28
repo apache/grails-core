@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10.0 changes the three JSON defaults together. Check custom marshallers used by `respond`, validation errors returned as `application/problem+json`, date and byte array output, and request bodies that rely on lenient parsing. Remove `grails.converters.json.date: javascript` when switching to Jackson.
 
 Verify these before touching application code:
 
@@ -77,7 +77,7 @@ Verify these before touching application code:
 
 ## Defaults Grails 9 Announced for Grails 10
 
-The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10 guide of the target version says which of them have changed; until it lists a setting, its default is the Grails 9 one.
+The first three settings below have their new defaults in Grails 10.0. For the other settings, check the upgrade guide of the target release.
 
 | Setting | What it governs | Grails 9 default | Announced for Grails 10 |
 |---------|-----------------|------------------|-------------------------|

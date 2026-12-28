@@ -218,17 +218,26 @@ class JSONWriterSpec extends Specification {
         def mapper = JsonMapper.builder().addModule(new SimpleModule()
                 .addSerializer(Box, new AttributeSerializer())).build()
         def support = new JsonMapperSupport(mapper)
-        def derived = support.withAttribute('who', 'the writer')
+        def attributes = [who: 'the writer', other: 'another value']
+        def original = support.withAttribute('who', 'original')
+        def derived = original.withAttributes(attributes)
+        def single = new StringWriter()
+        attributes.who = 'changed'
         def plain = new StringWriter()
         def attributed = new StringWriter()
 
         when:
         new JSONWriter(plain, support, false).value(new JsonMapperValue(new Box(content: 'x'), support))
-        new JSONWriter(attributed, derived, false).value(new JsonMapperValue(new Box(content: 'x'), derived))
+        new JSONWriter(single, original, pretty).value(new JsonMapperValue(new Box(content: 'x'), original))
+        new JSONWriter(attributed, derived, pretty).value(new JsonMapperValue(new Box(content: 'x'), derived))
 
         then:
         plain.toString() == '"none"'
+        single.toString() == '"original"'
         attributed.toString() == '"the writer"'
+
+        where:
+        pretty << [true, false]
     }
 
     void "a single value is a JSON text, written without a flush"() {

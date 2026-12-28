@@ -20,8 +20,8 @@ package org.grails.web.converters.configuration
 
 import spock.lang.Specification
 
+import grails.converters.JSON
 import grails.core.DefaultGrailsApplication
-import org.grails.core.lifecycle.ShutdownOperations
 
 class ConvertersConfigurationInitializerSpec extends Specification {
 
@@ -30,8 +30,6 @@ class ConvertersConfigurationInitializerSpec extends Specification {
     ByteArrayOutputStream captured = new ByteArrayOutputStream()
 
     void setup() {
-        // as after an application shuts down, so that the notice may be logged again
-        ShutdownOperations.runOperations()
         // the test logger writes to System.err as it is when each line is logged
         err = System.err
         System.setErr(new PrintStream(captured, true))
@@ -42,25 +40,16 @@ class ConvertersConfigurationInitializerSpec extends Specification {
         ConvertersConfigurationHolder.clear()
     }
 
-    void "a warning is logged once when grails.converters.json.legacy is not set"() {
-        when: 'converters are initialized twice, as they are for each application context in a JVM'
-        initialize([:])
-        initialize([:])
-
-        then:
-        warnings().size() == 1
-        warnings()[0].contains('grails.converters.json.legacy is not set, so the JSON converter renders JSON as Grails 8 did.')
-        ConvertersConfigurationHolder.isLegacyJson()
-    }
-
-    void "the warning is logged again once the application shuts down, as it does for a restart"() {
+    void 'initializing without a setting restores Jackson after a legacy application'() {
         when:
-        initialize([:])
-        ShutdownOperations.runOperations()
+        initialize(['grails.converters.json.legacy': true])
+        ConvertersConfigurationHolder.clear()
         initialize([:])
 
         then:
-        warnings().size() == 2
+        warnings().empty
+        !ConvertersConfigurationHolder.isLegacyJson()
+        new JSON([65, 66] as byte[]).toString() == '"QUI="'
     }
 
     void "no warning is logged when grails.converters.json.legacy is set to #legacy"() {

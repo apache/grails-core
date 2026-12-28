@@ -99,7 +99,7 @@ class HalJsonRenderer<T> extends AbstractLinkingRenderer<T> {
      * Whether the HAL JSON bodies of this renderer's type are parsed with Jackson, as {@code grails.databinding.json.jackson}
      * sets: by the application's {@code halJsonDataBindingSourceCreator} bean where it parses the bodies of this type with
      * Jackson, as Grails' own does with the setting, or is a creator the application implements itself, and otherwise by a
-     * creator of the renderer's own that parses them with the application's Jackson mapper. Unset, a creator of the
+     * creator of the renderer's own that parses them with the application's Jackson mapper. When disabled, a creator of the
      * renderer's own parses them with a default {@code JsonSlurper}, as in Grails 8, whatever {@code JsonSlurper} bean or
      * creator of that name the application defines.
      *
@@ -111,8 +111,7 @@ class HalJsonRenderer<T> extends AbstractLinkingRenderer<T> {
     /**
      * The application's HAL binding source creator, which parses the bodies of this renderer's type and media types where
      * {@link #useJackson} is set, whatever creator the application defines under that name, unless it is one for another
-     * class only, or one of Grails' JSON binding source creators that does not parse with Jackson, as Grails' own does not
-     * without the setting.
+     * class only, or one of Grails' JSON binding source creators that does not parse with Jackson.
      *
      * @since 9.0
      */
@@ -128,7 +127,7 @@ class HalJsonRenderer<T> extends AbstractLinkingRenderer<T> {
         if (dataBindingSourceRegistry != null) {
             final thisType = getTargetType()
             final thisMimeTypes = getMimeTypes()
-            final DataBindingSourceCreator parser = useJackson ? jacksonParser(thisType) : new HalJsonDataBindingSourceCreator()
+            final DataBindingSourceCreator parser = useJackson ? jacksonParser(thisType) : new HalJsonDataBindingSourceCreator(useJackson: false)
             final halDataBindingSourceCreator = new DataBindingSourceCreator() {
                 @Override
                 Class getTargetType() {

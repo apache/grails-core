@@ -38,10 +38,6 @@ import spock.lang.Specification
  */
 class ConverterLegacySettingUnitTestSpec extends Specification implements ControllerUnitTest<ConverterSettingsController> {
 
-    Closure doWithConfig() {
-        { config -> config['grails.converters.json.legacy'] = false }
-    }
-
     void 'validation errors are written without the values that were rejected, as the application would write them'() {
         given:
         def errors = new BeanPropertyBindingResult(new ConverterSettingsBody(name: 'secret'), 'body')
@@ -97,7 +93,6 @@ class ConverterReadFeatureSettingUnitTestSpec extends Specification implements C
 
     Closure doWithConfig() {
         { config ->
-            config['grails.converters.json.legacy'] = false
             config['spring.jackson.json.read.allow-java-comments'] = true
         }
     }
@@ -113,10 +108,6 @@ class ConverterReadFeatureSettingUnitTestSpec extends Specification implements C
 }
 
 class ConverterStrictParsingUnitTestSpec extends Specification implements ControllerUnitTest<ConverterSettingsController> {
-
-    Closure doWithConfig() {
-        { config -> config['grails.converters.json.legacy'] = false }
-    }
 
     void 'request.JSON rejects comments unless a read feature accepts them'() {
         given:
@@ -137,7 +128,7 @@ class ConverterEncodingSettingUnitTestSpec extends Specification implements Cont
         { config -> config['grails.converters.encoding'] = 'ISO-8859-1' }
     }
 
-    void 'render json: writes the encoding grails.converters.encoding sets, as respond and the JSON converter write it'() {
+    void 'render json: writes the encoding grails.converters.encoding sets, as the JSON converter writes it'() {
         when:
         controller.render(json: [name: 'caf\u00e9'])
 

@@ -1045,6 +1045,13 @@ class ControllerTextJsonSpec extends Specification implements ControllerUnitTest
 
 class LegacyValidationErrorsConfigurationSpec extends Specification implements ControllerUnitTest<JsonResponseController> {
 
+    Closure doWithConfig() {
+        { config ->
+            config['grails.web.rendering.json.spring'] = false
+            config['grails.converters.json.legacy'] = true
+        }
+    }
+
     void 'with the legacy JSON respond, validation errors are written as they are without the configuration respond names'() {
         given:
         applicationContext.getBean(NamedJsonConfigurationRegistry).register('plain') { }

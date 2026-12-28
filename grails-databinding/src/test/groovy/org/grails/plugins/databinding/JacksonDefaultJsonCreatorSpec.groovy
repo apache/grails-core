@@ -35,10 +35,6 @@ import spock.lang.Specification
  */
 class JacksonDefaultJsonCreatorSpec extends Specification implements GrailsUnitTest {
 
-    Closure doWithConfig() {
-        { config -> config['grails.databinding.json.jackson'] = true }
-    }
-
     Closure doWithSpring() {
         { -> jsonDataBindingSourceCreator(OneClassJsonCreator) }
     }
@@ -63,10 +59,6 @@ class JacksonDefaultJsonCreatorSpec extends Specification implements GrailsUnitT
  */
 class JacksonPluginDefaultJsonCreatorSpec extends Specification implements GrailsUnitTest {
 
-    Closure doWithConfig() {
-        { config -> config['grails.databinding.json.jackson'] = true }
-    }
-
     void 'with Jackson parsing, the plugin sets the default JSON creator of its registry to one that parses with Jackson'() {
         when:
         def creator = ((DefaultDataBindingSourceRegistry) applicationContext.getBean(DataBindingSourceRegistry))
@@ -79,10 +71,6 @@ class JacksonPluginDefaultJsonCreatorSpec extends Specification implements Grail
 }
 
 class JacksonApplicationMapperJsonCreatorSpec extends Specification implements GrailsUnitTest {
-
-    Closure doWithConfig() {
-        { config -> config['grails.databinding.json.jackson'] = true }
-    }
 
     Closure doWithSpring() {
         { ->
@@ -103,10 +91,6 @@ class JacksonApplicationMapperJsonCreatorSpec extends Specification implements G
 }
 
 class JacksonApplicationRegistryJsonCreatorSpec extends Specification implements GrailsUnitTest {
-
-    Closure doWithConfig() {
-        { config -> config['grails.databinding.json.jackson'] = true }
-    }
 
     Closure doWithSpring() {
         { ->
@@ -129,11 +113,15 @@ class JacksonApplicationRegistryJsonCreatorSpec extends Specification implements
 
 class LegacyDefaultJsonCreatorSpec extends Specification implements GrailsUnitTest {
 
+    Closure doWithConfig() {
+        { config -> config['grails.databinding.json.jackson'] = false }
+    }
+
     Closure doWithSpring() {
         { -> jsonDataBindingSourceCreator(OneClassJsonCreator) }
     }
 
-    void 'by default they are parsed by a default JsonSlurper, as in Grails 8, which accepts a trailing comma'() {
+    void 'with Jackson disabled they are parsed by a default JsonSlurper, as in Grails 8, which accepts a trailing comma'() {
         given: 'the replacement creator is in effect'
         assert applicationContext.getBean('jsonDataBindingSourceCreator') instanceof OneClassJsonCreator
 

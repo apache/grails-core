@@ -62,7 +62,7 @@ class HalJsonRendererBindingSettingSpec extends Specification {
         context.refresh()
         def request = new MockHttpServletRequest()
         request.contentType = HalJsonRenderer.MIME_TYPE.name
-        request.content = '{"name": "MacBook"}'.bytes
+        request.content = '{"name": "MacBook",}'.bytes
 
         when:
         def source = context.getBean(DataBindingSourceRegistry).createDataBindingSource(HalJsonRenderer.MIME_TYPE, Product, request)
@@ -85,7 +85,6 @@ class HalJsonRendererOneClassCreatorSpec extends Specification {
     void "with Jackson parsing, a HAL body of the renderer's type is parsed with the application's mapper, where the application's HAL creator is for another class"() {
         given: "a HAL renderer bean, an application HAL creator for one other class, and the application's mapper"
         def context = new GenericApplicationContext()
-        context.environment.propertySources.addFirst(new MapPropertySource('test', ['grails.databinding.json.jackson': 'true']))
         AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
         context.registerBean(DataBindingSourceRegistry, { new DefaultDataBindingSourceRegistry() })
         def linkGenerator = Stub(LinkGenerator)
@@ -117,6 +116,7 @@ class HalJsonRendererOwnSettingSpec extends Specification {
     void "a HAL renderer set to parse with Jackson parses the bodies of its type as #description says"() {
         given: 'the setting off, a renderer bean set to parse with Jackson, and the HAL creator bean'
         def context = new GenericApplicationContext()
+        context.environment.propertySources.addFirst(new MapPropertySource('test', ['grails.databinding.json.jackson': 'false']))
         AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
         context.registerBean(DataBindingSourceRegistry, { new DefaultDataBindingSourceRegistry() })
         def linkGenerator = Stub(LinkGenerator)

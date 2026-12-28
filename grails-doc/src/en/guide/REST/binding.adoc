@@ -98,10 +98,10 @@ Data binding uses a link:{api}grails/databinding/DataBindingSource.html[DataBind
 link:{api}org/grails/databinding/bindingsource/DataBindingSourceCreator.html[DataBindingSourceCreator].
 The request's `contentType` selects the appropriate binding source. The following beans handle common
 content types; XML and HAL XML sources are contributed by `grails-xml`, not the core JSON infrastructure.
-JSON, HAL JSON and JSON API bodies are parsed by `JsonSlurper`, as in Grails 8, unless
-`grails.databinding.json.jackson` is `true`, which has the Jackson mapper Spring MVC reads a `@RequestBody` with parse
-them, Spring Boot's `JsonMapper` unless a `WebMvcConfigurer` configures the converter with another, so that its parser
-features, such as `spring.jackson.json.read.*`, apply; Jackson becomes the default in Grails 10. The mapper reads
+By default, JSON, HAL JSON and JSON API bodies are parsed with the Jackson mapper Spring MVC uses for a
+`@RequestBody`. This is Spring Boot's `JsonMapper` unless a `WebMvcConfigurer` configures the converter with another.
+Its parser features, such as `spring.jackson.json.read.*`, apply. Set `grails.databinding.json.jackson` to `false`
+to restore `JsonSlurper` parsing. The mapper reads
 plain JSON values, which the data binder binds by their names, so its naming strategy, date format and annotations do not
 apply to binding, and a body is read as it is, also where the mapper unwraps root values, its arrays as lists and its
 whole numbers as `Integer`, `Long` or `BigInteger`, whatever the mapper's `spring.jackson.deserialization.*` features say.
@@ -127,14 +127,11 @@ you like but you should take care not to conflict with one of the bean names abo
 
 A creator whose `getTargetType()` returns a class other than `Object` handles only the bodies bound to that class and its subclasses. One whose target type is an interface handles the bodies bound to the classes that implement it in a content type no creator for `Object` handles, since the creators of a class and of its superclasses, `Object` included, are found first.
 Replacing `jsonDataBindingSourceCreator` with one leaves the JSON bodies bound to other types to Grails' default parser,
-which `grails.databinding.json.jackson` selects: `JsonSlurper` by default, as in Grails 8, or the application's Jackson
-`JsonMapper`. Likewise, replacing `xmlDataBindingSourceCreator` with one leaves the XML bodies bound to other types to
-Grails' default XML parser, as in Grails 8. The HAL JSON bodies of a type a `HalJsonRenderer` bean renders are parsed by a default `JsonSlurper`, as in
-Grails 8, or, with `grails.databinding.json.jackson: true`, or where the renderer's `useJackson` property is set, with
-Jackson: by the `halJsonDataBindingSourceCreator` bean, the application's own where it replaces it, as the HAL JSON bodies
-of other types are, unless the application's creator handles another class only, or is one of Grails' JSON creators that
-does not parse with Jackson, as Grails' own does not without the setting, where they are parsed with the application's
-Jackson `JsonMapper`.
+the application's Jackson `JsonMapper` by default or `JsonSlurper` when Jackson is disabled.
+Likewise, replacing `xmlDataBindingSourceCreator` with one leaves the XML bodies bound to other types to
+Grails' default XML parser. A `HalJsonRenderer` uses the application's `halJsonDataBindingSourceCreator` when it
+handles the target type and supports Jackson, falling back to the application's Jackson mapper. Set the renderer's
+`useJackson` property to `false` to use a default `JsonSlurper` instead.
 
 The `DataBindingSourceCreator` interface, a `MimeTypeProvider`, defines these methods:
 

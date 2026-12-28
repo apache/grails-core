@@ -46,13 +46,6 @@ final class Cycles {
     }
 
     /**
-     * Where an object being written started: the nesting depth of its JSON object, and its path from the root in the
-     * form the converter's {@code PATH} behaviour writes, where that behaviour may write it, or else {@code null}.
-     */
-    record Frame(int depth, String path) {
-    }
-
-    /**
      * A writer whose writes share the objects being written across the serialization contexts of a write: that of the
      * generator, which writes a value a serializer hands to {@code writePOJO}, and that of the write, where the
      * generator was created apart from the write, as Spring's Jackson converter creates it. The map is the writer's,
@@ -62,41 +55,33 @@ final class Cycles {
      * @return the writer, with a map of its own
      */
     static ObjectWriter sharingInstances(ObjectWriter writer) {
-        return writer.withAttribute(INSTANCES, new IdentityHashMap<Object, Frame>());
+        return writer.withAttribute(INSTANCES, new IdentityHashMap<Object, TokenStreamContext>(4));
     }
 
     @SuppressWarnings("unchecked")
-    static Map<Object, Frame> instances(SerializationContext context) {
-        Map<Object, Frame> instances = (Map<Object, Frame>) context.getAttribute(INSTANCES);
+    static Map<Object, TokenStreamContext> instances(SerializationContext context) {
+        Map<Object, TokenStreamContext> instances = (Map<Object, TokenStreamContext>) context.getAttribute(INSTANCES);
         if (instances == null) {
-            instances = new IdentityHashMap<>();
+            instances = new IdentityHashMap<>(4);
             context.setAttribute(INSTANCES, instances);
         }
         return instances;
     }
 
     /**
-     * Where the object about to be written will be: a level below the context it is written into, at the position
-     * the context is about to move to.
-     *
-     * @param generator the generator
-     * @param withPath whether the path is kept, which only the {@code PATH} behaviour writes
+     * The parent stays at the name or array index of the bean until the bean has finished writing.
+     * Only build a path when a cycle actually needs it.
      */
-    static Frame upcoming(JsonGenerator generator, boolean withPath) {
-        TokenStreamContext current = generator.streamWriteContext();
-        if (!withPath) {
-            return new Frame(current.getNestingDepth() + 1, null);
-        }
+    private static String path(TokenStreamContext parent) {
         StringBuilder path = new StringBuilder();
-        for (TokenStreamContext context = current; context != null && !context.inRoot(); context = context.getParent()) {
-            int index = context == current ? context.getEntryCount() : context.getCurrentIndex();
-            path.insert(0, context.inArray() ? "[" + index + "]" : "." + context.currentName());
+        for (TokenStreamContext context = parent; context != null && !context.inRoot(); context = context.getParent()) {
+            path.insert(0, context.inArray() ? "[" + context.getCurrentIndex() + "]" : "." + context.currentName());
         }
-        return new Frame(current.getNestingDepth() + 1, path.toString());
+        return path.insert(0, "root").toString();
     }
 
     /** Writes what the circular reference behaviour selects for an object reached again. */
-    static void write(Object value, Frame enclosing, JsonGenerator generator, CircularReferenceBehaviour behaviour) {
+    static void write(Object value, TokenStreamContext parent, JsonGenerator generator, CircularReferenceBehaviour behaviour) {
         String type = value.getClass().getName();
         switch (behaviour) {
             case EXCEPTION -> throw DatabindException.from(generator, "Circular Reference detected: class " + type);
@@ -110,14 +95,14 @@ final class Cycles {
             case PATH -> {
                 // the keys in the order the JSON converter writes them, as Grails 8 did
                 generator.writeStartObject();
-                generator.writeStringProperty("ref", "root" + enclosing.path());
+                generator.writeStringProperty("ref", path(parent));
                 generator.writeStringProperty("class", type);
                 generator.writeEndObject();
             }
             default -> {
                 // One step up from the object or array the reference is written in for each one between it and the value it
                 // repeats, or none, written ".", where it repeats the object it is written in
-                int levels = generator.streamWriteContext().getNestingDepth() - enclosing.depth();
+                int levels = generator.streamWriteContext().getNestingDepth() - parent.getNestingDepth() - 1;
                 generator.writeStartObject();
                 generator.writeStringProperty("_ref", levels > 0 ? String.join("/", Collections.nCopies(levels, "..")) : ".");
                 generator.writeStringProperty("class", type);

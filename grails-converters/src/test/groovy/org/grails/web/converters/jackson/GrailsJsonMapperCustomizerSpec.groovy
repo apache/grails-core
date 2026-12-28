@@ -408,6 +408,20 @@ class GrailsJsonMapperCustomizerSpec extends Specification {
         'IGNORE'      | false || null
     }
 
+    void 'PATH uses the current array index and property names for repeated beans'() {
+        given:
+        def node = new JacksonNode(name: 'cycle')
+        node.next = node
+        def mapper = beanCycleMapper('PATH')
+
+        when:
+        def written = mapper.readValue(mapper.writeValueAsString([rows: [null, [entry: node], [entry: node]]]), Map)
+
+        then:
+        written.rows[1].entry.next.ref == 'root.rows[1].entry'
+        written.rows[2].entry.next.ref == 'root.rows[2].entry'
+    }
+
     void 'a cycle reached as an element of a list is #outcome when the behaviour is #behaviour'() {
         given:
         def first = new JacksonListNode(name: 'first')

@@ -36,6 +36,7 @@ import org.grails.web.converters.beans.GroovyPersonFactory
 import org.grails.web.converters.beans.JavaPersonFactory
 import org.grails.web.converters.beans.SerializableGroovyBean
 import org.grails.web.converters.beans.SerializableJavaBean
+import org.grails.web.converters.configuration.ConvertersConfigurationHolder
 import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
 
 /**
@@ -277,8 +278,12 @@ class NonPublicClassMarshallingSpec extends Specification {
         !readMethodOf(person).canAccess(person)
     }
 
-    void 'a bean class that is not public is reported once'() {
+    void 'the legacy marshaller reports a bean class that is not public once'() {
         given:
+        ConvertersConfigurationHolder.clear()
+        def app = new DefaultGrailsApplication()
+        app.config.setAt('grails.converters.json.legacy', true)
+        new ConvertersConfigurationInitializer(grailsApplication: app).initialize()
         def person = GroovyPersonFactory.packagePrivatePerson('user', 42)
 
         when:
@@ -309,6 +314,7 @@ class NonPublicClassMarshallingSpec extends Specification {
     }
 
     void cleanup() {
+        ConvertersConfigurationHolder.clear()
         ReflectionUtils.resetWarnedClasses()
     }
 }

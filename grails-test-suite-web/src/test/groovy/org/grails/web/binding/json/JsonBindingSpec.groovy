@@ -25,6 +25,10 @@ import spock.lang.Specification
 
 class JsonBindingSpec extends Specification implements ControllerUnitTest<BindingController> {
 
+    Closure doWithConfig() {
+        { config -> config['grails.databinding.json.jackson'] = false }
+    }
+
     void 'Test binding JSON body'() {
         given:
         request.method = 'POST'
@@ -131,11 +135,11 @@ class JsonBindingSpec extends Specification implements ControllerUnitTest<Bindin
             it.objectName == 'family'
         }
         
-        then: 'by the JsonSlurper parser, which binds JSON bodies until grails.databinding.json.jackson is set'
+        then: 'by the JsonSlurper parser, selected by disabling Jackson'
         familyError?.defaultMessage?.contains 'Error occurred initializing command object [family]. groovy.json.JsonException'
     }
     
-    void 'without grails.databinding.json.jackson, a body with a trailing comma binds, as in Grails 8'() {
+    void 'with grails.databinding.json.jackson disabled, a body with a trailing comma binds, as in Grails 8'() {
         given:
         request.contentType = JSON_CONTENT_TYPE
         request.method = 'POST'
@@ -188,7 +192,6 @@ class JacksonJsonBindingSpec extends Specification implements ControllerUnitTest
 
     Closure doWithConfig() {
         { config ->
-            config['grails.databinding.json.jackson'] = true
             config['spring.jackson.json.read.allow-java-comments'] = true
         }
     }

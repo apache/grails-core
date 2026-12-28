@@ -185,7 +185,7 @@ class DefaultRendererRegistrySpec extends Specification {
         given:
         def holder = new SpringMessageConverters()
         def namedRenderer = Stub(NamedJsonRenderer)
-        def registry = new DefaultRendererRegistry(useSpringJson: true, springMessageConverters: holder,
+        def registry = new DefaultRendererRegistry(springMessageConverters: holder,
                 namedJsonRenderer: namedRenderer)
         def bean = new JsonRenderer<String>(String)
         def legacyBean = new DefaultJsonRenderer<Integer>(Integer).tap { useSpringJson = false }
@@ -357,7 +357,7 @@ class DefaultRendererRegistrySpec extends Specification {
 
         where:
         setting                                       | enabled
-        [:]                                           | false
+        [:]                                           | true
         ['grails.web.rendering.json.spring': 'false']  | false
         ['grails.web.rendering.json.spring': 'true']   | true
     }

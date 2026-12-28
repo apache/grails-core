@@ -110,6 +110,27 @@ class DomainClassJacksonModuleSpec extends Specification {
         new JSON(volume).toString() == mapper().writeValueAsString(volume)
     }
 
+    void 'a converter reuses the rendering within a list and applies new projections on the next render'() {
+        given:
+        def books = (1..100).collect { new Writer(id: it, name: "writer $it") }
+        def json = new JSON(books)
+
+        when:
+        json.setIncludes(Writer, ['id'])
+
+        then:
+        JSON.parse(json.toString()) == (1..100).collect { [id: it] }
+
+        when:
+        json.setIncludes(Writer, ['name'])
+
+        then:
+        JSON.parse(json.toString()) == books.collect { [name: it.name] }
+
+        and:
+        JSON.parse(new JSON(books).toString()) == books.collect { [id: it.id, name: it.name] }
+    }
+
     void "a map association with a null key fails as Jackson fails to write a map with one"() {
         given:
         def volume = volume()

@@ -54,7 +54,7 @@ class RespondMethodSpec extends Specification implements ControllerUnitTest<Book
                                     multipartForm: 'multipart/form-data']
     }}
 
-    void 'respond preserves legacy JSON by default during the Grails 9 migration'() {
+    void 'respond writes byte arrays as Base64 by default'() {
         given:
         response.format = 'json'
 
@@ -62,7 +62,7 @@ class RespondMethodSpec extends Specification implements ControllerUnitTest<Book
         controller.respond([65, 66] as byte[])
 
         then:
-        response.text == '[65,66]'
+        response.text == '"QUI="'
     }
 
     void "Test that the respond method produces the correct model for a domain instance and no specific content type"() {
@@ -125,7 +125,7 @@ class RespondMethodSpec extends Specification implements ControllerUnitTest<Book
             response.xml.error.message.text() == 'Property [title] of class [class grails.rest.web.Book] cannot be null'
     }
 
-    void 'respond writes the legacy errors JSON for a domain instance with errors by default during the Grails 9 migration'() {
+    void 'respond writes a validation problem for a domain instance with errors by default'() {
         given:
         def book = new Book(title: '')
         book.validate()
@@ -134,13 +134,13 @@ class RespondMethodSpec extends Specification implements ControllerUnitTest<Book
         when:
         controller.show(book)
 
-        then: 'the Grails 8 body and status, not a problem'
+        then:
         response.status == 422
-        response.contentType == 'application/json;charset=UTF-8'
+        response.contentType.startsWith('application/problem+json')
         response.json.errors.first().object == Book.name
         response.json.errors.first().field == 'title'
         response.json.errors.first().message == 'Property [title] of class [class grails.rest.web.Book] cannot be null'
-        !response.json.containsKey('status')
+        response.json.status == 422
     }
 
     void "Test that the respond method produces JSON for a domain instance and a content type of JSON"() {
@@ -154,7 +154,7 @@ class RespondMethodSpec extends Specification implements ControllerUnitTest<Book
 
         then:"A modelAndView and view is produced"
             result == null
-            response.contentType == 'application/json;charset=UTF-8'
+            response.contentType.startsWith('application/json')
             response.json.title == 'The Stand'
     }
 
@@ -182,7 +182,7 @@ class RespondMethodSpec extends Specification implements ControllerUnitTest<Book
 
         then:"A modelAndView and view is produced"
             result == null
-            response.contentType == 'application/json;charset=UTF-8'
+            response.contentType.startsWith('application/json')
             response.json.title == 'The Stand'
     }
 
