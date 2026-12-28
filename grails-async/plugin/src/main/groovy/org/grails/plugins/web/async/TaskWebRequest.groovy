@@ -35,7 +35,9 @@ class TaskWebRequest extends GrailsWebRequest {
     final TaskRequestCompletion completion
 
     TaskWebRequest(GrailsWebRequest webRequest, TaskRequestCompletion completion) {
-        super(webRequest.currentRequest, webRequest.currentResponse, webRequest.attributes)
+        // Shares the encoding state registry of the web request the task is started with, so creating it doesn't read
+        // the request, which the container may have recycled by the time the task starts
+        super(webRequest)
         this.completion = completion
     }
 

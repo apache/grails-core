@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[domainClasses-gormComposition]]
-== GORM Composition (Embedded Objects)
 
 GORM supports composition via `embedded`, which maps a non-domain class as a set of columns on the owning table rather than a separate table.
 
-=== Declaring an Embedded Component
+==== Declaring an Embedded Component
 
 [source,groovy]
 ----
@@ -44,7 +42,7 @@ class Person {
 
 The `person` table will contain columns: `name`, `address_street`, `address_city`, `address_postal_code`, `address_country`.
 
-=== Overriding Column Names
+==== Overriding Column Names
 
 Use the `mapping` block to rename the embedded columns:
 
@@ -61,7 +59,7 @@ class Person {
 }
 ----
 
-=== Nullable Embedded Objects
+==== Nullable Embedded Objects
 
 If the embedded object can be absent, mark it as nullable in constraints:
 

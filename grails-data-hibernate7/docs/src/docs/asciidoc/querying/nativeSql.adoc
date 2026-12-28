@@ -17,14 +17,11 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-[[querying-native-sql]]
-== SQL Queries
-
 GORM provides `findWithSql` and `findAllWithSql` for executing raw SQL when HQL or the DetachedCriteria API cannot express the query you need (e.g. database-specific functions, complex joins, or legacy SQL).
 
 WARNING: Raw SQL bypasses Hibernate's type system and object mapping. Prefer HQL, the DetachedCriteria API, or dynamic finders wherever possible. Use SQL only when there is no higher-level alternative.
 
-=== Methods
+==== Methods
 
 [cols="1,2"]
 |===
@@ -43,7 +40,7 @@ WARNING: Raw SQL bypasses Hibernate's type system and object mapping. Prefer HQL
 | Returns all results; `args` controls pagination
 |===
 
-=== Safe Usage - GString Value Parameters
+==== Safe Usage - GString Value Parameters
 
 When a query contains user-supplied **values** (not identifiers), use Groovy GString interpolation. GORM extracts each `${expression}` and binds it as a named JDBC parameter, preventing injection.
 
@@ -56,7 +53,7 @@ List results = Club.findAllWithSql(
     "select * from club c where c.name like ${nameFilter} order by c.name")
 ----
 
-=== Static SQL (No User Input)
+==== Static SQL (No User Input)
 
 A plain `String` constant with no user data is safe and accepted directly.
 
@@ -67,7 +64,7 @@ List results = Club.findAllWithSql(
     "select * from club c order by c.name")
 ----
 
-=== What Cannot Be Parameterized
+==== What Cannot Be Parameterized
 
 SQL identifiers - table names, column names, schema names - **cannot** be bound as JDBC parameters. Do not interpolate them from user input under any circumstances.
 
