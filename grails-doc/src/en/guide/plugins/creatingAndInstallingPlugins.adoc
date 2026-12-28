@@ -102,14 +102,14 @@ class QuartzGrailsPlugin extends Plugin {
     def description = '''\
 Adds Quartz job scheduling features
 '''
-    List loadAfter = ['hibernate3', 'hibernate4', 'hibernate5', 'services']
-    def documentation = "https://apache.github.io/grails-quartz/latest/"
+    def loadAfter = ['hibernate', 'services']
+    def documentation = "https://grails.apache.org/documentation.html"
     def license = "APACHE"
-    def issueManagement = [ system: "Github Issues", url: "https://github.com/apache/grails-quartz/issues" ]
+    def issueManagement = [ system: "Github Issues", url: "https://github.com/apache/grails-core/issues" ]
     def developers = [
             [ name: "Joe Dev", email: "joedev@example.com" ]
     ]
-    def scm = [ url: "https://github.com/apache/grails-quartz" ]
+    def scm = [ url: "https://github.com/apache/grails-core" ]
 
     BeanRegistrar beanRegistrar()......
 ----

@@ -19,10 +19,13 @@
 package org.grails.orm.hibernate.cfg.domainbinding.collectionType;
 
 import org.hibernate.MappingException;
+import org.hibernate.boot.registry.classloading.spi.ClassLoadingException;
 import org.hibernate.boot.spi.MetadataBuildingContext;
 import org.hibernate.mapping.Collection;
 import org.hibernate.mapping.PersistentClass;
+import org.hibernate.usertype.UserCollectionType;
 
+import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyCollectionProperty;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 
 /**
@@ -63,8 +66,37 @@ public abstract class CollectionType {
         return clazz.getName();
     }
 
-    /** Gets the type name. */
+    /**
+     * Gets the type name of the collection: the user collection type the mapping names. On a collection of basic
+     * values or components the mapped {@code type} names the type of the elements, so it is not a collection type,
+     * unless it names a {@link UserCollectionType}: that one is the collection type of the property.
+     */
     public String getTypeName(HibernateToManyProperty property) {
-        return property.getTypeName();
+        String typeName = property.getTypeName();
+        if (property instanceof HibernateToManyCollectionProperty && !namesUserCollectionType(typeName)) {
+            return null;
+        }
+        return typeName;
+    }
+
+    /**
+     * Whether the type of the property is a user collection type: the {@code type} of its own mapping, or the {@code user-type} that
+     * the mapping of its owner, or {@code grails.gorm.default.mapping}, registers for its class, which is the name the property
+     * resolves for its type. The class is the one the bootstrap context of the metadata resolves for that name, which is how
+     * Hibernate resolves the custom collection type when it builds the collection, whether the mapping holds the name or the class,
+     * so that a type is kept exactly when Hibernate will load it, and the loader of the thread does not decide it.
+     */
+    private boolean namesUserCollectionType(String typeName) {
+        if (typeName == null) {
+            return false;
+        }
+        try {
+            return UserCollectionType.class.isAssignableFrom(
+                    buildingContext.getBootstrapContext().getClassLoaderService().classForName(typeName));
+        }
+        catch (ClassLoadingException | LinkageError ignored) {
+            // not a class name, as the text type of the elements is not
+            return false;
+        }
     }
 }
