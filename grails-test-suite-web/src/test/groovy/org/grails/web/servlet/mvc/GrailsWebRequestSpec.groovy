@@ -205,6 +205,49 @@ class GrailsWebRequestSpec extends Specification {
         GrailsWebRequest.lookup(new MockHttpServletRequest(servletContext)) == null
     }
 
+    void 'a web request created from another shares its encoding state registry, without reading the request'() {
+        given: 'the web request of a request that can no longer be read once the container has recycled it, as with Tomcat'
+        boolean recycled = false
+        def request = new MockHttpServletRequest(servletContext) {
+            @Override
+            Object getAttribute(String name) {
+                if (recycled) {
+                    throw new IllegalStateException('The request object has been recycled and is no longer associated with this facade')
+                }
+                return super.getAttribute(name)
+            }
+        }
+        def other = new GrailsWebRequest(request, new MockHttpServletResponse(), servletContext)
+
+        when: 'a subclass creates a web request from it once the request has been recycled, as the web request of a task is'
+        recycled = true
+        def webRequest = new GrailsWebRequest(other) {}
+
+        then:
+        webRequest.encodingStateRegistry.is(other.encodingStateRegistry)
+        webRequest.currentRequest.is(request)
+        webRequest.currentResponse.is(other.currentResponse)
+        webRequest.attributes.is(other.attributes)
+    }
+
+    void 'a web request created from another takes the encoding state registry of the other, not that of the web request the request holds'() {
+        given: 'a web request of a request, such as that of a task, and another one that the request holds'
+        def request = new MockHttpServletRequest(servletContext)
+        def other = new GrailsWebRequest(request, new MockHttpServletResponse(), servletContext)
+        def stored = new GrailsWebRequest(request, new MockHttpServletResponse(), servletContext)
+        request.setAttribute(GrailsApplicationAttributes.WEB_REQUEST, stored)
+
+        expect: 'a web request created from the request takes the registry of the web request the request holds'
+        new GrailsWebRequest(request, new MockHttpServletResponse(), servletContext).encodingStateRegistry.is(stored.encodingStateRegistry)
+        !other.encodingStateRegistry.is(stored.encodingStateRegistry)
+
+        when: 'a subclass creates a web request from the other one'
+        def webRequest = new GrailsWebRequest(other) {}
+
+        then: 'it takes the registry of that one'
+        webRequest.encodingStateRegistry.is(other.encodingStateRegistry)
+    }
+
     private GrailsWebRequest newWebRequest() {
         new GrailsWebRequest(new MockHttpServletRequest(servletContext), new MockHttpServletResponse(), servletContext)
     }

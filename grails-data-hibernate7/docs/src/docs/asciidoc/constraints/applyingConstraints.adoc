@@ -144,6 +144,8 @@ The following table presents all options, which can be used:
 |Only cascade validation if the entity <<gormAssociation, owns>> the referenced object.
 |===
 
+The option is one of these four names, in any letter case. A value that names none of them is refused when `MappingBuilder.define` reads the mapping, and a Boolean such as `cascadeValidate: true` is also refused in a `mapping` block, on the association or as the global option. The message lists the four names. `null` is not a mode, so it is not refused: in a map given to `MappingBuilder.define` it gives the default.
+
 It is possible to set the global option for the `cascadeValidate`:
 [source,groovy]
 .grails-app/conf/application.groovy

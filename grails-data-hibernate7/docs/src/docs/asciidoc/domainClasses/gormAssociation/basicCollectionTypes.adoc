@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[gormAssociation-basicCollectionTypes]]
-== Basic Collection Types
 
 In addition to collections of domain objects, GORM supports collections of basic types — strings, numbers, enums, and other persistable values. These are stored in a separate join table.
 
-=== String Collections
+===== String Collections
 
 [source,groovy]
 ----
@@ -32,7 +30,7 @@ class Author {
 ----
 <1> A join table `author_nicknames` is created with a `nicknames` column holding the string values.
 
-=== Numeric Collections
+===== Numeric Collections
 
 [source,groovy]
 ----
@@ -42,7 +40,7 @@ class Survey {
 }
 ----
 
-=== Enum Collections
+===== Enum Collections
 
 Collections of `enum` types are supported:
 
@@ -72,7 +70,7 @@ class Account {
 ----
 <1> Stores `'ACTIVE'`, `'INACTIVE'`, etc. instead of `0`, `1`, `2`.
 
-=== Customising the Join Table
+===== Customising the Join Table
 
 You can override the join table name and the value column name:
 
@@ -91,7 +89,7 @@ class Author {
 <1> The join table name.
 <2> The column that holds the basic value.
 
-=== Accessing and Modifying
+===== Accessing and Modifying
 
 Basic collections behave like any other GORM `hasMany` — use `addTo*` and `removeFrom*`:
 

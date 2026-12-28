@@ -1034,9 +1034,13 @@ public class GroovyPageParser implements Tokens {
                     CONSTANT_NAME_CONTENT_TYPE + " = '" +
                     escapeGroovy(contentType) + "'");
 
+            // Initialised by a call, so that it is not a compile-time constant. A constant's value is part of the
+            // class's API, and the checksum changes with every edit of the page: an edited page would change the
+            // API of the jar it is packaged in, and every module compiled against that jar would miss the build
+            // cache. GroovyPageMetaInfo reads the field reflectively, which sees the value either way.
             out.println("public static final String " +
                     CONSTANT_NAME_SOURCE_CHECKSUM + " = " +
-                    (this.sourceChecksum == null ? "null" : "'" + escapeGroovy(this.sourceChecksum) + "'"));
+                    (this.sourceChecksum == null ? "null" : "'" + escapeGroovy(this.sourceChecksum) + "'.toString()"));
 
             out.println("public static final String " +
                     CONSTANT_NAME_EXPRESSION_CODEC + " = '" + escapeGroovy(expressionCodecDirectiveValue) + "'");
@@ -1704,7 +1708,7 @@ public class GroovyPageParser implements Tokens {
     }
 
     /**
-     * Computes the checksum recorded in the {@code SOURCE_CHECKSUM} constant of a generated page.
+     * Computes the checksum recorded in the {@code SOURCE_CHECKSUM} field of a generated page.
      * <p>
      * Both the compiler that writes the constant and the runtime that compares against it use this method, so
      * that the two can never disagree on how a GSP source is digested.
@@ -1737,7 +1741,7 @@ public class GroovyPageParser implements Tokens {
     }
 
     /**
-     * Records a checksum of the GSP source, emitted as the {@code SOURCE_CHECKSUM} constant so that the
+     * Records a checksum of the GSP source, emitted as the {@code SOURCE_CHECKSUM} field so that the
      * runtime can detect an edited source without depending on its modification time.
      *
      * @param sourceChecksum the checksum, or {@code null} to record none

@@ -153,6 +153,39 @@ class RequestedJoinMappedBagSpec extends HibernateGormDatastoreSpec {
                 throw new IllegalArgumentException("Unknown api: ${api}")
         }
     }
+
+    void 'a criteria get limited to one row holds each element of both joined collections once'() {
+        when:
+        RequestedJoinMappedBagOwner owner = RequestedJoinMappedBagOwner.createCriteria().get {
+            eq('name', 'owner')
+            join('members', JoinType.LEFT)
+            join('trainers', JoinType.LEFT)
+            order('name', 'asc')
+            maxResults(1)
+        }
+
+        then:
+        owner.members*.name.sort() == ['m1', 'm2']
+        owner.trainers*.name.sort() == ['t1', 't2']
+    }
+
+    void 'a criteria get limited to one row answers with the instance, not a proxy the session holds'() {
+        given:
+        Long id = RequestedJoinMappedBagOwner.findByName('owner').id
+        RequestedJoinMappedBagOwner.withSession { Session session -> session.clear() }
+        RequestedJoinMappedBagOwner proxy = RequestedJoinMappedBagOwner.load(id)
+
+        when:
+        def owner = RequestedJoinMappedBagOwner.createCriteria().get {
+            eq('name', 'owner')
+            maxResults(1)
+        }
+
+        then:
+        proxy != null
+        !(owner instanceof org.hibernate.proxy.HibernateProxy)
+    }
+
 }
 
 @Entity

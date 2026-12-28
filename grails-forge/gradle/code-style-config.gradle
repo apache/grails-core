@@ -72,6 +72,7 @@ def checkstyleNohttp = tasks.register('checkstyleNohttp', Checkstyle) { Checksty
                 '**/spring.schemas',
                 '**/spring.tooling',
                 'build/**',
+                'licenses/**', // license texts of bundled components, kept as their authors wrote them
                 'src/main/resources/assets/**',
                 'src/main/resources/main/pom.xml',
                 'src/test/**',

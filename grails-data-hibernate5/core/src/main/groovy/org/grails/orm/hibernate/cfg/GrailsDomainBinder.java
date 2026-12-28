@@ -63,6 +63,7 @@ import org.hibernate.engine.spi.FilterDefinition;
 import org.hibernate.engine.spi.PersistentAttributeInterceptable;
 import org.hibernate.id.PersistentIdentifierGenerator;
 import org.hibernate.id.enhanced.SequenceStyleGenerator;
+import org.hibernate.internal.util.ReflectHelper;
 import org.hibernate.mapping.Backref;
 import org.hibernate.mapping.Bag;
 import org.hibernate.mapping.Collection;
@@ -2703,6 +2704,32 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
     }
 
+    /**
+     * Sizes the identifier column from the length that {@code id length:} gave it, only when no column declaration,
+     * constraint or list of values (a length or an SQL type) gives that column a size, so what the application declares for the identifier wins.
+     */
+    private void bindIdentityLength(PersistentProperty identifier, SimpleValue id) {
+        Object ownerMapping = identifier.getOwner().getMapping().getMappedForm();
+        Integer length = ownerMapping instanceof Mapping ? ((Mapping) ownerMapping).identityLength : null;
+        if (length == null || id.getColumnSpan() != 1) {
+            return;
+        }
+        PropertyConfig config = getPropertyConfig(identifier);
+        if (config != null) {
+            for (ColumnConfig columnConfig : config.getColumns()) {
+                if (columnConfig.getLength() != -1 || columnConfig.getSqlType() != null) {
+                    return;
+                }
+            }
+        }
+        org.grails.datastore.mapping.config.Property mappedForm = identifier.getMapping().getMappedForm();
+        if (mappedForm.getMaxSize() != null ||
+                (String.class.equals(identifier.getType()) && mappedForm.getInList() != null && !mappedForm.getInList().isEmpty())) {
+            return;
+        }
+        ((Column) id.getColumnIterator().next()).setLength(length);
+    }
+
     @SuppressWarnings("unchecked")
     protected void bindSimpleId(PersistentProperty identifier, RootClass entity,
                                 InFlightMetadataCollector mappings, Identity mappedId, String sessionFactoryBeanName) {
@@ -2754,6 +2781,7 @@ public class GrailsDomainBinder implements MetadataContributor {
 
         // bind value
         bindSimpleValue(identifier, null, id, EMPTY_PATH, mappings, sessionFactoryBeanName);
+        bindIdentityLength(identifier, id);
 
         // create property
         Property prop = new Property();
@@ -3664,7 +3692,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                                          String path, InFlightMetadataCollector mappings, String sessionFactoryBeanName) throws MappingException {
                     org.hibernate.mapping.Set coll = new org.hibernate.mapping.Set(buildingContext, owner);
                     coll.setCollectionTable(owner.getTable());
-                    coll.setTypeName(getTypeName(property));
+                    coll.setTypeName(getTypeName(property, mappings));
                     binder.bindCollection(property, coll, owner, mappings, path, sessionFactoryBeanName);
                     return coll;
                 }
@@ -3678,7 +3706,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                                          String path, InFlightMetadataCollector mappings, String sessionFactoryBeanName) throws MappingException {
                     org.hibernate.mapping.List coll = new org.hibernate.mapping.List(buildingContext, owner);
                     coll.setCollectionTable(owner.getTable());
-                    coll.setTypeName(getTypeName(property));
+                    coll.setTypeName(getTypeName(property, mappings));
                     binder.bindCollection(property, coll, owner, mappings, path, sessionFactoryBeanName);
                     return coll;
                 }
@@ -3691,7 +3719,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                                          String path, InFlightMetadataCollector mappings, String sessionFactoryBeanName) throws MappingException {
                     Bag coll = new Bag(buildingContext, owner);
                     coll.setCollectionTable(owner.getTable());
-                    coll.setTypeName(getTypeName(property));
+                    coll.setTypeName(getTypeName(property, mappings));
                     binder.bindCollection(property, coll, owner, mappings, path, sessionFactoryBeanName);
                     return coll;
                 }
@@ -3703,7 +3731,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                 public Collection create(ToMany property, PersistentClass owner,
                                          String path, InFlightMetadataCollector mappings, String sessionFactoryBeanName) throws MappingException {
                     org.hibernate.mapping.Map map = new org.hibernate.mapping.Map(buildingContext, owner);
-                    map.setTypeName(getTypeName(property));
+                    map.setTypeName(getTypeName(property, mappings));
                     binder.bindCollection(property, map, owner, mappings, path, sessionFactoryBeanName);
                     return map;
                 }
@@ -3716,8 +3744,41 @@ public class GrailsDomainBinder implements MetadataContributor {
             return INSTANCES.get(clazz);
         }
 
-        public String getTypeName(ToMany property) {
-            return binder.getTypeName(property, binder.getPropertyConfig(property), getMapping(property.getOwner()));
+        /**
+         * The type name Hibernate treats as a user collection type class. A basic collection (a list, set or map of
+         * simple values) maps its mapped {@code type} to the element, so a type that is a basic type, such as
+         * {@code 'text'}, names no collection type. A user collection type that a basic collection names, as a class, as
+         * the name of a class, or with a {@code 'user-type'} mapping, is kept, as it always was, also when the same name is
+         * registered as the type of an element.
+         */
+        public String getTypeName(ToMany property, InFlightMetadataCollector mappings) {
+            PropertyConfig config = binder.getPropertyConfig(property);
+            Mapping mapping = getMapping(property.getOwner());
+            String typeName = binder.getTypeName(property, config, mapping);
+            if (property instanceof Basic && typeName != null &&
+                    mappings.getTypeConfiguration().getBasicTypeRegistry().getRegisteredType(typeName) != null &&
+                    !namesUserCollectionType(typeName)) {
+                return null;
+            }
+            return typeName;
+        }
+
+        /**
+         * Whether the type of the property is a user collection type, which is the collection type of the property even when
+         * the same name is registered as the type of an element. The class is the one Hibernate resolves for the name, whether the
+         * mapping holds the name or the class: the lookup is the one Hibernate makes when it builds the collection type
+         * ({@code ReflectHelper.classForName}, the loader of the thread and then its own), so that a type is kept as the
+         * collection type exactly when Hibernate will find its class, and neither the class the mapping holds nor any other loader
+         * decides it.
+         */
+        private static boolean namesUserCollectionType(String typeName) {
+            try {
+                return UserCollectionType.class.isAssignableFrom(ReflectHelper.classForName(typeName));
+            }
+            catch (ClassNotFoundException | LinkageError ignored) {
+                // not a class name, as the text type of the elements is not
+                return false;
+            }
         }
 
     }
