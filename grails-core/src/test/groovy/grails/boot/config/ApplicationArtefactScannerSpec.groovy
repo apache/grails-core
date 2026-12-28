@@ -33,6 +33,7 @@ import ch.qos.logback.classic.Level
 
 import grails.boot.config.excluded.ExcludedArtefact
 import grails.boot.config.indexed.IncludedArtefact
+import grails.core.DefaultGrailsApplication
 import org.apache.grails.core.testing.support.LogCapture
 import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
 import spock.lang.Specification
@@ -47,7 +48,15 @@ class ApplicationArtefactScannerSpec extends Specification {
     @RestoreSystemProperties
     void 'the application discovers the same annotated classes with the generated index format and with scanning'() {
         given:
-        Class<?> type = applicationClass([ExcludedArtefact.name, FallbackArtefact.name, IncludedArtefact.name].join('\n'))
+        Class<?> type = applicationClass([
+                CompileOnlyAnnotatedArtefact.name,
+                CompileOnlyAndPresentArtefact.name,
+                ExcludedArtefact.name,
+                FallbackArtefact.name,
+                IncludedArtefact.name,
+                IndexedFirstArtefact.name,
+                IndexedSecondArtefact.name
+        ].join('\n'))
         GrailsAutoConfiguration application = type.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
 
         when:
@@ -101,7 +110,6 @@ class ApplicationArtefactScannerSpec extends Specification {
 
         then:
         classes*.name.contains(FallbackArtefact.name)
-        !classes*.name.contains(IndexedFirstArtefact.name)
 
         where:
         content << ['', 'grails-artefacts-v2 0', 'grails-artefacts-v1 NaN',
@@ -264,7 +272,6 @@ ${IndexedSecondArtefact.name}
 
         then:
         classes*.name.contains(FallbackArtefact.name)
-        !classes*.name.contains(IndexedFirstArtefact.name)
         logCapture.events.any {
             it.level == Level.DEBUG &&
                     it.formattedMessage.contains('is invalid') &&
@@ -278,6 +285,7 @@ ${IndexedSecondArtefact.name}
     @RestoreSystemProperties
     void 'forces classpath scanning when the artefact index is disabled via system property'() {
         given:
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
         System.setProperty(DISABLED_PROPERTY, 'true')
         Class<?> applicationClass = applicationClass(IndexedFirstArtefact.name)
 
@@ -286,7 +294,10 @@ ${IndexedSecondArtefact.name}
 
         then:
         classes*.name.contains(FallbackArtefact.name)
-        !classes*.name.contains(IndexedFirstArtefact.name)
+        !logCapture.events.any { it.formattedMessage.contains('Using artefact index') }
+
+        cleanup:
+        logCapture?.close()
     }
 
     void 'falls back to classpath scanning when reading an indexed class throws a runtime exception'() {
@@ -409,6 +420,115 @@ ${IndexedFirstArtefact.name}
         knownTransformedClassNames.addAll(transformedClassNames)
     }
 
+    @RestoreSystemProperties
+    void 'a packaged executable archive matches classpath scanning when a compile-only grails annotation is absent at runtime'() {
+        given:
+        File classesDir = File.createTempDir()
+        temporaryDirectories << classesDir
+        [IndexedApplication, CompileOnlyAnnotatedArtefact, CompileOnlyAndPresentArtefact, IncludedArtefact, ArtefactMarker].each {
+            Class<?> fixtureType -> copyClass(fixtureType, classesDir)
+        }
+        writeIndex(classesDir, [
+                CompileOnlyAnnotatedArtefact.name,
+                CompileOnlyAndPresentArtefact.name,
+                IncludedArtefact.name
+        ].join('\n'))
+        File output = File.createTempDir()
+        temporaryDirectories << output
+        File archive = new File(output, 'compile-only-example.jar')
+        Set<String> addedEntries = new LinkedHashSet<>()
+        new JarOutputStream(archive.newOutputStream()).withCloseable { JarOutputStream jar ->
+            classesDir.eachFileRecurse(groovy.io.FileType.FILES) { File file ->
+                String path = classesDir.toURI().relativize(file.toURI()).path
+                String fullPath = "BOOT-INF/classes/${path}"
+                int slash = fullPath.indexOf('/')
+                while (slash > 0) {
+                    String dirEntry = fullPath.substring(0, slash + 1)
+                    if (addedEntries.add(dirEntry)) {
+                        jar.putNextEntry(new JarEntry(dirEntry))
+                        jar.closeEntry()
+                    }
+                    slash = fullPath.indexOf('/', slash + 1)
+                }
+                jar.putNextEntry(new JarEntry(fullPath))
+                jar.write(file.bytes)
+                jar.closeEntry()
+            }
+        }
+        URL root = URI.create("jar:${archive.toURI()}!/BOOT-INF/classes/").toURL()
+        URLClassLoader loader = new TestApplicationClassLoader(
+                [root] as URL[], getClass().classLoader, null, null, CompileOnlyArtefactMarker.name)
+        classLoaders << loader
+        Class<?> type = loader.loadClass(IndexedApplication.name)
+        GrailsAutoConfiguration application = type.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+
+        when: 'the compile-only annotation cannot be loaded at runtime'
+        boolean markerMissing = false
+        try {
+            loader.loadClass(CompileOnlyArtefactMarker.name)
+        } catch (ClassNotFoundException ignored) {
+            markerMissing = true
+        }
+        Collection<Class> indexed = application.classes()
+        DefaultGrailsApplication indexedApp = new DefaultGrailsApplication(indexed as Class[], loader)
+        indexedApp.initialise()
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> scanned = application.classes()
+        DefaultGrailsApplication scannedApp = new DefaultGrailsApplication(scanned as Class[], loader)
+        scannedApp.initialise()
+
+        then: 'indexed discovery and ordinary scanning agree and both omit the class whose only grails annotation is absent'
+        markerMissing
+        logCapture.events.any { it.level == Level.DEBUG && it.formattedMessage.contains('Using artefact index') }
+        (indexed as Set) == (scanned as Set)
+        !indexed*.name.contains(CompileOnlyAnnotatedArtefact.name)
+        indexed*.name.containsAll([CompileOnlyAndPresentArtefact.name, IncludedArtefact.name])
+        (indexedApp.allClasses*.name as Set) == (scannedApp.allClasses*.name as Set)
+
+        cleanup:
+        logCapture?.close()
+    }
+
+    @RestoreSystemProperties
+    void 'a class annotated with a compile-only marker is discovered by both paths when that annotation is present at runtime'() {
+        given:
+        Class<?> type = applicationClass([
+                CompileOnlyAnnotatedArtefact.name,
+                CompileOnlyAndPresentArtefact.name,
+                ExcludedArtefact.name,
+                FallbackArtefact.name,
+                IncludedArtefact.name,
+                IndexedFirstArtefact.name,
+                IndexedSecondArtefact.name
+        ].join('\n'))
+        GrailsAutoConfiguration application = type.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+
+        when:
+        Collection<Class> indexed = application.classes()
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> scanned = application.classes()
+
+        then:
+        indexed*.name.contains(CompileOnlyAnnotatedArtefact.name)
+        (indexed as Set) == (scanned as Set)
+    }
+
+    void 'an unannotated class listed in the index is excluded just like classpath scanning'() {
+        given:
+        Class<?> applicationClass = applicationClass("""
+${UnannotatedIndexedArtefact.name}
+${IndexedFirstArtefact.name}
+""")
+
+        when:
+        Collection<Class> classes = ApplicationArtefactScanner.scanApplicationClasses(applicationClass)
+
+        then:
+        classes*.name.contains(IndexedFirstArtefact.name)
+        !classes*.name.contains(UnannotatedIndexedArtefact.name)
+    }
+
     void cleanup() {
         classLoaders.each { URLClassLoader classLoader -> classLoader.close() }
         temporaryDirectories.each { File directory -> directory.deleteDir() }
@@ -417,7 +537,9 @@ ${IndexedFirstArtefact.name}
     private Class<?> applicationClass(String index, String dependencyIndex = null, String linkageErrorClassName = null, String runtimeExceptionClassName = null, boolean preserveIndexWhitespace = false) {
         File directory = File.createTempDir()
         temporaryDirectories << directory
-        [IndexedApplication, IndexedFirstArtefact, IndexedSecondArtefact, FallbackArtefact, ArtefactMarker, IncludedArtefact, ExcludedArtefact].each {
+        [IndexedApplication, IndexedFirstArtefact, IndexedSecondArtefact, FallbackArtefact, ArtefactMarker,
+         CompileOnlyArtefactMarker, CompileOnlyAnnotatedArtefact, CompileOnlyAndPresentArtefact,
+         UnannotatedIndexedArtefact, IncludedArtefact, ExcludedArtefact].each {
             Class<?> type -> copyClass(type, directory)
         }
         copyClass(Class.forName('DefaultPackageArtefact', false, ApplicationArtefactScannerSpec.classLoader), directory)
@@ -475,10 +597,15 @@ ${IndexedFirstArtefact.name}
 class IndexedApplication extends GrailsAutoConfiguration {
 }
 
+@ArtefactMarker
 class IndexedFirstArtefact {
 }
 
+@ArtefactMarker
 class IndexedSecondArtefact {
+}
+
+class UnannotatedIndexedArtefact {
 }
 
 class ForeignArtefact {
@@ -488,8 +615,21 @@ class ForeignArtefact {
 class FallbackArtefact {
 }
 
+@CompileOnlyArtefactMarker
+class CompileOnlyAnnotatedArtefact {
+}
+
+@CompileOnlyArtefactMarker
+@ArtefactMarker
+class CompileOnlyAndPresentArtefact {
+}
+
 @Retention(RetentionPolicy.RUNTIME)
 @interface ArtefactMarker {
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@interface CompileOnlyArtefactMarker {
 }
 
 @CompileStatic
@@ -497,16 +637,21 @@ class TestApplicationClassLoader extends URLClassLoader {
 
     private final String linkageErrorClassName
     private final String runtimeExceptionClassName
+    private final String hiddenClassName
     boolean failNextApplicationClassResourceLookup
 
-    TestApplicationClassLoader(URL[] urls, ClassLoader parent, String linkageErrorClassName, String runtimeExceptionClassName = null) {
+    TestApplicationClassLoader(URL[] urls, ClassLoader parent, String linkageErrorClassName, String runtimeExceptionClassName = null, String hiddenClassName = null) {
         super(urls, parent)
         this.linkageErrorClassName = linkageErrorClassName
         this.runtimeExceptionClassName = runtimeExceptionClassName
+        this.hiddenClassName = hiddenClassName
     }
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        if (name == hiddenClassName) {
+            throw new ClassNotFoundException(name)
+        }
         if (name == linkageErrorClassName) {
             throw new NoClassDefFoundError(name)
         }
@@ -535,6 +680,9 @@ class TestApplicationClassLoader extends URLClassLoader {
 
     @Override
     URL getResource(String name) {
+        if (hiddenClassName != null && name == hiddenClassName.replace('.', '/') + '.class') {
+            return null
+        }
         if (failNextApplicationClassResourceLookup && name == IndexedApplication.name.replace('.', '/') + '.class') {
             failNextApplicationClassResourceLookup = false
             return null
@@ -549,7 +697,14 @@ class TestApplicationClassLoader extends URLClassLoader {
     }
 
     private static boolean isFixtureClass(String name) {
-        name.startsWith('grails.boot.config.Indexed') || name.startsWith('grails.boot.config.indexed.') || name.startsWith('grails.boot.config.excluded.') || name == FallbackArtefact.name || name == ArtefactMarker.name || name == 'DefaultPackageArtefact'
+        name.startsWith('grails.boot.config.Indexed') ||
+                name.startsWith('grails.boot.config.indexed.') ||
+                name.startsWith('grails.boot.config.excluded.') ||
+                name.startsWith('grails.boot.config.CompileOnly') ||
+                name == FallbackArtefact.name ||
+                name == UnannotatedIndexedArtefact.name ||
+                name == ArtefactMarker.name ||
+                name == 'DefaultPackageArtefact'
     }
 
     private static boolean isFixtureClassResource(String name) {

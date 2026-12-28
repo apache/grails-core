@@ -231,7 +231,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
 
     private void configureArtefactIndex(Project project) {
         if (grailsArtifactType() != GenerateI18nDescriptorTask.TYPE_APPLICATION ||
-                !Boolean.parseBoolean(project.providers.gradleProperty('grails.artefactIndex').orNull)) {
+                !Boolean.parseBoolean(project.findProperty('grails.artefactIndex')?.toString())) {
             return
         }
         SourceSet main = SourceSets.findMainSourceSet(project)

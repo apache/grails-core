@@ -27,11 +27,6 @@ This release focuses on enhancing the developer experience, improving performanc
 For detailed information on how to upgrade to Grails {grailsMajorVersion}, including major dependency changes, please see the xref:upgrading#upgrading90x[Upgrading from Grails 8 to Grails {grailsMajorVersion}] section.
 Notable new features are included below.
 
-==== Application Artefact Index
-
-In Grails 8.1, `./gradlew bootJar -Pgrails.artefactIndex=true` packages a list of annotated application classes so startup can skip scanning the application JAR.
-See xref:conf#application-artefact-index[Indexing application artefacts for startup] for the supported packaging and runtime options.
-
 ==== Platform Baseline
 
 Grails {grailsMajorVersion} raises the standard build and runtime baseline to Java 21 and uses Gradle {gradleVersion}.
@@ -109,6 +104,11 @@ static mappings = {
 ----
 
 See xref:theWebLayer#mappingHTTP[Mapping to HTTP methods].
+
+==== Application Artefact Index
+
+In Grails 9.0, `./gradlew bootJar -Pgrails.artefactIndex=true` packages a list of annotated application classes so startup can skip scanning the application JAR.
+See xref:conf#application-artefact-index[Indexing application artefacts for startup] for the supported packaging and runtime options.
 
 ==== JSON Dates and Times Render as Spring Boot Renders Them
 

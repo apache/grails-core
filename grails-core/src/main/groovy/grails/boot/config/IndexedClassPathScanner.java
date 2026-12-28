@@ -23,6 +23,7 @@ import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.lang.annotation.Annotation;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
@@ -40,8 +41,9 @@ import grails.io.IOUtils;
 
 /**
  * Uses the application archive's index when available. The Gradle task applies the scanner's
- * filename and annotation filters to compiled classes. Package selection stays here because
- * the application can override its package names at runtime.
+ * filename and annotation filters to compiled classes. Package selection and runtime annotation
+ * visibility checks stay here because the application can override its package names at runtime
+ * and a {@code compileOnly} {@code grails.*} annotation may be absent from the runtime classpath.
  *
  * <p>The UTF-8 header contains the format version and entry count, followed by one binary class
  * name per line, each terminated by LF. Blank lines are ignored. A truncated or unreadable index or an unloadable
@@ -104,7 +106,10 @@ final class IndexedClassPathScanner extends ClassPathScanner {
                 }
                 remaining--;
                 if (inPackage(className, packages)) {
-                    classes.add(loader.loadClass(className));
+                    Class<?> type = loader.loadClass(className);
+                    if (hasVisibleGrailsAnnotation(type)) {
+                        classes.add(type);
+                    }
                 }
             }
             if (remaining != 0) {
@@ -112,6 +117,15 @@ final class IndexedClassPathScanner extends ClassPathScanner {
             }
         }
         return classes;
+    }
+
+    private static boolean hasVisibleGrailsAnnotation(Class<?> type) {
+        for (Annotation annotation : type.getDeclaredAnnotations()) {
+            if (annotation.annotationType().getName().startsWith("grails.")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isPattern(String name) {

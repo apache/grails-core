@@ -16,5 +16,8 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
+import grails.boot.config.ArtefactMarker
+
+@ArtefactMarker
 class DefaultPackageArtefact {
 }

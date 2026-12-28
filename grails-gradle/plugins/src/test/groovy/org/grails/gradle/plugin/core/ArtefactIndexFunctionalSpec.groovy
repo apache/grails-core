@@ -98,6 +98,49 @@ class ArtefactIndexFunctionalSpec extends GradleSpecification {
         indexIn(runner) == null
     }
 
+    void 'bootJar records a class with a compileOnly grails annotation without packaging that annotation'() {
+        given:
+        GradleRunner runner = setupTestResourceProject('main-class-configuration-cache')
+        new File(runner.projectDir, 'build.gradle') << '''
+
+            sourceSets {
+                marker
+            }
+            dependencies {
+                markerImplementation localGroovy()
+                compileOnly sourceSets.marker.output
+            }
+        '''.stripIndent()
+        File markerSources = new File(runner.projectDir, 'src/marker/groovy/grails/example')
+        markerSources.mkdirs()
+        new File(markerSources, 'CompileOnlyMarker.groovy').text = '''
+            package grails.example
+
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface CompileOnlyMarker {}
+        '''.stripIndent()
+        File appSources = new File(runner.projectDir, 'src/main/groovy/example')
+        new File(appSources, 'BookController.groovy').text = '''
+            package example
+
+            import grails.example.CompileOnlyMarker
+
+            @CompileOnlyMarker
+            class BookController {}
+        '''.stripIndent()
+
+        when:
+        BuildResult result = executeTask('bootJar', [OPTION])
+
+        then:
+        assertTaskSuccess('generateArtefactIndex', result)
+        indexIn(runner) == 'grails-artefacts-v1 1\nexample.BookController\n'
+        !archiveContains(runner, 'CompileOnlyMarker.class')
+    }
+
     void 'an opt-in shared by a multi-project build leaves plugin projects alone'() {
         given:
         setupTestResourceProject('i18n-descriptor-plugin')
@@ -107,6 +150,13 @@ class ArtefactIndexFunctionalSpec extends GradleSpecification {
 
         then:
         !result.output.contains('generateArtefactIndex')
+    }
+
+    private static boolean archiveContains(GradleRunner runner, String suffix) {
+        File archive = new File(runner.projectDir, 'build/libs/main-class-configuration-cache.jar')
+        new JarFile(archive).withCloseable { JarFile jar ->
+            jar.entries().toList().any { it.name.endsWith(suffix) }
+        }
     }
 
     private static String indexIn(GradleRunner runner) {
