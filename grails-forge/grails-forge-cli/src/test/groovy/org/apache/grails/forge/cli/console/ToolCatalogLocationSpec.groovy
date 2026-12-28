@@ -52,6 +52,7 @@ class ToolCatalogLocationSpec extends CommandSpec implements CommandFixture {
             ['settings.gradle', 'settings.gradle'],
             ['settings.gradle.kts', 'settings.gradle.kts'],
             ['gradle.properties', 'gradle.properties'],
+            ['gradle/libs.versions.toml', 'gradle/libs.versions.toml'],
             ['src/cli/groovy/example/GreetTool.groovy', 'src/cli'],
             ['src/cli/java/example/GreetTool.java', 'src/cli'],
             ['src/standalone/groovy/example/ReportTool.groovy', 'src/standalone'],

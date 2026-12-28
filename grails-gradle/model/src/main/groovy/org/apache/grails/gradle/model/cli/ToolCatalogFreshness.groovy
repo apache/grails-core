@@ -55,8 +55,12 @@ import groovy.transform.CompileStatic
 @CompileStatic
 final class ToolCatalogFreshness {
 
-    /** The files of the directory of the project the tools of the project depend on. */
-    public static final List<String> BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties'].asImmutable()
+    /**
+     * The files of the directory of the project the tools of the project depend on. The last is the default
+     * version catalog, which a build keeps at its root.
+     */
+    public static final List<String> BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties',
+                                                    'gradle/libs.versions.toml'].asImmutable()
 
     /** The deprecated directory of the sources of tools, in the directory of the project: one of {@link #TOOL_SOURCES}. */
     public static final String COMMAND_SOURCES = ToolBuildNames.LEGACY_SOURCE_FOLDER

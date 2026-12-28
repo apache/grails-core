@@ -601,6 +601,9 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
             if (left != null) {
                 err('The application was stopped before it answered, because the command was ended')
                 GradleRunner.stop(left, STOP_SECONDS)
+                // the lock of the start can still be this command's, just after the record was written:
+                // it is let go first, since the record of a start that holds it is left to that start
+                starting.close()
                 long[] record = recorded.get()
                 RunningApplication.forget(directory, record[0], record[1])
             }
@@ -614,7 +617,7 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
             return 1
         }
         try {
-            ProcessHandle started = runner.start(project, arguments, log, portFile)
+            ProcessHandle started = runner.start(project, arguments, log, portFile, answersOn)
             build.set(started)
             if (started == null) {
                 said(log)
@@ -718,7 +721,9 @@ class RunAppCommand extends GradleEnvironmentCommand implements OptionRelation.D
                 boolean accepts = ApplicationPort.isOpen(answersOn, address)
                 GradleRunner.stop(started, STOP_SECONDS)
                 String seen = answer == ApplicationPort.Started.READY ?
-                        ': HTTP answered there, but the application did not confirm that it bound the port' :
+                        ': HTTP answered there, but the application did not confirm that it bound the port. The confirmation comes from ' +
+                        'GrailsApp of Grails 10: an application whose main method starts SpringApplication itself, or one on an earlier ' +
+                        'version of grails-core, answers without it and is run with --foreground' :
                         !accepts ? '' : start.isReported() ?
                         ': its startup progress answers there still, and the web server of the application has not taken the port' :
                         ': the port takes connections, and no answer to an HTTP request came from it'

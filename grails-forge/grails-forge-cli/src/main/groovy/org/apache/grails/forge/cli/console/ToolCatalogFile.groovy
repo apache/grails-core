@@ -139,8 +139,12 @@ final class ToolCatalogFile {
     /** A tool whose source is in the deprecated folder {@code grails-app/commands}. */
     public static final String DEPRECATED_FOLDER = 'folder'
 
-    /** The files of the directory of the project the tools of the project depend on. */
-    public static final List<String> BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties'].asImmutable()
+    /**
+     * The files of the directory of the project the tools of the project depend on. The last is the default
+     * version catalog, which a build keeps at its root.
+     */
+    public static final List<String> BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties',
+                                                    'gradle/libs.versions.toml'].asImmutable()
 
     /** The directories the sources of the tools of a project are in: the two folders of tools, and the deprecated one. */
     public static final List<String> SOURCE_DIRECTORIES = ['src/cli', 'src/standalone', 'grails-app/commands'].asImmutable()

@@ -179,7 +179,7 @@ class StandaloneToolsSpec extends CommandSpec implements CommandFixture {
         new File(dir, '.grails/run').list().toList() - ['.gitignore'] == []
     }
 
-    void "a root-only version change refreshes the standalone class path of a subproject once"() {
+    void "a version change in the #changed of the root alone refreshes the standalone class path of a subproject once"() {
         given:
         new File(dir, 'settings.gradle').text = "include 'app'\n"
         File properties = new File(dir, 'gradle.properties')
@@ -201,15 +201,18 @@ class StandaloneToolsSpec extends CommandSpec implements CommandFixture {
         long beforeBuild = System.currentTimeMillis() - 30_000
         assert new File(app, 'build.gradle').setLastModified(beforeBuild)
         assert new File(dir, 'settings.gradle').setLastModified(beforeBuild)
+        assert properties.setLastModified(beforeBuild)
 
         when:
-        properties.text = 'toolVersion=2.0\n'
-        older('app/' + StandaloneToolsFile.LOCATION, 'gradle.properties')
+        File versions = new File(dir, changed)
+        versions.parentFile.mkdirs()
+        versions.text = content
+        older('app/' + StandaloneToolsFile.LOCATION, changed)
         int exit = ForgeCli.execute(beanContext, 'tool')
 
         then:
         exit == 0
-        err.toString().contains('gradle.properties at the root of the build is newer')
+        err.toString().contains("${changed} at the root of the build is newer")
         ran.readLines().count(':app:grailsStandaloneTools') == 1
         line('classpath=') == [classes.path, library.path, current.path].join(File.pathSeparator)
 
@@ -220,6 +223,11 @@ class StandaloneToolsSpec extends CommandSpec implements CommandFixture {
         then:
         exit == 0
         !ran.exists()
+
+        where:
+        changed                     | content
+        'gradle.properties'         | 'toolVersion=2.0\n'
+        'gradle/libs.versions.toml' | '[versions]\ntool = "2.0"\n'
     }
 
     void "a standalone tool of the application is started with the classes of src/standalone before what it depends on"() {

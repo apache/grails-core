@@ -287,7 +287,7 @@ class ToolCatalogFreshnessSpec extends Specification {
 
     def "the rule names the places the command line reads the catalog by"() {
         expect:
-        ToolCatalogFreshness.BUILD_FILES == ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties']
+        ToolCatalogFreshness.BUILD_FILES == ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml']
         ToolCatalogFreshness.TOOL_SOURCES == ['src/cli', 'src/standalone', 'grails-app/commands']
         ToolCatalogFreshness.TOOL_SOURCES == [ToolBuildNames.CLI_SOURCE_FOLDER, ToolBuildNames.STANDALONE_SOURCE_FOLDER, ToolBuildNames.LEGACY_SOURCE_FOLDER]
         ToolCatalogFreshness.SOURCE_ENDINGS == ['.groovy', '.java']

@@ -199,10 +199,11 @@ final class GradleRunner extends GradleBuild {
      * @param arguments the arguments of Gradle, each given to it as the one argument it is
      * @param log the file the output of the build is added to
      * @param portFile where the application reports the port it bound for this launch
+     * @param port the port the application is waited for on, which is the one it reports; 0 when it is not waited for
      * @return the process that was started, or {@code null} after the line that says why there is none
      * @throws RefusedArgumentException on Windows, for an argument a batch file does not receive unchanged; nothing was run
      */
-    ProcessHandle start(ConsoleProject project, List<String> arguments, Path log, Path portFile = null) throws RefusedArgumentException {
+    ProcessHandle start(ConsoleProject project, List<String> arguments, Path log, Path portFile = null, int port = 0) throws RefusedArgumentException {
         Path wrapper = wrapperFor(project, arguments)
         List<String> command = wrapper == null ? null : command(project, wrapper, arguments)
         if (command == null) {
@@ -230,6 +231,10 @@ final class GradleRunner extends GradleBuild {
         }
         if (portFile != null) {
             builder.environment().put('GRAILS_CLI_PORT_FILE', portFile.toAbsolutePath().toString())
+            if (port > 0) {
+                // of the web servers a hierarchy of contexts starts, the one that was asked for reports
+                builder.environment().put('GRAILS_CLI_PORT', String.valueOf(port))
+            }
         }
         builder.directory(project.directory.toFile())
         String said = ''

@@ -204,6 +204,48 @@ class StandaloneToolsRecordSpec extends CommandProjectSpecification {
         executeTask(task).task(task).outcome == TaskOutcome.UP_TO_DATE
     }
 
+    def "the standalone class path of a subproject follows the version in the version catalog of the root"() {
+        given:
+        setupCommandProject()
+        new File(projectDir, 'settings.gradle') << "\ninclude 'app'\n"
+        File catalog = projectFile('gradle/libs.versions.toml', '''
+            [versions]
+            copy = "1.0"
+
+            [libraries]
+            copy = { module = "org.example:copy-cli-standalone", version.ref = "copy" }
+        ''')
+        projectFile('app/build.gradle', '''
+            plugins { id 'org.apache.grails.gradle.grails-app' }
+            grails { bom = null }
+            repositories { maven { url = uri('../maven-repo') } }
+            dependencies { grailsCliStandalone libs.copy }
+        ''')
+        publishStandaloneCompanion()
+        publishStandaloneCompanion('2.0')
+        String task = ':app:grailsStandaloneTools'
+        File record = new File(projectDir, "app/${FILE}")
+        executeTask(task)
+        assert record.text.contains('copy-cli-standalone-1.0.jar')
+
+        when: 'only the version of the catalog changes and both jars are still available'
+        catalog.text = catalog.text.replace('copy = "1.0"', 'copy = "2.0"')
+        executeTask(task)
+
+        then:
+        record.text.contains('copy-cli-standalone-2.0.jar')
+        !record.text.contains('copy-cli-standalone-1.0.jar')
+
+        when: 'a newer catalog leaves the class path identical'
+        assert catalog.setLastModified(record.lastModified() + 1)
+        BuildResult touched = executeTask(task)
+
+        then: 'the record is still refreshed once, so the command line will accept it'
+        touched.task(task).outcome == TaskOutcome.SUCCESS
+        record.lastModified() >= catalog.lastModified()
+        executeTask(task).task(task).outcome == TaskOutcome.UP_TO_DATE
+    }
+
     def "a class path with the output of another project of the build is not written down, and the file says that the build runs the tools"() {
         given:
         setupCommandProject('''

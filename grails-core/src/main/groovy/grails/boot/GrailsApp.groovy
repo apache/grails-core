@@ -80,6 +80,8 @@ class GrailsApp extends SpringApplication {
      * runs are unaffected.
      */
     private static final String CLI_PID_FILE_PROPERTY = 'grails.cli.pid.file'
+    private static final String CLI_PORT_FILE_VARIABLE = 'GRAILS_CLI_PORT_FILE'
+    private static final String CLI_PORT_VARIABLE = 'GRAILS_CLI_PORT'
 
     private static boolean developmentModeActive = false
     private static DirectoryWatcher directoryWatcher
@@ -169,6 +171,49 @@ class GrailsApp extends SpringApplication {
         }
     }
 
+    /**
+     * Has the web server of this application report the port it bound to the {@code run-app}
+     * command that started it, which waits for that report before it says the application runs.
+     *
+     * <p>The command names a file it created for this launch in the {@code GRAILS_CLI_PORT_FILE}
+     * environment variable, and the port it waits on in {@code GRAILS_CLI_PORT}. Only the server of
+     * the given context reports, not a management server in a child context, and only a server on
+     * the port the command waits on: of the members of a context hierarchy that each start a server,
+     * the one the command asked for reports, whichever starts first. Without {@code GRAILS_CLI_PORT}
+     * the first server reports. The variables are only present on the CLI {@code run-app} path, so a
+     * normally deployed application is unaffected.</p>
+     *
+     * @param applicationContext the context of this application
+     * @since 10.0
+     */
+    protected void configureCliPortReport(ConfigurableApplicationContext applicationContext) {
+        String portFile = cliEnvironment(CLI_PORT_FILE_VARIABLE)
+        if (!portFile || !(applicationContext instanceof WebServerApplicationContext)) {
+            return
+        }
+        String asked = cliEnvironment(CLI_PORT_VARIABLE)
+        Integer askedPort = asked?.isInteger() ? asked.toInteger() : null
+        applicationContext.addApplicationListener { ApplicationEvent event ->
+            if (event instanceof WebServerInitializedEvent && event.applicationContext.is(applicationContext)) {
+                int port = event.webServer.port
+                if (askedPort == null || askedPort == port) {
+                    reportPort(portFile, port)
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads a variable the CLI hands to the application it starts.
+     *
+     * @param name the name of the environment variable
+     * @return its value, or {@code null} when the application was not started by the CLI
+     * @since 10.0
+     */
+    protected String cliEnvironment(String name) {
+        System.getenv(name)
+    }
+
     // The CLI creates a private file for this launch and removes it as soon as it stops waiting.
     // A restart must not recreate it, nor should a failed notification prevent the server starting.
     private static void reportPort(String location, int port) {
@@ -197,15 +242,7 @@ class GrailsApp extends SpringApplication {
     @Override
     protected void postProcessApplicationContext(ConfigurableApplicationContext applicationContext) {
         super.postProcessApplicationContext(applicationContext)
-        String portFile = System.getenv('GRAILS_CLI_PORT_FILE')
-        if (portFile && applicationContext instanceof WebServerApplicationContext) {
-            // Only the server of this application, not a management server in a child context.
-            applicationContext.addApplicationListener { ApplicationEvent event ->
-                if (event instanceof WebServerInitializedEvent && event.applicationContext.is(applicationContext)) {
-                    reportPort(portFile, event.webServer.port)
-                }
-            }
-        }
+        configureCliPortReport(applicationContext)
         ClassLoader loader = getClassLoader() ?: Thread.currentThread().contextClassLoader
         List<Class<?>> sourceClasses = []
         for (Object source in getAllSources()) {
