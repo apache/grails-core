@@ -80,6 +80,13 @@ class HqlTextSpec extends Specification {
         'with x as (select b from Book b) (select x.title from x x)' | 1 | 'x.title' | 'x' | 'with x as (select b from Book b) (select x.title from x x)' | Object
         '(select b.title from Book b) limit 1'                 | 1     | 'b.title'     | 'b'   | '(select b.title from Book b) limit 1'                  | Object
         '(select b.title from Book b) unionized (select a.name from Author a)' | 1 | 'b.title' | 'b' | '(select b.title from Book b) unionized (select a.name from Author a)' | Object
+        "(select/*titles*/ b.title from Book b) union select 'Green' from Book b" | 1 | 'b.title' | 'b' | "(select/*titles*/ b.title from Book b) union select 'Green' from Book b" | Object
+        "(select\tb.title from Book b) union select 'Green' from Book b" | 1 | 'b.title' | 'b' | "(select\tb.title from Book b) union select 'Green' from Book b" | Object
+        "(select\r\nb.title from Book b) union select 'Green' from Book b" | 1 | 'b.title' | 'b' | "(select\r\nb.title from Book b) union select 'Green' from Book b" | Object
+        '(select(b.title) from Book b)'                        | 1     | '(b.title)'   | 'b'   | '(select(b.title) from Book b)'                         | Object
+        '(SeLeCt/*titles*/ count(b) from Book b)'              | 1     | 'count(b)'    | 'b'   | '(SeLeCt/*titles*/ count(b) from Book b)'               | null
+        '(select/*titles*/ distinct b from Book b)'            | 1     | 'b'           | 'b'   | '(select/*titles*/ distinct b from Book b)'             | Book
+        '(selection from Book b)'                              | 0     | null          | 'b'   | '(selection from Book b)'                               | Book
         ''                                                     | 0     | null          | null  | ''                                                      | Book
     }
 

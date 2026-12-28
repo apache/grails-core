@@ -1923,10 +1923,6 @@ Check uses of `load(id)` and `proxy(id)` with Hibernate 7 in `DATABASE` and `SCH
   - To have such a property bound from a nested value, mark it `bindable: true` in the constraints of the nested class, or bind the nested object itself with `bindData` and an `include` list. No setting keeps the result of 8.0.0 and 8.0.1.
   - With `grails.databinding.denyByDefault` set to `true` nothing changes.
 
-## Parenthesized HQL projections
-
-For Hibernate 7, check any workaround for a result type mismatch on a parenthesized HQL projection. `executeQuery` now infers the result from the first group, including after comments and `with` definitions.
-
 ## GSP Error Lines
 
 As of 8.0.2, an error in a GSP names the line of the page it is on. The line was wrong for many pages: line 1 for an error on the last line of a page without a trailing line break and for a tag that is never closed, an earlier line after a `<%-- --%>` or `%{-- --}%` comment, a later line after an expression, a scriptlet or a tag attribute of several lines, the line a scriptlet or an expression of several lines starts on for an error inside it, the line the text in front of an unclosed `${` starts on, and, in a page whose generated class has more than 1,000 lines, a line that is not its own. `${a]}` failed with an `EmptyStackException` and is now a compile error that names its line.
@@ -2084,6 +2080,10 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Search for paged criteria queries (`list(max: n) { ... }`) that use `groupProperty` and read `totalCount`. It was a count of every row, which disagreed with the grouped page it came with (3 groups of 6 rows reported 6); as of 8.0.3 it is the number of groups, counted by the database.
 - Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
 - No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
+
+## Parenthesized HQL projections
+
+- For Hibernate 7, check any workaround for a result type mismatch on a parenthesized HQL projection. `executeQuery` now infers the result from the first group, including after comments and `with` definitions.
 
 # After the Upgrade
 

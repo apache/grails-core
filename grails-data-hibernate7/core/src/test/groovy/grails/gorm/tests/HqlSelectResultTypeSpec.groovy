@@ -115,10 +115,57 @@ class HqlSelectResultTypeSpec extends HibernateGormDatastoreSpec {
     }
 
     void 'a scalar select without a space before its expression retains its type across a union'() {
-        expect:
-        HqlResultTypeBook.executeQuery(
-                '(select(b.title) from HqlResultTypeBook b) union select b.title from HqlResultTypeBook b'
-        ).sort() == ['Emma', 'Persuasion', 'The Hobbit']
+        when:
+        List results = HqlResultTypeBook.executeQuery(
+                "(select(b.title) from HqlResultTypeBook b) union select 'Green' from HqlResultTypeBook b"
+        )
+
+        then:
+        results.sort() == ['Emma', 'Green', 'Persuasion', 'The Hobbit']
+        results.every { it instanceof String }
+    }
+
+    void 'executeQuery retains both scalar union operands after SELECT separators'() {
+        given:
+        String hql = '(select' + separator +
+                "b.title from HqlResultTypeBook b) union select 'Green' from HqlResultTypeBook b"
+
+        when:
+        List results = HqlResultTypeBook.executeQuery(hql)
+
+        then:
+        results.sort() == ['Emma', 'Green', 'Persuasion', 'The Hobbit']
+        results.every { it instanceof String }
+
+        where:
+        separator << [
+            '/*titles*/ ',
+            '/*titles*/',
+            '\t',
+            '\r\n',
+            '\n',
+            '\r',
+            '/*first*//*second*/',
+            '/*first*/\t/*second*/\r\n',
+            '/* ), from ignored, select x */ ',
+            ' /*titles*/ '
+        ]
+    }
+
+    void 'executeQuery infers mixed-case and CTE parenthesized SELECT after comments'() {
+        when:
+        List results = HqlResultTypeBook.executeQuery(hql)
+
+        then:
+        results.sort() == ['Emma', 'Green', 'Persuasion', 'The Hobbit']
+        results.every { it instanceof String }
+
+        where:
+        hql << [
+            "(SeLeCt/*titles*/ b.title from HqlResultTypeBook b) union select 'Green' from HqlResultTypeBook b",
+            "with recent as (select b.title as title from HqlResultTypeBook b) " +
+                "(select/*titles*/ r.title from recent r) union select 'Green' from HqlResultTypeBook b"
+        ]
     }
 
     void 'parenthesized root queries retain entity aggregate and tuple results'() {

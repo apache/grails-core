@@ -320,6 +320,56 @@ class HqlQueryContextSpec extends Specification {
         then:
         ctx.targetClass() == HqlQueryContextSpecBook
     }
+
+    @Unroll
+    void "a parenthesized union keeps the full HQL and infers scalar target across SELECT separators"() {
+        given:
+        String hql = '(select' + separator +
+                "b.title from HqlQueryContextSpecBook b) union select 'Green' from HqlQueryContextSpecBook b"
+
+        when:
+        def ctx = HqlQueryContext.prepare(bookEntity, hql, [:], null, [:], [:], false, false)
+
+        then:
+        ctx.targetClass() == Object
+        ctx.hql() == hql.replace('\n', ' ')
+        ctx.parameters().isEmpty()
+
+        where:
+        separator << [
+            '/*titles*/ ',
+            '/*titles*/',
+            '\t',
+            '\r\n',
+            '\n',
+            '\r',
+            '/*first*//*second*/',
+            '/*first*/\t/*second*/\r\n',
+            '/* ), from ignored, select x */ ',
+            ' /*titles*/ '
+        ]
+    }
+
+    @Unroll
+    void "a parenthesized query infers #expected target across SELECT separators for '#body'"() {
+        given:
+        String hql = '(select/*titles*/ ' + body + ')'
+
+        when:
+        def ctx = HqlQueryContext.prepare(bookEntity, hql, [:], null, [:], [:], false, false)
+
+        then:
+        ctx.targetClass() == expected
+        ctx.hql() == hql
+
+        where:
+        body                                          | expected
+        'b.title from HqlQueryContextSpecBook b'      | Object
+        'b from HqlQueryContextSpecBook b'            | HqlQueryContextSpecBook
+        'count(b) from HqlQueryContextSpecBook b'     | null
+        'b.title, b.id from HqlQueryContextSpecBook b'| Object[]
+        'distinct b from HqlQueryContextSpecBook b'   | HqlQueryContextSpecBook
+    }
 }
 
 @Entity

@@ -61,10 +61,6 @@ final class HqlText {
         SqlText scan = SqlText.hql(lower);
         String group = firstQueryGroup(text, scan);
         if (group != null) {
-            // Only the analysis copy needs separation between SELECT and a parenthesized expression.
-            if (group.regionMatches(true, 0, SELECT + "(", 0, SELECT.length() + 1)) {
-                group = SELECT + " " + group.substring(SELECT.length());
-            }
             HqlText first = new HqlText(group);
             groupedEntityName = first.rootEntityName();
             selectIndex = -1;
@@ -165,7 +161,14 @@ final class HqlText {
             close = end;
             inner = scan.skipTrivia(inner + 1);
         }
-        return text.substring(Math.min(inner, close), close);
+        int contentStart = Math.min(inner, close);
+        int afterSelect = contentStart + SELECT.length();
+        if (afterSelect < close && text.regionMatches(true, contentStart, SELECT, 0, SELECT.length()) &&
+                !Character.isJavaIdentifierPart(text.charAt(afterSelect)) && text.charAt(afterSelect) != '.') {
+            int projectionStart = Math.min(scan.skipTrivia(afterSelect), close);
+            return SELECT + " " + text.substring(projectionStart, close);
+        }
+        return text.substring(contentStart, close);
     }
 
     /**
