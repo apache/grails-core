@@ -73,8 +73,12 @@ public @interface GrailsPluginDescriptor {
      * The supported Grails version range expression in SemVer range syntax (for example
      * {@code ">=10.0.0"}, {@code ">=10.0.0 <11.0.0"}, {@code "^10.0.0"}, or {@code "[10.0.0,11.0.0)"}).
      *
-     * @return the Grails version range, or an empty string for the version of Grails the plugin is
-     *         compiled against and any later version
+     * <p>When omitted, the compiler defaults to the major line of the Grails version compiled against
+     * ({@code >=<major>.0.0-0}, for example {@code >=10.0.0-0} when compiled with {@code 10.0.3}).
+     * Declare {@code ">=${grails.version}"} explicitly to require the compiled Grails version or later.</p>
+     *
+     * @return the Grails version range, or an empty string to default to the major line of the Grails
+     *         version the plugin is compiled against
      */
     String grailsVersion() default "";
 
