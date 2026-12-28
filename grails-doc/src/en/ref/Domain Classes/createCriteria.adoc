@@ -86,6 +86,8 @@ def contacts = Contact.createCriteria().list {
 
 Inside such a block `eq`, `in` and `inList` are available. The query returns every `Contact` that has at least one matching value.
 Several restrictions in one block test the same value, so `eq('elements', ContactKind.EMAIL)` and `eq('elements', ContactKind.PHONE)` in one `kinds` block match no `Contact`.
+The block joins the collection, as a block of an association does. Inside `or` and `not` it tests the joined values, so `not { kinds { eq('elements', ContactKind.EMAIL) } }` returns a `Contact` that has a value other than `EMAIL`, and no `Contact` without values.
+With Hibernate 5, a `Contact` is listed once for each value that matches.
 
 With Hibernate 7, a domain property mapped with `fetch: 'join'` on a to-one association, for example `destination fetch: 'join'`, is also loaded in the same select by `findAll()`, `list()` and criteria queries, so reading it for each row does not run one extra query per row.
 

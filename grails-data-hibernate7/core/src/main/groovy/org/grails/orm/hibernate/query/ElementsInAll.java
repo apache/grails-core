@@ -26,21 +26,20 @@ import java.util.List;
 import org.grails.datastore.mapping.query.Query;
 
 /**
- * The restrictions of one block over a collection of basic values, as {@code tags { eq('elements', 'a'); eq('elements', 'b') }}:
- * every restriction is a test of the same element, so an element has to satisfy all of them. The values of the first
- * restriction are the values of this criterion, and the others are compared with them by the database, which keeps the
- * collation of the column: two strings that it takes for equal are one value, as they are in a plain restriction.
+ * The restrictions of one block over a collection of basic values, as {@code tags { eq('elements', 'a'); eq('elements', 'b') }}.
+ * It belongs to the block, whose root is the join of the collection: every restriction is a test of the element of the
+ * row, so an element has to satisfy all of them. The database compares the element, the column, with the values, so it
+ * applies the collation of the column.
  */
 public final class ElementsInAll extends Query.In {
 
     private final List<List<Object>> restrictions;
 
     /**
-     * @param collection the name of the collection of basic values
-     * @param restrictions the values that each restriction of the block accepts, two or more
+     * @param restrictions the values that each restriction of the block accepts, one or more
      */
-    public ElementsInAll(String collection, List<? extends Collection<?>> restrictions) {
-        super(collection, new ArrayList<Object>(restrictions.get(0)));
+    public ElementsInAll(List<? extends Collection<?>> restrictions) {
+        super("elements", new ArrayList<Object>(restrictions.get(0)));
         List<List<Object>> copy = new ArrayList<>();
         for (Collection<?> values : restrictions) {
             copy.add(new ArrayList<Object>(values));

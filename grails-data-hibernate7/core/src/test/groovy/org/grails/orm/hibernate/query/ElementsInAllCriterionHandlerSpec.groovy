@@ -18,21 +18,30 @@
  */
 package org.grails.orm.hibernate.query
 
+import jakarta.persistence.criteria.Predicate
+
 class ElementsInAllCriterionHandlerSpec extends CriterionHandlerSpecBase {
 
     void setup() {
         new HandlerSpecItem(name: 'cherry').addToTags('red').addToTags('blue').save(flush: true, failOnError: true)
     }
 
-    void 'one element has to satisfy every restriction: #restrictions'() {
+    // the handler runs on the join of the collection, the root that the block of a collection has
+    private Predicate onTags(CriterionContext context, List restrictions) {
+        CriterionContext onElements = new CriterionContext(context.criteriaQuery, context.root.join('tags'), context.queryContext,
+                null, generator, sessionFactory.criteriaBuilder, session.datastore.mappingContext.conversionService,
+                context.comparedAsStatement)
+        new ElementsInAllCriterionHandler().handle(onElements, new ElementsInAll(restrictions))
+    }
+
+    void 'the joined element has to satisfy every restriction, with a row for each that does: #restrictions'() {
         expect:
-        names { CriterionContext context ->
-            new ElementsInAllCriterionHandler().handle(context, new ElementsInAll('tags', restrictions))
-        } == expected
+        names { CriterionContext context -> onTags(context, restrictions) } == expected
 
         where:
         restrictions                 || expected
-        [['red'], ['red']]           || ['apple', 'cherry']
+        [['red']]                    || ['apple', 'cherry']
+        [['red', 'blue']]            || ['apple', 'cherry', 'cherry']
         [['red', 'blue'], ['blue']]  || ['cherry']
         [['red'], ['blue']]          || []
         [['red'], []]                || []
@@ -41,9 +50,7 @@ class ElementsInAllCriterionHandlerSpec extends CriterionHandlerSpecBase {
 
     void 'the statement of an update or a delete matches nothing with a null: #restrictions'() {
         expect:
-        names(true) { CriterionContext context ->
-            new ElementsInAllCriterionHandler().handle(context, new ElementsInAll('tags', restrictions))
-        } == expected
+        names(true) { CriterionContext context -> onTags(context, restrictions) } == expected
 
         where:
         restrictions                   || expected

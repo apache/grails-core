@@ -23,29 +23,19 @@ import java.util.List;
 import java.util.Objects;
 
 import jakarta.persistence.criteria.Expression;
-import jakarta.persistence.criteria.From;
-import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
-
-import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
 /**
- * Converts {@link ElementsInAll}: the test that one element of a collection of basic values satisfies every restriction
- * of a block. It is a correlated subquery over the elements of the collection of the row, whose element is one of the
- * values of each restriction. The database compares the element, the column, with the values, so it applies the
- * collation of the column, as it does for a restriction of its own, and numbers are compared as the numbers they store.
+ * Converts {@link ElementsInAll}: the joined element of a collection of basic values is one of the values of every
+ * restriction of the block. The database compares the element, the column, with the values, so it applies the collation
+ * of the column, and numbers are compared as the numbers they store.
  */
 class ElementsInAllCriterionHandler implements InternalCriterionHandler<ElementsInAll> {
 
     @Override
-    @SuppressWarnings({"unchecked", "rawtypes"})
     public Predicate handle(CriterionContext context, ElementsInAll all) {
-        HibernateCriteriaBuilder criteriaBuilder = context.getCriteriaBuilder();
-        String propertyName = all.getProperty();
-        Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(propertyName);
-        List<List<Object>> restrictions = new ArrayList<>();
+        Expression<?> element = context.getRoot();
+        List<Predicate> conditions = new ArrayList<>();
         for (List<Object> values : all.getRestrictions()) {
             List<Object> converted = new ArrayList<>();
             for (Object value : values) {
@@ -53,23 +43,14 @@ class ElementsInAllCriterionHandler implements InternalCriterionHandler<Elements
                 if (context.isComparedAsStatement() && Objects.isNull(value)) {
                     continue;
                 }
-                converted.add(context.convertValue(propertyName, value, propertyPath));
+                converted.add(context.convertValue(all.getProperty(), value, element));
             }
             if (converted.isEmpty()) {
                 // no element is one of no values
-                return criteriaBuilder.disjunction();
+                return context.getCriteriaBuilder().disjunction();
             }
-            restrictions.add(converted);
+            conditions.add(element.in(converted));
         }
-        Subquery<Integer> elements = context.getCriteriaQuery().subquery(Integer.class);
-        From<?, ?> root = context.getRoot();
-        From<?, ?> owner = root instanceof Root<?> rootOwner ? elements.correlate((Root) rootOwner) : elements.correlate((Join) root);
-        Join<?, Object> element = owner.join(propertyName);
-        List<Predicate> conditions = new ArrayList<>();
-        for (List<Object> values : restrictions) {
-            conditions.add(element.in(values));
-        }
-        elements.select(criteriaBuilder.literal(1)).where(conditions.toArray(new Predicate[0]));
-        return criteriaBuilder.exists(elements);
+        return context.getCriteriaBuilder().and(conditions.toArray(new Predicate[0]));
     }
 }

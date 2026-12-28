@@ -20,12 +20,13 @@ package grails.gorm.tests
 
 import grails.gorm.annotation.Entity
 import spock.lang.Issue
+import spock.lang.Unroll
 
 @Issue('https://github.com/apache/grails-core/issues/14374')
 class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(EcContact, EcMeasure)
+        manager.registerDomainClasses(EcContact, EcMeasure, EcPerson)
     }
 
     EcKind wantedKind = EcKind.Email
@@ -43,6 +44,36 @@ class ElementCollectionCriteriaSpec extends HibernateGormDatastoreSpec {
         new EcContact(name: 'a', kinds: [EcKind.Email, EcKind.Phone]).save(flush: true)
         new EcContact(name: 'b', kinds: [EcKind.None]).save(flush: true)
         session.clear()
+    }
+
+    @Unroll
+    void 'a block joins the collection, as an association block does: #name'() {
+        given:
+        new EcPerson(name: 'k1', kinds: [EcRole.Email, EcRole.Phone]).save(flush: true)
+        new EcPerson(name: 'k2', kinds: [EcRole.Email]).save(flush: true)
+        new EcPerson(name: 'k3').save(flush: true)
+        manager.session.clear()
+
+        expect: 'the rows of the list and of a paged list, with each instance once as for an association block'
+        EcPerson.createCriteria().list(criteria)*.name.sort() == expected
+        EcPerson.createCriteria().list([max: 10], criteria)*.name.sort() == expected
+
+        where:
+        name                  | criteria || expected
+        'eq'                  | { kinds { eq('elements', EcRole.Email) } } || ['k1', 'k2']
+        'in two values'       | { kinds { 'in'('elements', [EcRole.Email, EcRole.Phone]) } } || ['k1', 'k2']
+        'two eq in one block' | { kinds { eq('elements', EcRole.Email); eq('elements', EcRole.Phone) } } || []
+        'two blocks'          | { kinds { eq('elements', EcRole.Email) }; kinds { eq('elements', EcRole.Phone) } } || []
+        'block or name'       | { or { kinds { eq('elements', EcRole.Phone) }; eq('name', 'k3') } } || ['k1']
+        'block or block'      | { or { kinds { eq('elements', EcRole.Email) }; kinds { eq('elements', EcRole.Phone) } } } || ['k1', 'k2']
+        'not Email'           | { not { kinds { eq('elements', EcRole.Email) } } } || ['k1']
+        'not Phone'           | { not { kinds { eq('elements', EcRole.Phone) } } } || ['k1', 'k2']
+        'not in both'         | { not { kinds { 'in'('elements', [EcRole.Email, EcRole.Phone]) } } } || []
+        'not or'              | { not { or { kinds { eq('elements', EcRole.Phone) }; eq('name', 'k2') } } } || ['k1']
+        'and inside or'       | { or { and { kinds { eq('elements', EcRole.Phone) }; eq('name', 'k1') }; eq('name', 'k3') } } || ['k1']
+        'empty in'            | { kinds { 'in'('elements', []) } } || []
+        'eq null'             | { kinds { eq('elements', null) } } || []
+        'empty block'         | { kinds { }; eq('name', 'k3') } || []
     }
 
     void "a block over a collection of enums restricts its elements with eq"() {
@@ -191,4 +222,12 @@ class EcMeasure {
     String name
 
     static hasMany = [readings: BigDecimal]
+}
+
+enum EcRole { Email, Phone }
+
+@Entity
+class EcPerson {
+    String name
+    static hasMany = [kinds: EcRole]
 }

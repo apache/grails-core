@@ -313,16 +313,11 @@ public class CriteriaMethodInvoker {
             final boolean embedded =
                     attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED;
 
-            if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION) {
-                ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(name, callable.getThisObject());
-                callable.setDelegate(restrictions);
-                callable.setResolveStrategy(Closure.DELEGATE_ONLY);
-                callable.call();
-                applyElementRestrictions(hibernateQuery, name, restrictions.restrictions);
-                return name;
-            }
+            // a block over a collection of basic values joins the collection, as an association block does
+            final boolean elements =
+                    attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION;
 
-            if (attribute.isAssociation() || embedded) {
+            if (attribute.isAssociation() || embedded || elements) {
                 Class<?> oldTargetClass = builder.getTargetClass();
                 Class<?> associationClass = builder.getClassForAssociationType(attribute);
                 builder.setTargetClass(associationClass);
@@ -400,7 +395,11 @@ public class CriteriaMethodInvoker {
                         hibernateQuery.setDetachedCriteria(associationCriteria);
                         blockPath = path;
                         try {
-                            invokeClosureNode(callable);
+                            if (elements) {
+                                restrictElements(hibernateQuery, name, callable);
+                            } else {
+                                invokeClosureNode(callable);
+                            }
                         } finally {
                             hibernateQuery.setDetachedCriteria(oldDetachedCriteria);
                             blockPath = enclosingPath;
@@ -760,20 +759,16 @@ public class CriteriaMethodInvoker {
     }
 
     /**
-     * Adds the restrictions of a block over a collection of basic values to the query. A block with one restriction is a
-     * test of its values. A block with several is a test of one element: the database looks for an element that is one of
-     * the values of each, so it compares them as it compares the column, with the collation of the column, and numbers as
-     * the numbers they store (1.0 and 1.00 are not equal as Java values).
+     * Evaluates a block over a collection of basic values and restricts the joined elements with its restrictions.
      */
-    private static void applyElementRestrictions(HibernateQuery query, String collection, java.util.List<Collection<?>> restrictions) {
-        if (restrictions.isEmpty()) {
-            return;
+    private static void restrictElements(HibernateQuery query, String collection, Closure<?> callable) {
+        ElementCollectionRestrictions restrictions = new ElementCollectionRestrictions(collection, callable.getThisObject());
+        callable.setDelegate(restrictions);
+        callable.setResolveStrategy(Closure.DELEGATE_ONLY);
+        callable.call();
+        if (!restrictions.restrictions.isEmpty()) {
+            query.getDetachedCriteria().add(new ElementsInAll(restrictions.restrictions));
         }
-        if (restrictions.size() == 1) {
-            query.in(collection, new java.util.ArrayList<>(new java.util.LinkedHashSet<>(restrictions.get(0))));
-            return;
-        }
-        query.getDetachedCriteria().add(new ElementsInAll(collection, restrictions));
     }
 
     /**

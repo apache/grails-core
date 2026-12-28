@@ -118,7 +118,7 @@ class ElementCollectionCollationSpec extends Specification {
         'directly'                         | { Closure b -> EcTagged.createCriteria().list { tags(b) }*.name.sort() }                  || ['o1', 'o2']
         'in an or beside another test'     | { Closure b -> EcTagged.createCriteria().list { or { tags(b); eq('name', 'o3') } }*.name.sort() } || ['o1', 'o2', 'o3']
         'in an and with another test'      | { Closure b -> EcTagged.createCriteria().list { and { tags(b); eq('name', 'o2') } }*.name.sort() } || ['o2']
-        'under a not'                      | { Closure b -> EcTagged.createCriteria().list { not { tags(b) } }*.name.sort() }          || ['o3', 'o4']
+        'under a not'                      | { Closure b -> EcTagged.createCriteria().list { not { tags(b) } }*.name.sort() }          || ['o1', 'o3', 'o4']
         'in an association block'          | { Closure b -> EcShelf.createCriteria().list { item { tags(b) } }*.label.sort() }         || ['s1', 's2']
         'in an or in an association block' | { Closure b -> EcShelf.createCriteria().list { item { or { tags(b); eq('name', 'o3') } } }*.label.sort() } || ['s1', 's2', 's3']
     }
