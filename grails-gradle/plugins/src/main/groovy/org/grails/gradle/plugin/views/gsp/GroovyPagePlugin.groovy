@@ -22,6 +22,10 @@ import groovy.transform.CompileStatic
 
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ArtifactView
+import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.plugins.BasePlugin
 import org.gradle.api.tasks.util.PatternFilterable
 import org.gradle.api.file.CopySpec
@@ -215,6 +219,14 @@ class GroovyPagePlugin implements Plugin<Project> {
         FileCollection astTransformationClasses = project.files {
             SourceSets.findSourceSet(project, 'ast')?.output ?: []
         }
+        // The libraries other projects of the build supply, its plugins among them, which change as often as
+        // the project itself does. The same files the compile classpath has for them, so the task finds
+        // them on its classpath.
+        FileCollection projectLibraries = project.files(project.configurations.named('compileClasspath').map { Configuration compileClasspath ->
+            compileClasspath.incoming.artifactView { ArtifactView.ViewConfiguration view ->
+                view.componentFilter { ComponentIdentifier component -> component instanceof ProjectComponentIdentifier }
+            }.files
+        })
         Provider<Directory> destDir = project.layout.buildDirectory.dir('gsp-classes/main')
         Provider<Directory> webappDestDir = project.layout.buildDirectory.dir('gsp-classes/webapp')
 
@@ -394,6 +406,7 @@ class GroovyPagePlugin implements Plugin<Project> {
             it.serverpath.set(VIEWS_SERVER_PATH)
             it.classpath = allClasspath
             it.projectClasses.from(classesDirs)
+            it.projectLibraries.from(projectLibraries)
             it.astTransformationClasses.from(astTransformationClasses)
             it.javaLauncher.convention(launcher)
             it.compileStatic.set(false)
@@ -417,6 +430,7 @@ class GroovyPagePlugin implements Plugin<Project> {
             it.serverpath.set('/')
             it.classpath = allClasspath
             it.projectClasses.from(classesDirs)
+            it.projectLibraries.from(projectLibraries)
             it.astTransformationClasses.from(astTransformationClasses)
             it.javaLauncher.convention(launcher)
             it.compileStatic.set(false)

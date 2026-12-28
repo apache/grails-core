@@ -17,16 +17,13 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-[[upgrade-notes]]
-== Upgrade Notes
+==== Grails {grailsMajorVersion} / Hibernate 7
 
-=== Grails {grailsMajorVersion} / Hibernate 7
-
-==== Query API — Injection Safety
+===== Query API — Injection Safety
 
 The Grails {grailsMajorVersion} / Hibernate 7 query API keeps the Hibernate 5 calling conventions while making the idiomatic Groovy query form injection-safe by default. There is no breaking change here: the methods that accepted a plain `String` on Hibernate 5 still do.
 
-===== Single-argument HQL overloads
+====== Single-argument HQL overloads
 
 The single-argument overloads continue to accept a plain `String`, exactly as on Hibernate 5:
 
@@ -54,7 +51,7 @@ Book.executeQuery("from Book where title like ?1", [params.title + '%'])
 
 As in any ORM, manually concatenating untrusted input into a plain `String` (for example `"... where title = '" + userInput + "'"`) remains an injection risk and should be avoided in favour of the GString or parameterized forms above.
 
-===== SQL query helpers
+====== SQL query helpers
 
 [source,groovy]
 ----
@@ -62,7 +59,7 @@ Book.findWithSql("select * from book where id = ${params.id}")
 Book.findAllWithSql("select * from book where ...")
 ----
 
-==== Schema-per-Tenant — Schema Names Are Now Quoted
+===== Schema-per-Tenant — Schema Names Are Now Quoted
 
 `DefaultSchemaHandler` now quotes schema names using the JDBC identifier quote character (`connection.metaData.identifierQuoteString`) before executing `SET SCHEMA` and `CREATE SCHEMA` DDL statements. This prevents SQL injection via tenant identifiers.
 
