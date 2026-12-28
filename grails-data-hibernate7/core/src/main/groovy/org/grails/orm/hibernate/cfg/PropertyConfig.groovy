@@ -41,7 +41,9 @@ import groovy.transform.builder.SimpleStrategy
 import jakarta.persistence.AccessType
 import jakarta.persistence.FetchType
 import org.hibernate.FetchMode
+import org.grails.datastore.mapping.validation.CascadeValidateType
 import org.springframework.beans.MutablePropertyValues
+import org.springframework.beans.PropertyValue
 import org.springframework.validation.DataBinder
 import org.grails.datastore.mapping.config.Property
 
@@ -340,7 +342,14 @@ class PropertyConfig extends Property {
      */
     static PropertyConfig configureExisting(PropertyConfig property, Map config) {
         DataBinder dataBinder = new DataBinder(property)
-        dataBinder.bind(new MutablePropertyValues(config))
+        MutablePropertyValues values = new MutablePropertyValues(config)
+        // a binder keeps the exception of a setter in its result, so a name that is no mode is refused here, before it binds
+        for (PropertyValue propertyValue : values.propertyValueList) {
+            if ((propertyValue.name == 'cascadeValidate' || propertyValue.name == 'CascadeValidate') && propertyValue.value != null) {
+                CascadeValidateType.fromMappedName(String.valueOf(propertyValue.value))
+            }
+        }
+        dataBinder.bind(values)
 
         ColumnConfig cc
         if (property.columns) {
