@@ -200,6 +200,16 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
     }
 
+    private ClassNode queriedClass(Expression target, ClassNode holder) {
+        if (target instanceof ClassExpression) {
+            return target.getType();
+        }
+        if (target instanceof VariableExpression) {
+            return staticDetachedCriteriaVariables.getOrDefault(((VariableExpression) target).getName(), holder);
+        }
+        return holder;
+    }
+
     @Override
     public void visitField(FieldNode node) {
         ClassNode classNode = node.getOwner();
@@ -218,8 +228,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                         Expression expression = argsExpressions.get(totalExpressions - 1);
                         if (expression instanceof ClosureExpression) {
                             ClosureExpression closureExpression = (ClosureExpression) expression;
-                            // the query is on the class it names, which is not the class that holds the field when it names another
-                            ClassNode queriedClassNode = target instanceof ClassExpression ? target.getType() : classNode;
+                            // the query is on the class it names, or on that of the held query it is called on,
+                            // which is not always the class that holds the field
+                            ClassNode queriedClassNode = queriedClass(target, classNode);
                             if (!AstUtils.isDomainClass(queriedClassNode)) {
                                 super.visitField(node);
                                 return;
@@ -230,6 +241,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                                 ClassNode type = ve.getType();
                                 if (type.equals(DETACHED_CRITERIA_CLASS_NODE)) {
                                     // don't turn into build method if the target is a DetachedCriteria instance
+                                    staticDetachedCriteriaVariables.put(node.getName(), queriedClassNode);
                                     return;
                                 }
                             }

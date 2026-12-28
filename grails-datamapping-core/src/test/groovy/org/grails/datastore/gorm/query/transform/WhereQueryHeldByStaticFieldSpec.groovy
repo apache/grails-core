@@ -116,6 +116,42 @@ class HolderBook {
                                       ['||', '&&']].combinations()
     }
 
+    @Unroll
+    void "a where on a static field that holds a query takes the class of that query, with #kind"() {
+        given: 'a property that only the queried class has'
+        String source = """
+import grails.gorm.annotation.Entity
+import grails.gorm.DetachedCriteria
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@Entity
+class ChainedItem {
+    Integer age
+}
+
+@ApplyDetachedCriteriaTransform
+@Entity
+class ChainedBook {
+    String title
+    ${declaration} recent = ChainedItem.where { age > 1 }
+    ${declaration} older = recent.where { age > 3 }
+    ${declaration} oldest = older.whereLazy { age > 5 }
+}
+"""
+
+        when:
+        GroovyClassLoader loader = new GroovyClassLoader()
+        loader.parseClass(source)
+
+        then:
+        noExceptionThrown()
+
+        where:
+        kind                | declaration
+        'a typed field'     | 'static final DetachedCriteria'
+        'a static property' | 'static'
+    }
+
     void "a #method of a class that is not a domain class, held by a static #kind of a domain class, is left as written"() {
         given:
         String source = """
