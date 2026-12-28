@@ -21,17 +21,51 @@ package org.grails.datastore.gorm.mongodb.embedded
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 
+import de.flapdoodle.embed.mongo.packageresolver.Command
+import de.flapdoodle.embed.mongo.packageresolver.PlatformPackageResolver
+import de.flapdoodle.embed.process.config.store.Package
+import de.flapdoodle.embed.process.distribution.Distribution
+import de.flapdoodle.embed.process.distribution.Version as ProcessVersion
+import de.flapdoodle.os.Architecture
+import de.flapdoodle.os.CommonArchitecture
+import de.flapdoodle.os.CommonOS
+import de.flapdoodle.os.ImmutablePlatform
+import de.flapdoodle.os.Platform
+import de.flapdoodle.os.linux.AlpineVersion
+import de.flapdoodle.os.linux.AmazonVersion
+import de.flapdoodle.os.linux.DebianVersion
+import de.flapdoodle.os.linux.LinuxDistribution
+import de.flapdoodle.os.linux.LinuxMintVersion
+import de.flapdoodle.os.linux.UbuntuVersion
+
 import org.bson.Document
 
+import spock.lang.Requires
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
- * Only covers behaviour that does not start a real mongod: FlapdoodleMongoBackend.start()
- * downloads and launches an actual MongoDB binary as a child process, which is functional/
- * integration territory (already exercised by EmbeddedMongoLifecycleSpec/
- * EmbeddedMongoInitializerSpec), not something a unit spec should trigger.
+ * Covers {@link FlapdoodleMongoBackend} availability, version validation, exact-version startup,
+ * and download failure reporting.
  */
 class FlapdoodleMongoBackendSpec extends Specification {
+
+    private static final List<String> SUPPORTED_MONGO_9_ARCHIVE_PREFIXES = [
+            '/windows/mongodb-windows-x86_64-',
+            '/osx/mongodb-macos-arm64-',
+            '/osx/mongodb-macos-x86_64-',
+            '/linux/mongodb-linux-x86_64-ubuntu2204-',
+            '/linux/mongodb-linux-aarch64-ubuntu2204-',
+            '/linux/mongodb-linux-x86_64-ubuntu2404-',
+            '/linux/mongodb-linux-aarch64-ubuntu2404-',
+            '/linux/mongodb-linux-x86_64-debian12-',
+            '/linux/mongodb-linux-x86_64-amazon2023-',
+            '/linux/mongodb-linux-aarch64-amazon2023-',
+            '/linux/mongodb-linux-x86_64-rhel8-',
+            '/linux/mongodb-linux-aarch64-rhel8-',
+            '/linux/mongodb-linux-x86_64-rhel93-',
+            '/linux/mongodb-linux-aarch64-rhel93-',
+    ]
 
     FlapdoodleMongoBackend backend = new FlapdoodleMongoBackend()
 
@@ -62,25 +96,62 @@ class FlapdoodleMongoBackendSpec extends Specification {
         version << ['not-a-real-version', '9.0', '9', '9.0.x']
     }
 
-    void 'MongoDB #version is run when asked for by its number'() {
-        when:
-        RunningEmbeddedMongo running = backend.start(new EmbeddedMongoSettings(port, version, null, replicaSet))
+    void 'MongoDB 8.0.23 is run when asked for by its number'() {
+        when: 'a release flapdoodle lists is requested by its exact version'
+        RunningEmbeddedMongo running = backend.start(new EmbeddedMongoSettings(27967, '8.0.23', null, null))
         MongoClient client = MongoClients.create("mongodb://$running.host:$running.port")
         client.getDatabase('bookstore').getCollection('books').insertOne(new Document('title', 'Grails in Action'))
 
         then:
-        client.getDatabase('admin').runCommand(new Document('buildInfo', 1)).version == version
-        client.getDatabase('admin').runCommand(new Document('hello', 1)).setName == replicaSet
+        client.getDatabase('admin').runCommand(new Document('buildInfo', 1)).version == '8.0.23'
+        client.getDatabase('admin').runCommand(new Document('hello', 1)).setName == null
         client.getDatabase('bookstore').getCollection('books').countDocuments() == 1
 
         cleanup:
         client?.close()
         running?.stop()
+    }
 
-        where: 'the first is a release flapdoodle lists, the second is one it has no line for'
-        version  | port  | replicaSet
-        '8.0.23' | 27967 | null
-        '9.0.9'  | 27966 | 'rs0'
+    @Requires({ FlapdoodleMongoBackendSpec.mongo9ArchiveAvailableForCurrentPlatform() })
+    void 'MongoDB 9.0.9 is run when asked for by its number on platforms with published 9.0 archives'() {
+        when: 'a release flapdoodle has no line for is requested as a replica set'
+        RunningEmbeddedMongo running = backend.start(new EmbeddedMongoSettings(27966, '9.0.9', null, 'rs0'))
+        MongoClient client = MongoClients.create("mongodb://$running.host:$running.port")
+        client.getDatabase('bookstore').getCollection('books').insertOne(new Document('title', 'Grails in Action'))
+
+        then:
+        client.getDatabase('admin').runCommand(new Document('buildInfo', 1)).version == '9.0.9'
+        client.getDatabase('admin').runCommand(new Document('hello', 1)).setName == 'rs0'
+        client.getDatabase('bookstore').getCollection('books').countDocuments() == 1
+
+        cleanup:
+        client?.close()
+        running?.stop()
+    }
+
+    @Unroll
+    void 'MongoDB 9.0.9 live-test guard is #expected on #label'() {
+        expect:
+        mongo9ArchiveAvailableFor(platform) == expected
+
+        where:
+        label                       | platform                                                                  || expected
+        'Ubuntu 20.04 x86_64'       | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Ubuntu, UbuntuVersion.Ubuntu_20_04) || false
+        'Ubuntu 20.04 ARM64'        | linuxPlatform(CommonArchitecture.ARM_64, LinuxDistribution.Ubuntu, UbuntuVersion.Ubuntu_20_04) || false
+        'unidentified Linux x86_64' | unidentifiedLinux(CommonArchitecture.X86_64)                              || false
+        'unidentified Linux ARM64'  | unidentifiedLinux(CommonArchitecture.ARM_64)                              || false
+        'Linux Mint 20.3 x86_64'    | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.LinuxMint, LinuxMintVersion.LINUX_MINT_20_3) || false
+        'Debian 11 x86_64'          | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Debian, DebianVersion.DEBIAN_11) || false
+        'Amazon Linux 2 x86_64'     | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Amazon, AmazonVersion.AmazonLinux2) || false
+        'Alpine Linux x86_64'       | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Alpine, AlpineVersion.ALPINE_3_20) || false
+        'Ubuntu 22.04 x86_64'       | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Ubuntu, UbuntuVersion.Ubuntu_22_04) || true
+        'Ubuntu 24.04 x86_64'       | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Ubuntu, UbuntuVersion.Ubuntu_24_04) || true
+        'Debian 12 x86_64'          | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Debian, DebianVersion.DEBIAN_12) || true
+        'Amazon Linux 2023 x86_64'  | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Amazon, AmazonVersion.AmazonLinux2023) || true
+        'Amazon Linux 2023 ARM64'   | linuxPlatform(CommonArchitecture.ARM_64, LinuxDistribution.Amazon, AmazonVersion.AmazonLinux2023) || true
+        'macOS x86_64'              | ImmutablePlatform.builder().operatingSystem(CommonOS.OS_X).architecture(CommonArchitecture.X86_64).build() || true
+        'macOS ARM64'               | ImmutablePlatform.builder().operatingSystem(CommonOS.OS_X).architecture(CommonArchitecture.ARM_64).build() || true
+        'Windows x86_64'            | ImmutablePlatform.builder().operatingSystem(CommonOS.Windows).architecture(CommonArchitecture.X86_64).build() || true
     }
 
     void 'a release MongoDB does not offer for this platform is reported as such'() {
@@ -90,5 +161,44 @@ class FlapdoodleMongoBackendSpec extends Specification {
         then: 'rather than as a port something else is using'
         IllegalStateException ex = thrown(IllegalStateException)
         ex.message.startsWith("${EmbeddedMongoInitializer.VERSION}=9.0.999 could not be downloaded")
+    }
+
+    static boolean mongo9ArchiveAvailableForCurrentPlatform() {
+        mongo9ArchiveAvailableFor(Platform.detect(CommonOS.list()))
+    }
+
+    static boolean mongo9ArchiveAvailableFor(Platform platform) {
+        Distribution distribution = Distribution.of(ProcessVersion.of('9.0.9'), platform)
+        try {
+            new PlatformPackageResolver(Command.MongoD).packageFor(distribution)
+            return true
+        }
+        catch (IllegalArgumentException ignored) {
+            // Fall through to check whether the fallback template maps to a platform MongoDB 9.0 publishes.
+        }
+        try {
+            Package resolved = new ExactVersionPackageResolver(Command.MongoD).packageFor(distribution)
+            return SUPPORTED_MONGO_9_ARCHIVE_PREFIXES.any { String prefix -> resolved.url().startsWith(prefix) }
+        }
+        catch (IllegalArgumentException ignored) {
+            return false
+        }
+    }
+
+    private static Platform linuxPlatform(Architecture architecture, LinuxDistribution distribution,
+            de.flapdoodle.os.Version version) {
+        ImmutablePlatform.builder()
+                .operatingSystem(CommonOS.Linux)
+                .architecture(architecture)
+                .distribution(distribution)
+                .version(version)
+                .build()
+    }
+
+    private static Platform unidentifiedLinux(Architecture architecture) {
+        ImmutablePlatform.builder()
+                .operatingSystem(CommonOS.Linux)
+                .architecture(architecture)
+                .build()
     }
 }
