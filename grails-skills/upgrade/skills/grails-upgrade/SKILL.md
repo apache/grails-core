@@ -1910,6 +1910,10 @@ When a plugin is compiled incrementally (in an IDE or with Gradle's incremental 
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0 or 8.0.1.
 
+## Lazy proxies for database and schema tenants
+
+Check uses of `load(id)` and `proxy(id)` with Hibernate 7 in `DATABASE` and `SCHEMA` mode. Both return lazy proxies again, even for missing rows. Use `get(id)` when you need an immediate result or `null`. Keep the tenant-filtered query in `DISCRIMINATOR` mode.
+
 ## Nested Objects Are Bound by Their Own White List
 
 - **In the permissive mode a nested object is bound by its own generated white list again, as in Grails 7.** In Grails 8.0.0 and 8.0.1 every key of a nested value was bound, whether the owner was bound with the white list of its class or with an `include` list that names the property, as `item` or `item.*`. This applies to an association bound from a map, with or without an `id`, and to the elements of a collection. Search for controllers and services that bind a request body holding nested objects, and for clients that send back the JSON they were given.
