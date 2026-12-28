@@ -54,11 +54,13 @@ import org.grails.datastore.gorm.finders.MethodExpression.NotInList;
 import org.grails.datastore.gorm.finders.MethodExpression.Rlike;
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.core.Session;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
+import org.grails.datastore.mapping.query.api.QueryAliasAwareSession;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.reflect.NameUtils;
@@ -578,6 +580,14 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
             return FetchType.LAZY;
         }
         return FetchType.LAZY;
+    }
+
+    static Query createQuery(Session session, Class<?> clazz, DetachedCriteria<?> detachedCriteria) {
+        String alias = detachedCriteria == null ? null : detachedCriteria.getAlias();
+        if (StringUtils.hasLength(alias) && session instanceof QueryAliasAwareSession aliasAwareSession) {
+            return aliasAwareSession.createQuery(clazz, alias);
+        }
+        return session.createQuery(clazz);
     }
 
     /**

@@ -68,6 +68,16 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         manager.session.clear()
     }
 
+    void 'dynamic finders honor an inner join qualified by the detached criteria root alias'() {
+        given:
+        final teams = new DetachedCriteria(Team, 't').join('t.club', JoinType.INNER)
+
+        expect:
+        teams.findAllByNameLike('%')*.name.sort() == TEAMS_WITH_A_CLUB
+        teams.findByName('Unattached First Team') == null
+        teams.countByNameLike('%') == TEAMS_WITH_A_CLUB.size()
+    }
+
     void 'a requested bulk join does not shadow the queried entity alias for #operation'() {
         given:
         final category = new AssociationJoinTypeTag(name: 'Category').save(failOnError: true)
