@@ -89,6 +89,8 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         'an AST test'               | TaskOutcome.SUCCESS    | '<% @groovy.transform.ASTTest(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
         'a type-checking extension' | TaskOutcome.SUCCESS    | '<%! @groovy.transform.TypeChecked(extensions="checks/rules.txt") def check() {} %>'
         'a runtime helper call'     | TaskOutcome.UP_TO_DATE | '${demo.Labels.value()}'
+        'plain HTML markers'        | TaskOutcome.UP_TO_DATE | '<p>Allowed file extensions</p>${demo.Labels.value()}'
+        'runtime marker names'      | TaskOutcome.UP_TO_DATE | '${params.extensions} ${params.ASTTest}'
     }
 
     def "a change to the project's classes that a page can see compiles the pages again"() {

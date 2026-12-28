@@ -104,7 +104,14 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
 @CacheableTask
 abstract class GroovyPageForkCompileTask extends AbstractCompile {
 
-    private static final Pattern COMPILE_TIME_PAGE_MARKERS = Pattern.compile(/\b(?:extensions|ASTTest)\b/)
+    // GSP script blocks can turn HTML breaks into whitespace. Allow those, comments and line
+    // continuations between tokens rather than depending on how the annotation is formatted.
+    private static final String PAGE_TRIVIA = /(?:[\s\p{javaWhitespace}\p{Z}]++|\\\R|\/\*.*?\*\/|\/\/[^\r\n]*+|<[^>]*+>)*+/
+    private static final Pattern EXTENSION_ARGUMENT = Pattern.compile(
+            /[(,]/ + PAGE_TRIVIA + /extensions\b/ + PAGE_TRIVIA + /=(?!=)/, Pattern.DOTALL)
+    private static final Pattern AST_TEST_ANNOTATION = Pattern.compile(
+            '@' + PAGE_TRIVIA + /(?:[\w$]++/ + PAGE_TRIVIA + /\./ + PAGE_TRIVIA + /)*+ASTTest\b/ +
+                    /|\bASTTest\b/ + PAGE_TRIVIA + /as\b/, Pattern.DOTALL)
 
     @Input
     @Optional
@@ -337,7 +344,8 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
             }
             try {
                 String text = Files.readString(page.toPath(), charset)
-                (text.contains('extensions') || text.contains('ASTTest')) && COMPILE_TIME_PAGE_MARKERS.matcher(text).find()
+                (text.contains('extensions') && EXTENSION_ARGUMENT.matcher(text).find()) ||
+                        (text.contains('ASTTest') && AST_TEST_ANNOTATION.matcher(text).find())
             }
             catch (IOException ignored) {
                 true

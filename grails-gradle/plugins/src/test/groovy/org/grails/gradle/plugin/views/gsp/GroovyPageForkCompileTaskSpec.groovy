@@ -199,7 +199,7 @@ class GroovyPageForkCompileTaskSpec extends Specification {
             File viewsDir = new File(tempDir, 'grails-app/views')
             File page = new File(viewsDir, 'index.gsp')
             page.parentFile.mkdirs()
-            page.text = '<% def myASTTestHelper = "ok" %>${myASTTestHelper}'
+            page.text = '<p>Allowed file extensions</p><% def myASTTestHelper = "ok" %>${myASTTestHelper} ${params.ASTTest}'
             task.source = viewsDir
 
             File libJar = new File(tempDir, 'lib.jar')
@@ -208,7 +208,7 @@ class GroovyPageForkCompileTaskSpec extends Specification {
             task.classpath = project.files(libJar)
             List<String> substringBefore = task.projectLibraryFiles
 
-        when: 'only class bytes change while the page has ASTTest only inside a larger identifier'
+        when: 'only class bytes change while the marker words are ordinary text or runtime identifiers'
             writeZip(libJar, ['example/Helper.class': classWithMethodBody('v2')])
             List<String> substringAfter = task.projectLibraryFiles
 
