@@ -95,6 +95,7 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     private volatile ObservationRegistry observationRegistry
     private final ThreadLocal<List> bindingIncludeList = new ThreadLocal<List>()
     private final ThreadLocal<List> nestedBindingIncludeList = new ThreadLocal<List>()
+    private final ThreadLocal<PendingChildBind> pendingChildBind = new ThreadLocal<>()
     private final ThreadLocal<Class<?>> bindingTargetType = new ThreadLocal<Class<?>>()
 
     GrailsWebDataBinder(GrailsApplication grailsApplication) {
@@ -105,19 +106,50 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     void bind(obj, DataBindingSource source) {
-        bind(obj, source, null, getBindingIncludeList(obj), null, null)
+        bind(obj, source, null, takeBindingIncludeList(obj), null, null)
     }
 
     @Override
     void bind(obj, DataBindingSource source, DataBindingListener listener) {
-        bind(obj, source, null, getBindingIncludeList(obj), null, listener)
+        bind(obj, source, null, takeBindingIncludeList(obj), null, listener)
+    }
+
+    @Override
+    protected void bindChild(Object obj, DataBindingSource source) {
+        withChildIncludes(obj) { bind(obj, source) }
     }
 
     @Override
     protected void bindChild(Object obj, DataBindingSource source, DataBindingListener listener) {
-        List nestedIncludeList = nestedBindingIncludeList.get()
-        bind(obj, source, null, nestedIncludeList != null ? nestedIncludeList : getBindingIncludeList(obj), null, listener)
+        withChildIncludes(obj) { bind(obj, source, listener) }
     }
+
+    private void withChildIncludes(Object child, Closure dispatch) {
+        PendingChildBind previous = pendingChildBind.get()
+        pendingChildBind.set(new PendingChildBind(child, nestedBindingIncludeList.get()))
+        try {
+            dispatch.call()
+        } finally {
+            if (previous == null) {
+                pendingChildBind.remove()
+            } else {
+                pendingChildBind.set(previous)
+            }
+        }
+    }
+
+    private List takeBindingIncludeList(Object target) {
+        PendingChildBind pending = pendingChildBind.get()
+        if (pending != null && target.is(pending.target())) {
+            pendingChildBind.remove()
+            if (pending.includes() != null) {
+                return pending.includes()
+            }
+        }
+        getBindingIncludeList(target)
+    }
+
+    private static record PendingChildBind(Object target, List includes) { }
 
     @Override
     void bind(obj, DataBindingSource source, List whiteList) {

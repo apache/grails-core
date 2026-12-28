@@ -18,8 +18,11 @@
  */
 package grails.databinding
 
+import groovy.transform.CompileStatic
+
 import grails.databinding.converters.ValueConverter
 import grails.databinding.errors.BindingError
+import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import org.grails.databinding.converters.ConversionService
 import org.grails.databinding.converters.DateConversionHelper
@@ -33,6 +36,26 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 class SimpleDataBinderSpec extends Specification {
+
+    void 'recursive map binding uses the listener overload even without a listener'() {
+        given:
+        def target = new Fidget()
+        def binder = new AliasingSimpleDataBinder()
+        def source = new SimpleMapDataBindingSource([gadget: [alias: 42]])
+
+        when:
+        if (withListener) {
+            binder.bind(target, source, new DataBindingListenerAdapter())
+        } else {
+            binder.bind(target, source)
+        }
+
+        then:
+        target.gadget.gamma == 42
+
+        where:
+        withListener << [false, true]
+    }
 
     void 'Test binding to dynamically typed properties'() {
         given:
@@ -961,6 +984,17 @@ class SimpleDataBinderSpec extends Specification {
         text      | count
         '5'       | 5
         '1e-1000' | 0
+    }
+}
+
+@CompileStatic
+class AliasingSimpleDataBinder extends SimpleDataBinder {
+    @Override
+    void bind(Object target, DataBindingSource source, DataBindingListener listener) {
+        if (target instanceof Gadget) {
+            source = new SimpleMapDataBindingSource([gamma: source.getPropertyValue('alias')])
+        }
+        super.bind(target, source, listener)
     }
 }
 

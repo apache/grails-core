@@ -660,12 +660,12 @@ class BindDataMethodTests extends Specification implements ControllerUnitTest<Bi
         !target.childArray[0].admin
     }
 
-    void 'a short bind during a child bind uses the independent target allowlist (listener: #withListener)'() {
+    void 'a short bind during a child bind uses the independent target allowlist (listener: #withListener, before delegation: #beforeDelegation)'() {
         given:
         enableSecureBinding()
         def target = new GeneratedNestedContainerCommandObject()
         def auxiliary = new ExistingAllowlistCommandObject()
-        def binder = new AuxiliaryBindingDataBinder(grailsApplication, target.child, auxiliary, withListener)
+        def binder = new AuxiliaryBindingDataBinder(grailsApplication, target.child, auxiliary, withListener, beforeDelegation)
 
         when:
         binder.bind(target, new SimpleMapDataBindingSource([child: [name: 'Child', admin: true]]), ['child.admin'])
@@ -677,27 +677,40 @@ class BindDataMethodTests extends Specification implements ControllerUnitTest<Bi
         target.child.admin
 
         where:
-        withListener << [false, true]
+        withListener | beforeDelegation
+        false        | true
+        true         | true
+        false        | false
+        true         | false
     }
 
-    void 'listener fallback preserves the explicit nested allowlist'() {
+    void 'nested binding preserves the short bind overload for #path (veto: #veto)'() {
         given:
+        enableSecureBinding()
         def target = new GeneratedNestedContainerCommandObject()
-        def binder = grailsApplication.mainContext.getBean(DataBindingUtils.DATA_BINDER_BEAN_NAME) as GrailsWebDataBinder
-        def listener = new DataBindingListenerAdapter() {
+        def binder = new AliasingWebDataBinder(grailsApplication)
+        def vetoChild = new DataBindingListenerAdapter() {
             @Override
             Boolean beforeBinding(Object object, String propertyName, Object value, Object errors) {
-                propertyName == 'child' ? false : true
+                propertyName != 'child'
             }
         }
 
         when:
-        binder.bind(target, new SimpleMapDataBindingSource([child: [name: 'Listener Child', admin: true]]),
-                null, ['child.name'], [], listener)
+        binder.bind(target, new SimpleMapDataBindingSource([(path): [alias: true]]),
+                null, [include], [], veto ? vetoChild : null)
 
         then:
-        target.child.name == 'Listener Child'
-        !target.child.admin
+        binder.childOverloads == [arity]
+        def child = path == 'child' ? target.child : target.childArray[0]
+        child.admin
+        child.name == null
+
+        where:
+        path            | include            | veto  | arity
+        'child'         | 'child.admin'      | false | 3
+        'child'         | 'child.admin'      | true  | 2
+        'childArray[0]' | 'childArray.admin' | false | 2
     }
 
     void 'an imported runtime bindable: true constraint augments the generated allowlist'() {
@@ -1468,29 +1481,69 @@ class NestedFailingClearCommandObject {
     FailingClearCommandObject child
 }
 
+class AliasingWebDataBinder extends GrailsWebDataBinder {
+    final List<Integer> childOverloads = []
+
+    AliasingWebDataBinder(GrailsApplication application) {
+        super(application)
+    }
+
+    @Override
+    void bind(Object target, DataBindingSource source) {
+        super.bind(target, translate(target, source, 2))
+    }
+
+    @Override
+    void bind(Object target, DataBindingSource source, DataBindingListener listener) {
+        super.bind(target, translate(target, source, 3), listener)
+    }
+
+    private DataBindingSource translate(Object target, DataBindingSource source, int arity) {
+        if (target instanceof GeneratedNestedChildCommandObject) {
+            childOverloads << arity
+            return new SimpleMapDataBindingSource([admin: source.getPropertyValue('alias'), name: 'Excluded'])
+        }
+        source
+    }
+}
+
 class AuxiliaryBindingDataBinder extends GrailsWebDataBinder {
     final Object child
     final Object auxiliary
     final boolean withListener
+    final boolean beforeDelegation
 
-    AuxiliaryBindingDataBinder(GrailsApplication application, Object child, Object auxiliary, boolean withListener) {
+    AuxiliaryBindingDataBinder(GrailsApplication application, Object child, Object auxiliary, boolean withListener, boolean beforeDelegation) {
         super(application)
         this.child = child
         this.auxiliary = auxiliary
         this.withListener = withListener
+        this.beforeDelegation = beforeDelegation
+    }
+
+    @Override
+    void bind(Object object, DataBindingSource source, DataBindingListener listener) {
+        if (beforeDelegation && object.is(child)) {
+            bindAuxiliary()
+        }
+        super.bind(object, source, listener)
     }
 
     @Override
     void bind(Object object, DataBindingSource source, String filter, List includes, List excludes, DataBindingListener listener) {
-        if (object.is(child)) {
-            def auxiliarySource = new SimpleMapDataBindingSource([displayName: 'Saved', admin: true])
-            if (withListener) {
-                bind(auxiliary, auxiliarySource, new DataBindingListenerAdapter())
-            } else {
-                bind(auxiliary, auxiliarySource)
-            }
+        if (!beforeDelegation && object.is(child)) {
+            bindAuxiliary()
         }
         super.bind(object, source, filter, includes, excludes, listener)
+    }
+
+    private void bindAuxiliary() {
+        def auxiliarySource = new SimpleMapDataBindingSource([displayName: 'Saved', admin: true])
+        if (withListener) {
+            bind(auxiliary, auxiliarySource, new DataBindingListenerAdapter())
+        } else {
+            bind(auxiliary, auxiliarySource)
+        }
     }
 }
 

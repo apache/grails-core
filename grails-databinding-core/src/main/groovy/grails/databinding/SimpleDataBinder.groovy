@@ -247,12 +247,12 @@ class SimpleDataBinder implements DataBinder {
     }
 
     /** Bind a child reached through a property, as distinct from starting an independent bind. */
-    protected void bindChild(Object child, DataBindingSource source, DataBindingListener listener = null) {
-        if (listener == null) {
-            bind(child, source)
-        } else {
-            bind(child, source, listener)
-        }
+    protected void bindChild(Object child, DataBindingSource source) {
+        bind(child, source)
+    }
+
+    protected void bindChild(Object child, DataBindingSource source, DataBindingListener listener) {
+        bind(child, source, listener)
     }
 
     protected void doBind(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
