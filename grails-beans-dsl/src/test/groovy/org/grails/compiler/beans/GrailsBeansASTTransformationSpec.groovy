@@ -7126,7 +7126,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
         'via annotate() without params'   | 'bean(PatientService).annotate(org.grails.compiler.beans.AutowireByName)'                           | 'use .autowireByName() instead of .annotate(AutowireByName)'
     }
 
-    def "autowireByName() records concrete implementation targetTypes when the declared bean type is an interface or supertype"() {
+    def "autowireByName() records concrete implementation targetTypeNames when the declared bean type is an interface or supertype"() {
         given:
         String source = '''
             import grails.compiler.beans.GrailsBeans

@@ -53,7 +53,7 @@ import org.springframework.util.ClassUtils;
  * <p>Spring's standard bean-registration AOT generator omits {@code autowireMode} and registers only
  * annotated members for {@code @Bean} factory products. For beans marked with {@link AutowireByName},
  * this processor emits {@code beanDefinition.setAutowireMode(AUTOWIRE_BY_NAME)} and registers public
- * method reflection hints for the declared bean type and any concrete {@link AutowireByName#targetTypes()}
+ * method reflection hints for the declared bean type and any concrete {@link AutowireByName#targetTypeNames()}
  * so unannotated JavaBean setters remain invocable in native images.</p>
  *
  * @since 9.0
@@ -94,7 +94,7 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
     }
 
     /**
-     * Concrete target types declared via {@link AutowireByName#targetTypes()} on the bean's factory
+     * Concrete target types declared via {@link AutowireByName#targetTypeNames()} on the bean's factory
      * method, when the factory method returns an interface or supertype.
      *
      * @param beanFactory the owning bean factory
@@ -111,24 +111,12 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
             if (factoryMethod != null) {
                 AutowireByName annotation = AnnotatedElementUtils.findMergedAnnotation(factoryMethod, AutowireByName.class);
                 if (annotation != null) {
-                    try {
-                        for (Class<?> targetType : annotation.targetTypes()) {
-                            if (targetType != null) {
-                                types.add(targetType);
-                            }
-                        }
-                    }
-                    catch (TypeNotPresentException | LinkageError ignored) {
-                        // fall through to metadata lookup for individually resolvable names
-                    }
                     ClassLoader methodClassLoader = factoryMethod.getDeclaringClass().getClassLoader();
                     resolveTargetTypeNames(
                             annotation.targetTypeNames(),
                             methodClassLoader != null ? methodClassLoader : classLoader,
                             types);
-                    if (!types.isEmpty()) {
-                        return types;
-                    }
+                    return types;
                 }
             }
         }
@@ -139,10 +127,6 @@ public class AutowireByNameBeanRegistrationAotProcessor implements BeanRegistrat
         Map<String, Object> attributes = factoryMethodMetadata.getAnnotationAttributes(MARKER, true);
         if (attributes == null) {
             return types;
-        }
-        Object rawTargets = attributes.get("targetTypes");
-        if (rawTargets instanceof String[] classNames) {
-            resolveTargetTypeNames(classNames, classLoader, types);
         }
         Object rawTargetNames = attributes.get("targetTypeNames");
         if (rawTargetNames instanceof String[] classNames) {

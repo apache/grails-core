@@ -40,15 +40,6 @@ import java.lang.annotation.Target;
 public @interface AutowireByName {
 
     /**
-     * Concrete target types constructed by the bean method when the declared return type is an
-     * interface or supertype, so ahead-of-time processing can register reflective setter hints on
-     * the implementation type as well.
-     *
-     * @return concrete target types, or an empty array when the method's return type suffices
-     */
-    Class<?>[] targetTypes() default {};
-
-    /**
      * Binary names of concrete target types constructed by the bean method, resolved individually
      * during ahead-of-time processing so an optional subtype absent from the runtime classpath does
      * not trigger {@link TypeNotPresentException} when reading {@link AutowireByName}.

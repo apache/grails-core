@@ -484,7 +484,7 @@ class AutowireByNameBeanRegistrationAotProcessorSpec extends Specification {
         }
 
         @Bean
-        @AutowireByName(targetTypes = DefaultGreeter)
+        @AutowireByName(targetTypeNames = 'org.grails.compiler.beans.AutowireByNameBeanRegistrationAotProcessorSpec$DefaultGreeter')
         Greeter greeter() {
             new DefaultGreeter()
         }

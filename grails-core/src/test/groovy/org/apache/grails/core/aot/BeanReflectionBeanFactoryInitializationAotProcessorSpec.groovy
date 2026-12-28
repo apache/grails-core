@@ -642,7 +642,7 @@ class BeanReflectionBeanFactoryInitializationAotProcessorSpec extends Specificat
         }
 
         @Bean
-        @AutowireByName(targetTypes = DefaultInterfaceFixture)
+        @AutowireByName(targetTypeNames = 'org.apache.grails.core.aot.BeanReflectionBeanFactoryInitializationAotProcessorSpec$DefaultInterfaceFixture')
         InterfaceFixture interfaceProduct() {
             new DefaultInterfaceFixture()
         }
