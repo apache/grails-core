@@ -26,6 +26,7 @@ class IndexedUrlMappings {
         '/bücher'(controller: 'book', action: 'list')
         '/api/books'(controller: 'book', action: 'list', namespace: 'api', plugin: 'books')
         '/posts'(controller: 'book', action: 'show', method: 'POST')
+        query '/books/search'(controller: 'book', action: 'show')
         '/books/'(controller: 'book', action: 'show')
         '/books'(controller: 'book', action: 'other', method: 'GET', version: '2.0')
         '/books'(controller: 'book', action: 'show', method: 'POST')

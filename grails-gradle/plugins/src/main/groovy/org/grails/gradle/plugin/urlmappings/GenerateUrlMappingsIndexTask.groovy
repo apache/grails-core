@@ -52,7 +52,7 @@ import org.gradle.work.DisableCachingByDefault
  * {@code mapping.N.view} are written when the mapping states them. Characters outside ASCII are
  * {@code \\u} escapes, which {@code Properties.load} reads back.</p>
  *
- * @since 8.1
+ * @since 9.0
  */
 @DisableCachingByDefault(because = 'Writing a handful of lines is cheaper than a build-cache round trip')
 @CompileStatic

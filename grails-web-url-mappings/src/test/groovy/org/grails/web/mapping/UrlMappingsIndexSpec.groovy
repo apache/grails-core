@@ -62,8 +62,8 @@ class UrlMappingsIndexSpec extends Specification {
         then: 'the wildcard still matches, but the unrelated literal matchers were never attempted'
         expected
         actual == expected
-        withoutIndex.containsAll(['/tools', '/bücher', '/api/books', '/posts'])
-        !withIndex.intersect(['/tools', '/bücher', '/api/books', '/posts'])
+        withoutIndex.containsAll(['/tools', '/bücher', '/api/books', '/posts', '/books/search'])
+        !withIndex.intersect(['/tools', '/bücher', '/api/books', '/posts', '/books/search'])
         withIndex.contains('/**')
         withIndex.size() < withoutIndex.size()
 
@@ -92,8 +92,9 @@ class UrlMappingsIndexSpec extends Specification {
         uri         | method | version | action
         '/books'    | 'GET'  | '2.0'   | 'other'
         '/books/'   | 'GET'  | '1.0'   | 'list'
-        '/books'    | 'POST' | '1.0'   | 'show'
-        '/tools/'   | 'GET'  | '1.0'   | 'show'
+        '/books'        | 'POST'  | '1.0'   | 'show'
+        '/books/search' | 'QUERY' | '1.0'   | 'show'
+        '/tools/'       | 'GET'   | '1.0'   | 'show'
         '/bücher'   | 'GET'  | '1.0'   | 'list'
         '/choice2'  | 'GET'  | '1.0'   | 'other'
         '/items/42' | 'GET'  | '1.0'   | 'show'

@@ -52,7 +52,7 @@ import grails.web.mapping.UrlMapping;
  * {@link Properties#load(Reader)} reports bad input as {@link IOException} or
  * {@link IllegalArgumentException}, and that copy is skipped.</p>
  *
- * @since 8.1
+ * @since 9.0
  */
 final class UrlMappingsIndex {
 

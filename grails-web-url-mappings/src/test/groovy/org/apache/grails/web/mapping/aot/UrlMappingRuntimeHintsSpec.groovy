@@ -65,4 +65,11 @@ class UrlMappingRuntimeHintsSpec extends Specification {
                     .withMemberCategories(MemberCategory.INVOKE_DECLARED_METHODS, MemberCategory.ACCESS_DECLARED_FIELDS)
                     .test(hints)
     }
+
+    void 'the generated URL mapping index resource is registered for native images'() {
+        expect:
+            RuntimeHintsPredicates.resource()
+                    .forResource('META-INF/grails/url-mappings.index')
+                    .test(hints)
+    }
 }

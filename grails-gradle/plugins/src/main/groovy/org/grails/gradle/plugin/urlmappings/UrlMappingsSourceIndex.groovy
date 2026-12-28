@@ -46,7 +46,7 @@ import org.codehaus.groovy.control.Phases
 final class UrlMappingsSourceIndex {
 
     private static final Set<String> HTTP_METHODS = Set.of(
-            'get', 'post', 'put', 'patch', 'delete', 'options', 'head')
+            'get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'query')
 
     private static final Set<String> RECORDED_KEYS = Set.of(
             'controller', 'action', 'method', 'namespace', 'plugin', 'view')

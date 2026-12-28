@@ -43,6 +43,7 @@ class UrlMappings {
         "/$controller/$action?"()
         "/dynamic"(controller: name, action: "list")
         get "/admin"(controller: "admin", action: "index")
+        query "/books/search"(controller: "book", action: "search")
         group "/api", {
             "/status"(controller: "status", action: "health")
         }
@@ -69,21 +70,24 @@ class ReportsUrlMappings {
         index.'format.version' == '1'
         index.'artifact.type' == type
         index.'artifact.name' == artifact
-        index.'mapping.count' == '4'
-        patterns(index) == ['/admin', '/api/status', '/books', '/reports']
+        index.'mapping.count' == '5'
+        patterns(index) == ['/admin', '/api/status', '/books', '/books/search', '/reports']
         index.'mapping.0.method' == 'GET'
         index.'mapping.0.controller' == 'admin'
         index.'mapping.2.controller' == 'book'
         index.'mapping.2.action' == 'list'
+        index.'mapping.3.method' == 'QUERY'
+        index.'mapping.3.controller' == 'book'
+        index.'mapping.3.action' == 'search'
 
         when: 'a pattern changes without invalidating the configured task graph'
-        books.setText(books.getText('UTF-8').replace('/books', '/bücher'), 'UTF-8')
+        books.setText(books.getText('UTF-8').replace('"/books"', '"/bücher"'), 'UTF-8')
         def changed = executeTask('jar', args)
 
         then:
         changed.output.contains('Configuration cache entry reused')
         assertTaskSuccess('generateUrlMappingsIndex', changed)
-        patterns(packagedIndex(runner)) == ['/admin', '/api/status', '/bücher', '/reports']
+        patterns(packagedIndex(runner)) == ['/admin', '/api/status', '/books/search', '/bücher', '/reports']
 
         when: 'every mappings source has been removed'
         assert books.delete()
