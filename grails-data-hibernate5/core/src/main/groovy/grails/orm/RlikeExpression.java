@@ -23,6 +23,7 @@ import org.hibernate.HibernateException;
 import org.hibernate.criterion.CriteriaQuery;
 import org.hibernate.criterion.Criterion;
 import org.hibernate.criterion.MatchMode;
+import org.hibernate.dialect.CockroachDB192Dialect;
 import org.hibernate.dialect.DB2390Dialect;
 import org.hibernate.dialect.DB2Dialect;
 import org.hibernate.dialect.Dialect;
@@ -70,6 +71,12 @@ public class RlikeExpression implements Criterion {
         }
 
         if (dialect instanceof PostgreSQL81Dialect) {
+            return columns[0] + " ~* ?";
+        }
+
+        // CockroachDB reports itself as PostgreSQL, so Hibernate picks the PostgreSQL dialect for it unless a CockroachDB dialect is
+        // configured; both match with the same operator, which CockroachDB has as PostgreSQL does
+        if (dialect instanceof CockroachDB192Dialect) {
             return columns[0] + " ~* ?";
         }
 
