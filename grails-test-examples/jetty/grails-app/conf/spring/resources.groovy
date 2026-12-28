@@ -17,8 +17,27 @@
  *  under the License.
  */
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+
+import issue12688.DispatchEndedListener
+import issue12688.RequestCleanupListener
 import issue12688.SpringMvcHandlers
+import issue12688.TaskRequestFailureFilter
 
 beans = {
     springMvcHandlers(SpringMvcHandlers)
+    // Added to Jetty ahead of the listeners that Spring Boot registers, the one of the async plugin included, so Jetty
+    // tells it that a dispatch has ended after them
+    dispatchEndedListener(DispatchEndedListener.Registration)
+    // Ordered ahead of the listeners whose order is not set, as an application can order its listeners
+    requestCleanupListener(ServletListenerRegistrationBean, new RequestCleanupListener()) {
+        order = 0
+    }
+    taskRequestFailureFilter(FilterRegistrationBean) {
+        filter = { TaskRequestFailureFilter filter ->
+            taskRequestService = ref('taskRequestService')
+        }
+        urlPatterns = ['/taskRequest/failedInFilter']
+    }
 }

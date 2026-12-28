@@ -35,8 +35,6 @@ class MaxFetchDepthSortSpec extends Specification {
                 'dataSource.url'               : "jdbc:h2:mem:maxFetchDepthSort${maxFetchDepth};LOCK_TIMEOUT=10000".toString(),
                 'hibernate.hbm2ddl.auto'       : 'create',
                 'hibernate.generate_statistics': 'true',
-                // a sort by a collection is checked against the collections that the query fetches with this setting
-                'grails.gorm.leftJoinAssociationSort': 'true',
         ]
         if (maxFetchDepth != null) {
             config['hibernate.max_fetch_depth'] = maxFetchDepth.toString()

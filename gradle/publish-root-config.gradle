@@ -27,6 +27,7 @@ def publishedProjects = [
         'grails-async',
         'grails-async-core',
         'grails-async-gpars',
+        'grails-async-groovy-concurrent',
         'grails-async-rxjava',
         'grails-async-rxjava2',
         'grails-async-rxjava3',
@@ -58,6 +59,7 @@ def publishedProjects = [
         'grails-events-compat',
         'grails-events-core',
         'grails-events-gpars',
+        'grails-events-groovy-concurrent',
         'grails-events-rxjava',
         'grails-events-rxjava2',
         'grails-events-rxjava3',
@@ -126,6 +128,7 @@ def publishedProjects = [
         'grails-web-mvc',
         'grails-web-taglib',
         'grails-web-url-mappings',
+        'grails-xml',
         // datastore
         'grails-datamapping-async',
         'grails-datamapping-core',

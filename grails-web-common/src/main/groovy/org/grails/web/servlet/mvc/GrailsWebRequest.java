@@ -440,6 +440,20 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
                 currentRequest.getAttribute(REDIRECT_CALLED) == null;
     }
 
+    /**
+     * Whether the response has been rendered, as {@code render}, {@code respond} and {@code redirect} render it, or
+     * committed, whatever its status, where {@link #isRenderView()} is also false for a status of 300 or more, such as
+     * that of an error page.
+     *
+     * @return whether it has
+     * @since 9.0
+     */
+    public boolean isResponseRendered() {
+        return !renderView ||
+                getCurrentResponse().isCommitted() ||
+                getRequest().getAttribute(REDIRECT_CALLED) != null;
+    }
+
     public String getId() {
         Object id = getParams().get(ID_PARAMETER);
         return id == null ? null : id.toString();
@@ -531,15 +545,28 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
 
     /**
      * Looks up the current Grails WebRequest instance
-     * @return The GrailsWebRequest instance
+     * @return The GrailsWebRequest instance, or {@code null} when there is none or it is {@linkplain #isDetached()
+     *         detached}
      */
     public static @Nullable GrailsWebRequest lookup() {
         GrailsWebRequest webRequest = null;
         RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
-        if (requestAttributes instanceof GrailsWebRequest) {
-            webRequest = (GrailsWebRequest) requestAttributes;
+        if (requestAttributes instanceof GrailsWebRequest grailsWebRequest && !grailsWebRequest.isDetached()) {
+            webRequest = grailsWebRequest;
         }
         return webRequest;
+    }
+
+    /**
+     * Whether the request this web request was created for has completed while the web request is still bound to
+     * a thread, as the web request of a task that outlives the request it was started during is. {@link #lookup()}
+     * does not return a detached web request, so code that runs on behaves as it does outside a request.
+     *
+     * @return {@code false}, unless a subclass detaches the web request
+     * @since 8.0.2
+     */
+    protected boolean isDetached() {
+        return false;
     }
 
     /**

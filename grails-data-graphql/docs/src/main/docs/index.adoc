@@ -58,9 +58,9 @@ include::guide/customizations.adoc[leveloffset=+1]
 
 include::guide/customizations/properties.adoc[leveloffset=+2]
 
-include::guide/customizations/properties/existing.adoc[leveloffset=+3]
+include::guide/customizations/properties/existing.adoc[leveloffset=+2]
 
-include::guide/customizations/properties/custom.adoc[leveloffset=+3]
+include::guide/customizations/properties/custom.adoc[leveloffset=+2]
 
 === Operations
 

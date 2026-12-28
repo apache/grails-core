@@ -58,7 +58,6 @@ public class HibernateMappingContext extends AbstractMappingContext {
     private static final String[] DEFAULT_IDENTITY_MAPPING = new String[] {GormProperties.IDENTITY};
     private final HibernateMappingFactory mappingFactory;
     private final MappingConfigurationStrategy syntaxStrategy;
-    private boolean leftJoinAssociationSort;
     private boolean joinedHierarchyBelowAbstractRoot;
 
     /**
@@ -74,7 +73,6 @@ public class HibernateMappingContext extends AbstractMappingContext {
         // The mapping factory needs to be configured before initialize can be safely called
         initialize(settings);
 
-        this.leftJoinAssociationSort = settings.isLeftJoinAssociationSort();
         this.joinedHierarchyBelowAbstractRoot = settings.isJoinedHierarchyBelowAbstractRoot();
         this.mappingFactory.setDefaultMapping(settings.getDefault().getMapping());
         this.mappingFactory.setDefaultConstraints(settings.getDefault().getConstraints());
@@ -99,19 +97,10 @@ public class HibernateMappingContext extends AbstractMappingContext {
     }
 
     /**
-     * @return Whether a sort by a property of an association joins the association with a left join,
-     * as the <code>grails.gorm.leftJoinAssociationSort</code> setting requests
-     * @since 7.0.18
-     */
-    public boolean isLeftJoinAssociationSort() {
-        return leftJoinAssociationSort;
-    }
-
-    /**
      * @return Whether an abstract base class that does not declare its strategy follows a subclass that sets
      * <code>tablePerHierarchy false</code>, as the <code>grails.gorm.joinedHierarchyBelowAbstractRoot</code>
      * setting requests
-     * @since 8.1.0
+     * @since 9.1.0
      */
     public boolean isJoinedHierarchyBelowAbstractRoot() {
         return joinedHierarchyBelowAbstractRoot;

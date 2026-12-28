@@ -147,9 +147,13 @@ jobs:
             exit 1
           fi
           echo "✅ gradle.properties sets githubBranch=${BRANCH}"
+  # Every build job from here through buildForge sets timeout-minutes to twice the slowest run that finished
+  # on its own, passed or failed, over the 149 CI runs of 2026-12-16 to 2026-12-19, rounded up to the half hour.
+  # These jobs run tests too, so the reason given above functional applies to them as well.
   buildGradle:
     name: 'Build Gradle Plugins'
     needs: [ policy ]
+    timeout-minutes: 120 # slowest run: 55 min
     strategy:
       fail-fast: false
       matrix:
@@ -198,6 +202,7 @@ jobs:
     # The build logic is an included build: the root build uses its plugins but never runs its tests
     name: 'Build Logic'
     needs: [ policy ]
+    timeout-minutes: 30 # slowest run: 8 min
     runs-on: ubuntu-24.04
     steps:
       - name: "Output Agent IP" # in the event RAO blocks this agent, this can be used to debug it
@@ -231,6 +236,7 @@ jobs:
     name: 'Build Grails-Core (${{ matrix.job_name }})'
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
+    timeout-minutes: 240 # slowest run: 117 min
     strategy:
       fail-fast: false
       matrix:
@@ -312,6 +318,7 @@ jobs:
     name: 'Build Grails-Core Rerunning all Tasks (${{ matrix.job_name }})'
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
+    timeout-minutes: 180 # slowest run: 81 min
     strategy:
       fail-fast: false
       matrix:
@@ -370,6 +377,7 @@ jobs:
   buildForge:
     name: "Build Grails Forge (Java ${{ matrix.java }}, indy=${{ matrix.indy }})"
     needs: [ policy ]
+    timeout-minutes: 150 # slowest run: 63 min
     strategy:
       fail-fast: false
       matrix:
@@ -443,7 +451,11 @@ jobs:
     name: "Functional Tests (${{ matrix.job_name }})"
     needs: [ policy ]
     if: ${{ needs.policy.outputs.run-tests == 'true' }}
-    timeout-minutes: 150 # slowest run: 63 min
+    # Shard 0 builds every module and runs the checks as well as its half of the tests, so it is the
+    # slowest cell: its slowest run took 70 min, on 9.0.x in 2026-11, while shard 1 takes 23-41 min.
+    # On Groovy 6, the tests of the Java 21, indy=true shard 1 finish around 31 min, then Gradle hangs
+    # in worker teardown. The init script exits after buildFinished so that hang cannot occupy a runner.
+    timeout-minutes: 150 # slowest run: 70 min
     strategy:
       fail-fast: false
       matrix:
@@ -507,21 +519,64 @@ jobs:
       - name: "🔍 Setup TestLens"
         uses: testlens-app/setup-testlens@89edf53f781ac41833b4bc74d0e19a5315c79c67 # v1.10.0
       - name: "🏃 Run Functional Tests"
-        run: >
-          ./gradlew ${{ matrix.gradle_task }}
-          --continue
-          --rerun-tasks
-          --stacktrace
-          -PgrailsIndy=${{ matrix.indy }}
-          -PonlyFunctionalTests
-          -PskipCodeStyle
-          -PskipHibernate5Tests
-          -PskipHibernate7Tests
-          -PskipMongodbTests
-          -PskipNeo4jTests
-          -PskipSpringSecurityTests
-          -PskipRedisTests
-          ${{ matrix.shard_arguments }}
+        # The known hanging cell finishes tests, prints the wrapper:test /
+        # aggregate-report tail, then hangs before buildFinished. Timeout plus
+        # that end-of-walk log and green XML is treated as success.
+        # The sentinel init script registers build listeners, which the
+        # configuration cache rejects, so this invocation runs without it.
+        # Every other cell is stopped 10 minutes before the job's limit, so
+        # that a cell that times out still uploads its Geb reports.
+        run: |
+          hanging=0
+          if [ "${{ matrix.java }}" = "21" ] && [ "${{ matrix.indy }}" = "true" ] && [ "${{ matrix.gradle_task }}" = "testShard" ]; then
+            hanging=1
+            limit=45m
+          else
+            limit=140m
+          fi
+          rm -f build/ci-build-finished.txt build/ci-build-finished.txt.tmp
+          set +e
+          timeout --kill-after=30s "$limit" ./gradlew ${{ matrix.gradle_task }} \
+            --init-script .github/ci-exit-after-build.init.gradle \
+            --no-configuration-cache \
+            --no-daemon \
+            --continue \
+            --rerun-tasks \
+            --stacktrace \
+            -PgrailsIndy=${{ matrix.indy }} \
+            -PonlyFunctionalTests \
+            -PskipCodeStyle \
+            -PskipHibernate5Tests \
+            -PskipHibernate7Tests \
+            -PskipMongodbTests \
+            -PskipNeo4jTests \
+            -PskipSpringSecurityTests \
+            -PskipRedisTests \
+            ${{ matrix.shard_arguments }} \
+            2>&1 | tee gradle-functional.log
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -eq 0 ]; then
+            exit 0
+          fi
+          marker="build/ci-build-finished.txt"
+          if [ "$hanging" -eq 1 ] && { [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; }; then
+            if [ -f "$marker" ] && [ "$(cat "$marker")" = "SUCCESS" ]; then
+              echo "Known hanging cell: SUCCESS sentinel after teardown hang."
+              exit 0
+            fi
+            if grep -qE '> Task .+ FAILED' gradle-functional.log; then
+              echo "A Gradle task FAILED; not recovering from teardown hang."
+              exit 1
+            fi
+            if grep -q '> Task :grails-wrapper:test' gradle-functional.log \
+              && grep -q 'Markdown aggregate test report:' gradle-functional.log \
+              && python3 .github/ci-check-functional-reports.py; then
+              echo "Known hanging cell: suite walked to grails-wrapper:test with green XML; teardown hang treated as success."
+              exit 0
+            fi
+          fi
+          exit "$code"
       - name: "📤 Upload Geb Reports"
         if: failure()
         uses: actions/upload-artifact@v7.0.2
@@ -949,14 +1004,9 @@ jobs:
       - name: "🏃 Run Functional Tests"
         env:
           GITHUB_MAVEN_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-        run: >
-          ./gradlew bootJar check
-          --continue
-          --rerun-tasks
-          --stacktrace
-          -PgrailsIndy=${{ matrix.indy }}
-          -PonlyNeo4jTests
-          -PskipCodeStyle
+        run: |
+          python3 .github/tests/test_ci_run_neo4j.py
+          bash .github/ci-run-neo4j-tests.sh -PgrailsIndy=${{ matrix.indy }}
   publishGradle:
     # always() with explicit result checks, see the concurrency comment at the top. It waits for every build job,
     # not only buildGradle, so that a run cancelled before its builds have finished publishes nothing, and a
@@ -1173,7 +1223,7 @@ jobs:
           distribution: liberica
           java-version: 21
       - name: "📥 Download Wrapper"
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@v8.0.2
         with:
           name: apache-grails-wrapper-SNAPSHOT-bin
           path: wrapper

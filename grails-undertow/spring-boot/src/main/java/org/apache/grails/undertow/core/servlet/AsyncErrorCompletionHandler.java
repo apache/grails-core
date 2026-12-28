@@ -30,18 +30,19 @@ import io.undertow.servlet.spec.HttpServletRequestImpl;
 import io.undertow.util.AttachmentKey;
 
 /**
- * Completes the asynchronous processing a request or asynchronous dispatch started once an error page has answered the
- * error that dispatch sent, as Jetty does. Undertow sends the error, through the error page that maps to it, once the
- * dispatch has returned, and ends the exchange with it. Its error dispatch completes the processing, but too late for
- * Undertow to tell the listeners, and the processing then never times out either: {@code ServerHttpObservationFilter}
- * never stops its observation of the request, and a {@code DeferredResult} is never resolved. Processing an error no
- * error page maps to is left to the asynchronous timeout, by Undertow and by this handler, as Tomcat does.
+ * Completes the asynchronous processing a request or asynchronous dispatch started once the error that dispatch sent
+ * has been answered, through an error page or without one, as Jetty does. Undertow sends the error, through the error
+ * page that maps to it, once the dispatch has returned, and ends the exchange with it. Its error dispatch completes the
+ * processing, but too late for Undertow to tell the listeners, and the processing then never times out either:
+ * {@code ServerHttpObservationFilter} never stops its observation of the request, and a {@code DeferredResult} is never
+ * resolved. Processing an error no error page maps to is left to the asynchronous timeout by Undertow, as by Tomcat;
+ * this handler completes it once the error has been sent.
  * <p>
  * When the dispatch, or a handler around it, completes the processing after the error was sent, Undertow tells its
  * listeners once the dispatch has returned and only then sends the error, so they would be told before the error page
- * runs. In both cases the error is therefore sent here, once the handlers the factory's customizers and servlet
- * extensions add have returned, and set aside so that Undertow does not send it again. Undertow tells the listeners
- * once the dispatch has returned, after the error has been answered.
+ * runs. The error is therefore sent here, once the handlers the factory's customizers and servlet extensions add have
+ * returned, and set aside so that Undertow does not send it again, and the processing is completed. Undertow tells the
+ * listeners once the dispatch has returned, after the error has been answered.
  * <p>
  * {@link #addTo(DeploymentInfo, ServletContext)}, a servlet extension the factory adds after its customizers, adds the
  * handler around the handlers they and the servlet extensions before it add. Undertow runs outer handlers on a request
@@ -112,15 +113,11 @@ final class AsyncErrorCompletionHandler implements HttpHandler {
             exchange.putAttachment(ERROR_SENT, Boolean.TRUE);
             return;
         }
-        // The error dispatch completes the processing once the error page has run. Processing neither the dispatch nor
-        // an error page completes is left to Undertow, which sends the error and leaves it to the asynchronous timeout
-        boolean answeredByAnErrorPage = context.getDeployment().getErrorPages().getErrorLocation(errorCode) != null;
-        if (!asyncContext.isCompletedBeforeInitialRequestDone() && !answeredByAnErrorPage) {
-            return;
-        }
         String errorMessage = context.getErrorMessage();
         context.setError(-1, null);
         context.getOriginalResponse().doErrorDispatch(errorCode, errorMessage);
+        // The error dispatch completes the processing once an error page has run, and nothing completes it otherwise
+        asyncContext.complete();
     }
 
 }

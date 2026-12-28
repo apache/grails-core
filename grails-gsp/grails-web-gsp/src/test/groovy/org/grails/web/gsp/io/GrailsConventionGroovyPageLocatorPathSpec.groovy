@@ -25,6 +25,7 @@ import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.FileUrlResource
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.support.GenericWebApplicationContext
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -89,6 +90,26 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
         locator.findTemplateByPath('/shared/row') != null
     }
 
+    @Requires({ File.separatorChar == ('\\' as char) })
+    void 'on Windows a backslash in a view or template name is a separator, so .. after one may stay in the views directory'() {
+        expect: 'book\\chapter is two directories, so the two .. return to the views directory'
+        locator.findViewByPath('/book\\chapter/../../shared/main') != null
+        locator.findView('book', '/book\\chapter/../../shared/main') != null
+        locator.findTemplateByPath('/book\\chapter/../../shared/row') != null
+        locator.findTemplate('book', '/book\\chapter/../../shared/row') != null
+    }
+
+    // Unix allows a backslash in a file name, which a resource loader that reads the file system directly takes as
+    // part of the name; Windows reads it as a separator.
+    @Requires({ File.separatorChar == ('/' as char) })
+    void 'on Unix a view or template name with .. after a backslash is counted from the directory before it'() {
+        expect: 'book\\chapter may be one directory on Unix, and the second .. would climb from it out of the views directory'
+        locator.findViewByPath('/book\\chapter/../../shared/main') == null
+        locator.findView('book', '/book\\chapter/../../shared/main') == null
+        locator.findTemplateByPath('/book\\chapter/../../shared/row') == null
+        locator.findTemplate('book', '/book\\chapter/../../shared/row') == null
+    }
+
     @Unroll('a view name that reaches outside the views directory names no view: #name')
     void 'a view name that reaches outside the views directory names no view'() {
         expect:
@@ -97,6 +118,7 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
 
         where:
         name << ['../../../../outside', 'x/../../../../../outside', '/../../../outside', '/a\\..\\..\\..\\..\\outside',
+                 '/book\\chapter/../../../../../outside',
                  '/WEB-INFfile:OUTSIDE/outside',
                  '/grails-app/views/file:OUTSIDE/outside',
                  '/WEB-INFclasspath:/org/grails/web/gsp/io/outsideViews',
@@ -110,7 +132,7 @@ class GrailsConventionGroovyPageLocatorPathSpec extends Specification {
         locator.findTemplateByPath(name.replace('OUTSIDE', outside)) == null
 
         where:
-        name << ['/book/../../../../outside', 'x/../../../../../outside', '/../../../outside',
+        name << ['/book/../../../../outside', 'x/../../../../../outside', '/../../../outside', '/book\\chapter/../../../../../outside',
                  '/WEB-INFfile:OUTSIDE/outside',
                  '/grails-app/views/file:OUTSIDE/outside']
     }

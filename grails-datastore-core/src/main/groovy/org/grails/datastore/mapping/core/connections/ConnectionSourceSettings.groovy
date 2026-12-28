@@ -26,6 +26,7 @@ import groovy.transform.builder.SimpleStrategy
 
 import jakarta.persistence.FlushModeType
 
+import org.apache.grails.datastore.core.querytail.QueryTailSettings
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
@@ -86,22 +87,12 @@ class ConnectionSourceSettings implements Settings {
     String defaultIdType = 'long'
 
     /**
-     * Whether a sort by a property of an association joins the association with a left join, so that the
-     * sort keeps the instances whose association is null. When false, the association is joined with an
-     * inner join, which leaves those instances out. Defaults to true as of Grails 8.1, and to false
-     * before it.
-     *
-     * @since 7.0.18
-     */
-    boolean leftJoinAssociationSort = true
-
-    /**
      * Whether GORM for Hibernate 5 stores a hierarchy below an abstract base class in joined tables when a direct
      * subclass sets {@code tablePerHierarchy false} and the base class does not declare its strategy. When false,
      * the base class keeps the single table with a discriminator column that its own mapping selects. Defaults to
-     * false in Grails 8.1; Grails 9 changes the default to true and Grails 10 removes the setting.
+     * false in Grails 9.1; Grails 10 changes the default to true and Grails 11 removes the setting.
      *
-     * @since 8.1.0
+     * @since 9.1.0
      */
     boolean joinedHierarchyBelowAbstractRoot = false
 
@@ -124,6 +115,15 @@ class ConnectionSourceSettings implements Settings {
      * The settings for Multi Tenancy
      */
     MultiTenancySettings multiTenancy = new MultiTenancySettings()
+
+    /**
+     * The query-tail capture settings, read from {@code grails.gorm.queryTail}: bound with the other
+     * settings, so that every connection source of every store, including one added at runtime, takes
+     * them from the settings it falls back to
+     *
+     * @since 9.0
+     */
+    QueryTailSettings queryTail = new QueryTailSettings()
 
     /**
      * @return Any defaults

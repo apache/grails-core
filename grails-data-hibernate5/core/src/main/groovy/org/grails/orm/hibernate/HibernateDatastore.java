@@ -159,13 +159,9 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         initializeConverters(this.mappingContext);
 
         if (!(connectionSources instanceof SingletonConnectionSources)) {
-            if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.gorm.leftJoinAssociationSort", Boolean.class))) {
-                LOG.warn("grails.gorm.leftJoinAssociationSort is explicitly false. Grails 9 removes this compatibility setting; " +
-                        "enable it and review association-sort results before upgrading.");
-            }
             if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.gorm.joinedHierarchyBelowAbstractRoot", Boolean.class))) {
-                LOG.warn("grails.gorm.joinedHierarchyBelowAbstractRoot is explicitly false. Grails 9 changes its default to true and " +
-                        "Grails 10 removes this compatibility setting; enable it and move the rows of an affected hierarchy before upgrading.");
+                LOG.warn("grails.gorm.joinedHierarchyBelowAbstractRoot is explicitly false. Grails 10 changes its default to true and " +
+                        "Grails 11 removes this compatibility setting; enable it and move the rows of an affected hierarchy before upgrading.");
             }
 
             final HibernateDatastore parent = this;
@@ -721,7 +717,20 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             }
         };
         DefaultConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource = new DefaultConnectionSource<>(schemaName, dataSource, tenantSettings.getDataSource());
-        ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource = factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
+        ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource;
+        try {
+            connectionSource = factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
+        }
+        catch (org.hibernate.MappingException e) {
+            if (e.getMessage() == null || !e.getMessage().contains("unmapped class")) {
+                // another mapping failure keeps its type and its message
+                throw e;
+            }
+            // Hibernate cannot map the entities that the schema holds, as when an association of a MultiTenant entity refers to an
+            // entity that no connection mapping the owner maps. The message of Hibernate names the table and the class only.
+            throw new org.hibernate.MappingException("Multi-tenancy mode SCHEMA could not map the tenant schema [" + schemaName + "]: " + e.getMessage() +
+                    ". Map the target of an association from a MultiTenant entity on every connection that maps the owner: make it MultiTenant without excluding a tenant schema, or give it datasource 'ALL' or name each schema (the names are case-sensitive, and the default connection is default). Or use the DISCRIMINATOR multi-tenancy mode.", e);
+        }
         schemaTenantConnectionSources.add(connectionSource);
         SingletonConnectionSources<SessionFactory, HibernateConnectionSourceSettings> singletonConnectionSources = new SingletonConnectionSources<>(connectionSource, connectionSources.getBaseConfiguration());
         HibernateDatastore childDatastore = new HibernateDatastore(singletonConnectionSources, (HibernateMappingContext) mappingContext, eventPublisher) {

@@ -31,7 +31,10 @@ class UrlMappings {
 
         "/"(controller: 'application', action:'index')
         "/task/error"(controller:"task", action:'error')
+        "/taskRequest/$action"(controller: 'taskRequest')
         "500"(view: '/error')
+        "500"(controller: 'taskRequest', action: 'errorPage', exception: TaskRequestFailureFilter.TaskRequestFailure)
+        "418"(controller: 'taskRequest', action: 'errorPage')
         "404"(view: '/notFound')
     }
 }

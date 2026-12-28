@@ -136,7 +136,7 @@ Presence-based flags (property **present**, value optional) match `skipFunctiona
 
 ## Gradle Version Sync (Hard Rule)
 
-Current line: **Gradle 9.9.3** (`distributionUrl` + `gradleToolingApiVersion=9.9.3`). Upstream may already ship a newer 9.9.x patch - this repo rides close to latest **only after** a deliberate multi-location bump PR. Do not "helpfully" jump one wrapper ahead of the rest.
+Current line: **Gradle 9.9.4** (`distributionUrl` + `gradleToolingApiVersion=9.9.4`). Upstream may already ship a newer 9.9.x patch - this repo rides close to latest **only after** a deliberate multi-location bump PR. Do not "helpfully" jump one wrapper ahead of the rest.
 
 **Two Groovy stacks:** Gradle itself embeds **Groovy 4** for build logic. Application/runtime code on 8.0.x is **Groovy 5**. That is why `dependencies.gradle` keeps separate maps:
 
@@ -294,7 +294,7 @@ For POM property generation, **map key must be the dependency name prefix**:
 
 ```groovy
 bomDependencyVersions = [
-    'groovy.version': '5.1.4',
+    'groovy.version': '5.1.5',
 ]
 bomDependencies = [
     'groovy': "org.apache.groovy:groovy:${bomDependencyVersions['groovy.version']}",
@@ -366,6 +366,7 @@ A module the parent manages through an imported BOM belongs to the property the 
 3. Use the unversioned coordinate in module `dependencies {}`.
 4. Run `./gradlew :that-module:validateDependencyVersions` (and affected consumers).
 5. Security overrides: comment with CVE and previous Boot version (see existing httpcore5/jackson/logback pins).
+6. Hibernate ORM 7 has no pin: `grails-hibernate7-bom` reads the version `spring-boot-dependencies` manages and strictly re-declares `hibernateOrmModules` at it. To move ahead of a Spring Boot that lags behind, set `hibernate7VersionOverride` in `dependencies.gradle`; the BOM then strictly re-declares at it every `org.hibernate.orm` module `spring-boot-dependencies` manages in its own POM (`PomVersions.managedArtifactIds`), not only `hibernateOrmModules`, so `enforcedPlatform` consumers move the whole family as a Maven consumer setting `hibernate.version` does. `validateHibernateVersion` fails while it is not newer than Spring Boot's version, so a Boot bump that catches up forces its removal. It also fails when `hibernate-models.version` differs from the version the managed Hibernate ORM release depends on. Configuring the project reads only `spring-boot-dependencies`' own entry for `hibernate-core` (`PomVersions.managedVersion`), never the BOMs it imports, so a task that resolves none of them does not fail when one is missing from the cache; both checks resolve in the task's inputs, and `check` and the BOM's POM generation run it.
 
 ### Exclusions
 
@@ -416,6 +417,14 @@ Plugin IDs (implementation under `build-logic/plugins/…/buildsrc/`):
 - `Jar.duplicatesStrategy = FAIL` - duplicate entries are configuration bugs
 - Reproducible archives: no timestamps, fixed order, unix 0644/0755
 - Groovy `configurationScript` → `gradle/groovy-compile-configscript.groovy` (annotation member order / GROOVY-12146 workaround, PR #15963)
+
+### Groovy invokedynamic and `groovy-callsite`
+
+- Library modules always compile with invokedynamic: `CompilePlugin` sets `indy = true` on every `GroovyCompile` task and ignores `-PgrailsIndy`. They never carry `groovy-callsite`, and **`grails-common` must not declare it**: an application that keeps the default would ship it, and the decision is that only an application opting out with `grails { indy = false }` declares the module itself.
+- The Grails Gradle plugin leaves `grails { indy }` unset, so applications and the framework's Grails plugin modules get the Groovy compiler's default, invokedynamic. CI's `functional`, `mongodbFunctional`, `hibernate5Functional`, `hibernate7Functional`, `neo4jFunctional` and `sitemesh2` lanes pass `-PgrailsIndy=false`, which `gradle/grails-extension-gradle-config.gradle` turns into `grails { indy = false }` for the 108 plugin modules and example apps that apply it. In that lane `CompilePlugin` declares `groovy-callsite` on every source set of every module (not in the build-logic and grails-gradle builds, whose code runs inside Gradle on its own Groovy; grails-core gets it also when Forge builds it as an included build), because a module compiled with invokedynamic may still compile or run against a classic-compiled one (a test module against a plugin module's test fixtures; the GSON view compiler against a plugin's classes), and the `ast` source set the Grails plugin gives every plugin project has no BOM platform, so the version is named outright: read from `dependencies.gradle`, applied to the root project once (the build-logic builds apply it the same way; only the BOM projects do otherwise, so `rootProject.findProperty('bomDependencyVersions')` is `null` on a plain build). Every Groovy-compiling module must apply `org.apache.grails.buildsrc.compile` for this to reach it. The applications the Forge specs generate consume that classic-compiled framework from `build/local-maven`, so in that lane the specs run every generated build with `grails-forge/gradle/classic-framework.init.gradle`, which declares the module on each source set; `gradle/test-config.gradle` names the script in the `forge.generatedBuild.initScript` system property and `GeneratedBuild` in the CLI module's test fixtures turns it into arguments.
+- A library compiled with classic call sites needs the module in every lane: `org.testcontainers:testcontainers-spock` is one (Spock, Geb and the Asset Pipeline versions in use are not), so the modules that test with it declare `testRuntimeOnly 'org.apache.groovy:groovy-callsite'` next to it. Scan a jar with `grep -c '$getCallSiteArray'` over its classes to tell.
+- Forge's modules do not apply that script, so `-PgrailsIndy` has no effect on the Forge build.
+- A project that applies `org.graalvm.buildtools.native` keeps an `indy` convention of `true`, fails at evaluation if it sets `grails { indy = false }`, and fails any Groovy compile task whose `indy` option is `false` when it starts.
 
 ### Published Grails Gradle plugins (`grails-gradle`)
 
@@ -656,16 +665,16 @@ Develocity: `https://develocity.apache.org` - build scans publish when authentic
 
 Use official docs for API signatures and deprecations (pin URLs to the version you are bumping toward):
 
-- [Gradle 9.9 release notes](https://docs.gradle.org/9.9.3/release-notes.html)
-- [Upgrading major version 9](https://docs.gradle.org/9.9.3/userguide/upgrading_major_version_9.html)
-- [Upgrading within Gradle 9.x](https://docs.gradle.org/9.9.3/userguide/upgrading_version_9.html)
-- [Java Library plugin](https://docs.gradle.org/9.9.3/userguide/java_library_plugin.html)
-- [Java Platform / BOM](https://docs.gradle.org/9.9.3/userguide/java_platform_plugin.html)
-- [Platforms](https://docs.gradle.org/9.9.3/userguide/platforms.html)
-- [Sharing build logic via included builds](https://docs.gradle.org/9.9.3/userguide/sharing_build_logic_between_subprojects.html)
-- [Task configuration avoidance](https://docs.gradle.org/9.9.3/userguide/task_configuration_avoidance.html)
-- [Configuration cache](https://docs.gradle.org/9.9.3/userguide/configuration_cache.html) and its [requirements](https://docs.gradle.org/9.9.3/userguide/configuration_cache_requirements.html)
-- [Version catalogs](https://docs.gradle.org/9.9.3/userguide/version_catalogs.html) (docs like them - **this repo does not**)
+- [Gradle 9.9 release notes](https://docs.gradle.org/9.9.4/release-notes.html)
+- [Upgrading major version 9](https://docs.gradle.org/9.9.4/userguide/upgrading_major_version_9.html)
+- [Upgrading within Gradle 9.x](https://docs.gradle.org/9.9.4/userguide/upgrading_version_9.html)
+- [Java Library plugin](https://docs.gradle.org/9.9.4/userguide/java_library_plugin.html)
+- [Java Platform / BOM](https://docs.gradle.org/9.9.4/userguide/java_platform_plugin.html)
+- [Platforms](https://docs.gradle.org/9.9.4/userguide/platforms.html)
+- [Sharing build logic via included builds](https://docs.gradle.org/9.9.4/userguide/sharing_build_logic_between_subprojects.html)
+- [Task configuration avoidance](https://docs.gradle.org/9.9.4/userguide/task_configuration_avoidance.html)
+- [Configuration cache](https://docs.gradle.org/9.9.4/userguide/configuration_cache.html) and its [requirements](https://docs.gradle.org/9.9.4/userguide/configuration_cache_requirements.html)
+- [Version catalogs](https://docs.gradle.org/9.9.4/userguide/version_catalogs.html) (docs like them - **this repo does not**)
 
 ### Docs say X - we do Y
 

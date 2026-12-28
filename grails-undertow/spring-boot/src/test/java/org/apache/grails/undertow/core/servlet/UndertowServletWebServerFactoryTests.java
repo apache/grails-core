@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,9 +42,11 @@ import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletRequestEvent;
 import jakarta.servlet.ServletRequestListener;
@@ -74,6 +77,7 @@ import org.springframework.boot.web.error.ErrorPage;
 import org.springframework.boot.web.server.Ssl;
 import org.springframework.boot.web.server.WebServer;
 import org.springframework.boot.web.server.WebServerException;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.web.servlet.ServletContextInitializer;
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -286,22 +290,58 @@ class UndertowServletWebServerFactoryTests {
         assertThat(documentRoot.toPath().resolve("index.html")).hasContent("Hello World");
     }
 
-    /**
-     * Undertow, like Tomcat, leaves processing an error no error page maps to to the asynchronous timeout, and so does
-     * the handler.
-     */
     @Test
-    void asynchronousProcessingWhoseRequestDispatchSentAnErrorNoErrorPageMapsIsLeftToTheAsynchronousTimeout()
-            throws Exception {
+    void aFilterReadsTheDispatcherTypeOfItsDispatchOnceAForwardItMadeHasReturned() throws Exception {
+        List<DispatcherType> readAfterChain = new CopyOnWriteArrayList<>();
+        Filter recordingFilter = (request, response, chain) -> {
+            chain.doFilter(request, response);
+            readAfterChain.add(request.getDispatcherType());
+        };
+        FilterRegistrationBean<Filter> filterRegistration = new FilterRegistrationBean<>(recordingFilter);
+        filterRegistration.setDispatcherTypes(EnumSet.of(DispatcherType.REQUEST, DispatcherType.ASYNC));
+        ServletRegistrationBean<HttpServlet> forwarding = new ServletRegistrationBean<>(new HttpServlet() {
+
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                request.getRequestDispatcher("/hello").forward(request, response);
+            }
+
+        }, "/forwarding");
+        forwarding.setName("forwarding");
+        ServletRegistrationBean<HttpServlet> asynchronous = new ServletRegistrationBean<>(new HttpServlet() {
+
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response) {
+                request.startAsync().dispatch("/forwarding");
+            }
+
+        }, "/asynchronous");
+        asynchronous.setName("asynchronous");
+        asynchronous.setAsyncSupported(true);
+        UndertowServletWebServerFactory factory = new UndertowServletWebServerFactory(0);
+        this.webServer = factory.getWebServer(filterRegistration, helloWorldServletRegistration(), forwarding,
+            asynchronous);
+        this.webServer.start();
+
+        assertThat(getResponse("http://localhost:" + this.webServer.getPort() + "/forwarding")).isEqualTo("Hello World");
+        assertThat(getResponse("http://localhost:" + this.webServer.getPort() + "/asynchronous"))
+            .isEqualTo("Hello World");
+
+        Awaitility.await().untilAsserted(() -> assertThat(readAfterChain).containsExactly(DispatcherType.REQUEST,
+            DispatcherType.REQUEST, DispatcherType.ASYNC));
+    }
+
+    @Test
+    void asynchronousProcessingCompletesOnceAnErrorItsRequestDispatchSentIsAnswered() throws Exception {
         List<String> events = new CopyOnWriteArrayList<>();
         UndertowServletWebServerFactory factory = new UndertowServletWebServerFactory(0);
-        factory.addDeploymentInfoCustomizers((info) -> info.setDefaultAsyncContextTimeout(500));
         this.webServer = factory.getWebServer(sendsErrorAfterStartingAsync(events, false));
         this.webServer.start();
 
         assertThat(getStatus("http://localhost:" + this.webServer.getPort() + "/sendsError")).isEqualTo(503);
 
-        Awaitility.await().untilAsserted(() -> assertThat(events).containsExactly("onTimeout", "onComplete"));
+        Awaitility.await().untilAsserted(() -> assertThat(events).containsExactly("onComplete"));
     }
 
     @Test
@@ -361,9 +401,12 @@ class UndertowServletWebServerFactoryTests {
         assertThat(events).containsExactly("errorPage", "onComplete");
     }
 
+    /**
+     * Undertow, like Tomcat, leaves processing an error no error page maps to to the asynchronous timeout. The handler
+     * completes it once the error has been sent, as Jetty does, well before the timeout.
+     */
     @Test
-    void asynchronousProcessingWhoseAsynchronousDispatchSentAnErrorNoErrorPageMapsIsLeftToTheAsynchronousTimeout()
-            throws Exception {
+    void asynchronousProcessingCompletesOnceAnErrorItsAsynchronousDispatchSentIsAnswered() throws Exception {
         List<String> events = new CopyOnWriteArrayList<>();
         UndertowServletWebServerFactory factory = new UndertowServletWebServerFactory(0);
         factory.addDeploymentInfoCustomizers((info) -> info.setDefaultAsyncContextTimeout(500));
@@ -372,7 +415,9 @@ class UndertowServletWebServerFactoryTests {
 
         assertThat(getStatus("http://localhost:" + this.webServer.getPort() + "/dispatches")).isEqualTo(503);
 
-        Awaitility.await().untilAsserted(() -> assertThat(events).containsExactly("onTimeout", "onComplete"));
+        Awaitility.await().untilAsserted(() -> assertThat(events).containsExactly("onComplete"));
+        Thread.sleep(700);
+        assertThat(events).containsExactly("onComplete");
     }
 
     @Test
@@ -570,10 +615,10 @@ class UndertowServletWebServerFactoryTests {
 
         // Undertow's error dispatch completes the processing once the error page has run, which completes the
         // processing before it as well, before Undertow tells its listeners that the processing started again.
-        // Without an error page, the processing is left to the asynchronous timeout
+        // Without an error page, the handler completes the processing once the error has been sent, in the same order
         List<String> expected = errorPage
             ? List.of("errorPage", "first:onComplete", "onComplete", "first:onStartAsync")
-            : List.of("first:onStartAsync", "onTimeout", "first:onTimeout", "onComplete", "first:onComplete");
+            : List.of("first:onComplete", "onComplete", "first:onStartAsync");
         Awaitility.await().untilAsserted(() -> assertThat(events).containsExactlyElementsOf(expected));
         Thread.sleep(200);
         assertThat(events).containsExactlyElementsOf(expected);

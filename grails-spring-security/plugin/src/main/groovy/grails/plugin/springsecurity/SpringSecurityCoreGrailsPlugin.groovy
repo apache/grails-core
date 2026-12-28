@@ -22,6 +22,7 @@ import grails.plugin.springsecurity.access.NullAfterInvocationProvider
 import grails.plugin.springsecurity.access.intercept.NullAfterInvocationManager
 import grails.plugin.springsecurity.access.vote.AuthenticatedVetoableDecisionManager
 import grails.plugin.springsecurity.access.vote.ClosureVoter
+import grails.plugin.springsecurity.authentication.DigestDaoAuthenticationProvider
 import grails.plugin.springsecurity.authentication.GrailsAnonymousAuthenticationProvider
 import grails.plugin.springsecurity.authentication.NullAuthenticationEventPublisher
 import grails.plugin.springsecurity.cache.SpringUserCacheFactoryBean
@@ -32,6 +33,7 @@ import grails.plugin.springsecurity.userdetails.GormUserDetailsService
 import grails.plugin.springsecurity.userdetails.NoStackUsernameNotFoundException
 import grails.plugin.springsecurity.web.GrailsRedirectStrategy
 import grails.plugin.springsecurity.web.NullFilterChainValidator
+import grails.plugin.springsecurity.web.SavedRequestMatcher
 import grails.plugin.springsecurity.web.SecurityRequestHolderFilter
 import grails.plugin.springsecurity.web.UpdateRequestContextHolderExceptionTranslationFilter
 import grails.plugin.springsecurity.web.access.AjaxAwareAccessDeniedHandler
@@ -47,6 +49,7 @@ import grails.plugin.springsecurity.web.authentication.AjaxAwareAuthenticationFa
 import grails.plugin.springsecurity.web.authentication.AjaxAwareAuthenticationSuccessHandler
 import grails.plugin.springsecurity.web.authentication.FilterProcessUrlRequestMatcher
 import grails.plugin.springsecurity.web.authentication.GrailsUsernamePasswordAuthenticationFilter
+import grails.plugin.springsecurity.web.authentication.LoginFormOrFallbackEntryPointFactoryBean
 import grails.plugin.springsecurity.web.authentication.logout.MutableLogoutFilter
 import grails.plugin.springsecurity.web.authentication.preauth.x509.ClosureX509PrincipalExtractor
 import grails.plugin.springsecurity.web.authentication.preauth.x509.NullAuthenticationFailureHandler
@@ -63,6 +66,7 @@ import grails.plugins.Plugin
 import groovy.util.logging.Slf4j
 import org.grails.web.config.http.GrailsFilters
 import org.grails.web.mime.HttpServletResponseExtension
+import org.springframework.beans.SimpleTypeConverter
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.web.servlet.FilterRegistrationBean
@@ -78,6 +82,7 @@ import org.springframework.security.access.intercept.NullRunAsManager
 import org.springframework.security.access.vote.AuthenticatedVoter
 import org.springframework.security.access.vote.RoleHierarchyVoter
 import org.springframework.security.authentication.AccountStatusUserDetailsChecker
+import org.springframework.security.authentication.AuthenticationProvider
 import org.springframework.security.authentication.AuthenticationTrustResolverImpl
 import org.springframework.security.authentication.DefaultAuthenticationEventPublisher
 import org.springframework.security.authentication.ProviderManager
@@ -102,6 +107,7 @@ import org.springframework.security.crypto.scrypt.SCryptPasswordEncoder
 import org.springframework.security.web.FilterChainProxy
 import org.springframework.security.web.PortMapperImpl
 import org.springframework.security.web.PortResolverImpl
+import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
 import org.springframework.security.web.access.channel.ChannelDecisionManagerImpl
 import org.springframework.security.web.access.channel.ChannelProcessingFilter
@@ -135,7 +141,6 @@ import org.springframework.security.web.savedrequest.HttpSessionRequestCache
 import org.springframework.security.web.savedrequest.NullRequestCache
 import org.springframework.security.web.servletapi.SecurityContextHolderAwareRequestFilter
 import org.springframework.security.web.session.HttpSessionEventPublisher
-import org.springframework.security.web.util.matcher.AnyRequestMatcher
 
 import jakarta.servlet.DispatcherType
 
@@ -146,6 +151,7 @@ import jakarta.servlet.DispatcherType
 class SpringSecurityCoreGrailsPlugin extends Plugin {
 
     public static final String ENCODING_ID_BCRYPT = 'bcrypt'
+    private static final String LOGIN_FORM_ENTRY_POINT_BEAN = 'loginFormAuthenticationEntryPoint'
     public static final String ENCODING_ID_LDAP = 'ldap'
     public static final String ENCODING_ID_MD4 = 'MD4'
     public static final String ENCODING_ID_MD5 = 'MD5'
@@ -158,7 +164,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
     String grailsVersion = '7.0.0 > *'
     List observe = ['controllers']
-    List loadAfter = ['controllers', 'hibernate', 'hibernate4', 'hibernate5', 'services']
+    List loadAfter = ['controllers', 'hibernate', 'services']
     String author = 'Burt Beckwith'
     String authorEmail = ''
     String title = 'Spring Security Core Plugin'
@@ -230,7 +236,8 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             springSecurityBeanFactoryPostProcessor(classFor('springSecurityBeanFactoryPostProcessor', SpringSecurityBeanFactoryPostProcessor))
 
             if (conf.rejectRequestsDuringStartup) {
-                // respond with 503 until the application has started
+                // the embedded server accepts requests before doWithApplicationContext builds the security
+                // filter chains, so reject all requests until the application has started instead of serving them unsecured
                 springSecurityStartupGateFilter(classFor('springSecurityStartupGateFilter', StartupGateFilter))
 
                 springSecurityStartupGateRegistrationBean(classFor('springSecurityStartupGateRegistrationBean', FilterRegistrationBean)) {
@@ -253,7 +260,9 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
             if (conf.useHttpSessionEventPublisher) {
                 log.trace 'Configuring HttpSessionEventPublisher'
-                httpSessionEventPublisher(classFor('httpSessionEventPublisher', ServletListenerRegistrationBean), new HttpSessionEventPublisher())
+                httpSessionEventPublisher(classFor('httpSessionEventPublisher', ServletListenerRegistrationBean)) {
+                    listener = { HttpSessionEventPublisher publisher -> }
+                }
             }
 
             createRefList.delegate = delegate
@@ -391,21 +400,17 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             }
 
             // default 'authenticationEntryPoint'
-            authenticationEntryPoint(classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint), conf.auth.loginFormUrl) { // '/login/auth'
-                ajaxLoginFormUrl = conf.auth.ajaxLoginFormUrl // '/login/authAjax'
-                forceHttps = conf.auth.forceHttps // false
-                useForward = conf.auth.useForward // false
-                portMapper = ref('portMapper')
-                redirectStrategy = ref('redirectStrategy')
-            }
+            configureLoginFormEntryPoint.delegate = delegate
+            configureLoginFormEntryPoint 'authenticationEntryPoint', conf
 
             /** filterInvocationInterceptor */
 
             // TODO doc new
             if (conf.afterInvocationManagerProviderNames) {
                 log.trace 'Configuring AfterInvocationProviderManager'
+                nullAfterInvocationProvider(NullAfterInvocationProvider)
                 afterInvocationManager(classFor('afterInvocationManager', AfterInvocationProviderManager)) {
-                    providers = [new NullAfterInvocationProvider()] // will be replaced in doWithApplicationContext
+                    providers = [ref('nullAfterInvocationProvider')] // will be replaced in doWithApplicationContext
                 }
             }
             else {
@@ -447,7 +452,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
             if (securityConfigType == 'Annotation') {
                 objectDefinitionSource(classFor('objectDefinitionSource', AnnotationFilterInvocationDefinition)) {
-                    application = grailsApplication
+                    application = ref('grailsApplication')
                     grailsUrlConverter = ref('grailsUrlConverter')
                     httpServletResponseExtension = ref('httpServletResponseExtension')
                     if (conf.rejectIfNoRule instanceof Boolean) {
@@ -490,8 +495,25 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             preAuthenticationChecks(classFor('preAuthenticationChecks', DefaultPreAuthenticationChecks))
             postAuthenticationChecks(classFor('postAuthenticationChecks', DefaultPostAuthenticationChecks))
 
-            daoAuthenticationProvider(classFor('daoAuthenticationProvider', DaoAuthenticationProvider), ref('userDetailsService')) {
-                passwordEncoder = ref('passwordEncoder')
+            if (conf.useDigestAuth && !conf.digest.useCleartextPasswords) {
+                // what is stored is the hash a browser computes, which no PasswordEncoder can make since it is not given
+                // the username, so the application makes it
+                conf.digest.passwordAlreadyEncoded = true
+            }
+
+            // with Digest authentication what is stored is what the filter needs, which passwordEncoder cannot compare
+            // with a password, so the provider compares it itself and passwordEncoder stays as configured
+            Class daoAuthenticationProviderClass = classFor('daoAuthenticationProvider',
+                    conf.useDigestAuth ? DigestDaoAuthenticationProvider : DaoAuthenticationProvider)
+            boolean digestProvider = DigestDaoAuthenticationProvider.isAssignableFrom(daoAuthenticationProviderClass)
+            daoAuthenticationProvider(daoAuthenticationProviderClass, ref('userDetailsService')) {
+                if (digestProvider) {
+                    realmName = conf.digest.realmName // 'Grails Realm'
+                    passwordAlreadyEncoded = conf.digest.passwordAlreadyEncoded
+                }
+                else {
+                    passwordEncoder = ref('passwordEncoder')
+                }
                 userCache = ref('userCache')
                 preAuthenticationChecks = ref('preAuthenticationChecks')
                 postAuthenticationChecks = ref('postAuthenticationChecks')
@@ -503,11 +525,21 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             String algorithm = conf.password.algorithm
 
             log.trace 'Using {} algorithm', algorithm
-            passwordEncoder(classFor('passwordEncoder', DelegatingPasswordEncoder), algorithm, idToPasswordEncoder(conf))
+            passwordEncoders(SpringSecurityCoreGrailsPlugin, conf.password.encodeHashAsBase64,
+                    conf.password.hash.iterations, conf.password.bcrypt.logrounds) { bean ->
+                bean.factoryMethod = 'passwordEncoders'
+            }
+            Class passwordEncoderClass = classFor('passwordEncoder', DelegatingPasswordEncoder)
+            boolean defaultEncoder = passwordEncoderClass == DelegatingPasswordEncoder
+            passwordEncoder(defaultEncoder ? SpringSecurityCoreGrailsPlugin : passwordEncoderClass, algorithm, ref('passwordEncoders')) { bean ->
+                if (defaultEncoder) {
+                    bean.factoryMethod = 'delegatingPasswordEncoder'
+                }
+            }
 
             /** userDetailsService */
             userDetailsService(classFor('userDetailsService', GormUserDetailsService)) {
-                grailsApplication = grailsApplication
+                grailsApplication = ref('grailsApplication')
             }
 
             /** authenticationUserDetailsService */
@@ -733,15 +765,8 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             applicationContext.registerAlias 'securityDebugFilter', 'springSecurityFilterChain'
         }
 
-        if (conf.useDigestAuth) {
-            def passwordEncoder = applicationContext.passwordEncoder
-// TODO            if (passwordEncoder instanceof DigestAuthPasswordEncoder) {
-//                passwordEncoder.resetInitializing()
-//            }
-        }
-
         if (conf.rejectRequestsDuringStartup) {
-            // the startup gate opens once this has run and the application has started
+            // the filter chains are built, so the startup gate can open once the application has started
             applicationContext.springSecurityStartupGateFilter.markInitialized()
         }
     }
@@ -895,17 +920,6 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
     private configureDigestAuth = { conf ->
 
-        if (conf.digest.useCleartextPasswords) {
-            passwordEncoder(classFor('passwordEncoder', DelegatingPasswordEncoder), ENCODING_ID_NOOP, idToPasswordEncoder(conf))
-        }
-        else {
-            conf.digest.passwordAlreadyEncoded = true
-            conf.dao.reflectionSaltSourceProperty = conf.userLookup.usernamePropertyName
-            passwordEncoder(classFor('passwordEncoder', DigestAuthPasswordEncoder)) {
-                realm = conf.digest.realmName
-            }
-        }
-
         digestAuthenticationEntryPoint(classFor('digestAuthenticationEntryPoint', DigestAuthenticationEntryPoint)) {
             realmName = conf.digest.realmName // 'Grails Realm'
             key = conf.digest.key // 'changeme'
@@ -973,7 +987,12 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         def providerRefs = createRefList(SpringSecurityUtils.providerNames)
 
         /** authenticationManager */
-        authenticationManager(classFor('authenticationManager', ProviderManager), providerRefs) {
+        Class authenticationManagerClass = classFor('authenticationManager', ProviderManager)
+        boolean defaultManager = authenticationManagerClass == ProviderManager
+        authenticationManager(defaultManager ? SpringSecurityCoreGrailsPlugin : authenticationManagerClass, providerRefs) { bean ->
+            if (defaultManager) {
+                bean.factoryMethod = 'providerManager'
+            }
             authenticationEventPublisher = ref('authenticationEventPublisher')
             eraseCredentialsAfterAuthentication = conf.providerManager.eraseCredentialsAfterAuthentication // true
         }
@@ -987,7 +1006,12 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
         securityFilterChains(classFor('securityFilterChains', ArrayList))
 
-        springSecurityFilterChainProxy(classFor('springSecurityFilterChainProxy', FilterChainProxy), ref('securityFilterChains')) {
+        Class filterChainProxyClass = classFor('springSecurityFilterChainProxy', FilterChainProxy)
+        boolean defaultProxy = filterChainProxyClass == FilterChainProxy
+        springSecurityFilterChainProxy(defaultProxy ? SpringSecurityCoreGrailsPlugin : filterChainProxyClass, ref('securityFilterChains')) { bean ->
+            if (defaultProxy) {
+                bean.factoryMethod = 'filterChainProxy'
+            }
             filterChainValidator = ref('filterChainValidator')
             firewall = ref('httpFirewall')
         }
@@ -1106,7 +1130,13 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
         authenticationDetailsSource(classFor('authenticationDetailsSource', WebAuthenticationDetailsSource))
 
-        requestMatcher(classFor('requestMatcher', AnyRequestMatcher))
+        Class requestMatcherClass = classFor('requestMatcher', SavedRequestMatcher)
+        requestMatcher(requestMatcherClass) {
+            // a class the application configures in its place need not have this property
+            if (SavedRequestMatcher.isAssignableFrom(requestMatcherClass)) {
+                ignoredPatterns = conf.requestCache.ignoredPatterns ?: []
+            }
+        }
 
         requestCache(classFor('requestCache', HttpSessionRequestCache)) {
             createSessionAllowed = conf.requestCache.createSession // true
@@ -1134,6 +1164,13 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         x509AuthenticationFailureHandler(NullAuthenticationFailureHandler)
         x509AuthenticationSuccessHandler(NullAuthenticationSuccessHandler)
 
+        // a value from application.properties or the command line is a string, and the filter has always been given it for
+        // Spring to convert to its primitive boolean property (true, on, yes and 1, with any letter case and surrounding space,
+        // are true; false, off, no and 0 are false, and anything else, a blank value included, is "Invalid boolean value"), so the
+        // entry point is decided by the same conversion to the primitive, not by Groovy truth or Boolean.parseBoolean
+        Object configuredContinue = conf.x509.continueFilterChainOnUnsuccessfulAuthentication
+        boolean continueFilterChain = configuredContinue == null ? true : (boolean) new SimpleTypeConverter().convertIfNecessary(configuredContinue, Boolean.TYPE)
+
         x509ProcessingFilter(classFor('x509ProcessingFilter', X509AuthenticationFilter)) {
             authenticationDetailsSource = ref('authenticationDetailsSource')
             authenticationFailureHandler = ref('x509AuthenticationFailureHandler')
@@ -1141,7 +1178,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             authenticationSuccessHandler = ref('x509AuthenticationSuccessHandler')
             principalExtractor = ref('x509PrincipalExtractor')
             checkForPrincipalChanges = conf.x509.checkForPrincipalChanges // false
-            continueFilterChainOnUnsuccessfulAuthentication = conf.x509.continueFilterChainOnUnsuccessfulAuthentication // true
+            continueFilterChainOnUnsuccessfulAuthentication = continueFilterChain // true
             invalidateSessionOnPrincipalChange = conf.x509.invalidateSessionOnPrincipalChange // true
         }
 
@@ -1160,29 +1197,107 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             throwExceptionWhenTokenRejected = conf.x509.throwExceptionWhenTokenRejected // false
         }
 
-        authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
+        // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
+        // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
+        // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
+        // the flag says, as Spring consults it only when a certificate was presented and rejected
+        if (continueFilterChain) {
+            // the login form entry point is defined as the default one is, under its own name, and Spring creates it when the entry
+            // point is first needed. If it cannot be created (a class of the application that does not take the login URL, a setter
+            // or the initialization that throws) the entry point is the class that is configured, or Http403ForbiddenEntryPoint,
+            // built without a constructor argument as it always was with X.509, so that an application that started with X.509
+            // still starts
+            String loginFormBean = LOGIN_FORM_ENTRY_POINT_BEAN
+            Class fallback = classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint)
+            configureLoginFormEntryPoint.delegate = delegate
+            configureLoginFormEntryPoint loginFormBean, conf
+            authenticationEntryPoint(LoginFormOrFallbackEntryPointFactoryBean) {
+                loginFormBeanName = loginFormBean
+                fallbackType = fallback
+            }
+        } else {
+            authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
+        }
+    }
+
+    private configureLoginFormEntryPoint = { String beanName, conf ->
+        Class entryPointType = classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint)
+        boolean lazyLoginForm = beanName == LOGIN_FORM_ENTRY_POINT_BEAN
+        "$beanName"(entryPointType, conf.auth.loginFormUrl) { bean ->
+            // '/login/auth'
+            ajaxLoginFormUrl = conf.auth.ajaxLoginFormUrl // '/login/authAjax'
+            forceHttps = conf.auth.forceHttps // false
+            useForward = conf.auth.useForward // false
+            portMapper = ref('portMapper')
+            redirectStrategy = ref('redirectStrategy')
+            if (lazyLoginForm) {
+                // created when the entry point asks for it, and never chosen by type next to it
+                bean.lazyInit = true
+                bean.autowireCandidate = false
+            }
+        }
     }
 
     private Class classFor(String beanName, Class defaultType) {
         beanTypeResolver.resolveType beanName, defaultType
     }
 
+    /**
+     * The default {@code passwordEncoder}. Its constructors overlap, so ahead-of-time processing cannot choose one for
+     * the reference a bean definition holds, and an application cannot build a native image.
+     *
+     * @since 9.0
+     */
+    static DelegatingPasswordEncoder delegatingPasswordEncoder(String algorithm, Map<String, PasswordEncoder> encoders) {
+        new DelegatingPasswordEncoder(algorithm, encoders)
+    }
+
+    /**
+     * The default {@code authenticationManager}. Its constructors overlap, so ahead-of-time processing cannot choose one
+     * for the list of references a bean definition holds, and an application cannot build a native image.
+     *
+     * @since 9.0
+     */
+    static ProviderManager providerManager(List<AuthenticationProvider> providers) {
+        new ProviderManager(providers)
+    }
+
+    /**
+     * The default {@code springSecurityFilterChainProxy}, whose constructors overlap as {@code ProviderManager}'s do.
+     *
+     * @since 9.0
+     */
+    static FilterChainProxy filterChainProxy(List<SecurityFilterChain> filterChains) {
+        new FilterChainProxy(filterChains)
+    }
+
     static Map<String, PasswordEncoder> idToPasswordEncoder(ConfigObject conf) {
+        passwordEncoders((boolean) conf.password.encodeHashAsBase64, (int) conf.password.hash.iterations,
+                (int) conf.password.bcrypt.logrounds)
+    }
+
+    /**
+     * The encoders {@code passwordEncoder} chooses between by id, as a bean created from plain values. Ahead-of-time
+     * processing cannot write out a bean definition that holds the encoders themselves, so an application with them in
+     * one cannot build a native image.
+     *
+     * @since 9.0
+     */
+    static Map<String, PasswordEncoder> passwordEncoders(boolean encodeHashAsBase64, int iterations, int bcryptLogRounds) {
 
         MessageDigestPasswordEncoder messageDigestPasswordEncoderMD5 = new MessageDigestPasswordEncoder(ENCODING_ID_MD5)
-        messageDigestPasswordEncoderMD5.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messageDigestPasswordEncoderMD5.iterations = conf.password.hash.iterations // 10000
+        messageDigestPasswordEncoderMD5.encodeHashAsBase64 = encodeHashAsBase64
+        messageDigestPasswordEncoderMD5.iterations = iterations
 
         MessageDigestPasswordEncoder messageDigestPasswordEncoderSHA1 = new MessageDigestPasswordEncoder(ENCODING_ID_SHA1)
-        messageDigestPasswordEncoderSHA1.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messageDigestPasswordEncoderSHA1.iterations = conf.password.hash.iterations // 10000
+        messageDigestPasswordEncoderSHA1.encodeHashAsBase64 = encodeHashAsBase64
+        messageDigestPasswordEncoderSHA1.iterations = iterations
 
         MessageDigestPasswordEncoder messageDigestPasswordEncoderSHA256 = new MessageDigestPasswordEncoder(ENCODING_IDSHA256)
-        messageDigestPasswordEncoderSHA256.encodeHashAsBase64 = conf.password.encodeHashAsBase64 // false
-        messageDigestPasswordEncoderSHA256.iterations = conf.password.hash.iterations // 10000
+        messageDigestPasswordEncoderSHA256.encodeHashAsBase64 = encodeHashAsBase64
+        messageDigestPasswordEncoderSHA256.iterations = iterations
 
-        int strength = conf.password.bcrypt.logrounds
-        [(ENCODING_ID_BCRYPT): new BCryptPasswordEncoder(strength),
+        [(ENCODING_ID_BCRYPT): new BCryptPasswordEncoder(bcryptLogRounds),
          (ENCODING_ID_LDAP): new LdapShaPasswordEncoder(),
          (ENCODING_ID_MD4): new Md4PasswordEncoder(),
          (ENCODING_ID_MD5): messageDigestPasswordEncoderMD5,

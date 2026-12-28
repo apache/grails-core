@@ -543,7 +543,7 @@ The admin controller will use the admin-specific template even if a non-namespac
 
 ====== Backward Compatibility
 
-This feature is **disabled by default** (`false`), ensuring complete backward compatibility. Existing applications will continue to work without any changes. Enable the feature only when you need namespace-specific scaffolded template support.
+This feature is **disabled by default** (`false`), ensuring complete backward compatibility. Existing applications will continue to work without any changes. Enable the feature only when you need namespace-specific scaffolded template support. The setting is listed with the other settings of this kind in link:upgrading.html#compatibilitySettings[Compatibility Settings].
 
 ===== 2.6 Enhanced Display Constraint with DisplayType Enum
 
@@ -913,5 +913,7 @@ other files are copied unchanged. `grails-app/conf` stays a resource directory o
 files as before, including the `spring/resources.groovy` of a plugin, which `processResources` of a plugin leaves out.
 `processResources` and the resources tasks of the test phases run again when the name or version of the project or the
 Grails version changes. Before, `processResources` could stay up to date and keep the old values in `application.yml`.
+Like `processResources` as of Grails 7.0.18, the resources tasks of the test phases read the tokens when they run, so
+they get the version that the build script sets, however early the build realizes them.
 
 No setting keeps the tokens: a test that expects them gets the values of the application instead.

@@ -198,7 +198,7 @@ class MultiTenantEventListenerSpec extends Specification {
         1 * query.eq('tenantId', ConnectionSource.DEFAULT)
     }
 
-    void "onApplicationEvent PreQueryEvent fails when the tenant resolver returns null"() {
+    void "onApplicationEvent PreQueryEvent fails instead of running unfiltered when the tenant resolver returns null"() {
         given:
         def tenantId = Mock(TenantId) { getName() >> 'tenantId'; getType() >> String }
         def entity = Mock(PersistentEntity) { isMultiTenant() >> true; getTenantId() >> tenantId }
@@ -356,7 +356,7 @@ class MultiTenantEventListenerSpec extends Specification {
         0 * entityAccess.setProperty('tenantId', 0L)
     }
 
-    void "onApplicationEvent PreInsertEvent fails when the tenant resolver returns null"() {
+    void "onApplicationEvent PreInsertEvent fails instead of keeping the tenant id of the entity when the tenant resolver returns null"() {
         given:
         def tenantId = Mock(TenantId) { getName() >> 'tenantId'; getType() >> String }
         def entity = Mock(PersistentEntity) { isMultiTenant() >> true; getTenantId() >> tenantId }
