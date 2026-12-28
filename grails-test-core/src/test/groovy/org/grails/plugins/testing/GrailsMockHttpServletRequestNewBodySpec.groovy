@@ -22,7 +22,11 @@ import spock.lang.Specification
 
 import grails.converters.JSON
 
-/** A test that sends a second body on the same request, as a feature making two calls does, is read that body. */
+/**
+ * A test that sends a second body on the same request, as a feature making two calls does, is read that body.
+ * XML bodies ({@code request.XML} and {@code XML.parse(request)}) are verified in {@code grails-xml},
+ * where the optional XML module is on the runtime classpath.
+ */
 class GrailsMockHttpServletRequestNewBodySpec extends Specification {
 
     GrailsMockHttpServletRequest request = new GrailsMockHttpServletRequest()
@@ -49,19 +53,6 @@ class GrailsMockHttpServletRequestNewBodySpec extends Specification {
 
         then:
         JSON.parse(request).name == 'second'
-    }
-
-    void 'new content drops the xml parsed from the old, here and in the request attribute XML.parse keeps it in'() {
-        given: 'xml parsed from the first body, as request.XML and XML.parse(request) keep it (grails-xml is optional here)'
-        request.@cachedXml = 'parsed from the first body'
-        request.setAttribute('org.codehaus.groovy.grails.CACHED_XML_REQUEST_CONTENT', 'parsed from the first body')
-
-        when:
-        request.xml = '<book><title>second</title></book>'
-
-        then:
-        request.@cachedXml == null
-        request.getAttribute('org.codehaus.groovy.grails.CACHED_XML_REQUEST_CONTENT') == null
     }
 
     void 'new content is what the input stream reads, after the first was read'() {
