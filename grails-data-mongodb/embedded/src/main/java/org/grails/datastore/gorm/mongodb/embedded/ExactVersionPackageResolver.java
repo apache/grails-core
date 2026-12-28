@@ -18,9 +18,12 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import de.flapdoodle.embed.mongo.distribution.Version;
 import de.flapdoodle.embed.mongo.packageresolver.Command;
@@ -34,20 +37,29 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Finds the download of an exact MongoDB version, also when the flapdoodle on the class path is
- * older than that version.
+ * Finds the download of an exact MongoDB version, including omitted patches and versions newer than
+ * the flapdoodle library on the class path.
  *
- * <p>Flapdoodle lists every release it can download, so one that came out later has no entry. MongoDB
- * names the downloads of a platform the same way from release to release, with only the version
- * changing, so the name is taken from the closest earlier release line flapdoodle has a download of
- * for this platform. Flapdoodle still recognises the platform, and downloads, caches and runs the
- * server.
+ * <p>Flapdoodle lists every release it can download, so an omitted patch or a release that came out
+ * later has no catalog entry. MongoDB names the downloads of a platform the same way across patches
+ * and releases, with only the version changing, so the platform-specific template is taken from the
+ * requested major/minor release line when available, and otherwise from the closest earlier release
+ * line flapdoodle has a download of for this platform. Flapdoodle still recognises the platform,
+ * and downloads, caches and runs the server.
  *
  * @since 9.0
  */
 final class ExactVersionPackageResolver implements PackageResolver {
 
     private static final Logger log = LoggerFactory.getLogger(ExactVersionPackageResolver.class);
+
+    private static final Comparator<Version.Main> CANDIDATE_ORDER =
+            Comparator.comparingInt((Version.Main line) -> numeric(line).major()).reversed()
+                    .thenComparing(Comparator.comparingInt((Version.Main line) -> numeric(line).minor()).reversed())
+                    .thenComparing(line -> numeric(line).build().isPresent())
+                    .thenComparing(Comparator.comparingInt((Version.Main line) -> numeric(line).patch()).reversed())
+                    .thenComparing(Comparator.comparing(
+                            (Version.Main line) -> numeric(line).build().orElse("")).reversed());
 
     private final PackageResolver known;
 
@@ -61,35 +73,57 @@ final class ExactVersionPackageResolver implements PackageResolver {
             return this.known.packageFor(distribution);
         }
         catch (IllegalArgumentException notListed) {
-            return packageNamedLikeAnEarlierLine(distribution, notListed);
+            return packageFromTemplate(distribution, notListed);
         }
     }
 
-    private Package packageNamedLikeAnEarlierLine(Distribution distribution, IllegalArgumentException notListed) {
+    private Package packageFromTemplate(Distribution distribution, IllegalArgumentException notListed) {
         String wanted = distribution.version().asInDownloadPath();
-        for (Version.Main line : linesBefore(wanted)) {
-            Package earlier;
+        for (Version.Main line : templateLinesFor(wanted)) {
+            Package template;
             try {
-                earlier = this.known.packageFor(Distribution.of(line, distribution.platform()));
+                template = this.known.packageFor(Distribution.of(line, distribution.platform()));
             }
             catch (IllegalArgumentException notForThisPlatform) {
                 continue;
             }
-            String url = earlier.url().replace(line.asInDownloadPath(), wanted);
+            String templateVersion = line.asInDownloadPath();
+            if (!template.url().contains(templateVersion)) {
+                continue;
+            }
+            String url = template.url().replace(templateVersion, wanted);
             log.info("Flapdoodle does not list MongoDB {}, so it is downloaded from {}, named after {}", wanted, url,
-                    line.asInDownloadPath());
-            return ImmutablePackage.copyOf(earlier).withUrl(url);
+                    templateVersion);
+            return ImmutablePackage.copyOf(template).withUrl(url);
         }
         throw notListed;
     }
 
-    /** The release lines flapdoodle has that are older than the version, the closest one first. */
-    private static List<Version.Main> linesBefore(String wanted) {
+    /**
+     * Candidate release lines in preference order: the requested major/minor line first (even when
+     * its representative patch is newer than the requested patch), followed by earlier release
+     * lines from newest to oldest.
+     */
+    private static List<Version.Main> templateLinesFor(String wanted) {
         NumericVersion version = NumericVersion.of(wanted);
-        return Arrays.stream(Version.Main.values())
-                .filter(line -> numeric(line).isOlder(version))
-                .sorted(Comparator.comparing(ExactVersionPackageResolver::numeric).reversed())
+        List<Version.Main> matching = Arrays.stream(Version.Main.values())
+                .filter(line -> compareMajorMinor(numeric(line), version) <= 0)
+                .sorted(CANDIDATE_ORDER)
                 .toList();
+        List<Version.Main> unique = new ArrayList<>(matching.size());
+        Set<String> seen = new HashSet<>();
+        seen.add(wanted);
+        for (Version.Main line : matching) {
+            if (seen.add(line.asInDownloadPath())) {
+                unique.add(line);
+            }
+        }
+        return unique;
+    }
+
+    private static int compareMajorMinor(NumericVersion left, NumericVersion right) {
+        int major = Integer.compare(left.major(), right.major());
+        return major != 0 ? major : Integer.compare(left.minor(), right.minor());
     }
 
     private static NumericVersion numeric(Version.Main line) {
@@ -97,3 +131,4 @@ final class ExactVersionPackageResolver implements PackageResolver {
     }
 
 }
+
