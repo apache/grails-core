@@ -42,6 +42,7 @@ import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.engine.spi.Status
 import org.hibernate.persister.entity.EntityPersister
+import org.hibernate.type.Type
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -80,6 +81,8 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
     void resetDirty(Object entity, EntityPersister persister, Session session) {
         if (canDirtyCheck(entity, persister, session)) {
             cast(entity).trackChanges()
+            // Hibernate calls this for every entity it loads, and the lookup below is only needed for embedded objects
+            if (!mayHaveEmbedded(persister)) return
             try {
                 PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity))
                 if (persistentEntity != null) {
@@ -91,6 +94,14 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
                 }
             }
         }
+    }
+
+    private static boolean mayHaveEmbedded(EntityPersister persister) {
+        if (persister == null) return true
+        for (Type type in persister.propertyTypes) {
+            if (type.isComponentType()) return true
+        }
+        false
     }
 
     private void resetDirtyEmbeddedObjects(PersistentEntity persistentEntity,

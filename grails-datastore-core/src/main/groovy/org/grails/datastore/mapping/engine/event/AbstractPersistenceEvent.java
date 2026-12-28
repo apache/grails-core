@@ -48,9 +48,9 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     private final PersistentEntity entity;
     private final Object entityObject;
-    private final EntityAccess entityAccess;
+    private volatile EntityAccess entityAccess;
     private boolean cancelled;
-    private List<String> excludedListenerNames = new ArrayList<>();
+    private List<String> excludedListenerNames;
     private Serializable nativeEvent;
 
     protected AbstractPersistenceEvent(final Datastore source, final PersistentEntity entity,
@@ -80,12 +80,6 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
         MappingContext mappingContext = source.getMappingContext();
         entityObject = mappingContext.getProxyHandler().unwrap(entity);
         this.entity = mappingContext.getPersistentEntity(entityObject.getClass().getName());
-        if (this.entity != null) {
-            this.entityAccess = mappingContext.createEntityAccess(this.entity, entityObject);
-        }
-        else {
-            this.entityAccess = null;
-        }
     }
 
     public Object getEntityObject() {
@@ -97,7 +91,14 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     }
 
     public EntityAccess getEntityAccess() {
-        return entityAccess;
+        EntityAccess access = this.entityAccess;
+        // Created on first use for an event built from an entity instance, as no listener of an event published for
+        // every loaded entity may ask for it. Only such an event has an entity and its instance without an access.
+        if (access == null && entity != null && entityObject != null) {
+            access = ((Datastore) getSource()).getMappingContext().createEntityAccess(entity, entityObject);
+            this.entityAccess = access;
+        }
+        return access;
     }
 
     public void cancel() {
@@ -109,11 +110,14 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     }
 
     public void addExcludedListenerName(final String name) {
+        if (excludedListenerNames == null) {
+            excludedListenerNames = new ArrayList<>();
+        }
         excludedListenerNames.add(name);
     }
 
     public boolean isListenerExcluded(final String name) {
-        return excludedListenerNames.contains(name);
+        return excludedListenerNames != null && excludedListenerNames.contains(name);
     }
 
     public void setNativeEvent(final Serializable nativeEvent) {

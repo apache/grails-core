@@ -1,0 +1,164 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.datastore.mapping.engine.event
+
+import org.springframework.context.ApplicationEvent
+import org.springframework.context.ApplicationListener
+import org.springframework.context.support.GenericApplicationContext
+import spock.lang.AutoCleanup
+import spock.lang.Specification
+
+import org.grails.datastore.mapping.core.Datastore
+import org.grails.datastore.mapping.engine.EntityAccess
+import org.grails.datastore.mapping.model.MappingContext
+import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.proxy.ProxyHandler
+
+class PersistenceLoadEventSpec extends Specification {
+
+    @AutoCleanup
+    GenericApplicationContext context = new GenericApplicationContext()
+
+    PersistentEntity persistentEntity = Stub()
+    MappingContext mappingContext = Mock()
+    Datastore datastore = Stub()
+
+    def setup() {
+        ProxyHandler proxyHandler = Stub {
+            unwrap(_) >> { List arguments -> arguments[0] }
+        }
+        mappingContext.proxyHandler >> proxyHandler
+        datastore.mappingContext >> mappingContext
+        context.refresh()
+    }
+
+    def 'the entity access of an event is created when it is first asked for'() {
+        given:
+        mappingContext.getPersistentEntity(String.name) >> persistentEntity
+        EntityAccess access = Stub()
+
+        when: 'the event is built'
+        def event = new PostLoadEvent(datastore, 'loaded')
+
+        then:
+        0 * mappingContext.createEntityAccess(_, _)
+        event.entity.is(persistentEntity)
+        event.entityObject == 'loaded'
+
+        when: 'the access is asked for twice'
+        def first = event.entityAccess
+        def second = event.entityAccess
+
+        then:
+        1 * mappingContext.createEntityAccess(persistentEntity, 'loaded') >> access
+        first.is(access)
+        second.is(access)
+    }
+
+    def 'an event for an object that is not an entity has no entity access'() {
+        when:
+        def event = new PreLoadEvent(datastore, 'loaded')
+
+        then:
+        event.entity == null
+        event.entityAccess == null
+        0 * mappingContext.createEntityAccess(_, _)
+    }
+
+    def 'an event built with an entity and no access has none'() {
+        when:
+        def event = new PreLoadEvent((Object) datastore, persistentEntity)
+
+        then:
+        event.entityAccess == null
+        0 * mappingContext.createEntityAccess(_, _)
+    }
+
+    def 'a listener is excluded only after its name is added'() {
+        given:
+        def event = new PreLoadEvent(datastore, 'loaded')
+
+        expect:
+        !event.isListenerExcluded('first')
+
+        when:
+        event.addExcludedListenerName('first')
+        event.addExcludedListenerName('second')
+
+        then:
+        event.isListenerExcluded('first')
+        event.isListenerExcluded('second')
+        !event.isListenerExcluded('third')
+    }
+
+    def 'load events report their own type to Spring'() {
+        expect:
+        new PreLoadEvent(datastore, 'loaded').resolvableType.resolve() == PreLoadEvent
+        new PostLoadEvent(datastore, 'loaded').resolvableType.resolve() == PostLoadEvent
+        new SubclassedPreLoadEvent(datastore, 'loaded').resolvableType.resolve() == SubclassedPreLoadEvent
+        new SubclassedPostLoadEvent(datastore, 'loaded').resolvableType.resolve() == SubclassedPostLoadEvent
+    }
+
+    def 'Spring delivers a load event to the listeners of its types'() {
+        given:
+        def all = new RecordingListener<AbstractPersistenceEvent>() { }
+        def preLoad = new RecordingListener<PreLoadEvent>() { }
+        def postLoad = new RecordingListener<PostLoadEvent>() { }
+        def subclassed = new RecordingListener<SubclassedPostLoadEvent>() { }
+        [all, preLoad, postLoad, subclassed].each { context.addApplicationListener(it) }
+        def events = [
+                new PreLoadEvent(datastore, 'loaded'),
+                new PostLoadEvent(datastore, 'loaded'),
+                new SubclassedPostLoadEvent(datastore, 'loaded')
+        ]
+
+        when:
+        events.each { context.publishEvent((ApplicationEvent) it) }
+
+        then:
+        all.received == events
+        preLoad.received == [events[0]]
+        postLoad.received == [events[1], events[2]]
+        subclassed.received == [events[2]]
+    }
+}
+
+abstract class RecordingListener<E extends ApplicationEvent> implements ApplicationListener<E> {
+
+    final List<E> received = []
+
+    @Override
+    void onApplicationEvent(E event) {
+        received << event
+    }
+}
+
+class SubclassedPreLoadEvent extends PreLoadEvent {
+
+    SubclassedPreLoadEvent(Datastore source, Object entity) {
+        super(source, entity)
+    }
+}
+
+class SubclassedPostLoadEvent extends PostLoadEvent {
+
+    SubclassedPostLoadEvent(Datastore source, Object entity) {
+        super(source, entity)
+    }
+}

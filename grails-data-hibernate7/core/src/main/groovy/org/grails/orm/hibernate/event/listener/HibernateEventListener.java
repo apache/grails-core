@@ -76,6 +76,9 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
     protected transient ConcurrentMap<SoftKey<Class<?>>, ClosureEventListener> eventListeners =
             new ConcurrentHashMap<>();
 
+    // Every loaded entity looks its listener up, and a SoftKey to look it up with would be allocated each time
+    private final transient ConcurrentMap<Class<?>, ClosureEventListener> listenersByClass = new ConcurrentHashMap<>();
+
     public HibernateEventListener(HibernateDatastore datastore) {
         super(datastore);
         HibernateConnectionSourceSettings settings =
@@ -232,9 +235,15 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
         if (entity == null) return null;
         Class<?> clazz = Hibernate.getClass(entity);
 
-        SoftKey<Class<?>> key = new SoftKey<>(clazz);
-        ClosureEventListener eventListener = eventListeners.get(key);
+        ClosureEventListener eventListener = listenersByClass.get(clazz);
         if (eventListener != null) {
+            return eventListener;
+        }
+
+        SoftKey<Class<?>> key = new SoftKey<>(clazz);
+        eventListener = eventListeners.get(key);
+        if (eventListener != null) {
+            listenersByClass.put(clazz, eventListener);
             return eventListener;
         }
 

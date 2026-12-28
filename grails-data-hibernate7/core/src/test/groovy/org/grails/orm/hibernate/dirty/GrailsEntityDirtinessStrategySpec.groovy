@@ -143,6 +143,63 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
         then:
         !book.hasChanged()
     }
+
+    def "resetDirty resets the embedded objects of an entity that has them"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.getCurrentSession()
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSBook)
+        def book = new DSBook(title: 'B1', embeddedProp: new DSEmbeddedEntity(name: 'E1'))
+        assert book.embeddedProp.hasChanged()
+
+        when:
+        strategy.resetDirty(book, persister, nativeSession)
+
+        then:
+        !book.hasChanged()
+        !book.embeddedProp.hasChanged()
+    }
+
+    def "resetDirty tracks changes of an entity without embedded objects"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.getCurrentSession()
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSEmbeddedEntity)
+        def entity = new DSEmbeddedEntity(name: 'E1')
+        assert entity.hasChanged()
+
+        when:
+        strategy.resetDirty(entity, persister, nativeSession)
+
+        then:
+        !entity.hasChanged()
+    }
+
+    def "a loaded entity and its embedded object start without changes"() {
+        given:
+        def id = new DSBook(title: 'B1', embeddedProp: new DSEmbeddedEntity(name: 'E1')).save(flush: true).id
+        sessionFactory.currentSession.clear()
+
+        when:
+        def book = DSBook.get(id)
+
+        then:
+        !book.hasChanged()
+        !book.embeddedProp.hasChanged()
+
+        when:
+        book.embeddedProp.name = 'E2'
+
+        then:
+        book.embeddedProp.hasChanged('name')
+
+        when:
+        sessionFactory.currentSession.flush()
+        sessionFactory.currentSession.clear()
+
+        then: 'the change to the embedded object alone is written'
+        DSBook.get(id).embeddedProp.name == 'E2'
+    }
 }
 
 @Entity

@@ -46,6 +46,27 @@ import org.hibernate.event.spi.EventSource
 
 class HibernateEventListenerSpec extends HibernateGormDatastoreSpec {
 
+    void setupSpec() {
+        manager.registerDomainClasses(LoadCallbackBook)
+    }
+
+    def "beforeLoad and afterLoad run for every entity that is loaded"() {
+        given:
+        3.times { new LoadCallbackBook(title: "Book $it").save(failOnError: true, flush: true) }
+        LoadCallbackBook.beforeLoads = 0
+        LoadCallbackBook.afterLoads = []
+
+        when: 'the same entity class is loaded again and again'
+        2.times {
+            sessionFactory.currentSession.clear()
+            LoadCallbackBook.list()
+        }
+
+        then:
+        LoadCallbackBook.beforeLoads == 6
+        LoadCallbackBook.afterLoads.sort() == ['Book 0', 'Book 0', 'Book 1', 'Book 1', 'Book 2', 'Book 2']
+    }
+
     class RecordingHibernateEventListener extends HibernateEventListener {
         boolean onMergeEventCalled = false
         boolean onPersistEventCalled = false
@@ -499,5 +520,21 @@ class CancellingHibernateEventListener extends HibernateEventListener {
     @Override
     protected boolean isValidSource(org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent event) {
         return true
+    }
+}
+
+@grails.gorm.annotation.Entity
+class LoadCallbackBook {
+    static int beforeLoads
+    static List<String> afterLoads = []
+
+    String title
+
+    def beforeLoad() {
+        beforeLoads++
+    }
+
+    def afterLoad() {
+        afterLoads << title
     }
 }

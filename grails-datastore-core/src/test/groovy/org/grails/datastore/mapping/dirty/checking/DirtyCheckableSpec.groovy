@@ -83,6 +83,145 @@ class DirtyCheckableSpec extends Specification {
 
     }
 
+    def 'an instance that only just started tracking has no changes'() {
+
+        given: 'a tracked instance'
+        def person = new Person(name: 'John Doe')
+        person.trackChanges()
+
+        expect:
+        !person.hasChanged()
+        !person.hasChanged('name')
+        person.listDirtyPropertyNames().isEmpty()
+        person.getOriginalValue('name') == null
+    }
+
+    def 'a change to one tracked instance is not seen by another'() {
+
+        given: 'two tracked instances without changes'
+        def first = new Person(name: 'First')
+        def second = new Person(name: 'Second')
+        first.trackChanges()
+        second.trackChanges()
+
+        when:
+        first.markDirty('name', 'Changed', 'First')
+
+        then:
+        first.listDirtyPropertyNames() == ['name']
+        first.getOriginalValue('name') == 'First'
+        !second.hasChanged()
+        second.listDirtyPropertyNames().isEmpty()
+    }
+
+    def 'marking a property without a new value records its current value'() {
+
+        given:
+        def person = new Person(name: 'John Doe')
+        person.trackChanges()
+
+        when:
+        person.markDirty('name')
+
+        then:
+        person.hasChanged('name')
+        !person.hasChanged('lastViewedPost')
+        person.getOriginalValue('name') == 'John Doe'
+    }
+
+    def 'an unchanged value leaves a tracked instance clean'() {
+
+        given:
+        def person = new Person(name: 'John Doe')
+        person.trackChanges()
+
+        when:
+        person.markDirty('name', 'John Doe')
+        person.markDirty('name', 'John Doe', 'John Doe')
+
+        then:
+        !person.hasChanged()
+    }
+
+    def 'marking a clean instance dirty marks every property, until one is marked'() {
+
+        given:
+        def person = new Person(name: 'John Doe')
+        person.trackChanges()
+
+        when:
+        person.markDirty()
+
+        then:
+        person.hasChanged()
+        person.hasChanged('name')
+        person.hasChanged('lastViewedPost')
+        person.listDirtyPropertyNames().isEmpty()
+
+        when:
+        person.markDirty('name')
+
+        then:
+        person.listDirtyPropertyNames() == ['name']
+        !person.hasChanged('lastViewedPost')
+    }
+
+    def 'tracking changes again discards the recorded ones'() {
+
+        given:
+        def person = new Person(name: 'John Doe')
+        person.trackChanges()
+        person.markDirty('name')
+
+        when:
+        person.trackChanges()
+
+        then:
+        !person.hasChanged()
+        person.listDirtyPropertyNames().isEmpty()
+    }
+
+    def 'instances synced while clean see the changes made through either of them'() {
+
+        given: 'a tracked instance synced with another, the way a proxy is with its target'
+        def target = new Person(name: 'John Doe')
+        def proxy = new Person(name: 'John Doe')
+        target.trackChanges()
+        target.syncChangedProperties(proxy)
+
+        expect:
+        !proxy.hasChanged()
+
+        when:
+        target.markDirty('name')
+
+        then:
+        proxy.listDirtyPropertyNames() == ['name']
+
+        when:
+        proxy.markDirty('lastViewedPost')
+
+        then:
+        target.listDirtyPropertyNames() == ['name', 'lastViewedPost']
+    }
+
+    def 'an instance that is not tracking records nothing'() {
+
+        given:
+        def person = new Person(name: 'John Doe')
+
+        when:
+        person.markDirty()
+        person.markDirty('name')
+        person.markDirty('name', 'Changed', 'John Doe')
+
+        then:
+        person.hasChanged()
+        person.hasChanged('name')
+        person.listDirtyPropertyNames().isEmpty()
+        person.getOriginalValue('name') == null
+    }
+
     void 'test that all DirtyCheckable trait methods are marked as Generated'() {
 
         expect: 'all DirtyCheckable methods are marked as Generated on implementation class'

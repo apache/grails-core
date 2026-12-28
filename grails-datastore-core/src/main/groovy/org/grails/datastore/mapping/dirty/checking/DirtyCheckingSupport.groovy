@@ -46,6 +46,14 @@ class DirtyCheckingSupport {
     public static final  Map DIRTY_CLASS_MARKER = [:].asImmutable()
 
     /**
+     * Used internally as the state of a tracked instance with no changes, so that starting to track changes
+     * allocates nothing. Do not use in user code
+     *
+     * @since 10.0
+     */
+    public static final Map CLEAN_CLASS_MARKER = [:].asImmutable()
+
+    /**
      * Checks whether associations are dirty
      *
      * @param session The session

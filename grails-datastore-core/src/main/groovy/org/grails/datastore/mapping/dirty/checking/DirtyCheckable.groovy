@@ -45,7 +45,8 @@ trait DirtyCheckable {
      */
     @Generated
     void trackChanges() {
-        $changedProperties = new LinkedHashMap<String, Object>()
+        // the map of changes is only created once there is a change to put in it
+        $changedProperties = DirtyCheckingSupport.CLEAN_CLASS_MARKER
     }
 
     /**
@@ -56,6 +57,10 @@ trait DirtyCheckable {
     @Generated
     void syncChangedProperties(Object o) {
         if (o instanceof DirtyCheckable) {
+            // both instances have to share one map, so that a change made through either is seen by both
+            if (DirtyCheckingSupport.CLEAN_CLASS_MARKER.is($changedProperties)) {
+                $changedProperties = new LinkedHashMap<String, Object>()
+            }
             o.trackChanges($changedProperties)
         }
     }
@@ -114,8 +119,9 @@ trait DirtyCheckable {
     @Generated
     void markDirty(String propertyName) {
         if ($changedProperties != null && !$changedProperties.containsKey(propertyName))  {
-            if (DirtyCheckingSupport.DIRTY_CLASS_MARKER.is($changedProperties)) {
-                trackChanges()
+            if (DirtyCheckingSupport.CLEAN_CLASS_MARKER.is($changedProperties) ||
+                    DirtyCheckingSupport.DIRTY_CLASS_MARKER.is($changedProperties)) {
+                $changedProperties = new LinkedHashMap<String, Object>()
             }
             $changedProperties.put(propertyName, ((GroovyObject) this).getProperty(propertyName))
         }
@@ -146,8 +152,9 @@ trait DirtyCheckable {
             if ((isNull && oldValue != null) ||
                     (!isNull && oldValue == null) ||
                     (!isNull && !newValue.equals(oldValue))) {
-                if (DirtyCheckingSupport.DIRTY_CLASS_MARKER.is($changedProperties)) {
-                    trackChanges()
+                if (DirtyCheckingSupport.CLEAN_CLASS_MARKER.is($changedProperties) ||
+                        DirtyCheckingSupport.DIRTY_CLASS_MARKER.is($changedProperties)) {
+                    $changedProperties = new LinkedHashMap<String, Object>()
                 }
                 $changedProperties.put(propertyName, oldValue)
             }
