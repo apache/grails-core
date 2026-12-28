@@ -1649,6 +1649,23 @@ When the application runs in an embedded server, the Spring Security plugin now 
 [[grails-7-0-19]]
 === Grails 7.0.19
 
+==== Saving a detached MongoDB instance with an assigned identifier
+
+With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:
+
+* An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
+* A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before, because its tenants share a collection.
+* Saving a detached instance inside `withDatabase` or `withCollection`, or after `useDatabase` or `useCollection`, inserts it, as before. Under another tenant with a database per tenant, it updates the row with its identifier and version there, and inserts it where there is none.
+* An entity with `version false` or an unacknowledged write concern is inserted, as before.
+
+An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`.
+
+With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+
+* An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+* An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+* When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
 ==== In-memory datastore: a block on an association that is mapped under another key
 
 With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 7.0.19 it reads the association under the key of its mapping, as any other property is read.
@@ -1765,6 +1782,16 @@ larger number needs no workaround for a criteria. A page of a `where` query or a
 A comparison in a `where` query that names an alias of a class, such as `def t = Team`, is written inside an `exists(...)` subquery when a path of the alias that follows an association to its identifier is on the right: `exists(Club.where { id == t.club.id })` compares the identifier of the queried class with the identifier of the association of the alias. With the alias on the left, such as `t.name == name` or `t.club.id == id`, the query reads as it did in 7.0.x, which leaves the comparison out, so write the alias on the right. The path on the right is not written in a `notExists`, `inList`, `notIn` or aggregate subquery, including one nested in `exists`, for another property of the association (`name == t.club.name`), through a collection (`t.players.id`), or through an alias spelled like the root that a subquery generates for itself (`Team_alias`): there the query fails when it is built, with a `MissingPropertyException`, as in 7.0.x. A path through a collection that ends in `id` fails when the query runs, with a `QueryException`. A comparison of such a path on the right with a local variable used to be left out of the query without a message, so the query returned more rows, and with a literal it used to fail when the query ran. Both now stop compilation with `Cannot write the comparison`. A variable declared inside the closure with the name of a property, such as `def id = 2L`, is a local variable and is no longer taken for the property in that comparison. An alias of a property, `def c = club`, is written on the association as it always was. A dynamic finder on a query that compares with such a path, as in `findAllByNameLike`, fails with a `HibernateException`; use `list()`, `count()` or a page.
 
 Search the `where` queries that declare an alias (`def t = Team`) for a comparison against a local variable or another expression, and compare with a property of the queried class or write the condition in a subquery.
+
+==== Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
+
+These calls on Hibernate 5 failed. Each now does what it asks:
+
+* Sorting a domain class with a composite id by one of the properties of the id threw a `NullPointerException`; it sorts now (issue https://github.com/apache/grails-core/issues/14451[#14451]).
+* A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort.
+* A sort by a property of an association, in a string or a map, on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `IllegalArgumentException: Unexpected: class is not a domain class`. It now looks up the datastore of the class when a sort needs the mapping, and gives what the criteria builder of the class gives for the same call: the `grails.gorm.leftJoinAssociationSort` setting and the join type of the `fetch` argument apply, and a fetched collection comes back with its elements once. A class that GORM does not know, and the session factory of a tenant with `SCHEMA` multi-tenancy, still throw.
+
+To keep the earlier result of these calls there is nothing to keep: they threw or failed.
 
 ==== Bulk deleteAll and updateAll reject max and offset
 

@@ -1047,6 +1047,17 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A detached MongoDB instance with an assigned id is updated
+
+- With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or an unacknowledged write concern behaves as before.
+- A versioned instance whose row was changed throws `OptimisticLockingException`. Setting `version` in application code is not supported.
+- A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before.
+- A detached instance saved inside `withDatabase` / `withCollection`, or after `useDatabase` / `useCollection`, is inserted, as before. Under another tenant with a database per tenant, it updates the row there, or is inserted where there is none.
+- With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+  - An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+  - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+  - When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
 ## In-memory datastore: a block on an association that is mapped under another key
 
 An association block in a criteria query on the in-memory datastore, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored it under another key, as in `static mapping = { holder key: 'stored_holder' }`. As of 7.0.19 it reads it under the key of its mapping, and returns the owners the block matches.
@@ -1122,6 +1133,11 @@ With Hibernate 5, the `totalCount` of a paged criteria result that uses a `group
 A comparison that names an alias of a class (`def t = Team`) is written inside an `exists(...)` subquery when a path of the alias that follows an association to its identifier is on the right, as in `exists(Club.where { id == t.club.id })`. With the alias on the left (`t.name == name`, `t.club.id == id`) the query reads as in 7.0.x, which leaves the comparison out, so write the alias on the right. The path on the right is not written in `notExists`, `inList`, `notIn` or aggregate subqueries, including one nested in `exists`, for another property of the association (`name == t.club.name`), through a collection (`t.players.id`), or through an alias spelled like a generated subquery root (`Team_alias`): there the query fails with a `MissingPropertyException`, as in 7.0.x. A path through a collection that ends in `id` fails when the query runs, with a `QueryException`. A path on the right compared with a local variable or a literal now stops compilation with `Cannot write the comparison`; a local variable named like a property (`def id = 2L`) is no longer taken for the property. An alias of a property (`def c = club`) is written on the association as it always was. A dynamic finder on a query that compares with such a path fails with a `HibernateException`; use `list()`, `count()` or a page.
 
 - Search the `where` queries that declare an alias for a comparison of an alias path with a local variable, and compare with a property of the queried class or move the condition into a subquery.
+
+## GORM for Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
+
+- Sorting a domain class with a composite id by a property of the id threw a `NullPointerException` and now sorts (issue #14451). A default `sort` of a `hasMany` that names a property the associated entity lacks failed at startup with a `NullPointerException` and now fails with a message that names the association and the sort. A sort by a property of an association on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `Unexpected: class is not a domain class` and now gives what the criteria builder of the class gives for the same call (the datastore of the class is looked up when a sort needs it, so `grails.gorm.leftJoinAssociationSort` and the join type of the `fetch` argument apply). A class that GORM does not know, and the session factory of a tenant with `SCHEMA` multi-tenancy, still throw.
+- No call that worked before changes its result, so there is nothing to search for or to keep.
 
 ## GORM for Hibernate: deleteAll and updateAll reject max and offset
 
