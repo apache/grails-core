@@ -1047,6 +1047,19 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## In-memory datastore: a block on an association that is mapped under another key
+
+An association block in a criteria query on the in-memory datastore, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored it under another key, as in `static mapping = { holder key: 'stored_holder' }`. As of 7.0.19 it reads it under the key of its mapping, and returns the owners the block matches.
+
+- Before and after, with two owners whose holders are named `h1` and `h2`: `Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label` was `[]` and is `['o1']`.
+- Search the unit tests for association blocks on an association that has a `key` in its mapping. A test that expected no owners, and passed for that reason, now finds them.
+- A query on associations without a `key` in their mapping, and an owner without a holder, give the same results as before. No setting restores the earlier results.
+- In a block on any association, `ilike` no longer throws when the property of the associated entity is null or not a string.
+- A negated block, such as `holder { not { eq('name', 'h1') } }`, on an association with a `key` returned every owner. It now leaves out the matching ones, so a test on such a block may get fewer owners.
+- On the other side of a `hasOne` whose child maps the property under a `key`, a child linked or moved to another parent only by saving the parent may keep its old stored key. An association block now answers from that key, as `findAllBy` does.
+- Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
+- A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
+
 ## `length` on the id in `MappingBuilder.orm`
 
 With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBuilder.orm` was ignored, so the id column was created with the default length of 255. As of 7.0.19 the length sizes the id column, as it does in a `mapping` closure, and the foreign key columns that refer to the entity get it too.
@@ -1070,6 +1083,16 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 - A `hasOne` keeps the message of Hibernate, `persistent class not known`.
 - Make the target entity `MultiTenant`, map it on every tenant schema with `datasource 'ALL'` or by naming each schema, or use the `DISCRIMINATOR` mode.
 
+## GORM: a cascadeValidate that names no mode is refused when the mapping is read
+
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of 7.0.19, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. This holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`.
+
+- Search domain classes, `grails.gorm.default.mapping` and shared mapping blocks for `cascadeValidate`.
+- On an association, `validate()` used to fail with `No enum constant ...CascadeValidateType.TRUE` when validation reached it. Such an application now fails at startup instead.
+- Where validation never reached the value, the application ran and now fails to start: a to-one that was null at every validation, an entity never validated or validated with `deepValidate: false`, and the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
+- A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
+- Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
+
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
 - **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
@@ -1078,6 +1101,14 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
 
+## GORM for Hibernate: the total of a grouped paged criteria counts the groups
+
+With Hibernate 5, the `totalCount` of a paged criteria result that uses a `groupProperty` projection, as in `Item.createCriteria().list(max: 10) { projections { groupProperty('city') } }`, was the number of rows before grouping, so a page of 3 groups from 6 rows reported a total of 6. As of 7.0.19 the total is the number of groups, as the page it belongs to is. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that 7.0.x gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
+
+- Search for `groupProperty` in criteria that are paged with `max` or `offset` and whose `totalCount` is read, in a controller, a view or a pagination tag.
+- Code that paged through the result by `totalCount` now stops after the last group, and code that worked around the larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there.
+- Code that needs the old ungrouped row count has to obtain it separately, with a second criteria that has the same restrictions and `projections { rowCount() }` instead of the grouping projection.
+
 ## GORM for Hibernate: deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detached criteria run one `delete` or `update` statement that has no row limit. A query that carried `max` or an `offset` other than 0 wrote to every matching row, so `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them. As of 7.0.19 `deleteAll()` and `updateAll(Map)` throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
@@ -1085,6 +1116,7 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Search for `deleteAll` and `updateAll` on queries that also call `max` or `offset`, in where queries, detached criteria and dynamic finders that build one.
 - To write every matching row, as before, call `deleteAll()` or `updateAll(Map)` on the query before `max` or `offset` is applied to it.
 - To limit the rows written, select the ids first with the limit on that query, then write by id: `def ids = Person.where { age > 18 }.max(2).property('id').list()` and `Person.where { id in ids }.deleteAll()`.
+
 ## JAXB 4.0.10: DOCTYPE declarations and numbers that do not fit their type
 
 Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document that it parses itself, and leaves a number that does not fit its type unset without an exception. Grails reads XML requests with `XmlSlurper`, and Hibernate 5 reads its mapping and configuration files with a parser of its own, so neither is affected.
@@ -1107,6 +1139,13 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 
 - A right join that `select`, `join` or `fetchMode` replaces, as in `join('club', JoinType.RIGHT)` followed by `select('club')`, is now also the join of the `order` of a criteria query, and of the sort of a where query or a detached criteria, by a property of the association, in both modes of `grails.gorm.leftJoinAssociationSort`: the query lists a `null` row for each club without a team and leaves out the teams without a club, and the `totalCount` of a paged list counts those rows. In 7.0.18 the `order` used an inner join without the setting, and the `order` and the sort used the left join of the sort with it. With the setting, the associations before the right join on the path are joined with an inner join, also when a left join is requested for them, and a collection among them, as `members` in `members.contract.name`, is not fetched through that join, so it is left to be read and holds all of its elements, also when the query fetches it (`join('members')`) or requests a left join for it or a path through it (`join('members', JoinType.LEFT)`, `join('members.badge', JoinType.LEFT)`), where 7.0.18 fetched it, with all of its elements, through the left join of the sort. A criteria query joins as in 7.0.18, without the right join, for the `sort` argument of `list`, for an `order` after a left join of such a collection that it already has and asks to fetch (`createAlias('members', 'm', CriteriaSpecification.LEFT_JOIN)` with `join('members')`, or `list(sort: 'members.name')` with `join('members', JoinType.LEFT)`), and for an `order` through associations that the `sort` argument joins first, which it does when a left join is requested for its first association or a path through it (`order('team.club.name')` with `list(sort: 'team.club.id')` and `join('team', JoinType.LEFT)`). Search for orders and sorts through an association that requests `JoinType.RIGHT` and then a fetch mode for it.
 - An `order('club.id')` reads the foreign key of the team and makes no join, so it does not use the right join, while a where query or detached criteria sorted by `club.id` does. Without the setting, a where query or detached criteria sorted by the identifier of an association further along the path whose foreign key the association before it holds, as `members.contract.id` when the member holds the foreign key of its contract, reads that foreign key and lists no `null` row, while `order('members.contract.id')` uses the right join; with the setting, both use it. An association whose foreign key the associated class holds, as one declared with `hasOne`, is joined for an order or a sort by its identifier as for any other of its properties, so both use the right join in both modes. A collection is joined for an order or a sort as when no join type is requested for it.
+
+## Spring Security: a remember-me login is redirected only for a GET page request
+
+- A request that logs in through the remember-me cookie was handed to the authentication success handler, which redirected it and stopped the filter chain, so a POST, PUT, PATCH, DELETE, HEAD or Ajax request became a GET or the Ajax success URL and its action never ran. The request for the login form (`auth.loginFormUrl`, compared by its path) was redirected as well, which bounced a remembered user between it and the page that needed a full login.
+- Now only a GET that is not an Ajax call and not the request for the login form is redirected. Any other request goes on down the filter chain as the remembered user, so it reaches its action if the access rules allow that user, and the filter saves nothing in the request cache for it.
+- The success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication` behaves as it did, with or without `super`.
+- Search for a custom `authenticationSuccessHandler` that relied on a remember-me login of a non-GET or Ajax request: it is not called for such a request now. Override `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, for logic that such a login needs.
 
 
 # After the Upgrade
