@@ -26,7 +26,6 @@ import org.hibernate.Session
 import org.hibernate.dialect.H2Dialect
 import spock.lang.AutoCleanup
 import spock.lang.Issue
-import spock.lang.PendingFeature
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -194,10 +193,8 @@ class RequestedJoinTenantConnectionSpec extends Specification {
     /**
      * A sorted {@code findWhere} or {@code findAllWhere} on the default connection reads the default connection while a
      * DATABASE tenant is bound, as the same call without a sort does, and as GORM for Hibernate 5 does with and without
-     * a sort. Hibernate 7 runs the sorted call on the session of the tenant: it reads the book of the tenant connection,
-     * and inside a transaction of the default connection it fails with a {@code TransactionRequiredException}.
+     * a sort. On 8.0.x, Hibernate 7 runs the sorted call on the session of the tenant.
      */
-    @PendingFeature
     @Issue('https://github.com/apache/grails-core/issues/17336')
     @Unroll
     void 'explicit default sorted #method with transaction=#transactional and tenant scope reads the default connection'() {
@@ -233,13 +230,9 @@ class RequestedJoinTenantConnectionSpec extends Specification {
     /**
      * A sorted {@code findWhere} or {@code findAllWhere} with a join type for the author on the default connection reads
      * the default connection while a DATABASE tenant is bound, as GORM for Hibernate 5 does with and without a sort and
-     * a join type. Hibernate 7 runs the sorted call on the session of the tenant with a join type as well, as it runs
-     * the sorted call without one (the pending feature above) and as on 8.0.x (847e06d5f92): it reads the book of the
-     * tenant connection, and inside a transaction of the default connection it fails with a
-     * {@code TransactionRequiredException}. The same call without a sort reads the default connection (the first
-     * feature of {@code findWhere} above).
+     * a join type, and as the sorted call without a join type does (the feature above). On 8.0.x, Hibernate 7 runs the
+     * sorted call on the session of the tenant with a join type as well.
      */
-    @PendingFeature
     @Issue('https://github.com/apache/grails-core/issues/17336')
     @Unroll
     void 'explicit default sorted #method with a join type, transaction=#transactional and tenant scope reads the default connection'() {

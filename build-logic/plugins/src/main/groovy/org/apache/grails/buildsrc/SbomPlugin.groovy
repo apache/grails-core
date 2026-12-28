@@ -123,25 +123,11 @@ class SbomPlugin implements Plugin<Project> {
             'pkg:maven/org.antlr/ST4@4.3.4?type=jar'                          : 'BSD-3-Clause',
             'pkg:maven/org.antlr/antlr-runtime@3.5.3?type=jar'                : 'BSD-3-Clause',
             // mongo-java-server declares only "The BSD License" so it maps to BSD-4-Clause for the same
-            // reason as the org.jline group below. https://github.com/bwaldvogel/mongo-java-server/blob/main/LICENSE
+            // reason as the org.jline group in forcedLicenseFor. https://github.com/bwaldvogel/mongo-java-server/blob/main/LICENSE
             // has three numbered clauses and no advertising clause, making it BSD-3-Clause.
             'pkg:maven/de.bwaldvogel/mongo-java-server@1.47.0?type=jar'       : 'BSD-3-Clause',
             'pkg:maven/de.bwaldvogel/mongo-java-server-core@1.47.0?type=jar'  : 'BSD-3-Clause',
             'pkg:maven/de.bwaldvogel/mongo-java-server-memory-backend@1.47.0?type=jar': 'BSD-3-Clause',
-            // The whole org.jline group declares "The BSD License", which maps incorrectly because of
-            // https://github.com/CycloneDX/cyclonedx-core-java/issues/205 - the POMs point at BSD-3-Clause.
-            // jline.version tracks the JLine version Groovy ships, so every module resolves to one version.
-            'pkg:maven/org.jline/jansi@3.30.16?type=jar'                       : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline@3.30.16?type=jar'                       : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-builtins@3.30.16?type=jar'              : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-console@3.30.16?type=jar'               : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-native@3.30.16?type=jar'                : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-reader@3.30.16?type=jar'                : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-style@3.30.16?type=jar'                 : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-terminal@3.30.16?type=jar'              : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-terminal-jansi@3.30.16?type=jar'        : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-terminal-jna@3.30.16?type=jar'          : 'BSD-3-Clause',
-            'pkg:maven/org.jline/jline-terminal-jni@3.30.16?type=jar'          : 'BSD-3-Clause',
             'pkg:maven/org.jruby/jzlib@1.1.5?type=jar'                        : 'BSD-3-Clause', // https://web.archive.org/web/20240822213507/http://www.jcraft.com/jzlib/LICENSE.txt shows it's a 3 clause
             'pkg:maven/org.liquibase.ext/liquibase-hibernate5@4.27.0?type=jar': 'Apache-2.0', // maps incorrectly because of https://github.com/liquibase/liquibase/issues/2445 & the base pom does not define a license
             'pkg:maven/org.json/json@20260814?type=jar'                       : 'Public-Domain', // required due to jedis, https://issues.apache.org/jira/browse/LEGAL-666 approves this usage
@@ -151,6 +137,19 @@ class SbomPlugin implements Plugin<Project> {
             'pkg:maven/org.bouncycastle/bcutil-jdk18on@1.84?type=jar'         : 'MIT',
     ]
 
+    private static String forcedLicenseFor(String bomRef) {
+        if (LICENSE_MAPPING.containsKey(bomRef)) {
+            return LICENSE_MAPPING[bomRef]
+        }
+        // The whole org.jline group declares "The BSD License", which CycloneDX misreports as BSD-4-Clause
+        // (cyclonedx-core-java#205); JLine 4's LICENSE.txt confirms BSD-3-Clause. jline.version tracks the
+        // JLine version Groovy 6 ships, so every module resolves to one JLine 4 version, and this is
+        // limited to that org.jline Maven jar family.
+        if (bomRef.matches('pkg:maven/org\\.jline/[^/@?]+@4\\.[^?]+\\?type=jar')) {
+            return 'BSD-3-Clause'
+        }
+        null
+    }
     // cyclonedx-core-java gives a license only its name when it cannot tell the SPDX id from the POM. These names
     // say which license they are, so the id is looked up and the license checked against PREFERRED_LICENSES and
     // LICENSE_EXCEPTIONS like one that comes with its id.
@@ -337,7 +336,7 @@ class SbomPlugin implements Plugin<Project> {
                         comps.each { c ->
                             // .licenses => choose a license that is compatible with ASF policy if multiple licensed,
                             // or apply the license mapping to a dependency whose license cyclonedx could not read
-                            if (c instanceof Map && ((c.licenses instanceof List && !(c.licenses as List).empty) || LICENSE_MAPPING.containsKey(c['bom-ref'] as String))) {
+                            if (c instanceof Map && ((c.licenses instanceof List && !(c.licenses as List).empty) || forcedLicenseFor(c['bom-ref'] as String))) {
                                 def chosen = pickLicense(logger, projectName, sbomComponent.get(), c['bom-ref'] as String, (c.licenses ?: []) as List)
                                 if (chosen != null) {
                                     c.licenses = [chosen]
@@ -496,10 +495,10 @@ class SbomPlugin implements Plugin<Project> {
         }
 
         logger.info('Picking license for {} from {} choices', bomRef, licenseChoices.size())
-        if (LICENSE_MAPPING.containsKey(bomRef)) {
+        def licenseId = forcedLicenseFor(bomRef)
+        if (licenseId) {
             // There are several reasons that cyclone will get the license wrong, usually due to upstream not publishing information or publishing it incorrectly
             // see the licenseMapping map above for details
-            def licenseId = LICENSE_MAPPING[bomRef]
             logger.info('Forcing license for {} to {}', bomRef, licenseId)
 
             def licenseBlock = LICENSES[licenseId]

@@ -30,6 +30,7 @@ import org.apache.grails.gradle.common.PropertyFileUtils
 import org.apache.tools.ant.filters.EscapeUnicode
 import org.apache.tools.ant.filters.ReplaceTokens
 import org.gradle.api.DefaultTask
+import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
@@ -105,6 +106,8 @@ import javax.inject.Inject
 class GrailsGradlePlugin implements Plugin<Project> {
 
     private static final String NATIVE_IMAGE_PLUGIN = 'org.graalvm.buildtools.native'
+    private static final String NATIVE_IMAGE_NEEDS_INDY = 'A native image needs every Groovy class compiled with ' +
+            'invokedynamic: a classic call site defines a class at run time, which a native image cannot do. '
 
     /** The plugin that compiles the pages, which are half of what a native image has to be told about. */
     private static final String GSP_PLUGIN = 'org.apache.grails.gradle.grails-gsp'
@@ -112,6 +115,8 @@ class GrailsGradlePlugin implements Plugin<Project> {
     private static final String SPRING_BOOT_PLUGIN = 'org.springframework.boot'
 
     private static final String ASSET_PIPELINE_PLUGIN = 'cloud.wondrify.asset-pipeline'
+
+    private static final String WAR_PLUGIN = 'war'
 
     private static final int TRAINING_PORT = 18080
 
@@ -122,6 +127,12 @@ class GrailsGradlePlugin implements Plugin<Project> {
 
     private static final String CLI_PID_FILE_PROPERTY = 'grails.cli.pid.file'
     private static final String RUN_APP_PID_FILE_NAME = 'run-app.pid'
+
+    /** The Gradle property prefix of the query-tail capture settings handed to forked JVMs, {@code -Pgrails.gorm.queryTail.enabled}. */
+    private static final String QUERY_TAIL_PROPERTY_PREFIX = 'grails.gorm.queryTail.'
+
+    /** The switch that turns query-tail capture on, which a Gradle property given without a value sets. */
+    private static final String QUERY_TAIL_ENABLED = QUERY_TAIL_PROPERTY_PREFIX + 'enabled'
 
     /**
      * A {@code configurationScript} configured on a GroovyCompile task, keyed by compile task name
@@ -286,11 +297,14 @@ class GrailsGradlePlugin implements Plugin<Project> {
         // Configure indy and log status after evaluation so user's grails { } block has been applied
         GrailsExtension grailsExtension = project.extensions.findByType(GrailsExtension)
         project.afterEvaluate {
-            boolean indyEnabled = grailsExtension.indy.getOrElse(false)
+            Boolean indy = grailsExtension.indy.getOrNull()
             Boolean preserveParameterNames = grailsExtension.preserveParameterNames.getOrNull()
 
             project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
-                c.groovyOptions.optimizationOptions.indy = indyEnabled
+                // unset leaves the task at the Groovy compiler's own default, invokedynamic
+                if (indy != null) {
+                    c.groovyOptions.optimizationOptions.indy = indy
+                }
 
                 if (preserveParameterNames != null) {
                     project.logger.info('Grails: Configuring Groovy compilation to preserve parameter names: {}', preserveParameterNames)
@@ -298,9 +312,14 @@ class GrailsGradlePlugin implements Plugin<Project> {
                 }
             }
 
-            if (!indyEnabled) {
-                project.logger.info('Grails: Groovy invokedynamic (indy) is disabled to improve performance (see issue #15293).')
-                project.logger.info('        To enable invokedynamic: grails { indy = true } in build.gradle')
+            if (indy == null) {
+                project.logger.info("Grails: Groovy invokedynamic (indy) is left at the Groovy compiler's default.")
+                project.logger.info('        To compile classic call sites: grails { indy = false } in build.gradle')
+            } else if (indy) {
+                project.logger.info('Grails: Groovy invokedynamic (indy) is enabled.')
+            } else {
+                project.logger.info('Grails: Groovy invokedynamic (indy) is disabled.')
+                project.logger.info('        Non-indy Groovy 6 builds need org.apache.groovy:groovy-callsite on the classpath: declare it as a dependency.')
             }
         }
     }
@@ -1061,6 +1080,10 @@ ${importStatements}
             // path relative to the project, not its name, so that two instances of one checkout have one each
             task.jvmArgumentProviders.add(new GrailsProjectOutputDirProvider(BuildSettings.PROJECT_TARGET_DIR,
                     project.projectDir, project.layout.buildDirectory, task.systemProperties))
+            // query-tail capture settings given as Gradle properties reach every forked application and test
+            // JVM under their own names: ./gradlew bootRun -Pgrails.gorm.queryTail.enabled
+            task.jvmArgumentProviders.add(new GrailsPropertyArgumentProvider(
+                    project.providers.gradlePropertiesPrefixedBy(QUERY_TAIL_PROPERTY_PREFIX), [QUERY_TAIL_ENABLED]))
             task.systemProperty(Environment.KEY, defaultGrailsEnv)
             task.systemProperty(Environment.FULL_STACKTRACE, System.getProperty(Environment.FULL_STACKTRACE) ?: '')
             if (task.minHeapSize == null) {
@@ -1084,6 +1107,23 @@ ${importStatements}
 
         String grailsEnvSystemProperty = System.getProperty(Environment.KEY)
         tasks.withType(Test).configureEach(systemPropertyConfigurer.curry(grailsEnvSystemProperty ?: Environment.TEST.getName()))
+        // the test JVMs of one build capture to one query-tail run, however capture is enabled: a later one appends
+        // rather than truncates
+        Provider<GrailsQueryTailRun> queryTailRun = project.gradle.sharedServices.registerIfAbsent('grailsQueryTailRun', GrailsQueryTailRun) { }
+        Provider<Map<String, String>> queryTailSettings = project.providers.gradlePropertiesPrefixedBy(QUERY_TAIL_PROPERTY_PREFIX)
+        // a bare flag is passed as true; any other value is read as the application binds it
+        Provider<Boolean> queryTailCapturing = queryTailSettings.map { Map<String, String> settings ->
+            String enabled = settings.get(QUERY_TAIL_ENABLED)?.trim()?.toLowerCase(Locale.ROOT)
+            enabled != null && (enabled.isEmpty() || enabled in ['true', 'on', 'yes', '1'])
+        }
+        tasks.withType(Test).configureEach { Test task ->
+            task.usesService(queryTailRun)
+            task.jvmArgumentProviders.add(new GrailsQueryTailRunProvider(queryTailSettings, queryTailRun))
+            // what the tests capture is written only as they run, so a result taken from the build cache, or kept from
+            // an earlier build, would leave the capture without them
+            task.outputs.cacheIf('query-tail capture is not requested') { !queryTailCapturing.get() }
+            task.outputs.upToDateWhen { !queryTailCapturing.get() }
+        }
         tasks.withType(JavaExec).configureEach(systemPropertyConfigurer.curry(grailsEnvSystemProperty ?: Environment.DEVELOPMENT.getName()))
 
         configureToolchainForForkTasks(project)
@@ -1133,17 +1173,66 @@ ${importStatements}
      * What a Grails application needs of a native image that an image cannot work out for itself.
      *
      * <p>Applications resolve calls through invokedynamic here, because the classic call site
-     * defines a class as it runs and an image has no way to define one. The framework has to be
-     * built the same way. This is a convention, so an application that has said otherwise keeps
-     * what it said.</p>
+     * defines a class as it runs and an image has no way to define one. The framework is built the
+     * same way. This is a convention, which the plugin applies to every Groovy compile task after
+     * the build script has run; an application that sets {@code grails { indy = false }} itself
+     * fails the build as soon as it is evaluated, with the reason, rather than building an image
+     * that fails on its first dynamic call. A build script can still reach a compile task after
+     * the plugin does, for example from its own {@code afterEvaluate}, so each compile task also
+     * checks its own option as it starts.</p>
      *
      * <p>Nothing here runs unless the application applies GraalVM's plugin, which is what asks for
      * an image in the first place. An application that never builds one is untouched.</p>
      */
+    /**
+     * Refuses to compile classic call sites in a project that builds a native image. Reads the
+     * live {@code indy} optimization option directly from {@code task} whenever it is a
+     * {@link GroovyCompile} (including under the configuration cache and when forwarded to another
+     * {@link GroovyCompile}), and falls back to the captured {@code Provider<Boolean>} and source
+     * task path when forwarded to a non-{@link GroovyCompile} wrapper task.
+     */
+    @CompileStatic
+    private static class VerifyNativeImageIndy implements Action<Task> {
+
+        private final Provider<Boolean> indyDisabled
+        private final String sourceTaskPath
+
+        VerifyNativeImageIndy(Provider<Boolean> indyDisabled, String sourceTaskPath) {
+            this.indyDisabled = indyDisabled
+            this.sourceTaskPath = sourceTaskPath
+        }
+
+        @Override
+        void execute(Task task) {
+            boolean classicCallSites = task instanceof GroovyCompile
+                    ? ((GroovyCompile) task).groovyOptions.optimizationOptions.get('indy') == Boolean.FALSE
+                    : Boolean.TRUE == indyDisabled?.getOrNull()
+            if (classicCallSites) {
+                String offendingTaskPath = task instanceof GroovyCompile ? task.path : (sourceTaskPath ?: task.path)
+                throw new GradleException(GrailsGradlePlugin.NATIVE_IMAGE_NEEDS_INDY +
+                        "${offendingTaskPath} is configured to compile classic call sites; remove the indy = false " +
+                        "compiler option set on it in a project that applies ${GrailsGradlePlugin.NATIVE_IMAGE_PLUGIN}.")
+            }
+        }
+    }
+
     protected void configureNativeImage(Project project) {
-        project.pluginManager.withPlugin('org.graalvm.buildtools.native') {
+        project.pluginManager.withPlugin(NATIVE_IMAGE_PLUGIN) {
             GrailsExtension grailsExt = project.extensions.getByType(GrailsExtension)
             grailsExt.indy.convention(true)
+            project.afterEvaluate {
+                if (!grailsExt.indy.get()) {
+                    throw new GradleException(NATIVE_IMAGE_NEEDS_INDY +
+                            "Remove grails { indy = false } from a project that applies ${NATIVE_IMAGE_PLUGIN}.")
+                }
+            }
+            project.tasks.withType(GroovyCompile).configureEach { GroovyCompile compile ->
+                // The task's own option, read as it runs: the last word of whatever configured it.
+                Provider<Boolean> indyDisabled = project.provider {
+                    compile.groovyOptions.optimizationOptions.get('indy') == Boolean.FALSE
+                }
+                compile.doFirst('verifyNativeImageIndy', new VerifyNativeImageIndy(indyDisabled, compile.path))
+            }
         }
         configureNativeMetadataTrace(project)
     }
@@ -1167,11 +1256,15 @@ ${importStatements}
                 .extensions.create('nativeMetadata', NativeMetadataExtension)
         extension.paths.convention(['/'])
         extension.forms.convention([])
+        extension.requests.convention([])
         extension.jvmArguments.convention(['-Dgrails.env=production'])
         extension.port.convention(TRACING_PORT)
         extension.startTimeoutSeconds.convention(TRAINING_START_TIMEOUT_SECONDS)
         extension.outputDirectory.convention(project.layout.projectDirectory
                 .dir('src/native/resources/META-INF/native-image'))
+        project.pluginManager.withPlugin(NATIVE_IMAGE_PLUGIN) {
+            addTracedMetadataToNativeImageClasspath(project, extension)
+        }
 
         project.pluginManager.withPlugin(SPRING_BOOT_PLUGIN) {
             TaskProvider<?> bootJar = project.tasks.named('bootJar')
@@ -1189,11 +1282,43 @@ ${importStatements}
                 task.jvmArguments.set(extension.jvmArguments)
                 task.paths.set(extension.paths)
                 task.forms.set(extension.forms)
+                task.requests.set(extension.requests)
                 task.port.set(extension.port)
                 task.startTimeoutSeconds.set(extension.startTimeoutSeconds)
                 task.outputDirectory.set(extension.outputDirectory)
             }
         }
+    }
+
+    /**
+     * Puts what {@code traceNativeMetadata} recorded on the classpath the image is built from, without which
+     * recording it changes nothing: the image is built, starts, and fails on the first request that needs it.
+     *
+     * <p>Dynamically, for the reason {@link #addToNativeImageClasspath} is.</p>
+     */
+    @CompileDynamic
+    private static void addTracedMetadataToNativeImageClasspath(Project project, NativeMetadataExtension extension) {
+        def graalvm = project.extensions.findByName('graalvmNative')
+        graalvm?.binaries?.configureEach { binary ->
+            binary.classpath(extension.outputDirectory.map { Directory directory -> nativeMetadataRoot(directory.asFile) })
+        }
+    }
+
+    /**
+     * The classpath entry the metadata in a directory is read from: {@code native-image} looks for it under
+     * {@code META-INF/native-image} of each entry, so a directory anywhere else would never be read.
+     */
+    private static File nativeMetadataRoot(File directory) {
+        File metaInf = directory
+        while (metaInf != null && metaInf.name != 'META-INF') {
+            metaInf = metaInf.parentFile
+        }
+        if (metaInf?.parentFile == null) {
+            throw new GradleException("grails.nativeMetadata.outputDirectory is ${directory}, which an image cannot " +
+                    'read metadata from. Use a directory under META-INF/native-image, as the default ' +
+                    'src/native/resources/META-INF/native-image is.')
+        }
+        metaInf.parentFile
     }
 
     protected void configureBootRunPidFile(Project project) {
@@ -1465,6 +1590,9 @@ ${importStatements}
      * archive is extracted, the extracted application is run and asked for its pages, and what the
      * run recorded is left beside it. An application asks for this with
      * {@code grails.aotCache.enabled}, and says which of its pages matter.</p>
+     *
+     * <p>The archive is the executable war where the application applies the war plugin, as a
+     * generated application does, and the executable jar otherwise.</p>
      */
     protected void configureAotCache(Project project) {
         AotCacheExtension extension = ((ExtensionAware) project.extensions.getByName('grails'))
@@ -1476,7 +1604,6 @@ ${importStatements}
         extension.startTimeoutSeconds.convention(TRAINING_START_TIMEOUT_SECONDS)
 
         project.pluginManager.withPlugin(SPRING_BOOT_PLUGIN) {
-            TaskProvider<?> bootJar = project.tasks.named('bootJar')
             Provider<Directory> application = project.layout.buildDirectory.dir('aot-cache/application')
             Provider<JavaLauncher> launcher = trainingLauncher(project)
 
@@ -1485,7 +1612,7 @@ ${importStatements}
                 task.group = BasePlugin.BUILD_GROUP
                 task.description = 'Extracts the application, which is the form the cache is read against'
                 task.onlyIf { extension.enabled.get() }
-                task.archiveFile.set(archiveFileOf(bootJar))
+                task.archiveFile.set(archiveFileOf(executableArchive(project)))
                 // The launcher rather than its path: this task is cacheable, and a path is where a
                 // JDK happens to live on the machine that ran the build. Set as the provider it is,
                 // so the toolchain is not resolved -- and a JDK not provisioned -- by every build
@@ -1500,7 +1627,8 @@ ${importStatements}
                 task.onlyIf { extension.enabled.get() }
                 task.dependsOn(extract)
                 task.applicationDirectory.set(application)
-                task.archiveFileName.set(archiveFileOf(bootJar).map { RegularFile file -> file.asFile.name })
+                task.archiveFileName.set(archiveFileNameOf(executableArchive(project))
+                        .map { String name -> ExtractApplicationTask.applicationFileName(name) })
                 // Beside the extracted application rather than inside it. Inside, the cache and its
                 // metadata land in the directory this task declares as its input, so writing them
                 // changes that input and the task can never be up to date -- every build would run
@@ -1534,8 +1662,37 @@ ${importStatements}
      * task resolved while the build is configured is one every build pays for whether or not it
      * asked for an archive.</p>
      */
-    private static Provider<RegularFile> archiveFileOf(TaskProvider<?> bootJar) {
-        bootJar.flatMap { Task task -> (Provider<RegularFile>) task.property('archiveFile') }
+    private static Provider<RegularFile> archiveFileOf(TaskProvider<?> archive) {
+        archive.flatMap { Task task -> (Provider<RegularFile>) task.property('archiveFile') }
+    }
+
+    /** The name of the archive a task builds, which is known before the task has run, unlike its file. */
+    private static Provider<String> archiveFileNameOf(TaskProvider<?> archive) {
+        archive.flatMap { Task task -> (Provider<String>) task.property('archiveFileName') }
+    }
+
+    /**
+     * The executable archive the application ships: the war where it applies the war plugin, as a
+     * generated application does, and the jar otherwise.
+     *
+     * <p>Spring Boot extracts a war as of 4.2: its provided libraries, the embedded container among
+     * them, beside its own, and what sits outside {@code WEB-INF}, {@code src/main/webapp} included,
+     * in the extracted jar's {@code META-INF/resources}. The jar leaves {@code src/main/webapp} out,
+     * so a cache trained against the jar of an application that ships its war was trained against
+     * an application missing what the war serves. An application that switches its war off ships
+     * the jar.</p>
+     *
+     * <p>Read as a task that consumes the archive is configured, by which time the build has applied
+     * its plugins and configured its archives.</p>
+     */
+    private static TaskProvider<?> executableArchive(Project project) {
+        if (project.pluginManager.hasPlugin(WAR_PLUGIN)) {
+            TaskProvider<?> bootWar = project.tasks.named('bootWar')
+            if (bootWar.get().enabled) {
+                return bootWar
+            }
+        }
+        project.tasks.named('bootJar')
     }
 
     /**

@@ -147,11 +147,11 @@ class GspLineNumberSpec extends Specification {
         'in a page that has carriage returns only, which is one line' | 'one\r<% int a = 1 %>\rthree\r<% new no.such.Thing() %>\rfive\r${1}\r'            || 1
         'because an expression has a bracket that closes nothing' | 'one\n${a]}b\nthree\n'                                                                    || 2
         'inside a scriptlet of several lines'              | 'one\n<%\n int a = 1\n def x = )\n%>\nsix\n'                        || 4
-        'on the last line of a scriptlet of several lines' | 'one\n<% int a = 1\n int b = 2\n def x = ) %>\nfive' + AFTER       || 4
-        'inside a scriptlet whose code starts after blank lines' | 'one\n<%\n\n\n def x = )\n%>\nseven' + AFTER               || 5
-        'inside a scriptlet with Windows line breaks'      | 'one\r\n<%\r\n int a = 1\r\n int b = 2\r\n def x = )\r\n%>\r\nseven' + AFTER || 5
-        'inside a scriptlet with carriage returns in it'   | 'one\n<% int a = 1;\r int b = 2;\n int c = 3;\r def x = ) %>\nfour' + AFTER || 3
-        'inside a scriptlet of several lines, after a comment of several lines' | '<%-- a\n b --%>\nthree\n<%\n int a = 1\n def x = )\n%>' + AFTER || 6
+        'on the last line of a scriptlet of several lines' | 'one\n<% int a = 1\n int b = 2\n new no.such.Thing() %>\nfive' + AFTER       || 4
+        'inside a scriptlet whose code starts after blank lines' | 'one\n<%\n\n\n new no.such.Thing()\n%>\nseven' + AFTER               || 5
+        'inside a scriptlet with Windows line breaks'      | 'one\r\n<%\r\n int a = 1\r\n int b = 2\r\n new no.such.Thing()\r\n%>\r\nseven' + AFTER || 5
+        'inside a scriptlet with carriage returns in it'   | 'one\n<% int a = 1;\r int b = 2;\n int c = 3;\r new no.such.Thing() %>\nfour' + AFTER || 3
+        'inside a scriptlet of several lines, after a comment of several lines' | '<%-- a\n b --%>\nthree\n<%\n int a = 1\n new no.such.Thing()\n%>' + AFTER || 6
         'inside an expression of several lines'            | 'one\n${[1,\n 2,\n new no.such.Thing()].size()}\nfive' + AFTER     || 4
         'inside an expression that starts after a line break' | 'one\n${\n\n [1,\n new no.such.Thing()].size()}\nsix' + AFTER || 5
         'inside an output scriptlet of several lines'      | 'one\n<%= [1,\n 2,\n new no.such.Thing()].size() %>\nfive' + AFTER || 4

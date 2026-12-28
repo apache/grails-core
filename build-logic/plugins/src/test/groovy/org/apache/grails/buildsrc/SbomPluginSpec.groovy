@@ -51,6 +51,10 @@ class SbomPluginSpec extends Specification {
         [[license: [name: 'GNU Library General Public License v2.1 or later', url: 'http://www.opensource.org/licenses/LGPL-2.1']]]
     }
 
+    private static List bsd4Choice() {
+        [[license: [id: 'BSD-4-Clause']]]
+    }
+
     static class FakeCliArtifactExtension {
         final Property<String> artifactId
         FakeCliArtifactExtension(Property<String> artifactId) { this.artifactId = artifactId }
@@ -163,6 +167,43 @@ class SbomPluginSpec extends Specification {
         'grails-layout'               | 'pkg:maven/opensymphony/sitemesh@2.6.0?type=jar' | [[license: [name: 'OpenSymphony']]]
         'grails-data-hibernate5-core' | HIBERNATE_COMMONS                                | lgplChoice()
         'grails-core'                 | 'pkg:maven/org.example/example@1.0?type=jar'     | [[license: [id: 'Apache-2.0']]]
+    }
+
+    void "JLine 4 Maven jars use the BSD-3-Clause correction for new versions"() {
+        expect:
+        SbomPlugin.pickLicense(LOGGER, 'grails-console', 'grails-console', bomRef, bsd4Choice()).license.id == 'BSD-3-Clause'
+
+        where:
+        bomRef << [
+                'pkg:maven/org.jline/jansi@4.3.1?type=jar',
+                'pkg:maven/org.jline/jline@4.4.5?type=jar',
+                'pkg:maven/org.jline/jline-shell@4.4.5?type=jar'
+        ]
+    }
+
+    void "org.json resolved through Jedis uses the public domain license approved in LEGAL-666"() {
+        given:
+        List publicDomainChoice = [[license: [name: 'Public Domain', url: 'https://github.com/stleary/JSON-java/blob/master/LICENSE']]]
+
+        expect:
+        SbomPlugin.pickLicense(LOGGER, 'grails-redis', 'grails-redis',
+                'pkg:maven/org.json/json@20260814?type=jar', publicDomainChoice).license.name == 'Public Domain'
+    }
+
+    void "JLine 4 license correction is limited to JLine 4 Maven jars"() {
+        when:
+        SbomPlugin.pickLicense(LOGGER, 'grails-console', 'grails-console', bomRef, bsd4Choice())
+
+        then:
+        GradleException e = thrown(GradleException)
+        e.message.contains('BSD-4-Clause')
+
+        where:
+        bomRef << [
+                'pkg:maven/com.example/jansi@4.3.1?type=jar',
+                'pkg:maven/org.jline/jansi@3.3.1?type=jar',
+                'pkg:maven/org.jline/jline@3.30.16?type=jar'
+        ]
     }
 
     void "the sbom is written and made reproducible with the configuration cache, also when it is reused"() {
@@ -330,9 +371,9 @@ class SbomPluginSpec extends Specification {
     }
 
     void 'the license mapping gives JLine the 3-clause BSD license and a license name without an SPDX id its license'() {
-        given: 'a library that depends on JLine 2 and 3 and on the javax annotation API'
+        given: 'a library that depends on JLine 2 and 4 and on the javax annotation API'
         publishModule('jline', 'jline', '2.14.6', 'The BSD License')
-        publishModule('org.jline', 'jline', '3.30.16', 'The BSD License')
+        publishModule('org.jline', 'jline', '4.7.0', 'The BSD License')
         publishModule('javax.annotation', 'javax.annotation-api', '1.3.2', 'CDDL + GPLv2 with classpath exception')
         new File(projectDir, 'settings.gradle').text = "rootProject.name = 'library'"
         new File(projectDir, 'gradle.properties').text = 'projectVersion=1.0.0'
@@ -350,7 +391,7 @@ class SbomPluginSpec extends Specification {
 
             dependencies {
                 implementation 'jline:jline:2.14.6'
-                implementation 'org.jline:jline:3.30.16'
+                implementation 'org.jline:jline:4.7.0'
                 implementation 'javax.annotation:javax.annotation-api:1.3.2'
             }
         '''

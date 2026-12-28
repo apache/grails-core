@@ -26,7 +26,6 @@ import org.grails.datastore.mapping.query.Query
 import org.hibernate.resource.jdbc.spi.StatementInspector
 import spock.lang.Issue
 import spock.lang.PendingFeature
-import spock.lang.Requires
 import spock.lang.Shared
 
 import jakarta.persistence.criteria.JoinType
@@ -37,8 +36,7 @@ import jakarta.persistence.criteria.JoinType
  * holds, so the release is never joined for the sort and a quote whose offer has no release is kept. Whether a
  * quote without an offer is kept depends on the join of the offer: an alias without a join type and an association
  * block join it with an inner join, a left join requested with {@code createAlias}, {@code join}, a block or the
- * {@code fetch} argument keeps it, and a sort that only goes through the offer joins it with an inner join unless
- * the {@code grails.gorm.leftJoinAssociationSort} setting is enabled.
+ * {@code fetch} argument keeps it, and a sort that only goes through the offer joins it with a left join.
  * <p>
  * The pending features describe the result of forms that fail today: {@code createAlias} given a
  * {@code jakarta.persistence.criteria.JoinType}, an association block that names an alias outside {@code and},
@@ -49,15 +47,7 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
     @Shared
     final NestedIdSqlCapture sqlCapture = new NestedIdSqlCapture()
 
-    /**
-     * Whether the specification runs with the {@code grails.gorm.leftJoinAssociationSort} setting
-     */
-    protected boolean isLeftJoinSort() {
-        false
-    }
-
     void setupSpec() {
-        manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
         manager.grailsConfig.hibernate.session_factory.statement_inspector = sqlCapture
         manager.registerDomainClasses(NestedIdQuote, NestedIdOffer, NestedIdRelease)
     }
@@ -78,39 +68,39 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         final result = inReleaseOrder(query)
 
         then:
-        result == (leftJoinSort ? withSetting : withoutSetting)
+        result == expected
         !joinsRelease()
 
         where:
-        form                                                            | query                                                                                                                                  || withoutSetting       | withSetting
-        'with order(offer.release.id)'                                  | { NestedIdQuote.createCriteria().list { order('offer.release.id') } }                                                                 || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'with order(offer.release.id) and max'                          | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { order('offer.release.id') } }                                            || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'sorted by offer.release.id'                                    | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { } }                                                      || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'with an alias offer and order(offer.release.id)'               | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.release.id') } }                                || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with an alias offer, max and order(offer.release.id)'          | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer'); order('offer.release.id') } }           || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with an alias offer sorted by offer.release.id'                | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer') } }                       || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with a left join alias offer and order(offer.release.id)'      | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.release.id') } }                             || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias offer, max and order(offer.release.id)' | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', 1); order('offer.release.id') } }        || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias offer sorted by offer.release.id'       | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer', 1) } }                    || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias offer and a Query.Order'                | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order(Query.Order.asc('offer.release.id')) } }           || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with an inner join alias offer and order(offer.release.id)'    | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 0); order('offer.release.id') } }                             || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with an alias o and order(o.release.id)'                       | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o'); order('o.release.id') } }                                        || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with a left join alias o and order(o.release.id)'              | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', 1); order('o.release.id') } }                                     || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias o, max and order(o.release.id)'         | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'o', 1); order('o.release.id') } }                || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias o sorted by o.release.id'               | { NestedIdQuote.createCriteria().list(sort: 'o.release.id', max: 10) { createAlias('offer', 'o', 1) } }                            || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with an offer block and order(offer.release.id)'               | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.id') } }                                                    || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with an offer block, max and order(offer.release.id)'          | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { offer { }; order('offer.release.id') } }                               || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with an offer block sorted by offer.release.id'                | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { offer { } } }                                           || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with a left join offer block and order(offer.release.id)'      | { NestedIdQuote.createCriteria().list { offer(1) { }; order('offer.release.id') } }                                                 || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with order(release.id) in an offer block'                      | { NestedIdQuote.createCriteria().list { offer { order('release.id') } } }                                                           || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'with order(release.id) in a left join offer block'             | { NestedIdQuote.createCriteria().list { offer(1) { order('release.id') } } }                                                        || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join of offer and order(offer.release.id)'         | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.release.id') } }                                 || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join of offer, max and order(offer.release.id)'    | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { join('offer', JoinType.LEFT); order('offer.release.id') } }            || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join of offer sorted by offer.release.id'          | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { join('offer', JoinType.LEFT) } }                        || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias offer in and and order(offer.release.id)' | { NestedIdQuote.createCriteria().list { and { createAlias('offer', 'offer', 1) }; order('offer.release.id') } }                || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with a left join alias offer and order(offer.release.id) in and' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); and { order('offer.release.id') } } }                || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'with an offer block in or and order(offer.release.id)'         | { NestedIdQuote.createCriteria().list { or { offer { eq('state', 'OK') }; isNull('offer') }; order('offer.release.id') } }          || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'from withCriteria with a left join alias offer'                | { NestedIdQuote.withCriteria { createAlias('offer', 'offer', 1); order('offer.release.id') } }                                      || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        form                                                            | query                                                                                                                                  || expected
+        'with order(offer.release.id)'                                  | { NestedIdQuote.createCriteria().list { order('offer.release.id') } }                                                                 || ['C', 'D', 'B', 'A']
+        'with order(offer.release.id) and max'                          | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { order('offer.release.id') } }                                            || ['C', 'D', 'B', 'A']
+        'sorted by offer.release.id'                                    | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { } }                                                      || ['C', 'D', 'B', 'A']
+        'with an alias offer and order(offer.release.id)'               | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.release.id') } }                                || ['C', 'B', 'A']
+        'with an alias offer, max and order(offer.release.id)'          | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer'); order('offer.release.id') } }           || ['C', 'B', 'A']
+        'with an alias offer sorted by offer.release.id'                | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer') } }                       || ['C', 'B', 'A']
+        'with a left join alias offer and order(offer.release.id)'      | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.release.id') } }                             || ['C', 'D', 'B', 'A']
+        'with a left join alias offer, max and order(offer.release.id)' | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', 1); order('offer.release.id') } }        || ['C', 'D', 'B', 'A']
+        'with a left join alias offer sorted by offer.release.id'       | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer', 1) } }                    || ['C', 'D', 'B', 'A']
+        'with a left join alias offer and a Query.Order'                | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order(Query.Order.asc('offer.release.id')) } }           || ['C', 'D', 'B', 'A']
+        'with an inner join alias offer and order(offer.release.id)'    | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 0); order('offer.release.id') } }                             || ['C', 'B', 'A']
+        'with an alias o and order(o.release.id)'                       | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o'); order('o.release.id') } }                                        || ['C', 'B', 'A']
+        'with a left join alias o and order(o.release.id)'              | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', 1); order('o.release.id') } }                                     || ['C', 'D', 'B', 'A']
+        'with a left join alias o, max and order(o.release.id)'         | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'o', 1); order('o.release.id') } }                || ['C', 'D', 'B', 'A']
+        'with a left join alias o sorted by o.release.id'               | { NestedIdQuote.createCriteria().list(sort: 'o.release.id', max: 10) { createAlias('offer', 'o', 1) } }                            || ['C', 'D', 'B', 'A']
+        'with an offer block and order(offer.release.id)'               | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.id') } }                                                    || ['C', 'B', 'A']
+        'with an offer block, max and order(offer.release.id)'          | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { offer { }; order('offer.release.id') } }                               || ['C', 'B', 'A']
+        'with an offer block sorted by offer.release.id'                | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { offer { } } }                                           || ['C', 'B', 'A']
+        'with a left join offer block and order(offer.release.id)'      | { NestedIdQuote.createCriteria().list { offer(1) { }; order('offer.release.id') } }                                                 || ['C', 'D', 'B', 'A']
+        'with order(release.id) in an offer block'                      | { NestedIdQuote.createCriteria().list { offer { order('release.id') } } }                                                           || ['C', 'B', 'A']
+        'with order(release.id) in a left join offer block'             | { NestedIdQuote.createCriteria().list { offer(1) { order('release.id') } } }                                                        || ['C', 'D', 'B', 'A']
+        'with a left join of offer and order(offer.release.id)'         | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.release.id') } }                                 || ['C', 'D', 'B', 'A']
+        'with a left join of offer, max and order(offer.release.id)'    | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { join('offer', JoinType.LEFT); order('offer.release.id') } }            || ['C', 'D', 'B', 'A']
+        'with a left join of offer sorted by offer.release.id'          | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { join('offer', JoinType.LEFT) } }                        || ['C', 'D', 'B', 'A']
+        'with a left join alias offer in and and order(offer.release.id)' | { NestedIdQuote.createCriteria().list { and { createAlias('offer', 'offer', 1) }; order('offer.release.id') } }                || ['C', 'D', 'B', 'A']
+        'with a left join alias offer and order(offer.release.id) in and' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); and { order('offer.release.id') } } }                || ['C', 'D', 'B', 'A']
+        'with an offer block in or and order(offer.release.id)'         | { NestedIdQuote.createCriteria().list { or { offer { eq('state', 'OK') }; isNull('offer') }; order('offer.release.id') } }          || ['C', 'B', 'A']
+        'from withCriteria with a left join alias offer'                | { NestedIdQuote.withCriteria { createAlias('offer', 'offer', 1); order('offer.release.id') } }                                      || ['C', 'D', 'B', 'A']
     }
 
     void 'a criteria query with a left join alias offer and a descending order(offer.release.id) puts the quotes without a release last'() {
@@ -144,27 +134,27 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         final result = inReleaseOrder(query)
 
         then:
-        result == (leftJoinSort ? withSetting : withoutSetting)
+        result == expected
         !joinsRelease()
 
         where:
-        api                  | form                               | query                                                                                                                  || withoutSetting       | withSetting
-        'static list'        | ''                                 | { NestedIdQuote.list(sort: 'offer.release.id') }                                                                      || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'static list'        | 'with max'                         | { NestedIdQuote.list(sort: 'offer.release.id', max: 10) }                                                             || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'static list'        | 'with a left join of offer'        | { NestedIdQuote.list(sort: 'offer.release.id', fetch: [offer: JoinType.LEFT]) }                                       || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'static list'        | 'with a join fetch of offer'       | { NestedIdQuote.list(sort: 'offer.release.id', fetch: [offer: 'join']) }                                              || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'where query'        | ''                                 | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.id') }                                             || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'where query'        | 'with max'                         | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.id', max: 10) }                                    || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'where query'        | 'with a left join of offer'        | { NestedIdQuote.where { status == 'OK' }.join('offer', JoinType.LEFT).list(sort: 'offer.release.id') }                || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'where query'        | 'with a left join fetch of offer'  | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.id', fetch: [offer: JoinType.LEFT]) }              || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'where query'        | 'through an alias o of the offer'  | { NestedIdQuote.where { def o = offer; o.state == 'OK' }.list(sort: 'o.release.id') }                                 || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'detached criteria'  | ''                                 | { new DetachedCriteria(NestedIdQuote).list(sort: 'offer.release.id') }                                                || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'detached criteria'  | 'with max'                         | { new DetachedCriteria(NestedIdQuote).list(sort: 'offer.release.id', max: 10) }                                       || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'detached criteria'  | 'with a left join of offer'        | { new DetachedCriteria(NestedIdQuote).join('offer', JoinType.LEFT).list(sort: 'offer.release.id') }                   || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
-        'detached criteria'  | 'with an alias offer'              | { new DetachedCriteria(NestedIdQuote).build { createAlias('offer', 'offer') }.list(sort: 'offer.release.id') }        || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'detached criteria'  | 'through an alias o of the offer'  | { new DetachedCriteria(NestedIdQuote).build { createAlias('offer', 'o') }.list(sort: 'o.release.id') }                || ['C', 'B', 'A']      | ['C', 'B', 'A']
-        'dynamic finder'     | ''                                 | { NestedIdQuote.findAllByStatus('OK', [sort: 'offer.release.id']) }                                                   || ['C', 'B', 'A']      | ['C', 'D', 'B', 'A']
-        'dynamic finder'     | 'with a left join fetch of offer'  | { NestedIdQuote.findAllByStatus('OK', [sort: 'offer.release.id', fetch: [offer: JoinType.LEFT]]) }                    || ['C', 'D', 'B', 'A'] | ['C', 'D', 'B', 'A']
+        api                  | form                               | query                                                                                                                  || expected
+        'static list'        | ''                                 | { NestedIdQuote.list(sort: 'offer.release.id') }                                                                      || ['C', 'D', 'B', 'A']
+        'static list'        | 'with max'                         | { NestedIdQuote.list(sort: 'offer.release.id', max: 10) }                                                             || ['C', 'D', 'B', 'A']
+        'static list'        | 'with a left join of offer'        | { NestedIdQuote.list(sort: 'offer.release.id', fetch: [offer: JoinType.LEFT]) }                                       || ['C', 'D', 'B', 'A']
+        'static list'        | 'with a join fetch of offer'       | { NestedIdQuote.list(sort: 'offer.release.id', fetch: [offer: 'join']) }                                              || ['C', 'D', 'B', 'A']
+        'where query'        | ''                                 | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.id') }                                             || ['C', 'D', 'B', 'A']
+        'where query'        | 'with max'                         | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.id', max: 10) }                                    || ['C', 'D', 'B', 'A']
+        'where query'        | 'with a left join of offer'        | { NestedIdQuote.where { status == 'OK' }.join('offer', JoinType.LEFT).list(sort: 'offer.release.id') }                || ['C', 'D', 'B', 'A']
+        'where query'        | 'with a left join fetch of offer'  | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.id', fetch: [offer: JoinType.LEFT]) }              || ['C', 'D', 'B', 'A']
+        'where query'        | 'through an alias o of the offer'  | { NestedIdQuote.where { def o = offer; o.state == 'OK' }.list(sort: 'o.release.id') }                                 || ['C', 'B', 'A']
+        'detached criteria'  | ''                                 | { new DetachedCriteria(NestedIdQuote).list(sort: 'offer.release.id') }                                                || ['C', 'D', 'B', 'A']
+        'detached criteria'  | 'with max'                         | { new DetachedCriteria(NestedIdQuote).list(sort: 'offer.release.id', max: 10) }                                       || ['C', 'D', 'B', 'A']
+        'detached criteria'  | 'with a left join of offer'        | { new DetachedCriteria(NestedIdQuote).join('offer', JoinType.LEFT).list(sort: 'offer.release.id') }                   || ['C', 'D', 'B', 'A']
+        'detached criteria'  | 'with an alias offer'              | { new DetachedCriteria(NestedIdQuote).build { createAlias('offer', 'offer') }.list(sort: 'offer.release.id') }        || ['C', 'B', 'A']
+        'detached criteria'  | 'through an alias o of the offer'  | { new DetachedCriteria(NestedIdQuote).build { createAlias('offer', 'o') }.list(sort: 'o.release.id') }                || ['C', 'B', 'A']
+        'dynamic finder'     | ''                                 | { NestedIdQuote.findAllByStatus('OK', [sort: 'offer.release.id']) }                                                   || ['C', 'D', 'B', 'A']
+        'dynamic finder'     | 'with a left join fetch of offer'  | { NestedIdQuote.findAllByStatus('OK', [sort: 'offer.release.id', fetch: [offer: JoinType.LEFT]]) }                    || ['C', 'D', 'B', 'A']
     }
 
     void 'a paged criteria query with a left join alias of offer, other criteria and order(offer.release.id) keeps the quote whose offer has no release'() {
@@ -202,21 +192,21 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         when:
         final result = inReleaseOrder(query)
 
-        then: 'the release is joined for its name, with an inner join unless the setting asks for a left join'
-        result == (leftJoinSort ? withSetting : withoutSetting)
+        then: 'the release is joined for its name, with a left join'
+        result == expected
         joinsRelease()
 
         where:
-        form                                                         | query                                                                                                            || withoutSetting | withSetting
-        'with order(offer.release.name)'                             | { NestedIdQuote.createCriteria().list { order('offer.release.name') } }                                         || ['B', 'A']     | ['C', 'D', 'B', 'A']
-        'with an alias offer and order(offer.release.name)'          | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.release.name') } }         || ['B', 'A']     | ['C', 'B', 'A']
-        'with a left join alias offer and order(offer.release.name)' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.release.name') } }      || ['B', 'A']     | ['C', 'D', 'B', 'A']
-        'with a left join alias o and order(o.release.name)'         | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', 1); order('o.release.name') } }              || ['B', 'A']     | ['C', 'D', 'B', 'A']
-        'with an offer block and order(offer.release.name)'          | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.name') } }                              || ['B', 'A']     | ['C', 'B', 'A']
-        'with a left join of offer and order(offer.release.name)'    | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.release.name') } }          || ['B', 'A']     | ['C', 'D', 'B', 'A']
-        'static list sorted by offer.release.name'                   | { NestedIdQuote.list(sort: 'offer.release.name') }                                                              || ['B', 'A']     | ['C', 'D', 'B', 'A']
-        'where query sorted by offer.release.name'                   | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.name') }                                     || ['B', 'A']     | ['C', 'D', 'B', 'A']
-        'detached criteria sorted by offer.release.name'             | { new DetachedCriteria(NestedIdQuote).list(sort: 'offer.release.name') }                                        || ['B', 'A']     | ['C', 'D', 'B', 'A']
+        form                                                         | query                                                                                                            || expected
+        'with order(offer.release.name)'                             | { NestedIdQuote.createCriteria().list { order('offer.release.name') } }                                         || ['C', 'D', 'B', 'A']
+        'with an alias offer and order(offer.release.name)'          | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer'); order('offer.release.name') } }         || ['C', 'B', 'A']
+        'with a left join alias offer and order(offer.release.name)' | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', 1); order('offer.release.name') } }      || ['C', 'D', 'B', 'A']
+        'with a left join alias o and order(o.release.name)'         | { NestedIdQuote.createCriteria().list { createAlias('offer', 'o', 1); order('o.release.name') } }              || ['C', 'D', 'B', 'A']
+        'with an offer block and order(offer.release.name)'          | { NestedIdQuote.createCriteria().list { offer { }; order('offer.release.name') } }                              || ['C', 'B', 'A']
+        'with a left join of offer and order(offer.release.name)'    | { NestedIdQuote.createCriteria().list { join('offer', JoinType.LEFT); order('offer.release.name') } }          || ['C', 'D', 'B', 'A']
+        'static list sorted by offer.release.name'                   | { NestedIdQuote.list(sort: 'offer.release.name') }                                                              || ['C', 'D', 'B', 'A']
+        'where query sorted by offer.release.name'                   | { NestedIdQuote.where { status == 'OK' }.list(sort: 'offer.release.name') }                                     || ['C', 'D', 'B', 'A']
+        'detached criteria sorted by offer.release.name'             | { new DetachedCriteria(NestedIdQuote).list(sort: 'offer.release.name') }                                        || ['C', 'D', 'B', 'A']
     }
 
     void 'a criteria query #form returns the quotes in the order of their offer'() {
@@ -238,32 +228,13 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
 
     /**
      * A {@code jakarta.persistence.criteria.JoinType} given to {@code createAlias} is ignored, so an alias named like
-     * the association does not join the offer with the left join it asks for, and the quote without an offer is left
-     * out while the setting is disabled. With the setting, the left join of the sort keeps it, as the next feature
-     * shows.
+     * the association does not join the offer with the left join it asks for. The left join of the sort keeps the
+     * quote without an offer.
      *
      * @see <a href="https://github.com/apache/grails-core/issues/17394">#17394</a>
      */
-    @PendingFeature
     @Issue('https://github.com/apache/grails-core/issues/17394')
-    @Requires({ !instance.leftJoinSort })
-    void 'a criteria query with a left join alias offer given as a JoinType #form keeps the quote without an offer'() {
-        when:
-        final result = inReleaseOrder(query)
-
-        then: 'the rows of createAlias(offer, offer, 1)'
-        result == ['C', 'D', 'B', 'A']
-        !joinsRelease()
-
-        where:
-        form                                    | query
-        'and order(offer.release.id)'           | { NestedIdQuote.createCriteria().list { createAlias('offer', 'offer', JoinType.LEFT); order('offer.release.id') } }
-        'with max and order(offer.release.id)'  | { NestedIdQuote.createCriteria().list(max: 10, offset: 0) { createAlias('offer', 'offer', JoinType.LEFT); order('offer.release.id') } }
-        'sorted by offer.release.id'            | { NestedIdQuote.createCriteria().list(sort: 'offer.release.id', max: 10) { createAlias('offer', 'offer', JoinType.LEFT) } }
-    }
-
-    @Requires({ instance.leftJoinSort })
-    void 'a criteria query with a left join alias offer given as a JoinType #form keeps the quote without an offer through the left join of the setting'() {
+    void 'a criteria query with a left join alias offer given as a JoinType #form keeps the quote without an offer through the left join of the sort'() {
         when:
         final result = inReleaseOrder(query)
 
@@ -370,7 +341,7 @@ class NestedIdentifierOrderSpec extends GrailsDataTckSpec<GrailsDataHibernate7Tc
         final result = inReleaseOrder(query)
 
         then: 'the rows of the sort without the alias'
-        result == (leftJoinSort ? ['C', 'D', 'B', 'A'] : ['C', 'B', 'A'])
+        result == ['C', 'D', 'B', 'A']
         !joinsRelease()
 
         where:

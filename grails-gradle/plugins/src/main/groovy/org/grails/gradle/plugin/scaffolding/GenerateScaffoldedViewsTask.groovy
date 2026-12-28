@@ -122,10 +122,109 @@ abstract class GenerateScaffoldedViewsTask extends DefaultTask {
      */
     public static final int GENERATOR_PROTOCOL = 1
 
-    /** Compiled application classes, searched for scaffolded controllers. */
-    @InputFiles
-    @PathSensitive(PathSensitivity.RELATIVE)
+    /**
+     * Compiled application classes, searched for scaffolded controllers. Fingerprinted by their ABI:
+     * no code of a controller is read, so a change to a method body or a private member leaves the
+     * pages as they were. Every declaration of a namespace among the classes is an input of its own,
+     * {@link #getNamespaceDeclarations()}, since a namespace can be declared by a private field.
+     */
+    @CompileClasspath
     abstract ConfigurableFileCollection getClassesDirs()
+
+    /**
+     * Every class of {@link #getClassesDirs()} that declares a static {@code namespace} field or
+     * {@code getNamespace()} accessor, whatever its access, a line each: the place of its directory
+     * among them, its path in it, and what it declares. A controller has the namespace its class or a
+     * supertype declares, and a supertype can come from these classes for a plugin's controller as for
+     * the project's own, where the project has its own copy of the class the plugin's controller
+     * extends. A private declaration is left out of the ABI {@link #getClassesDirs()} are compared by,
+     * so a class that gains or loses one has the pages of a namespace expanded, or no longer expanded,
+     * all the same.
+     *
+     * <p>Read each time the task is fingerprinted: only the classes whose constants mention a
+     * namespace are parsed.</p>
+     *
+     * @since 9.0
+     */
+    @Input
+    List<String> getNamespaceDeclarations() {
+        List<String> declarations = []
+        classesDirs.files.eachWithIndex { File dir, int index ->
+            if (!dir.isDirectory()) {
+                return
+            }
+            List<String> declared = []
+            dir.eachFileRecurse { File f ->
+                if (f.name.endsWith('.class')) {
+                    byte[] bytes = f.bytes
+                    if (mentionsNamespace(bytes)) {
+                        String path = dir.toPath().relativize(f.toPath()).toString().replace(File.separatorChar, '/' as char)
+                        readNamespaceDeclarations(bytes, f.path).each { String declaration ->
+                            declared.add("${index} ${path} ${declaration}".toString())
+                        }
+                    }
+                }
+            }
+            declarations.addAll(declared.sort())
+        }
+        declarations
+    }
+
+    /** The bytes every class that names {@code namespace} or {@code getNamespace} has among its constants. */
+    private static final byte[] NAMESPACE_BYTES = 'amespace'.getBytes('UTF-8')
+
+    private static boolean mentionsNamespace(byte[] bytes) {
+        int last = bytes.length - NAMESPACE_BYTES.length
+        for (int i = 0; i <= last; i++) {
+            int matched = 0
+            while (matched < NAMESPACE_BYTES.length && bytes[i + matched] == NAMESPACE_BYTES[matched]) {
+                matched++
+            }
+            if (matched == NAMESPACE_BYTES.length) {
+                return true
+            }
+        }
+        false
+    }
+
+    /** What a class declares of a namespace, as {@link #hasNamespace} reads it, with the access of each. */
+    private List<String> readNamespaceDeclarations(byte[] bytes, String origin) {
+        List<String> declared = []
+        try {
+            new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                    if (name == 'namespace' && (access & Opcodes.ACC_STATIC) != 0) {
+                        declared.add("field ${accessOf(access)}".toString())
+                    }
+                    null
+                }
+
+                @Override
+                MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                    if (name == 'getNamespace' && descriptor.startsWith('()') && (access & Opcodes.ACC_STATIC) != 0) {
+                        declared.add("accessor ${accessOf(access)}".toString())
+                    }
+                    null
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+        }
+        catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+            logger.info('Could not read {} for a namespace it declares: {}', origin, e.message)
+            declared.add('unreadable')
+        }
+        declared
+    }
+
+    private static String accessOf(int access) {
+        if ((access & Opcodes.ACC_PRIVATE) != 0) {
+            return 'private'
+        }
+        if ((access & Opcodes.ACC_PROTECTED) != 0) {
+            return 'protected'
+        }
+        (access & Opcodes.ACC_PUBLIC) != 0 ? 'public' : 'package'
+    }
 
     /**
      * The application's own templates, as trees rooted at the template directory: normally
@@ -596,14 +695,22 @@ abstract class GenerateScaffoldedViewsTask extends DefaultTask {
      * Supertypes can come from dependencies, whose class files may be newer than the bundled ASM
      * reads, or whose bytecode may be damaged or unreadable. One that cannot be read is taken to
      * declare no namespace, with a warning, rather than failing the build.
+     *
+     * <p>Read through a connection of its own rather than {@code getResourceAsStream}, which hands
+     * out a stream of the jar file the JVM caches for every reader of the jar, and has the class
+     * loader close that jar file when the loader is closed: the build's other readers of the jar,
+     * such as this task of another project running beside it, then fail with {@code zip file
+     * closed}.</p>
      */
     private boolean ancestorHasNamespace(String internalName, ClassLoader resources, Map<String, Boolean> ancestors) {
         try {
-            InputStream parent = resources.getResourceAsStream("${internalName}.class")
+            URL parent = resources.getResource("${internalName}.class")
             if (parent == null) {
                 return false
             }
-            ClassReader reader = parent.withCloseable { InputStream input -> new ClassReader(input) }
+            URLConnection connection = parent.openConnection()
+            connection.useCaches = false
+            ClassReader reader = connection.inputStream.withCloseable { InputStream input -> new ClassReader(input) }
             return hasNamespace(reader, resources, ancestors)
         }
         catch (IllegalArgumentException | IOException | IndexOutOfBoundsException e) {

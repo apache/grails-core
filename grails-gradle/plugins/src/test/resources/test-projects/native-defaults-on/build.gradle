@@ -3,9 +3,134 @@ plugins {
     id 'org.graalvm.buildtools.native' version '1.1.7'
 }
 
-tasks.register('inspectDefaults') {
-    def indy = providers.provider { project.extensions.getByName('grails').indy.get() }
+// compiles with Gradle's own Groovy, so the build resolves nothing
+grails {
+    bom = null
+    cliAutoProvision = false
+}
+dependencies {
+    implementation localGroovy()
+}
+
+// -PfixtureIndy=false stands in for grails { indy = false }; -PfixtureTaskIndy=false for a build script
+// that sets the option on the compile tasks directly, which the grails block never sees
+if (providers.gradleProperty('fixtureIndy').present) {
+    grails {
+        indy = providers.gradleProperty('fixtureIndy').get().toBoolean()
+    }
+}
+if (providers.gradleProperty('fixtureTaskIndy').present) {
+    tasks.withType(GroovyCompile).configureEach {
+        groovyOptions.optimizationOptions.indy = providers.gradleProperty('fixtureTaskIndy').get().toBoolean()
+    }
+}
+// -PfixtureLateTaskIndy=false does the same from the build script's own afterEvaluate, which runs after the
+// plugin's and so has the last word on the task
+if (providers.gradleProperty('fixtureLateTaskIndy').present) {
+    afterEvaluate {
+        tasks.withType(GroovyCompile).configureEach {
+            groovyOptions.optimizationOptions.indy = providers.gradleProperty('fixtureLateTaskIndy').get().toBoolean()
+        }
+    }
+}
+
+// -PfixtureTraceDirectory records the traced metadata somewhere else, and -PfixtureTraceRoot names the classpath
+// entry expected for it
+if (providers.gradleProperty('fixtureTraceDirectory').present) {
+    grails {
+        nativeMetadata {
+            outputDirectory = layout.projectDirectory.dir(providers.gradleProperty('fixtureTraceDirectory').get())
+        }
+    }
+}
+
+tasks.register('inspectNativeClasspath') {
+    def expected = layout.projectDirectory.dir(providers.gradleProperty('fixtureTraceRoot').getOrElse('src/native/resources'))
+    def classpath = graalvmNative.binaries.named('main').map { it.classpath }
     doLast {
-        println "INDY=${indy.get()}"
+        println "TRACED_METADATA_ON_CLASSPATH=${classpath.get().files.contains(expected.asFile)}"
+    }
+}
+
+tasks.register('inspectDefaults') {
+    def indyOption = providers.provider {
+        Map<String, Boolean> options = project.tasks.named('compileGroovy', GroovyCompile).get().groovyOptions.optimizationOptions
+        options.containsKey('indy') ? String.valueOf(options.indy) : 'unset'
+    }
+    doLast {
+        println "INDY_OPTION=${indyOption.get()}"
+    }
+}
+
+tasks.register('inspectBytecode') {
+    dependsOn 'compileGroovy'
+    def classFile = layout.buildDirectory.file('classes/groovy/main/demo/Dynamic.class')
+    doLast {
+        String bytes = new String(classFile.get().asFile.bytes, 'ISO-8859-1')
+        println "CALL_SITES=${bytes.contains('IndyInterface') ? 'indy' : bytes.contains('getCallSiteArray') ? 'classic' : 'none'}"
+    }
+}
+
+// -PfixtureDoFirstIndy=false flips indy off at execution time in a doFirst that runs before verifyNativeImageIndy
+if (providers.gradleProperty('fixtureDoFirstIndy').present) {
+    boolean targetIndy = providers.gradleProperty('fixtureDoFirstIndy').get().toBoolean()
+    afterEvaluate {
+        tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile compile ->
+            compile.doFirst { Task t ->
+                ((GroovyCompile) t).groovyOptions.optimizationOptions.put('indy', targetIndy)
+            }
+        }
+    }
+}
+
+tasks.register('runForwardedVerifyAction') { Task forwarded ->
+    def verifyAction = tasks.named('compileGroovy', GroovyCompile).get().actions.first()
+    forwarded.doLast(verifyAction)
+    forwarded.doLast {
+        println 'FORWARDED_VERIFY_PASSED=true'
+    }
+}
+
+tasks.register('indyOnCompile', GroovyCompile) {
+    groovyOptions.optimizationOptions.put('indy', true)
+}
+
+tasks.register('indyOffCompile', GroovyCompile) {}
+
+tasks.register('forwardIndyOffVerifierToIndyOn', GroovyCompile) { GroovyCompile t ->
+    t.groovyOptions.optimizationOptions.put('indy', true)
+    t.source = fileTree('src/main/groovy')
+    t.classpath = configurations.compileClasspath
+    t.groovyClasspath = configurations.compileClasspath
+    t.destinationDirectory.set(layout.buildDirectory.dir('tmp/forwardIndyOffVerifierToIndyOn'))
+}
+
+tasks.register('forwardIndyOnVerifierToIndyOff', GroovyCompile) { GroovyCompile t ->
+    t.source = fileTree('src/main/groovy')
+    t.classpath = configurations.compileClasspath
+    t.groovyClasspath = configurations.compileClasspath
+    t.destinationDirectory.set(layout.buildDirectory.dir('tmp/forwardIndyOnVerifierToIndyOff'))
+}
+
+afterEvaluate {
+    tasks.named('indyOffCompile', GroovyCompile).configure {
+        groovyOptions.optimizationOptions.put('indy', false)
+    }
+    tasks.named('forwardIndyOffVerifierToIndyOn', GroovyCompile).configure { GroovyCompile t ->
+        def verifyAction = tasks.named('indyOffCompile', GroovyCompile).get().actions.first()
+        t.actions = []
+        t.doLast(verifyAction)
+        t.doLast {
+            println 'CROSS_GROOVY_PASSED=true'
+        }
+    }
+    tasks.named('forwardIndyOnVerifierToIndyOff', GroovyCompile).configure { GroovyCompile t ->
+        t.groovyOptions.optimizationOptions.put('indy', false)
+        def verifyAction = tasks.named('indyOnCompile', GroovyCompile).get().actions.first()
+        t.actions = []
+        t.doLast(verifyAction)
+        t.doLast {
+            println 'CROSS_GROOVY_PASSED=true'
+        }
     }
 }
