@@ -88,14 +88,17 @@ class JwtService {
             }
 
             final encryptedJwt = jwt as EncryptedJWT
-            // Nimbus deprecates RSA1_5, so when jweAlgorithm is set, a token that uses RSA1_5 is accepted only when
-            // the plugin issues such tokens
+            // The private key that decrypts a token also signs it, so a padding oracle on RSA1_5 decryption would be a
+            // way to sign with it. Nimbus deprecates RSA1_5, and when jweAlgorithm is set, a token that uses RSA1_5 is
+            // accepted only when the plugin issues such tokens.
             if (jweAlgorithm && jweAlgorithm != JWEAlgorithm.RSA1_5 &&
                     encryptedJwt.header.algorithm == JWEAlgorithm.RSA1_5) {
                 throw new JOSEException('JWE algorithm RSA1_5 not expected')
             }
             encryptedJwt.decrypt(new RSADecrypter(keyProvider.privateKey))
 
+            // Anyone who has the public key can encrypt a JWT with it. Only the signature inside, made with the
+            // private key, shows that the plugin issued the token, so nothing from an unsigned token may be used.
             final signedJwt = encryptedJwt.payload.toSignedJWT()
             if (!signedJwt) {
                 throw new JOSEException('Encrypted JWT does not contain a signed JWT')

@@ -100,7 +100,7 @@ class RestAuthenticationProviderSpec extends Specification implements TokenGener
         result.accessTokenJwt.JWTClaimsSet.subject == 'testUser'
     }
 
-    void "an encrypted JWT whose claims are not signed does not authenticate"() {
+    void "a token forged with the public key does not authenticate"() {
         given:
         final keyProvider = new DefaultRSAKeyProvider()
         useEncryptedJwt(keyProvider)
