@@ -203,26 +203,19 @@ trait Validateable {
         Map<String, ConstrainedProperty> constraints = evaluator.evaluate(this.class, this.defaultNullable(), !shouldInherit, adHocConstraintsClosures)
 
         boolean clearErrors = Boolean.valueOf(params?.clearErrors?.toString() ?: 'true')
-        ValidationErrors localErrors = doValidate(constraints, fieldsToValidate, clearErrors)
-
-        if (errors && !clearErrors) {
-            errors.addAllErrors(localErrors)
-        } else {
-            errors = localErrors
-        }
+        errors = doValidate(constraints, fieldsToValidate, clearErrors)
         return !errors.hasErrors()
     }
 
-    private ValidationErrors doValidate(Map<String, ConstrainedProperty> constraints, List fieldsToValidate, boolean clearErrors) {
+    private Errors doValidate(Map<String, ConstrainedProperty> constraints, List fieldsToValidate, boolean clearErrors) {
         ValidationErrors localErrors = new ValidationErrors(this, this.class.name)
         Errors originalErrors = getErrors()
-        if (clearErrors) {
-            for (originalError in originalErrors.allErrors) {
-                if (!(originalError instanceof FieldError) || ((FieldError) originalError).bindingFailure) {
-                    localErrors.addError(originalError)
-                }
+        for (originalError in originalErrors.allErrors) {
+            if (!(originalError instanceof FieldError) || ((FieldError) originalError).bindingFailure) {
+                localErrors.addError(originalError)
             }
         }
+        int retainedCount = localErrors.errorCount
         if (constraints) {
             for (prop in constraints.values()) {
                 if (fieldsToValidate == null || fieldsToValidate.contains(prop.propertyName)) {
@@ -234,7 +227,18 @@ trait Validateable {
                 }
             }
         }
-        localErrors
+        if (clearErrors) {
+            return localErrors
+        }
+        // The retained errors were visible to validators but already belong to originalErrors.
+        if (localErrors.errorCount > retainedCount) {
+            ValidationErrors newErrors = new ValidationErrors(this, localErrors.objectName)
+            for (error in localErrors.allErrors.drop(retainedCount)) {
+                newErrors.addError(error)
+            }
+            originalErrors.addAllErrors(newErrors)
+        }
+        originalErrors
     }
 
     @CompileDynamic

@@ -1407,6 +1407,25 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         command.errors.allErrors == [error]
     }
 
+    void 'cross-field validation sees existing errors (clearErrors: #clearErrors)'() {
+        given:
+        def command = new RangeInput()
+        binder.bind(command, new SimpleMapDataBindingSource([lower: 'abc']), ['lower'])
+        def bindingError = command.errors.getFieldError('lower')
+        command.errors.reject('invalid.range')
+
+        expect:
+        bindingError.bindingFailure
+        bindingError.code == 'typeMismatch'
+        !command.validate(clearErrors: clearErrors)
+        !command.errors.hasFieldErrors('upper')
+        command.errors.getFieldErrors('lower') == [bindingError]
+        command.errors.globalErrors*.code == ['invalid.range']
+
+        where:
+        clearErrors << [false, true]
+    }
+
     void 'Test that binding errors are populated on a @Validateable instance'() {
 
         given:
@@ -2483,6 +2502,22 @@ class OptionalInput implements Validateable {
 
     static boolean defaultNullable() {
         true
+    }
+}
+
+class RangeInput implements Validateable {
+    Integer lower = 7
+    Integer upper = 5
+
+    static constraints = {
+        upper validator: { value, command, errors ->
+            if (!errors.hasFieldErrors('lower') && value < command.lower) {
+                errors.rejectValue('upper', 'below.lower')
+            }
+            if (!errors.hasGlobalErrors()) {
+                errors.reject('missing.range.error')
+            }
+        }
     }
 }
 
