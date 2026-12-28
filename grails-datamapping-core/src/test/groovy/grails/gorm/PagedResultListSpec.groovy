@@ -39,8 +39,7 @@ class PagedResultListSpec extends Specification {
         totalCount == 6
         !clone.listCalled
         !clone.projections().isEmpty()
-        query.cloneWithProjectionsCalled
-        !query.cloneCalled
+        query.cloneCalled
     }
 
     void "scalar total uses a projection-free clone"() {
@@ -58,7 +57,6 @@ class PagedResultListSpec extends Specification {
         totalCount == 6
         clone.projections().projectionList.size() == 1
         query.cloneCalled
-        !query.cloneWithProjectionsCalled
     }
 
     private static class TestQuery extends Query {
@@ -66,7 +64,6 @@ class PagedResultListSpec extends Specification {
         private final Query clonedQuery
         boolean listCalled
         boolean cloneCalled
-        boolean cloneWithProjectionsCalled
 
         TestQuery(List results, Query clonedQuery = null) {
             super(null, null)
@@ -77,12 +74,6 @@ class PagedResultListSpec extends Specification {
         @Override
         Object clone() {
             cloneCalled = true
-            clonedQuery
-        }
-
-        @Override
-        Object cloneWithProjections() {
-            cloneWithProjectionsCalled = true
             clonedQuery
         }
 

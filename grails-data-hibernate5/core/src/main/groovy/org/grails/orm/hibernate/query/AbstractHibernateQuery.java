@@ -43,6 +43,7 @@ import org.hibernate.NonUniqueResultException;
 import org.hibernate.SessionFactory;
 import org.hibernate.criterion.CriteriaSpecification;
 import org.hibernate.criterion.DetachedCriteria;
+import org.hibernate.criterion.IdentifierProjection;
 import org.hibernate.criterion.Projections;
 import org.hibernate.criterion.Restrictions;
 import org.hibernate.criterion.RowCountProjection;
@@ -65,6 +66,7 @@ import org.springframework.util.ReflectionUtils;
 
 import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
+import org.grails.datastore.gorm.query.internal.ProjectedPageCount;
 import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -110,7 +112,7 @@ public abstract class AbstractHibernateQuery extends Query {
     private Boolean cacheableBeforeLock;
     protected org.hibernate.criterion.DetachedCriteria detachedCriteria;
     protected AbstractHibernateQuery.HibernateProjectionList hibernateProjectionList;
-    protected boolean preserveProjectedRowMultiplicity;
+    private boolean preserveProjectedRowMultiplicity;
     protected String alias;
     protected int aliasCount;
     protected Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
@@ -754,12 +756,6 @@ public abstract class AbstractHibernateQuery extends Query {
             hibernateProjectionList = new HibernateProjectionList();
         }
         return hibernateProjectionList;
-    }
-
-    protected void copyProjectionsTo(AbstractHibernateQuery query) {
-        if (hibernateProjectionList != null) {
-            query.hibernateProjectionList = query.new HibernateProjectionList(hibernateProjectionList);
-        }
     }
 
     @Override
@@ -1524,7 +1520,7 @@ public abstract class AbstractHibernateQuery extends Query {
         }
     }
 
-    protected class HibernateProjectionList extends ProjectionList {
+    protected class HibernateProjectionList extends ProjectionList implements ProjectedPageCount {
 
         org.hibernate.criterion.ProjectionList projectionList = Projections.projectionList();
         private boolean rowCount = false;
@@ -1532,11 +1528,26 @@ public abstract class AbstractHibernateQuery extends Query {
         protected HibernateProjectionList() {
         }
 
-        protected HibernateProjectionList(HibernateProjectionList source) {
+        private HibernateProjectionList(HibernateProjectionList source) {
             for (int i = 0; i < source.projectionList.getLength(); i++) {
                 projectionList.add(source.projectionList.getProjection(i));
             }
             rowCount = source.rowCount;
+        }
+
+        @Override
+        public void copyIfNeeded(Query clone) {
+            for (int i = 0; i < projectionList.getLength(); i++) {
+                org.hibernate.criterion.Projection projection = projectionList.getProjection(i);
+                if (!projection.isGrouped() && (projection instanceof IdentifierProjection ||
+                        projection instanceof org.hibernate.criterion.PropertyProjection)) {
+                    continue;
+                }
+                AbstractHibernateQuery target = (AbstractHibernateQuery) clone;
+                target.hibernateProjectionList = target.new HibernateProjectionList(this);
+                target.preserveProjectedRowMultiplicity = true;
+                return;
+            }
         }
 
         public boolean isRowCount() {

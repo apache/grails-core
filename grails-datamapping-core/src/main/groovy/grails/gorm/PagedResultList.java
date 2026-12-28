@@ -27,6 +27,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 
+import org.grails.datastore.gorm.query.internal.ProjectedPageCount;
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -114,7 +115,10 @@ public class PagedResultList<E> implements Serializable, List<E> {
             if (query == null) {
                 totalCount = 0;
             } else {
-                Query newQuery = (Query) (countProjectedResults ? query.cloneWithProjections() : query.clone());
+                Query newQuery = (Query) query.clone();
+                if (countProjectedResults && query.projections() instanceof ProjectedPageCount projected) {
+                    projected.copyIfNeeded(newQuery);
+                }
                 if (countProjectedResults && !newQuery.projections().isEmpty()) {
                     totalCount = newQuery.list().size();
                 } else {

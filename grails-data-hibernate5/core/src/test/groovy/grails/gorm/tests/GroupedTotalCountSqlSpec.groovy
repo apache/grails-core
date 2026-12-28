@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.transactions.Rollback
 import org.grails.datastore.mapping.core.DatastoreUtils
@@ -190,6 +191,32 @@ class GroupedTotalCountSqlSpec extends Specification {
             isNull('name')
             projections { groupProperty('city'); groupProperty('name') }
         }
+    }
+
+    @Rollback
+    void "a paged detached #kind projection uses the expected total query"() {
+        given:
+        ['a', 'a', 'b'].each { city ->
+            new GroupedSqlItem(city: city).save(flush: true, failOnError: true)
+        }
+        def page = new DetachedCriteria(GroupedSqlItem).projections(projection).list(max: 1)
+        statements.clear()
+
+        when:
+        int total = page.totalCount
+
+        then:
+        page.size() == 1
+        total == expected
+        statements.size() == 1
+        statements.first().toLowerCase(Locale.ROOT).contains(sql)
+
+        where:
+        kind       | projection                | expected | sql
+        'ID'       | { id() }                  | 3        | 'select count('
+        'property' | { property('city') }      | 3        | 'select count('
+        'grouped'  | { groupProperty('city') } | 2        | ' group by '
+        'distinct' | { distinct('city') }      | 2        | 'select distinct '
     }
 
     static class GroupedSqlCapture implements StatementInspector {
