@@ -714,7 +714,7 @@ grails:
         parsePlainNumbersFirst: false
 ----
 
-With that setting, the `1280.5` a number input submits binds as 12805 in German, and is a type mismatch in French. The setting applies to texts (including quoted numeric strings in JSON bodies and ordinary unquoted element text in XML bodies): a number in a JSON request body that is not quoted is bound as the number it is. Action arguments of a numeric type and the `params` conversion methods, such as `params.int('max')`, do not use the locale.
+With that setting, the `1280.5` a number input submits — including a default `f:field` or `f:widget` on a decimal property, which now renders `type="number"` — binds as 12805 in German and is a type mismatch in French, so use it only together with text inputs (such as `widget-type="text"` or `type="text"`) on decimal fields. The setting applies to texts (including quoted numeric strings in JSON bodies and ordinary unquoted element text in XML bodies): a number in a JSON request body that is not quoted is bound as the number it is. Action arguments of a numeric type and the `params` conversion methods, such as `params.int('max')`, do not use the locale.
 
 
 ==== Date Formats For Data Binding
