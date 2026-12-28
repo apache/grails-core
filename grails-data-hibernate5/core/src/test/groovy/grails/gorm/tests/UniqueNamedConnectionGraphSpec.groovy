@@ -272,7 +272,7 @@ class UniqueNamedConnectionGraphSpec extends Specification {
     }
 
     @Unroll
-    void 'a validator called from beforeInsert during a flush of the second connection finds a value stored on the #holder connection: #found'() {
+    void 'a validator called from beforeInsert during a flush of the second connection checks the default connection, value stored on #holder: #found'() {
         given:
         List<Boolean> seen = []
         UcgEvented.onInsert = {
@@ -293,8 +293,8 @@ class UniqueNamedConnectionGraphSpec extends Specification {
 
         where:
         holder    | value       || found
-        'second'  | 'onSecond'  || true
-        'default' | 'onDefault' || false
+        'second'  | 'onSecond'  || false
+        'default' | 'onDefault' || true
     }
 }
 

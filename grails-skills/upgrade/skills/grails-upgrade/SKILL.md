@@ -1083,7 +1083,6 @@ For a domain class mapped to several data sources, a `save()` that names a conne
 - Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so their check does too.
 - Search for code that relied on one value being unique across every data source and enforce that yourself, for example with a check in a service that queries each connection.
 - An instance is validated again when Hibernate flushes it, on the connection of the session that flushes it: also one saved without a flush, a change never passed to `save()`, and a subclass or child saved through a cascade. A rename on the second connection to a value that exists only on the default connection is persisted with or without `flush: true`, and a duplicate on the second connection is refused at the flush.
-- A `Validator` that a `beforeInsert` or `beforeUpdate` event calls directly, while a named connection flushes the instance, checks `unique` on that connection, also for another instance. Before, it checked the default one. A `validate()` or `save()` called there is checked as described above.
 - A `MultiTenant` class is checked for the current tenant, as before, and `SCHEMA` multi-tenancy is unchanged.
 
 ## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it

@@ -171,7 +171,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
             final ClosureEventListener listener = eventListener;
-            evict = ValidationConnection.call(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+            evict = ValidationConnection.callForInstance(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
                 @Override
                 public Boolean call() {
                     return listener.onPreInsert(event);
@@ -186,7 +186,7 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
             final ClosureEventListener listener = eventListener;
-            evict = ValidationConnection.call(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+            evict = ValidationConnection.callForInstance(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
                 @Override
                 public Boolean call() {
                     return listener.onPreUpdate(event);

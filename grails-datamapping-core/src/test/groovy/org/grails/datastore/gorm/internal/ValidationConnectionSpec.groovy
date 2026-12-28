@@ -91,6 +91,13 @@ class ValidationConnectionSpec extends Specification {
         } as InvocationHandler)
     }
 
+    void 'a call for one instance answers for that instance and for no other one'() {
+        expect:
+        ValidationConnection.callForInstance('second', saved) { ValidationConnection.ofInstance(saved) } == 'second'
+        ValidationConnection.callForInstance('second', saved) { ValidationConnection.ofCheck(saved, NOT_MAPPED) } == 'second'
+        ValidationConnection.callForInstance('second', saved) { ValidationConnection.ofCheck(other, MAPPED) } == null
+    }
+
     void 'another instance is not the instance of the call'() {
         expect:
         ValidationConnection.call('second', saved) { ValidationConnection.ofInstance(other) } == null

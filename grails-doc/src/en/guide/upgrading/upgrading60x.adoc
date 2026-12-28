@@ -1685,13 +1685,11 @@ A comparison against a subquery that returns no row matches no row, as in SQL, w
 For a domain class mapped to several data sources, a `save()` that names a connection, such as `book.second.save()`, `Book.second.save(book)` or `Book.second.insert(book)`, checked the `unique` constraint against the *default* data source, whichever connection it named.
 
 * A value that existed only on the default data source was reported as a duplicate while saving to the second, and one that existed only on the second was not found, so the save failed at the unique index with a `DuplicateKeyException` (or, with MongoDB, stored a second copy).
-* `validate()` called through the API of a connection was checked on the default data source in the same way.
 
 The check now runs on the connection the save names, and on the default connection for a save that names none. Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so the check does too. If you relied on one value being unique across every data source, enforce that yourself, for example with a check in a service that queries each connection.
 
 As of Grails 7.0.19 the check runs when the save runs, and again when Hibernate flushes the instance, on the connection of the session that flushes it. This holds for an instance saved without a flush, for a change that is never passed to `save()`, and for a subclass or a child saved through a cascade. A rename on the second connection to a value that exists only on the default connection is therefore persisted with or without `flush: true`, and a duplicate on the second connection is refused at the flush.
 
-* A `Validator` that a `beforeInsert` or `beforeUpdate` event calls directly, while a named connection flushes the instance, checks `unique` on that connection, also for another instance. Before, it checked the default one. A `validate()` or `save()` called there is checked as described above.
 * A `MultiTenant` class is checked for the current tenant, as before. With `SCHEMA` multi-tenancy the check of a class that is not `MultiTenant` and is flushed by the session of a tenant schema is unchanged too.
 * There is no setting to restore the earlier check.
 

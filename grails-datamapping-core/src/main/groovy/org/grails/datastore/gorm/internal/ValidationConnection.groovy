@@ -32,6 +32,7 @@ import org.grails.datastore.mapping.core.connections.ConnectionSourcesProvider
  * <p>A save or a validation that knows its connection runs inside {@link #call}. While it runs, the instance it validates
  * is on that connection, and so is an instance its validation cascades to when the class of that instance is mapped to the
  * connection. A validation of another instance that is started inside it makes its own call and so has its own answer.
+ * A flush, which does not cascade, runs inside {@link #callForInstance} and answers for its own instance only.
  * Without a call there is no answer, and the caller uses the connection that GORM resolves for the class.</p>
  */
 @CompileStatic
@@ -47,13 +48,25 @@ final class ValidationConnection {
      * other here: a call that names it, or names none, hides the connection of a call around it.
      */
     static <T> T call(String connection, Object instance, Closure<T> work) {
+        return run(new Frame(instance, named(connection), true), work)
+    }
+
+    /**
+     * As {@link #call(String, Object, Closure)}, for work that validates the instance without cascading: a check of
+     * another instance inside it, as by a validator that an event calls directly, gets no answer from it.
+     */
+    static <T> T callForInstance(String connection, Object instance, Closure<T> work) {
+        return run(new Frame(instance, named(connection), false), work)
+    }
+
+    private static <T> T run(Frame frame, Closure<T> work) {
         Deque<Frame> frames = FRAMES.get()
         boolean first = frames == null
         if (first) {
             frames = new ArrayDeque<Frame>()
             FRAMES.set(frames)
         }
-        frames.push(new Frame(instance, named(connection)))
+        frames.push(frame)
         try {
             return work.call()
         } finally {
@@ -95,7 +108,7 @@ final class ValidationConnection {
         if (frame == null || frame.connection == null) {
             return null
         }
-        return frame.instance.is(target) || mappedTo.test(frame.connection) ? frame.connection : null
+        return frame.instance.is(target) || (frame.cascades && mappedTo.test(frame.connection)) ? frame.connection : null
     }
 
     private static String named(String connection) {
@@ -107,10 +120,12 @@ final class ValidationConnection {
 
         final Object instance
         final String connection
+        final boolean cascades
 
-        Frame(Object instance, String connection) {
+        Frame(Object instance, String connection, boolean cascades) {
             this.instance = instance
             this.connection = connection
+            this.cascades = cascades
         }
     }
 }
