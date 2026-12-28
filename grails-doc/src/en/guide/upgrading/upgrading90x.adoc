@@ -1775,3 +1775,13 @@ The library no longer sets the `grails.mongodb.url` system property, and `StartM
 * An application whose integration tests ran against the server its `grails.mongodb.url` names, while another MongoDB listened on `localhost:27017`, now runs them against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
 * An application that reads `spring.data.mongodb.uri` itself sets it in the configuration of its `test` environment.
 
+==== `traceNativeMetadata` Runs an AOT-Processed Application With AOT Enabled
+
+`traceNativeMetadata` now runs an archive that holds the output of AOT processing with `-Dspring.aot.enabled=true`, as a native image runs it. Grails 8 ran it without. An archive holds that output when the project applies `org.graalvm.buildtools.native` or `org.springframework.boot.aot`; any other is traced as before.
+
+===== Required Actions
+
+* Fix what stops an application from starting with AOT enabled, such as a circular dependency between beans: the trace fails on it now, where its image failed to start before.
+* To trace without AOT, as Grails 8 did, add `-Dspring.aot.enabled=false` to `grails.nativeMetadata.jvmArguments`, which wins over the default. Setting that list replaces its default, `-Dgrails.env=production`, so keep that argument in it.
+
+See <<deploymentAot,Ahead-of-Time Processing>>.
