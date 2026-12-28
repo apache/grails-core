@@ -74,6 +74,10 @@ class PluginUtilsSpec extends Specification {
         '9.5.0'          | '[9.0.0,10.0.0)'           || true
         '10.0.0'         | '[9.0.0,10.0.0)'           || false
         '10.5.0'         | '9.0.0 > 10.0.0'           || false
+        '10.5.0'         | '<11.0.0 >10.0.0'          || true
+        '10.5.0'         | '<11.0.0 > 10.0.0'         || true
+        '10.0.0'         | '<11.0.0 > 10.0.0'         || false
+        '11.0.0'         | '<11.0.0 > 10.0.0'         || false
     }
 
     def "isPluginVersionCompatible handles null grailsVersion"() {

@@ -46,7 +46,9 @@ class GrailsVersionUtils {
 
     private static final Pattern INTERVAL_PATTERN = ~/^([\[\(])\s*([^,]*)\s*,\s*([^\)\]]*)\s*([\)\]])$/
     private static final Pattern COMPARATOR_PATTERN = ~/^(>=|<=|==|>|<|=|\^|~)\s*(.+)$/
-    private static final Pattern LEGACY_RANGE_PATTERN = ~/^(\S+)\s+>\s+(\S+)$/
+    private static final String LEGACY_ENDPOINT = /(?:\*|\d+(?:\.\d+)*(?:[.-][0-9A-Za-z][0-9A-Za-z._-]*+)?(?:\+[0-9A-Za-z][0-9A-Za-z._-]*+)?)/
+    private static final Pattern LEGACY_RANGE_PATTERN = Pattern.compile('^(' + LEGACY_ENDPOINT + /)\s+>\s+(/ + LEGACY_ENDPOINT + ')$')
+    private static final Set<String> COMPARATOR_OPERATORS = Set.of('>=', '<=', '==', '>', '<', '=', '^', '~')
     private static final Pattern NUMERIC_PART = ~/^(\d+)/
 
     /**
@@ -122,7 +124,7 @@ class GrailsVersionUtils {
         int i = 0
         while (i < raw.length) {
             String part = raw[i]
-            if (part in ['>=', '<=', '==', '>', '<', '=', '^', '~'] && i + 1 < raw.length) {
+            if (COMPARATOR_OPERATORS.contains(part) && i + 1 < raw.length && !startsWithOperator(raw[i + 1])) {
                 tokens.add(part + raw[i + 1])
                 i += 2
             } else {
@@ -131,6 +133,15 @@ class GrailsVersionUtils {
             }
         }
         return tokens
+    }
+
+    private static boolean startsWithOperator(String token) {
+        if (!token) {
+            return false
+        }
+        char first = token.charAt(0)
+        first == ('>' as char) || first == ('<' as char) || first == ('=' as char) ||
+                first == ('^' as char) || first == ('~' as char)
     }
 
     private static boolean matchesSingleToken(String candidate, String token, VersionComparator comparator) {
@@ -263,7 +274,8 @@ class GrailsVersionUtils {
         if (legacy.matches()) {
             return legacy.group(2).trim()
         }
-        for (String token : tokenizeComparators(trimmed)) {
+        List<String> tokens = tokenizeComparators(trimmed)
+        for (String token : tokens) {
             if (token.startsWith('<=')) {
                 return token.substring(2).trim()
             }
@@ -271,8 +283,13 @@ class GrailsVersionUtils {
                 return token.substring(1).trim()
             }
         }
-        if (trimmed.startsWith('>=')) {
-            return '*'
+        for (String token : tokens) {
+            if (token.startsWith('==')) {
+                return token.substring(2).trim()
+            }
+            if (token.startsWith('=')) {
+                return token.substring(1).trim()
+            }
         }
         if (trimmed.startsWith('>')) {
             return '*'
@@ -296,7 +313,8 @@ class GrailsVersionUtils {
         if (legacy.matches()) {
             return legacy.group(1).trim()
         }
-        for (String token : tokenizeComparators(trimmed)) {
+        List<String> tokens = tokenizeComparators(trimmed)
+        for (String token : tokens) {
             if (token.startsWith('>=')) {
                 return token.substring(2).trim()
             }
@@ -306,6 +324,17 @@ class GrailsVersionUtils {
             if (token.startsWith('^') || token.startsWith('~')) {
                 return token.substring(1).trim()
             }
+        }
+        for (String token : tokens) {
+            if (token.startsWith('==')) {
+                return token.substring(2).trim()
+            }
+            if (token.startsWith('=')) {
+                return token.substring(1).trim()
+            }
+        }
+        if (trimmed.startsWith('<')) {
+            return '*'
         }
         return trimmed
     }
