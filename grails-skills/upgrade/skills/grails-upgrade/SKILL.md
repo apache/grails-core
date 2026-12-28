@@ -2060,6 +2060,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - `readOnly`, `fetchSize`, `timeout` and `flushMode` now apply to criteria queries (`where`, `findAll(args) { }`, dynamic finders with a map, `withCriteria(args)`, `createCriteria().list(args)`), as they do with Hibernate 5; before, Hibernate 7 ignored them there. A `fetchSize` or `timeout` that is not a whole number throws `NumberFormatException` (an `IllegalArgumentException`).
 - `createCriteria().get { }` throws `NonUniqueResultException` when several rows match; on 8.0.0 it returned the first. To keep the first row, add an `order` and `maxResults(1)` to the closure.
 
+## GORM for Hibernate 7: The totalCount of a Grouped Criteria Counts the Groups
+
+- Search for paged criteria queries (`list(max: n) { ... }`) that use `groupProperty` and read `totalCount`. It was a count of every row, which disagreed with the grouped page it came with (3 groups of 6 rows reported 6); as of 8.0.3 it is the number of groups, counted by the database.
+- Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
+- No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
+
 # After the Upgrade
 
 ## Verification Checklist
