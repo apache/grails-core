@@ -110,9 +110,6 @@ import javax.inject.Inject
 class GrailsGradlePlugin implements Plugin<Project> {
 
     private static final String NATIVE_IMAGE_PLUGIN = 'org.graalvm.buildtools.native'
-
-    /** The tasks of that plugin that read the classpath of a binary, whose name is part of theirs unless it is main. */
-    private static final String NATIVE_IMAGE_CLASSPATH_TASKS = /native\w*Compile(ClasspathJar)?|generate\w*ResourcesConfigFile/
     private static final String NATIVE_IMAGE_NEEDS_INDY = 'A native image needs every Groovy class compiled with ' +
             'invokedynamic: a classic call site defines a class at run time, which a native image cannot do. '
 
@@ -1308,11 +1305,59 @@ ${importStatements}
      * <p>An order rather than a dependency: an image is also built from what was recorded earlier.</p>
      */
     private static void runImageTasksAfterTrace(Project project, TaskProvider<TraceNativeMetadataTask> trace) {
+        Set<String> pendingTasks = new HashSet<>()
         project.tasks.configureEach { Task task ->
-            if (task.name ==~ NATIVE_IMAGE_CLASSPATH_TASKS) {
+            if (pendingTasks.contains(task.name)) {
                 task.mustRunAfter(trace)
             }
         }
+        orderNativeImageBinaryTasksAfterTrace(project, trace, pendingTasks)
+    }
+
+    /**
+     * Orders the compile, classpath-JAR, and resource-configuration tasks of each configured GraalVM binary
+     * after the trace.
+     *
+     * <p>Dynamically, for the reason {@link #addToNativeImageClasspath} is.</p>
+     */
+    @CompileDynamic
+    private static void orderNativeImageBinaryTasksAfterTrace(Project project,
+                                                              TaskProvider<TraceNativeMetadataTask> trace,
+                                                              Set<String> pendingTasks) {
+        def graalvm = project.extensions.findByName('graalvmNative')
+        graalvm?.binaries?.configureEach { binary ->
+            orderBinaryTasksAfterTrace(project, binary.name as String, trace, pendingTasks)
+        }
+    }
+
+    private static void orderBinaryTasksAfterTrace(Project project,
+                                                   String binaryName,
+                                                   TaskProvider<TraceNativeMetadataTask> trace,
+                                                   Set<String> pendingTasks) {
+        for (String taskName : nativeImageClasspathTaskNames(binaryName)) {
+            if (project.tasks.names.contains(taskName)) {
+                project.tasks.named(taskName).configure { Task task ->
+                    task.mustRunAfter(trace)
+                }
+            } else {
+                pendingTasks.add(taskName)
+            }
+        }
+    }
+
+    /**
+     * The task names GraalVM's plugin derives for a binary's classpath-reading tasks:
+     * {@code native<Name>Compile}, {@code native<Name>CompileClasspathJar}, and
+     * {@code generate<Name>ResourcesConfigFile}. For {@code main} the binary segment is omitted;
+     * otherwise only its first character is upper-cased (in {@link Locale#US}), preserving hyphens,
+     * dots, and other allowed characters verbatim.
+     */
+    private static List<String> nativeImageClasspathTaskNames(String binaryName) {
+        String segment = binaryName == 'main' || !binaryName
+                ? ''
+                : binaryName.substring(0, 1).toUpperCase(Locale.US) + binaryName.substring(1)
+        String compileTask = 'native' + segment + 'Compile'
+        [compileTask, compileTask + 'ClasspathJar', 'generate' + segment + 'ResourcesConfigFile']
     }
 
     /**

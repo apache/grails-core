@@ -296,7 +296,152 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             built > traced
 
         where: 'the tasks that read what is recorded'
-            task << ['nativeCompile', 'generateResourcesConfigFile', 'nativeTestCompile']
+            task << [
+                    'nativeCompile',
+                    'nativeCompileClasspathJar',
+                    'generateResourcesConfigFile',
+                    'nativeTestCompile',
+                    'nativeTestCompileClasspathJar',
+                    'generateTestResourcesConfigFile',
+            ]
+    }
+
+    void '#task for custom binary #binary waits for the trace when both are asked for'() {
+        given: 'custom binaries with hyphens and dots, whose characters GraalVM preserves in derived task names'
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            new File(runner.projectDir, 'build.gradle') << '''
+                graalvmNative {
+                    binaries {
+                        create('admin-api') {
+                            useFatJar = true
+                        }
+                        create('api.v2') {
+                            useFatJar = true
+                        }
+                    }
+                }
+                '''.stripIndent()
+
+        when: 'the custom binary task is asked for first'
+            BuildResult result = executeTask(task, ['traceNativeMetadata', '--dry-run'])
+
+        then: 'it runs after the trace'
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int built = result.output.indexOf(":${task} SKIPPED")
+            traced >= 0
+            built > traced
+
+        where:
+            binary      | task
+            'admin-api' | 'nativeAdmin-apiCompile'
+            'admin-api' | 'nativeAdmin-apiCompileClasspathJar'
+            'admin-api' | 'generateAdmin-apiResourcesConfigFile'
+            'api.v2'    | 'nativeApi.v2Compile'
+            'api.v2'    | 'nativeApi.v2CompileClasspathJar'
+            'api.v2'    | 'generateApi.v2ResourcesConfigFile'
+    }
+
+    void 'compiling a custom fat-jar binary waits for the trace before packaging and resource generation'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            new File(runner.projectDir, 'build.gradle') << '''
+                graalvmNative {
+                    binaries {
+                        create('admin-api') {
+                            useFatJar = true
+                        }
+                        create('api.v2') {
+                            useFatJar = true
+                        }
+                    }
+                }
+                '''.stripIndent()
+
+        when: 'the compile task is asked for ahead of the trace'
+            BuildResult result = executeTask(compileTask, ['traceNativeMetadata', '--dry-run'])
+
+        then: 'the trace finishes before the classpath JAR, resource config, and native compile tasks'
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int resources = result.output.indexOf(":${resourcesTask} SKIPPED")
+            int classpathJar = result.output.indexOf(":${classpathJarTask} SKIPPED")
+            int compiled = result.output.indexOf(":${compileTask} SKIPPED")
+            traced >= 0
+            resources > traced
+            classpathJar > traced
+            compiled > traced
+
+        where:
+            compileTask              | classpathJarTask                     | resourcesTask
+            'nativeAdmin-apiCompile' | 'nativeAdmin-apiCompileClasspathJar' | 'generateAdmin-apiResourcesConfigFile'
+            'nativeApi.v2Compile'    | 'nativeApi.v2CompileClasspathJar'    | 'generateApi.v2ResourcesConfigFile'
+    }
+
+    void 'unrelated task #task is not ordered after the trace'() {
+        given: 'tasks whose names resemble GraalVM tasks without belonging to a configured binary'
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            new File(runner.projectDir, 'build.gradle') << '''
+                tasks.register('nativeCustomCompile')
+                tasks.register('nativeCustomCompileClasspathJar')
+                tasks.register('generateCustomResourcesConfigFile')
+                '''.stripIndent()
+
+        when: 'the unrelated task is asked for ahead of the trace'
+            BuildResult result = executeTask(task, ['traceNativeMetadata', '--dry-run'])
+
+        then: 'it keeps command-line order ahead of the trace'
+            int unrelated = result.output.indexOf(":${task} SKIPPED")
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            unrelated >= 0
+            traced > unrelated
+
+        where:
+            task << [
+                    'nativeCustomCompile',
+                    'nativeCustomCompileClasspathJar',
+                    'generateCustomResourcesConfigFile',
+            ]
+    }
+
+    void 'custom binary tasks wait for the trace when GraalVM plugin is applied before Grails'() {
+        given: 'the GraalVM plugin applied ahead of grails-app, with a hyphenated binary'
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            File buildFile = new File(runner.projectDir, 'build.gradle')
+            String original = buildFile.text
+            String lineEnding = original.contains('\r\n') ? '\r\n' : '\n'
+            String graalvmLine = original.readLines().find { String line ->
+                line.contains("id 'org.graalvm.buildtools.native'")
+            }
+            assert graalvmLine != null : 'expected GraalVM plugin declaration in native-metadata-ordering fixture'
+            String grailsAppLine = "    id 'org.apache.grails.gradle.grails-app'"
+            String reordered = original
+                    .replace(lineEnding + graalvmLine, '')
+                    .replace(grailsAppLine, graalvmLine + lineEnding + grailsAppLine)
+            assert reordered != original : 'expected GraalVM plugin line to move ahead of grails-app'
+            assert reordered.indexOf("id 'org.graalvm.buildtools.native'") <
+                    reordered.indexOf("id 'org.apache.grails.gradle.grails-app'")
+            buildFile.text = reordered
+            buildFile << '''
+                graalvmNative {
+                    binaries {
+                        create('admin-api') {
+                            useFatJar = true
+                        }
+                    }
+                }
+                '''.stripIndent()
+
+        when:
+            BuildResult result = executeTask('nativeAdmin-apiCompile', ['traceNativeMetadata', '--dry-run'])
+
+        then:
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int resources = result.output.indexOf(':generateAdmin-apiResourcesConfigFile SKIPPED')
+            int classpathJar = result.output.indexOf(':nativeAdmin-apiCompileClasspathJar SKIPPED')
+            int compiled = result.output.indexOf(':nativeAdmin-apiCompile SKIPPED')
+            traced >= 0
+            resources > traced
+            classpathJar > traced
+            compiled > traced
     }
 
     void 'an image is built without running the trace'() {
