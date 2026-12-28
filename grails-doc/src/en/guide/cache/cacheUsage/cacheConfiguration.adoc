@@ -50,6 +50,9 @@ cache manager to `'GrailsConcurrentLinkedMapCacheManager'`. To specify the limit
 you can add the `maxCapacity` parameter to the cache config. Default value for
 `maxCapacity` is 10000.
 
+When the bounded cache allows null values, `putIfAbsent('key', null)` records a null value if the key is missing.
+A later call with the same key leaves that entry in place. Check the wrapper returned by `get('key')` to distinguish a cached null from a cache miss.
+
 [source,yaml]
 ----
 grails:

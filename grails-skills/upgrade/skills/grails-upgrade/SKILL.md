@@ -1142,6 +1142,11 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - The success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication` behaves as it did, with or without `super`.
 - Search for a custom `authenticationSuccessHandler` that relied on a remember-me login of a non-GET or Ajax request: it is not called for such a request now. Override `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, for logic that such a login needs.
 
+## Null entries in bounded caches
+
+- Check callers that catch `NullPointerException` from `putIfAbsent(key, null)` on a bounded cache. With null values allowed, this operation now caches null instead of throwing `NullPointerException`.
+- Check the wrapper returned by `get(key)` to distinguish a miss (no wrapper) from a cached null (a wrapper containing null). Typed reads unwrap the cached null. No setting is needed because the cache already accepts null values through `put`.
+
 
 # After the Upgrade
 
