@@ -1825,6 +1825,8 @@ Grails 7.0.19 imports the platforms of the Grails BOM before `spring-boot-depend
 
 As of Grails 7.0.19, a `where` query such as `name == 'x' || exists(Club.where { id == t.club }.property('name'))`, where `t` is an alias of the enclosing query declared with `def t = Team`, compiles (issue https://github.com/apache/grails-core/issues/17177[#17177]). It failed to compile with a `NullPointerException` from the Groovy class generator, with `||` and `&&` alike and in a method or a static property. An explicit `or { }` or `and { }` block was not affected.
 
+In a class, a `where` query that uses a variable or parameter with the name of a call that the query is rewritten into also runs now, such as `def eq = 'a'; Book.where { title == eq }`. It threw a `MissingMethodException`. A query that holds such a variable together with a variable named `getDelegate` is a compile error that names the line.
+
 ==== A remember-me login is redirected only for a GET page request
 
 Before, every request that logged in through the remember-me cookie was handed to the authentication success handler, which redirected it and stopped the filter chain. A POST, PUT, PATCH, DELETE, HEAD or Ajax request was turned into a GET, or into the Ajax success URL, and its action never ran. The request for the login form was redirected as well, which sent a remembered user from the login form back to the page that had asked for a full login, and back again.
