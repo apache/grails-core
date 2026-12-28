@@ -26,6 +26,7 @@ under the License.
 <%@ page import="org.grails.forge.build.gradle.GradleDsl" %>
 <%@ page import="org.grails.forge.build.gradle.GradlePlugin" %>
 <%@ page import="org.grails.forge.feature.Features" %>
+<%@ page import="org.grails.forge.feature.grails.GrailsNativeImage" %>
 <%@ page import="org.grails.forge.util.VersionInfo" %>
 <%@ page import="org.grails.forge.options.JdkVersion" %>
 <%@ page import="org.grails.forge.build.gradle.GradleDependency" %>
@@ -133,7 +134,7 @@ grails {
 graalvmNative {
     binaries {
         main {
-            imageName = '${project.getName()}'
+            imageName = '${GrailsNativeImage.imageName(project)}'
         }
     }
 }

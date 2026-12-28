@@ -18,6 +18,7 @@ under the License.
 --}%
 <%@ page trimLogicLines="true" expressionCodec="none" %>
 <%@ page import="org.grails.forge.application.Project" %>
+<%@ page import="org.grails.forge.feature.grails.GrailsNativeImage" %>
 <%@ model="Project project" %>
 ## Building a native executable
 
@@ -30,7 +31,7 @@ export GRAALVM_HOME=/path/to/graalvm
 export JAVA_HOME=$GRAALVM_HOME
 ./gradlew traceNativeMetadata
 ./gradlew nativeCompile
-build/native/nativeCompile/${project.getName()}
+build/native/nativeCompile/${GrailsNativeImage.imageName(project)}
 ```
 
 `traceNativeMetadata` runs the application, asks it for what `grails.nativeMetadata` in `build.gradle` lists, and records

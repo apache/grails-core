@@ -18,11 +18,15 @@
  */
 package org.grails.forge.feature.grails
 
+import java.text.Normalizer
+import java.util.regex.Pattern
+
 import groovy.transform.CompileStatic
 import org.springframework.core.Ordered
 import org.springframework.stereotype.Component
 
 import org.grails.forge.application.ApplicationType
+import org.grails.forge.application.Project
 import org.grails.forge.application.generator.GeneratorContext
 import org.grails.forge.build.dependencies.Dependency
 import org.grails.forge.build.gradle.GradlePlugin
@@ -47,10 +51,50 @@ class GrailsNativeImage implements Feature {
 
     public static final String NAME = 'grails-native-image'
 
+    private static final String DEFAULT_IMAGE_NAME = 'application'
+    private static final Pattern SAFE_IMAGE_NAME = Pattern.compile('[A-Za-z0-9_][A-Za-z0-9_-]*')
+    private static final Pattern DIACRITICS = Pattern.compile('\\p{M}+')
+    private static final Pattern UNSAFE_IMAGE_CHARACTERS = Pattern.compile('[^A-Za-z0-9_]+')
+    private static final Pattern EDGE_HYPHENS = Pattern.compile('^-+|-+$')
+
     private final GrailsCompileStatic grailsCompileStatic
 
     GrailsNativeImage(GrailsCompileStatic grailsCompileStatic) {
         this.grailsCompileStatic = grailsCompileStatic
+    }
+
+    /**
+     * Derives the native executable basename for a generated application.
+     *
+     * <p>Ordinary names made of ASCII letters, digits, underscores and hyphens are kept as given, so an explicit
+     * application name is preserved even when the project is generated in place without a Gradle settings file. Any
+     * other characters (such as apostrophes, spaces or path separators) are replaced so the name is safe both as a
+     * Groovy string literal in {@code build.gradle} and as an unquoted path segment in shell commands.</p>
+     *
+     * @param project the generated project
+     * @return a non-empty executable basename matching {@code [A-Za-z0-9_][A-Za-z0-9_-]*}
+     */
+    static String imageName(Project project) {
+        return imageName(project?.getName())
+    }
+
+    /**
+     * Derives a safe native executable basename from an application name.
+     *
+     * @param name the raw application name
+     * @return a non-empty executable basename matching {@code [A-Za-z0-9_][A-Za-z0-9_-]*}
+     */
+    static String imageName(String name) {
+        if (name == null || name.isEmpty()) {
+            return DEFAULT_IMAGE_NAME
+        }
+        if (SAFE_IMAGE_NAME.matcher(name).matches()) {
+            return name
+        }
+        String normalized = DIACRITICS.matcher(Normalizer.normalize(name, Normalizer.Form.NFD)).replaceAll('')
+        String sanitized = UNSAFE_IMAGE_CHARACTERS.matcher(normalized).replaceAll('-')
+        sanitized = EDGE_HYPHENS.matcher(sanitized).replaceAll('')
+        return sanitized.isEmpty() ? DEFAULT_IMAGE_NAME : sanitized
     }
 
     @Override
