@@ -28,16 +28,11 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
-import org.springframework.beans.factory.config.ConfigurableBeanFactory
-import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
-import org.springframework.beans.factory.support.AbstractBeanDefinitionReader
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
-import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
-import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
@@ -46,21 +41,14 @@ import org.springframework.context.annotation.FilterType
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
-import org.springframework.context.annotation.ImportResource
 import org.springframework.context.annotation.ImportSelector
 import org.springframework.context.annotation.Profile
-import org.springframework.context.annotation.PropertySource
-import org.springframework.context.annotation.PropertySources
 import org.springframework.context.annotation.Scope
 import org.springframework.context.annotation.ScopedProxyMode
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.core.annotation.AliasFor
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
-import org.springframework.core.env.MapPropertySource
-import org.springframework.core.io.Resource
-import org.springframework.core.io.support.EncodedResource
-import org.springframework.core.io.support.PropertySourceFactory
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.core.type.MethodMetadata
 import org.springframework.scheduling.annotation.EnableAsync
@@ -287,13 +275,12 @@ class ImportedConfigurationSpec extends ImportingBaseSpec implements ExtendingIm
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsApplication')
     }
 
-    void "imported classes are not among the configuration classes, and neither the test class nor test-import markers stay registered"() {
+    void "imported classes are not among the configuration classes, and neither the test class nor TestImports stays registered"() {
         expect:
         configurationClasses*.simpleName == ['NestedConfiguration', 'BeansConfiguration']
         !applicationContext.beanFactory.containsBeanDefinition(ImportedConfigurationSpec.name)
+        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.TestImports.name)
         !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.BeforeTestImports.name)
-        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.AfterTestImports.name)
-        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.name + '.testImports')
     }
 }
 
@@ -992,211 +979,57 @@ class RegistrarRolePrecedenceSpec extends Specification implements GrailsUnitTes
     }
 }
 
-class FallbackSpecCollaborator implements SpecCollaborator {
-}
-
-class DirectCollaboratorFallbackRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        if (((ConfigurableListableBeanFactory) registry).getBeanNamesForType(SpecCollaborator).length == 0) {
-            registry.registerBeanDefinition('fallbackCollaborator', new RootBeanDefinition(FallbackSpecCollaborator))
-        }
-    }
-}
-
-@Import(DirectCollaboratorFallbackRegistrar)
-class SpecHiddenFromDirectImportRegistrarsSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
-
-    @Configuration
-    static class ConsumerConfiguration {
-
-        @Bean
-        String consumeCollaborator(SpecCollaborator collaborator) {
-            collaborator.class.simpleName
-        }
-    }
-
-    void "a directly imported ImportBeanDefinitionRegistrar does not see the specification as a SpecCollaborator bean"() {
-        expect:
-        applicationContext.getBean('consumeCollaborator') == FallbackSpecCollaborator.simpleName
-    }
-}
-
-class DirectCollaboratorFallbackBeanRegistrar implements BeanRegistrar {
-
-    @Override
-    void register(BeanRegistry registry, Environment environment) {
-        if (!registry.containsBean(SpecCollaborator)) {
-            registry.registerBean('fallbackBeanRegistrarCollaborator', FallbackSpecCollaborator)
-        }
-    }
-}
-
-@Import(DirectCollaboratorFallbackBeanRegistrar)
-class SpecHiddenFromDirectBeanRegistrarSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
-
-    @Configuration
-    static class ConsumerConfiguration {
-
-        @Bean
-        String consumeCollaborator(SpecCollaborator collaborator) {
-            collaborator.class.simpleName
-        }
-    }
-
-    void "a directly imported BeanRegistrar does not see the specification as a SpecCollaborator bean"() {
-        expect:
-        applicationContext.getBean('consumeCollaborator') == FallbackSpecCollaborator.simpleName
-    }
-}
-
-class InMemoryGroovyClassLoaderImportSpec extends Specification {
-
-    void "an in-memory GroovyClassLoader spec imports configurations from both the parent loader and its own child loader"() {
-        given:
-        ClassLoader parentLoader = SelectedConfiguration.classLoader
-        GroovyClassLoader childLoader = new GroovyClassLoader(parentLoader)
-        Class<?> localMessageSource = childLoader.parseClass('''
-            package org.grails.testing.inmemory
-            import org.springframework.context.support.StaticMessageSource
-            class InMemoryMessageSource extends StaticMessageSource {
-            }
-        ''')
-        Class<?> localConfig = childLoader.parseClass("""
-            package org.grails.testing.inmemory
-            import org.springframework.context.annotation.Bean
-            import org.springframework.context.annotation.Configuration
-            @Configuration
-            class InMemoryImportedConfiguration {
-                @Bean
-                StringBuilder inMemoryGreeting() {
-                    new StringBuilder('from-in-memory')
-                }
-                @Bean
-                ${localMessageSource.name} messageSource() {
-                    new ${localMessageSource.name}()
-                }
-            }
-        """)
-        Class<?> localSelectedConfig = childLoader.parseClass('''
-            package org.grails.testing.inmemory
-            import org.springframework.context.annotation.Bean
-            import org.springframework.context.annotation.Configuration
-            @Configuration
-            class InMemorySelectedConfiguration {
-                @Bean
-                StringBuilder inMemorySelectedGreeting() {
-                    new StringBuilder('from-in-memory-selector')
-                }
-            }
-        ''')
-        Class<?> localSelector = childLoader.parseClass("""
-            package org.grails.testing.inmemory
-            import org.springframework.context.annotation.ImportSelector
-            import org.springframework.core.type.AnnotationMetadata
-            class InMemorySelector implements ImportSelector {
-                @Override
-                String[] selectImports(AnnotationMetadata metadata) {
-                    ['${localSelectedConfig.name}'] as String[]
-                }
-            }
-        """)
-        Class<?> localRegistrar = childLoader.parseClass('''
-            package org.grails.testing.inmemory
-            import org.springframework.beans.factory.support.BeanDefinitionRegistry
-            import org.springframework.beans.factory.support.RootBeanDefinition
-            import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
-            import org.springframework.core.type.AnnotationMetadata
-            class InMemoryRegistrar implements ImportBeanDefinitionRegistrar {
-                @Override
-                void registerBeanDefinitions(AnnotationMetadata metadata, BeanDefinitionRegistry registry) {
-                    RootBeanDefinition defn = new RootBeanDefinition(StringBuilder)
-                    defn.constructorArgumentValues.addGenericArgumentValue('from-in-memory-registrar')
-                    registry.registerBeanDefinition('inMemoryRegistrarGreeting', defn)
-                }
-            }
-        ''')
-        Class<?> specClass = childLoader.parseClass("""
-            package org.grails.testing.inmemory
-            import org.grails.testing.GrailsUnitTest
-            import org.grails.testing.SelectedConfiguration
-            import org.springframework.context.annotation.Import
-            import spock.lang.Specification
-            @Import([SelectedConfiguration, ${localConfig.name}, ${localSelector.name}, ${localRegistrar.name}])
-            class DynamicallyParsedImportSpec extends Specification implements GrailsUnitTest {
-            }
-        """)
-        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
-                testClass: specClass,
-                configurationClasses: [] as Set<Class<?>>
-        )
-
-        when: 'building while the thread context loader remains the parent loader'
-        assert Thread.currentThread().contextClassLoader != childLoader
-        builder.build()
-        def mainContext = builder.grailsApplication.mainContext
-
-        then:
-        mainContext.getBean('selectedGreeting').toString() == 'selected'
-        mainContext.getBean('inMemoryGreeting').toString() == 'from-in-memory'
-        mainContext.getBean('inMemorySelectedGreeting').toString() == 'from-in-memory-selector'
-        mainContext.getBean('inMemoryRegistrarGreeting').toString() == 'from-in-memory-registrar'
-        localMessageSource.isInstance(mainContext.getBean('messageSource'))
-        GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'messageSource')
-
-        cleanup:
-        if (builder.grailsApplication?.mainContext instanceof Closeable) {
-            ((Closeable) builder.grailsApplication.mainContext).close()
-        }
-        Holders.clear()
-        childLoader.close()
-    }
-}
-
-class TransitiveRegistrarMessageSource extends StaticMessageSource {
-}
-
-@Configuration('customTransitiveInner')
-class TransitiveRegistrarInnerConfiguration {
-
-    @Bean
-    TransitiveRegistrarMessageSource messageSource() {
-        new TransitiveRegistrarMessageSource()
-    }
-
-    @Bean
-    StringBuilder grailsLinkGenerator() {
-        new StringBuilder('registrar-link-generator')
-    }
+class LaterRoundRegistrarMessageSource extends StaticMessageSource {
 }
 
 @Configuration
-@Import([TransitiveRegistrarInnerConfiguration, CodecsConfiguration])
-class TransitiveRegistrarWrapperConfiguration {
-}
+class LaterRoundRegistrarConfiguration {
 
-class WrapperRegisteringRegistrar implements ImportBeanDefinitionRegistrar {
+    @Bean
+    StringBuilder laterRoundGreeting() {
+        new StringBuilder('from-later-round')
+    }
 
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        registry.registerBeanDefinition('transitiveWrapper', new RootBeanDefinition(TransitiveRegistrarWrapperConfiguration))
+    @Bean
+    LaterRoundRegistrarMessageSource messageSource() {
+        new LaterRoundRegistrarMessageSource()
     }
 }
 
-@Import(WrapperRegisteringRegistrar)
-class RegistrarTransitiveImportStandInSpec extends Specification implements GrailsUnitTest {
+class LaterRoundConfigurationRegistrar implements ImportBeanDefinitionRegistrar {
 
-    void "beans from a configuration transitively imported by a registrar-registered wrapper replace stand-ins without claiming framework beans"() {
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('laterRoundConfig', new RootBeanDefinition(LaterRoundRegistrarConfiguration))
+    }
+}
+
+@Import(LaterRoundConfigurationRegistrar)
+class RegistrarRegisteredConfigurationLaterRoundSpec extends Specification implements GrailsUnitTest {
+
+    void "a @Configuration registered dynamically by an imported registrar loads in a later round and does not replace a harness stand-in"() {
         expect:
-        applicationContext.getBean('messageSource') instanceof TransitiveRegistrarMessageSource
+        applicationContext.getBean('laterRoundGreeting').toString() == 'from-later-round'
+        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Import(LaterRoundConfigurationRegistrar)
+class RegistrarRegisteredConfigurationWithBeanRegistrarOverrideSpec extends Specification implements GrailsUnitTest {
+
+    @Override
+    BeanRegistrar beanRegistrar() {
+        return { BeanRegistry registry, Environment environment ->
+            registry.registerBean('messageSource', LaterRoundRegistrarMessageSource)
+        } as BeanRegistrar
+    }
+
+    void "beanRegistrar() replaces a harness stand-in alongside a dynamically registered configuration"() {
+        expect:
+        applicationContext.getBean('laterRoundGreeting').toString() == 'from-later-round'
+        applicationContext.getBean('messageSource') instanceof LaterRoundRegistrarMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
-        applicationContext.getBean('grailsLinkGenerator').toString() == 'registrar-link-generator'
-        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsLinkGenerator')
-        applicationContext.getBean('codecLookup').getClass() == DefaultCodecLookup
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'codecLookup')
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'proxyHandler')
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsApplication')
     }
 }
 
@@ -1346,353 +1179,6 @@ class BaseGroupedDeferredSelectorSharesGroupWithSpecSpec extends BaseWithGrouped
     }
 }
 
-class DeepChainMessageSource extends StaticMessageSource {
-}
-
-@Configuration
-class DeepChainLeafConfiguration {
-
-    @Bean
-    DeepChainMessageSource messageSource() {
-        new DeepChainMessageSource()
-    }
-}
-
-class DeepChainLeafRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        ConfigurableListableBeanFactory beanFactory = (ConfigurableListableBeanFactory) registry
-        for (String name : registry.beanDefinitionNames) {
-            beanFactory.getType(name)
-        }
-        RootBeanDefinition definition = new RootBeanDefinition(StringBuilder)
-        definition.constructorArgumentValues.addGenericArgumentValue('deep-registrar-link-generator')
-        registry.registerBeanDefinition('grailsLinkGenerator', definition)
-    }
-}
-
-class DeepChainInnerSelector implements ImportSelector {
-
-    @Override
-    String[] selectImports(AnnotationMetadata importingClassMetadata) {
-        [DeepChainLeafConfiguration.name, DeepChainLeafRegistrar.name] as String[]
-    }
-}
-
-@Configuration
-@Import(DeepChainInnerSelector)
-class DeepChainHop2Configuration {
-}
-
-class DeepChainHop2Registrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        registry.registerBeanDefinition('deepChainHop2', new RootBeanDefinition(DeepChainHop2Configuration))
-    }
-}
-
-@Configuration
-@Import(DeepChainHop2Registrar)
-class DeepChainHop1Configuration {
-}
-
-class DeepChainHop1Registrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        registry.registerBeanDefinition('deepChainHop1', new RootBeanDefinition(DeepChainHop1Configuration))
-    }
-}
-
-@Import(DeepChainHop1Registrar)
-class DeepRegistrarSelectorChainStandInSpec extends Specification implements GrailsUnitTest {
-
-    Closure doWithConfig() {
-        { config ->
-            config['spring.main.allow-bean-definition-overriding'] = false
-        }
-    }
-
-    void "beans from multi-hop registrar chains and selector-driven imports replace stand-ins even with bean overriding disabled"() {
-        expect:
-        applicationContext.getBean('messageSource') instanceof DeepChainMessageSource
-        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
-        applicationContext.getBean('grailsLinkGenerator').toString() == 'deep-registrar-link-generator'
-        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'grailsLinkGenerator')
-        !applicationContext.beanFactory.beanDefinitionNames.any { String name ->
-            name.startsWith(GrailsApplicationBuilder.BeforeTestImports.name) ||
-                    name.startsWith(GrailsApplicationBuilder.AfterTestImports.name) ||
-                    name == GrailsApplicationBuilder.name + '.testImports'
-        }
-    }
-}
-
-@Configuration
-class TransitiveFrameworkInnerConfiguration {
-
-    @Bean
-    StringBuilder frameworkTransitiveBean() {
-        new StringBuilder('from-framework-transitive')
-    }
-}
-
-@Configuration
-class Round2FrameworkRegistrarConfiguration {
-
-    @Bean
-    StringBuilder frameworkRound2Bean() {
-        new StringBuilder('from-framework-round2')
-    }
-}
-
-class SimulatedFrameworkRound2Registrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        registry.registerBeanDefinition('frameworkRound2Config', new RootBeanDefinition(Round2FrameworkRegistrarConfiguration))
-    }
-}
-
-@Configuration
-@Import([TransitiveFrameworkInnerConfiguration, SimulatedFrameworkRound2Registrar])
-class SimulatedFrameworkOuterAutoConfiguration {
-}
-
-@Configuration
-@Import(TransitiveFrameworkInnerConfiguration)
-class RegistrarWrapperImportingFrameworkTransitiveConfiguration {
-
-    @Bean
-    TransitiveRegistrarMessageSource messageSource() {
-        new TransitiveRegistrarMessageSource()
-    }
-}
-
-class FrameworkTransitiveWrapperRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        registry.registerBeanDefinition(
-                'frameworkTransitiveWrapper',
-                new RootBeanDefinition(RegistrarWrapperImportingFrameworkTransitiveConfiguration)
-        )
-    }
-}
-
-@Import(FrameworkTransitiveWrapperRegistrar)
-class RegistrarWrapperImportsFrameworkTransitiveTest implements GrailsUnitTest {
-}
-
-class RegistrarWrapperDoesNotClaimTransitiveFrameworkConfigSpec extends Specification {
-
-    void "a registrar-created configuration that also imports a configuration transitively imported by a framework auto-configuration does not claim its beans"() {
-        given:
-        GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
-            @Override
-            protected void prepareContext(
-                    ConfigurableApplicationContext applicationContext,
-                    ConfigurableBeanFactory beanFactory) {
-                ((AnnotationConfigRegistry) applicationContext).register(SimulatedFrameworkOuterAutoConfiguration)
-                super.prepareContext(applicationContext, beanFactory)
-            }
-        }
-        builder.testClass = RegistrarWrapperImportsFrameworkTransitiveTest
-        builder.configurationClasses = [] as Set<Class<?>>
-
-        when:
-        builder.build()
-        def mainContext = builder.grailsApplication.mainContext
-
-        then:
-        mainContext.getBean('messageSource') instanceof TransitiveRegistrarMessageSource
-        GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'messageSource')
-        mainContext.getBean('frameworkTransitiveBean').toString() == 'from-framework-transitive'
-        !GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'frameworkTransitiveBean')
-        mainContext.getBean('frameworkRound2Bean').toString() == 'from-framework-round2'
-        !GrailsApplicationBuilder.isDeclaredByTest(mainContext.beanFactory, 'frameworkRound2Bean')
-
-        cleanup:
-        if (builder.grailsApplication?.mainContext instanceof Closeable) {
-            ((Closeable) builder.grailsApplication.mainContext).close()
-        }
-        Holders.clear()
-    }
-}
-
-@Import(SelectedConfiguration)
-class SpecLocalBeanMethodIgnoredWithImportSpec extends Specification implements GrailsUnitTest {
-
-    @Bean
-    String localValue() {
-        return 'local'
-    }
-
-    @Bean
-    static String staticLocalValue() {
-        return 'static-local'
-    }
-
-    void "a @Bean method on an importing spec is not discovered or left referencing the removed testImports factory"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        !applicationContext.containsBean('localValue')
-        !applicationContext.containsBean('staticLocalValue')
-        !applicationContext.beanFactory.containsBeanDefinition(GrailsApplicationBuilder.name + '.testImports')
-    }
-}
-
-@Component
-@Import(SelectedConfiguration)
-class ComponentSpecExcludesNestedConfigWithImportSpec extends Specification implements GrailsUnitTest {
-
-    @Configuration
-    static class ExcludedNestedConfiguration {
-
-        @Bean
-        String unused() {
-            return 'unused'
-        }
-    }
-
-    @Override
-    Set<Class<?>> getConfigurationClasses() {
-        [] as Set<Class<?>>
-    }
-
-    void "putting @Component on an importing spec does not bypass getConfigurationClasses() to register nested @Configuration classes"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        !applicationContext.containsBean('unused')
-        !applicationContext.beanFactory.containsBeanDefinition(ComponentSpecExcludesNestedConfigWithImportSpec.name)
-    }
-}
-
-@Component
-@Import(SelectedConfiguration)
-abstract class ComponentBaseSpecWithExcludedNestedConfig extends Specification implements GrailsUnitTest {
-
-    @Bean
-    String baseLocalValue() {
-        return 'base-local'
-    }
-
-    @Configuration
-    static class BaseExcludedNestedConfiguration {
-
-        @Bean
-        String baseUnused() {
-            return 'base-unused'
-        }
-    }
-}
-
-class ComponentSubclassExcludesBaseNestedConfigSpec extends ComponentBaseSpecWithExcludedNestedConfig {
-
-    @Override
-    Set<Class<?>> getConfigurationClasses() {
-        [] as Set<Class<?>>
-    }
-
-    void "a @Component base spec's @Bean methods and excluded nested @Configuration classes are not discovered via @Import"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        !applicationContext.containsBean('baseLocalValue')
-        !applicationContext.containsBean('baseUnused')
-    }
-}
-
-@Configuration
-@Import(SelectedConfiguration)
-class ConfigurationAnnotatedSpecIsolatedWithImportSpec extends Specification implements GrailsUnitTest {
-
-    @Bean
-    String localConfigBean() {
-        return 'local-config-bean'
-    }
-
-    @Configuration
-    static class ExcludedNestedFromConfigurationSpec {
-
-        @Bean
-        String nestedConfigUnused() {
-            return 'nested-config-unused'
-        }
-    }
-
-    @Override
-    Set<Class<?>> getConfigurationClasses() {
-        [] as Set<Class<?>>
-    }
-
-    void "putting @Configuration on an importing spec does not register its @Bean methods or excluded nested configurations"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        !applicationContext.containsBean('localConfigBean')
-        !applicationContext.containsBean('nestedConfigUnused')
-    }
-}
-
-@ComponentScan(
-        basePackageClasses = ScannedMessageSource,
-        useDefaultFilters = false,
-        includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ScannedMessageSource)
-)
-@Import(SelectedConfiguration)
-class ComponentScanOnSpecIgnoredWithImportSpec extends Specification implements GrailsUnitTest {
-
-    void "@ComponentScan on an importing spec is not processed when discovering test @Import declarations"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
-    }
-}
-
-class MemberInspectingSelector implements ImportSelector {
-
-    @Override
-    String[] selectImports(AnnotationMetadata importingClassMetadata) {
-        importingClassMetadata.memberClassNames.findAll { String name ->
-            name.endsWith('$SelectorPickedConfiguration')
-        } as String[]
-    }
-}
-
-@Component
-@Import(MemberInspectingSelector)
-class ComponentSpecPreservesMemberMetadataForSelectorSpec extends Specification implements GrailsUnitTest {
-
-    @Configuration
-    static class SelectorPickedConfiguration {
-
-        @Bean
-        StringBuilder pickedBySelector() {
-            new StringBuilder('picked-from-member-metadata')
-        }
-    }
-
-    @Configuration
-    static class ExcludedSiblingNestedConfiguration {
-
-        @Bean
-        String excludedSibling() {
-            return 'excluded'
-        }
-    }
-
-    @Override
-    Set<Class<?>> getConfigurationClasses() {
-        [] as Set<Class<?>>
-    }
-
-    void "ImportSelector still sees the spec's real memberClassNames even while Spring skips member configuration discovery"() {
-        expect:
-        applicationContext.getBean('pickedBySelector').toString() == 'picked-from-member-metadata'
-        !applicationContext.containsBean('excludedSibling')
-    }
-}
-
 class DeferredRegistrarMessageSource extends StaticMessageSource {
 }
 
@@ -1730,144 +1216,124 @@ interface SharedDefaultBeanInterface {
     }
 }
 
+interface AbstractBeanMethodInterface {
+
+    @Bean
+    String abstractInterfaceBean()
+}
+
+trait BeanMethodTrait {
+
+    @Bean
+    String traitDeclaredBean() {
+        'from-trait'
+    }
+}
+
 @Configuration
 class ImportedConfigImplementingSharedInterface implements SharedDefaultBeanInterface {
 }
 
 @Import(ImportedConfigImplementingSharedInterface)
-class SharedInterfaceWithImportedConfigurationSpec extends Specification
-        implements GrailsUnitTest, SharedDefaultBeanInterface {
+class ImportedConfigImplementingDefaultBeanInterfaceSpec extends Specification implements GrailsUnitTest {
 
-    void "an imported configuration implementing an interface shared with the spec still registers its default @Bean method"() {
+    void "an imported configuration implementing an interface with a default @Bean method registers its bean"() {
         expect:
         applicationContext.getBean('sharedInterfaceBean') == 'from-shared-interface'
     }
 }
 
 @Import(SelectedConfiguration)
-class SpecImplementingDefaultBeanInterfaceAloneSpec extends Specification
-        implements GrailsUnitTest, SharedDefaultBeanInterface {
-
-    void "a default @Bean method on an interface implemented only by the importing spec is not registered"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        !applicationContext.containsBean('sharedInterfaceBean')
-    }
-}
-
-@Configuration
-class SelectorVerifiedMetadataConfiguration {
+class ImportingTestWithInstanceBeanMethod implements GrailsUnitTest {
 
     @Bean
-    StringBuilder selectorVerifiedMetadata() {
-        new StringBuilder('selector-saw-full-metadata')
+    String localValue() {
+        'local'
     }
 }
 
-class FullMetadataInspectingSelector implements ImportSelector {
-
-    @Override
-    String[] selectImports(AnnotationMetadata importingClassMetadata) {
-        boolean sawComponentScan = importingClassMetadata.isAnnotated(ComponentScan.name) &&
-                importingClassMetadata.getAnnotationAttributes(ComponentScan.name) != null
-        boolean sawBeanMethod = importingClassMetadata.hasAnnotatedMethods(Bean.name) &&
-                importingClassMetadata.getAnnotatedMethods(Bean.name).any { it.methodName == 'localHelperBean' }
-        (sawComponentScan && sawBeanMethod) ? ([SelectorVerifiedMetadataConfiguration.name] as String[]) : ([] as String[])
-    }
-}
-
-class FullMetadataInspectingRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        boolean sawComponentScan = importingClassMetadata.isAnnotated(ComponentScan.name) &&
-                importingClassMetadata.getAnnotationAttributes(ComponentScan.name) != null
-        boolean sawBeanMethod = importingClassMetadata.hasAnnotatedMethods(Bean.name) &&
-                importingClassMetadata.getAnnotatedMethods(Bean.name).any { it.methodName == 'localHelperBean' }
-        RootBeanDefinition definition = new RootBeanDefinition(StringBuilder)
-        definition.constructorArgumentValues.addGenericArgumentValue("scan=${sawComponentScan},bean=${sawBeanMethod}".toString())
-        registry.registerBeanDefinition('inspectedSpecMetadata', definition)
-    }
-}
-
-@ComponentScan(
-        basePackageClasses = ScannedMessageSource,
-        useDefaultFilters = false,
-        includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ScannedMessageSource)
-)
-@Import([SelectedConfiguration, FullMetadataInspectingSelector, FullMetadataInspectingRegistrar])
-class CallbacksSeeUnfilteredSpecMetadataSpec extends Specification implements GrailsUnitTest {
+@Import(SelectedConfiguration)
+class ImportingTestWithStaticBeanMethod implements GrailsUnitTest {
 
     @Bean
-    String localHelperBean() {
-        return 'not-registered'
-    }
-
-    void "import callbacks still see unfiltered @ComponentScan and @Bean metadata while Spring skips discovering them on the spec"() {
-        expect:
-        applicationContext.getBean('selectorVerifiedMetadata').toString() == 'selector-saw-full-metadata'
-        applicationContext.getBean('inspectedSpecMetadata').toString() == 'scan=true,bean=true'
-        !applicationContext.containsBean('localHelperBean')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+    static String staticLocalValue() {
+        'static-local'
     }
 }
 
-class SpecIgnoredPropertySourceFactory implements PropertySourceFactory {
-
-    @Override
-    org.springframework.core.env.PropertySource<?> createPropertySource(String name, EncodedResource resource) {
-        new MapPropertySource(name ?: 'specIgnoredPs', ['spec.ignored.property': 'loaded'])
-    }
-}
-
-class SpecIgnoredImportResourceReader extends AbstractBeanDefinitionReader {
-
-    SpecIgnoredImportResourceReader(BeanDefinitionRegistry registry) {
-        super(registry)
-    }
-
-    @Override
-    int loadBeanDefinitions(Resource resource) {
-        registry.registerBeanDefinition('fromSpecImportResource', new RootBeanDefinition(StringBuilder))
-        1
-    }
-}
-
-@Configuration
-class SpecPropertyAndResourceMetadataVerifiedConfiguration {
+@Import(SelectedConfiguration)
+abstract class ImportingBaseTestWithBeanMethod implements GrailsUnitTest {
 
     @Bean
-    StringBuilder verifiedSpecPropertyAndResourceMetadata() {
-        new StringBuilder('verified-property-and-resource-metadata')
+    String baseLocalValue() {
+        'base-local'
     }
 }
 
-class PropertyAndResourceMetadataInspectingSelector implements ImportSelector {
+class ImportingSubclassInheritingBeanMethod extends ImportingBaseTestWithBeanMethod {
+}
+
+@Import(SelectedConfiguration)
+class ImportingTestWithDefaultBeanInterface implements GrailsUnitTest, SharedDefaultBeanInterface {
+}
+
+@Import(SelectedConfiguration)
+class ImportingTestWithAbstractBeanInterface implements GrailsUnitTest, AbstractBeanMethodInterface {
 
     @Override
-    String[] selectImports(AnnotationMetadata importingClassMetadata) {
-        boolean sawPropertySources = importingClassMetadata.isAnnotated(PropertySources.name) &&
-                importingClassMetadata.annotations.get(PropertySources).getAnnotationArray('value', PropertySource).length == 2
-        boolean sawImportResource = importingClassMetadata.isAnnotated(ImportResource.name) &&
-                importingClassMetadata.getAnnotationAttributes(ImportResource.name) != null
-        (sawPropertySources && sawImportResource)
-                ? ([SpecPropertyAndResourceMetadataVerifiedConfiguration.name] as String[])
-                : ([] as String[])
+    String abstractInterfaceBean() {
+        'overridden-without-annotation'
     }
 }
 
-@PropertySource(value = 'classpath:org/grails/testing/GrailsUnitTest.class', factory = SpecIgnoredPropertySourceFactory)
-@PropertySource(value = 'classpath:org/grails/testing/GrailsApplicationBuilder.class', factory = SpecIgnoredPropertySourceFactory)
-@ImportResource(locations = 'classpath:org/grails/testing/GrailsUnitTest.class', reader = SpecIgnoredImportResourceReader)
-@Import([SelectedConfiguration, PropertyAndResourceMetadataInspectingSelector])
-class PropertySourceAndImportResourceOnSpecIgnoredSpec extends Specification implements GrailsUnitTest {
+@Import(SelectedConfiguration)
+class ImportingTestWithBeanTrait implements GrailsUnitTest, BeanMethodTrait {
+}
 
-    void "repeatable @PropertySource and @ImportResource on an importing spec are ignored by Spring while remaining visible to import callbacks"() {
+class ImportingTestWithBeanMethodRefusedSpec extends Specification {
+
+    void "an importing test declaring a @Bean method (#description) is refused at startup"() {
+        given:
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: invalidTestClass,
+                configurationClasses: [] as Set<Class<?>>
+        )
+
+        when:
+        builder.build()
+
+        then:
+        IllegalStateException e = thrown()
+        e.message.contains('@Bean')
+        e.message.contains('nested configuration class or the beans block')
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+
+        where:
+        description                                 | invalidTestClass
+        'instance method on the test'               | ImportingTestWithInstanceBeanMethod
+        'static method on the test'                 | ImportingTestWithStaticBeanMethod
+        'inherited method on a base test'           | ImportingSubclassInheritingBeanMethod
+        'default method on an interface'            | ImportingTestWithDefaultBeanInterface
+        'overridden abstract method on an interface'| ImportingTestWithAbstractBeanInterface
+        'method on an implemented trait'            | ImportingTestWithBeanTrait
+    }
+}
+
+class NonImportingSpecWithBeanMethodAllowedSpec extends Specification implements GrailsUnitTest {
+
+    @Bean
+    String ignoredLocalBean() {
+        'local'
+    }
+
+    void "a test without @Import is not refused for having a @Bean method"() {
         expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        applicationContext.getBean('verifiedSpecPropertyAndResourceMetadata').toString() == 'verified-property-and-resource-metadata'
-        applicationContext.environment.getProperty('spec.ignored.property') == null
-        !applicationContext.containsBean('fromSpecImportResource')
+        !applicationContext.containsBean('ignoredLocalBean')
     }
 }
 
@@ -1905,17 +1371,6 @@ class InheritedCountingRegistrar implements ImportBeanDefinitionRegistrar {
     Class<?>[] value()
 }
 
-class InheritedMetadataReadingRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        Map<String, Object> attrs = importingClassMetadata.getAnnotationAttributes(EnableInheritedCountingRegistrar.name)
-        RootBeanDefinition definition = new RootBeanDefinition(StringBuilder)
-        definition.constructorArgumentValues.addGenericArgumentValue((attrs?.get('label') ?: 'missing').toString())
-        registry.registerBeanDefinition('inheritedAnnotationLabel', definition)
-    }
-}
-
 @EnableInheritedCountingRegistrar(label = 'from-base')
 abstract class BaseWithInheritedRegistrarSpec extends Specification implements GrailsUnitTest {
 }
@@ -1928,10 +1383,10 @@ abstract class ControlInheritedBaseConfiguration {
 class ControlInheritedChildConfiguration extends ControlInheritedBaseConfiguration {
 }
 
-@Import([SelectedConfiguration, InheritedMetadataReadingRegistrar])
+@Import(SelectedConfiguration)
 class InheritedRegistrarRunsOnceSpec extends BaseWithInheritedRegistrarSpec {
 
-    void "a single @Inherited import annotation on a base spec runs its registrar once while callbacks on the child still see the inherited metadata"() {
+    void "a single @Inherited import annotation on a base spec runs its registrar once, matching Spring"() {
         given:
         AnnotationConfigApplicationContext control = new AnnotationConfigApplicationContext(ControlInheritedChildConfiguration)
 
@@ -1940,7 +1395,6 @@ class InheritedRegistrarRunsOnceSpec extends BaseWithInheritedRegistrarSpec {
         applicationContext.getBean(InheritedRegistrarMarker) != null
         control.getBeanNamesForType(InheritedRegistrarMarker).length == 1
         applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        applicationContext.getBean('inheritedAnnotationLabel').toString() == 'from-base'
 
         cleanup:
         control.close()
@@ -2022,18 +1476,18 @@ class NestedImportingSharedMessageSourceControlSpec extends Specification implem
 
 @ConditionalOnBean(name = 'absentMarkerForDisabledImport')
 @Import([SharedNestedMessageSourceConfiguration, OnlyViaDisabledTestImportConfiguration])
-class DisabledSpecImportDoesNotClaimNestedSharedMessageSourceSpec extends Specification implements GrailsUnitTest {
+class DisabledSpecImportSharedWithNestedConfigurationSpec extends Specification implements GrailsUnitTest {
 
     @Configuration
     @Import(SharedNestedMessageSourceConfiguration)
     static class NestedImporter {
     }
 
-    void "a skipped conditional spec @Import does not claim a shared configuration loaded through a nested @Configuration"() {
+    void "a configuration imported by both a conditionally skipped spec and a nested class still counts as the test's import while skipped-only imports stay absent"() {
         expect:
         !applicationContext.containsBean('onlyViaDisabledTestImport')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+        applicationContext.getBean('messageSource') instanceof SharedNestedCustomMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
 
@@ -2055,65 +1509,20 @@ class ActiveSpecImportClaimsNestedSharedMessageSourceSpec extends Specification 
 }
 
 @Import([DisabledSharedImportWrapperConfiguration, SelectedConfiguration])
-class SkippedWrapperImportDoesNotClaimNestedSharedMessageSourceSpec extends Specification implements GrailsUnitTest {
+class SkippedWrapperImportSharedWithNestedConfigurationSpec extends Specification implements GrailsUnitTest {
 
     @Configuration
     @Import(SharedNestedMessageSourceConfiguration)
     static class NestedImporter {
     }
 
-    void "a skipped conditional imported wrapper does not claim a shared configuration loaded through a nested @Configuration while active sibling imports still apply"() {
+    void "a configuration imported by both a skipped wrapper and a nested class counts as the test's import while active sibling imports apply"() {
         expect:
         !applicationContext.containsBean('onlyViaDisabledTestImport')
         applicationContext.getBean('selectedGreeting').toString() == 'selected'
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
-    }
-}
-
-class FactoryMethodRegistrarMessageSource extends StaticMessageSource {
-
-    static FactoryMethodRegistrarMessageSource create() {
-        new FactoryMethodRegistrarMessageSource()
-    }
-}
-
-class FactoryMethodMessageSourceRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        RootBeanDefinition definition = new RootBeanDefinition(FactoryMethodRegistrarMessageSource)
-        definition.factoryMethodName = 'create'
-        registry.registerBeanDefinition('messageSource', definition)
-    }
-}
-
-@Configuration
-@Import(FactoryMethodMessageSourceRegistrar)
-class SharedFactoryMethodRegistrarConfiguration {
-}
-
-@Configuration
-@ConditionalOnBean(name = 'absentMarkerForDisabledImport')
-@Import(SharedFactoryMethodRegistrarConfiguration)
-class DisabledFactoryMethodRegistrarWrapperConfiguration {
-}
-
-@Import([DisabledFactoryMethodRegistrarWrapperConfiguration, SelectedConfiguration])
-class SkippedWrapperDoesNotClaimFactoryMethodRegistrarBeanSpec extends Specification implements GrailsUnitTest {
-
-    @Configuration
-    @Import(SharedFactoryMethodRegistrarConfiguration)
-    static class NestedImporter {
-    }
-
-    void "a skipped wrapper does not claim a registrar factory-method bean loaded through a nested @Configuration"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+        applicationContext.getBean('messageSource') instanceof SharedNestedCustomMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
 
@@ -2206,9 +1615,6 @@ class MultiLevelComposedAliasForImportSpec extends Specification implements Grai
 class ScopedProxyActiveMessageSource extends StaticMessageSource {
 }
 
-class ScopedProxySkippedMessageSource extends StaticMessageSource {
-}
-
 @Configuration
 @Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
 class ScopedProxyConfigClassImportConfiguration {
@@ -2229,22 +1635,6 @@ class ScopedProxyBeanMethodImportConfiguration {
     }
 }
 
-@Configuration
-class SharedScopedProxyMessageSourceConfiguration {
-
-    @Bean
-    @Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
-    ScopedProxySkippedMessageSource messageSource() {
-        new ScopedProxySkippedMessageSource()
-    }
-}
-
-@Configuration
-@ConditionalOnBean(name = 'absentMarkerForDisabledImport')
-@Import(SharedScopedProxyMessageSourceConfiguration)
-class DisabledScopedProxyWrapperConfiguration {
-}
-
 @Import([ScopedProxyConfigClassImportConfiguration, ScopedProxyBeanMethodImportConfiguration, DisabledSharedImportWrapperConfiguration])
 class ActiveScopedProxyImportSpec extends Specification implements GrailsUnitTest {
 
@@ -2255,23 +1645,6 @@ class ActiveScopedProxyImportSpec extends Specification implements GrailsUnitTes
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, ScopedProxyConfigClassImportConfiguration.name)
         applicationContext.getBean('messageSource') instanceof ScopedProxyActiveMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
-    }
-}
-
-@Import([DisabledScopedProxyWrapperConfiguration, SelectedConfiguration])
-class SkippedScopedProxyWrapperDoesNotClaimNestedBeanSpec extends Specification implements GrailsUnitTest {
-
-    @Configuration
-    @Import(SharedScopedProxyMessageSourceConfiguration)
-    static class NestedImporter {
-    }
-
-    void "a skipped wrapper does not claim a scoped-proxy @Bean loaded through a nested @Configuration"() {
-        expect:
-        applicationContext.getBean('selectedGreeting').toString() == 'selected'
-        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
-        !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
 

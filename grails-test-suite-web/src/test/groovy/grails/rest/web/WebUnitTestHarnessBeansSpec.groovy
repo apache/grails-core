@@ -20,14 +20,10 @@ package grails.rest.web
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
-import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
-import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.core.env.Environment
-import org.springframework.core.type.AnnotationMetadata
 import org.springframework.web.servlet.i18n.FixedLocaleResolver
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
 import spock.lang.Specification
@@ -246,36 +242,23 @@ abstract class SharedStaticLinkGeneratorBeans {
 }
 
 @Configuration
-class RegistrarInnerLinkGeneratorConfiguration {
+class ImportedLinkGeneratorConfiguration {
 
     @Bean
     LinkGenerator grailsLinkGenerator() {
-        new DefaultLinkGenerator('https://registrar.example')
+        new DefaultLinkGenerator('https://imported.example')
     }
 }
 
-@Configuration
-@Import(RegistrarInnerLinkGeneratorConfiguration)
-class RegistrarWrapperLinkGeneratorConfiguration {
-}
-
-class LinkGeneratorWrapperRegistrar implements ImportBeanDefinitionRegistrar {
-
-    @Override
-    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        registry.registerBeanDefinition('linkGeneratorWrapper', new RootBeanDefinition(RegistrarWrapperLinkGeneratorConfiguration))
-    }
-}
-
-@Import(LinkGeneratorWrapperRegistrar)
-class WebUnitTestRegistrarCreatedLinkGeneratorSpec extends Specification implements ControllerUnitTest<HarnessBeansController> {
+@Import(ImportedLinkGeneratorConfiguration)
+class WebUnitTestImportedLinkGeneratorSpec extends Specification implements ControllerUnitTest<HarnessBeansController> {
 
     Set<String> getIncludePlugins() {
         ['controllers'] as Set<String>
     }
 
-    void 'a link generator from a configuration transitively imported by a registrar-registered configuration is kept'() {
+    void 'a link generator from an imported configuration is kept'() {
         expect:
-        controller.createLink(controller: 'book', action: 'show', id: 1, absolute: true) == 'https://registrar.example/book/show/1'
+        controller.createLink(controller: 'book', action: 'show', id: 1, absolute: true) == 'https://imported.example/book/show/1'
     }
 }

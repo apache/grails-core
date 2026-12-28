@@ -197,23 +197,27 @@ trait GrailsUnitTest {
      * <p>The classes named by {@code @Import} on the test, on a test it extends or on a trait either
      * implements are imported by Spring following its rules for a {@code @Configuration} class,
      * whatever this returns: an override replaces the nested classes only, so importing a class adds
-     * it while keeping the nested ones. Ordinary imported configurations are read before the classes
-     * this returns (even when a nested class is annotated {@code @Order}), so a {@code @Bean} method
-     * of a nested class or the {@code beans} block wins a bean name it shares with an imported
-     * configuration's {@code @Bean} method. Ordinary {@code @Configuration} classes returned by a
+     * it while keeping the nested ones. As in Spring Boot, an importing test class (and any class it
+     * extends or interface it implements) cannot declare {@code @Bean} methods — declare them in a
+     * nested {@code @Configuration} class or the {@code beans} block instead. Ordinary imported
+     * configurations are read before the classes this returns (even when a nested class is annotated
+     * {@code @Order}), so a {@code @Bean} method of a nested class or the {@code beans} block wins a
+     * bean name it shares with an imported configuration's {@code @Bean} method. Beans declared by
+     * ordinary test imports replace harness stand-ins such as {@code messageSource}; a configuration
+     * imported by both the test and a nested class counts as the test's import even when a condition
+     * skips the test's path to it. Ordinary {@code @Configuration} classes returned by a
      * {@code DeferredImportSelector} load last, after auto-configurations, as in Spring (while an
      * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} it returns is attached by Spring
      * to the importing configuration). A {@code @Configuration} class registered dynamically by an
      * imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} is discovered by Spring
      * in a subsequent configuration-processing round (after the initial round's configuration classes,
-     * as in Spring), while beans contributed by it or by its ordinary imports, selectors and
-     * registrars still replace harness stand-ins such as {@code messageSource} and
-     * {@code grailsLinkGenerator}.
-     * A {@code ROLE_APPLICATION} bean definition registered
-     * directly by an imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} keeps
-     * Spring's override rules over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or
-     * {@code ROLE_INFRASTRUCTURE} definition can be replaced by a {@code @Bean} method) and can be
-     * overridden with {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
+     * as in Spring): its beans do not replace harness stand-ins (use {@link #beanRegistrar()} to
+     * replace a stand-in) and can be overridden with {@link #doWithSpring()} or
+     * {@link #beanRegistrar()}. A {@code ROLE_APPLICATION} bean definition registered directly by an
+     * imported {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} keeps Spring's override
+     * rules over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or {@code ROLE_INFRASTRUCTURE}
+     * definition can be replaced by a {@code @Bean} method) and can be overridden with
+     * {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
      *
      * @since 8.0
      */
