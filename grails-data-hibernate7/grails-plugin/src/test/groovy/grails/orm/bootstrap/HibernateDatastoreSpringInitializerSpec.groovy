@@ -22,13 +22,23 @@ import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.orm.hibernate.GrailsHibernateTransactionManager
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
-import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.hibernate.engine.spi.SessionFactoryImplementor
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.ResourceTransactionManager
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -161,6 +171,51 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
         then: 'the dataSource bean is the given data source'
         applicationContext.getBean('dataSource', DataSource).is(dataSource)
     }
+
+    void "an eager consumer registered before HibernateDatastoreSpringInitializer can inject qualified subtypes"() {
+        given: 'a context with an eager consumer registered before the datastore definitions'
+        Map config = [
+                'dataSource.url': 'jdbc:h2:mem:eagerSubtypeDefault;LOCK_TIMEOUT=10000',
+                'dataSources.books.url': 'jdbc:h2:mem:eagerSubtypeBooks;LOCK_TIMEOUT=10000'
+        ]
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(config, Person, Book, Author)
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment = (ConfigurableEnvironment) datastoreInitializer.configuration
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        context.registerBeanDefinition('eagerSubtypeConsumer', new RootBeanDefinition(EagerQualifiedSubtypeConsumer))
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+
+        when: 'the context is refreshed'
+        context.refresh()
+        applicationContext = context
+        EagerQualifiedSubtypeConsumer consumer = context.getBean('eagerSubtypeConsumer', EagerQualifiedSubtypeConsumer)
+        HibernateDatastore datastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'qualified subtype injection resolves the Hibernate 7 factories and proxied default data source'
+        consumer.resourceTransactionManager.is(datastore.getDatastoreForConnection('books').transactionManager)
+        consumer.grailsTransactionManager.is(datastore.getDatastoreForConnection('books').transactionManager)
+        consumer.sessionFactoryImplementor.is(datastore.getDatastoreForConnection('books').sessionFactory)
+        consumer.defaultDataSource.is(context.getBean('dataSource', DataSource))
+    }
+}
+
+class EagerQualifiedSubtypeConsumer {
+
+    @Autowired
+    @Qualifier('transactionManager_books')
+    ResourceTransactionManager resourceTransactionManager
+
+    @Autowired
+    @Qualifier('transactionManager_books')
+    GrailsHibernateTransactionManager grailsTransactionManager
+
+    @Autowired
+    @Qualifier('sessionFactory_books')
+    SessionFactoryImplementor sessionFactoryImplementor
+
+    @Autowired
+    @Qualifier('dataSource')
+    TransactionAwareDataSourceProxy defaultDataSource
 }
 @Entity
 class Person {
