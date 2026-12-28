@@ -20,6 +20,8 @@ package org.grails.gsp.jsp
 
 import java.time.LocalDate
 
+import jakarta.servlet.jsp.tagext.JspTag
+
 import spock.lang.Specification
 
 import grails.artefact.Artefact
@@ -159,6 +161,38 @@ class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTe
         'htmlClosureTag' | '&lt;p&gt;&lt;/p&gt;'
     }
 
+    void 'a handler that is used again renders the body of that use'() {
+        given:
+        def tag = new ReusedHandlerJspTag()
+
+        expect:
+        renderJspTag(tag, [tagName: 'encodedBodyTag']) { '<first>' } == '<p>&lt;first&gt;</p>'
+        renderJspTag(tag, [tagName: 'methodTag', name: 'x']) { 'the second' } == '<b name="x">the second</b>'
+    }
+
+    void 'a handler that is used again after a use #before renders each body once and in order'() {
+        given:
+        def pageContext = PageContextFactory.getCurrent()
+        def tag = new ReusedHandlerJspTag()
+
+        when:
+        try {
+            renderJspTag(tag, [tagName: tagName], body)
+        }
+        catch (IllegalStateException ignored) {
+        }
+
+        then:
+        renderJspTag(tag, [tagName: 'repeatedBodyTag']) { "[${pageContext.getAttribute('it')}]" } == '<p>[1][2]</p>'
+
+        where:
+        before                    | tagName            | body
+        'with a body'             | 'methodTag'        | { 'first' }
+        'without a JSP body'      | 'methodTag'        | null
+        'that failed in its body' | 'methodTag'        | { throw new IllegalStateException('failed') }
+        'that failed in the tag'  | 'failingAfterBody' | { 'first' }
+    }
+
     void 'a tag restores the output writer when it #outcome'() {
         given:
         def writer = PageContextFactory.getCurrent().getOut()
@@ -186,9 +220,28 @@ class JspInvokeGrailsTagLibTagSpec extends Specification implements TagLibUnitTe
     }
 
     private String renderJspTag(Class<?> tagClass, Map<String, Object> attributes, Closure<?> body = null) {
+        renderJspTag(new JspTagImpl(tagClass), attributes, body)
+    }
+
+    private String renderJspTag(JspTagImpl tag, Map<String, Object> attributes, Closure<?> body = null) {
         def target = new StringWriter()
-        new JspTagImpl(tagClass).doTag(target, attributes, body)
+        tag.doTag(target, attributes, body)
         target.toString()
+    }
+}
+
+/** Uses one handler for every tag, as a JSP container that pools them does */
+class ReusedHandlerJspTag extends JspTagImpl {
+
+    private final JspInvokeGrailsTagLibTag handler = new JspInvokeGrailsTagLibTag()
+
+    ReusedHandlerJspTag() {
+        super(JspInvokeGrailsTagLibTag)
+    }
+
+    @Override
+    protected JspTag createTagInstance() {
+        handler
     }
 }
 
@@ -240,6 +293,11 @@ class JspFacadeTestTagLib {
 
     Closure repeatedBodyTag = { attrs, body ->
         out << '<p>' << body(1) << body(2) << '</p>'
+    }
+
+    def failingAfterBody(Map attrs, Closure body) {
+        out << body()
+        throw new IllegalStateException('failed')
     }
 
     def failingMethodTag(Map attrs) {

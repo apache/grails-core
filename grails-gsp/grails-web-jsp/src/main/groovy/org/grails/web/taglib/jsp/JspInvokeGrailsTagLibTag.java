@@ -117,6 +117,12 @@ public class JspInvokeGrailsTagLibTag extends BodyTagSupport implements DynamicA
     }
 
     protected int doStartTagInternal() {
+        // a JSP container can use one handler for several tags without calling release(), also after a use that failed
+        invocationCount = 0;
+        invocationArgs.clear();
+        invocationBodyContent.clear();
+        bodyMarkers.clear();
+
         sw = FastStringPrintWriter.newInstance();
         out = sw;
         OutputContext outputContext = OutputContextLookupHelper.lookupOutputContext();
