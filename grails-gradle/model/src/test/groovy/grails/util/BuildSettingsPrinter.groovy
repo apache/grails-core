@@ -24,6 +24,9 @@ package grails.util
 class BuildSettingsPrinter {
 
     static void main(String[] args) {
+        println "BASE_DIR=${BuildSettings.BASE_DIR.canonicalPath}"
+        println "GRAILS_APP_DIR_PRESENT=${BuildSettings.GRAILS_APP_DIR_PRESENT}"
+        println "CLASSES_DIR=${BuildSettings.CLASSES_DIR?.canonicalPath}"
         println "TARGET_DIR=${BuildSettings.TARGET_DIR?.canonicalPath}"
         println "RESOURCES_DIR=${BuildSettings.RESOURCES_DIR?.canonicalPath}"
         println "BUILD_RESOURCES_PATH=${BuildSettings.BUILD_RESOURCES_PATH}"

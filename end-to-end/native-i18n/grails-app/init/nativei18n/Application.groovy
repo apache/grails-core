@@ -24,6 +24,7 @@ import groovy.transform.CompileStatic
 import grails.boot.GrailsApp
 import grails.boot.config.GrailsAutoConfiguration
 import grails.util.Environment
+import nativei18n.plugin.DynamicGreeter
 
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.MessageSource
@@ -49,9 +50,10 @@ import org.springframework.context.MessageSource
  * derived from {@code spring.messages.basename} alone.</p>
  *
  * <p>It also reads a value from the plugin's {@code plugin.yml}, which on a JVM is found beside the plugin's
- * classes and in an image only through the copy the build makes of it under the plugin's name, and calls a method
- * that in an image only the metadata in {@code src/native/resources} registers, where {@code traceNativeMetadata}
- * records.</p>
+ * classes and in an image only through the copy the build makes of it under the plugin's name, has the plugin
+ * call one of its own methods dynamically, which in an image only the registration of the plugin's classes allows,
+ * and calls a method that in an image only the metadata in {@code src/native/resources} registers, where
+ * {@code traceNativeMetadata} records.</p>
  *
  * <p>Every run is told which environment it should have started in, through the property
  * {@code i18n.check.environment}, and fails in any other. An image reads its environment from the build
@@ -123,13 +125,21 @@ class Application extends GrailsAutoConfiguration {
                         "native.plugin.configuration was '${configured}'")
             }
 
+            // Not a bundle either, but a call the plugin makes without static compilation, to a method of its own. It is
+            // resolved reflectively, so in an image this proves the classes in the plugin's JAR were registered.
+            String greeting = new DynamicGreeter().greet('image')
+            if (greeting != 'hello image, from a dynamic call in the plugin') {
+                throw new IllegalStateException("The plugin's dynamic call answered '${greeting}'")
+            }
+
             // Not a bundle either, but what traceNativeMetadata records, read from where it records it. A JDK class,
             // because every class of the application is registered from the build output whether this works or not.
             String recorded = context.environment.getProperty('native.recorded.type')
             Class<?> recordedType = Class.forName(recorded)
             recordedType.getMethod('getValue').invoke(recordedType.getDeclaredConstructor().newInstance())
 
-            println "i18n-check: in ${expectedEnvironment}, every message bundle resolved, and the plugin configuration was read"
+            println "i18n-check: in ${expectedEnvironment}, every message bundle resolved, the plugin configuration " +
+                    'was read, and the plugin called a method dynamically'
         }
         catch (Throwable failure) {
             failure.printStackTrace()

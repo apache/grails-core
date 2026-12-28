@@ -710,6 +710,14 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
   }
   ```
 
+## `traceNativeMetadata` Runs an AOT-Processed Application With AOT Enabled
+
+`traceNativeMetadata` runs an archive that holds AOT output (the project applies `org.graalvm.buildtools.native` or `org.springframework.boot.aot`) with `-Dspring.aot.enabled=true`, as an image runs it. Grails 8 ran it without.
+
+- Search `build.gradle` for `nativeMetadata`. An application that does not trace needs no change.
+- A trace that now fails to start shows what the image would fail on, such as a circular dependency between beans. Fix that.
+- To keep the previous result, set `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
+
 # After the Upgrade
 
 ## Verification Checklist

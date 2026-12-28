@@ -521,6 +521,36 @@ class ScaffoldingViewResolverSpec extends Specification {
         (decorator.view as GroovyPageView).url == '/event/main.gsp'
     }
 
+    void "a missing SiteMesh action decorator is not generated from a scaffolding action template"() {
+        given: 'a scaffolded controller and the stock action template, but no layouts/event/index view'
+        MockHttpServletRequest httpRequest = new MockHttpServletRequest()
+        MockHttpServletResponse httpResponse = new MockHttpServletResponse()
+        MockServletContext servletContext = new MockServletContext()
+        GrailsWebRequest realWebRequest = Stub(GrailsWebRequest, constructorArgs: [httpRequest, httpResponse, servletContext]) {
+            getControllerClass() >> mockControllerClass
+            getAttributes() >> Stub(GrailsApplicationAttributes) {
+                getController(_) >> null
+            }
+        }
+        RequestContextHolder.setRequestAttributes(realWebRequest)
+
+        setupScaffoldController(TestScaffoldController, TestDomain)
+        mockPageLocator.resolveViewFormat(_ as String) >> { String name -> name }
+        resolver.resourceLoader = templates(index: 'index ${className}')
+        String scaffoldedIndex = pageFor('index', 'index ${className}')
+        mockPageLocator.findPage(scaffoldedIndex) >> Stub(GroovyPageScriptSource)
+
+        GroovyPageLayoutFinder layoutFinder = new GroovyPageLayoutFinder()
+        layoutFinder.cacheEnabled = false
+        layoutFinder.viewResolver = resolver
+
+        when: 'SiteMesh looks for the missing action decorator /layouts/event/index'
+        def decorator = layoutFinder.getNamedDecorator(httpRequest, 'event/index', true)
+
+        then: 'the lookup remains unresolved so SiteMesh can continue to the controller or application layout'
+        decorator == null
+    }
+
     void "with Spring view caching enabled switching between a namespaced controller and a non-namespaced controller resolves each context accurately"() {
         given:
         resolver.cache = true
