@@ -1837,11 +1837,13 @@ A custom `authenticationSuccessHandler` that handled the remember-me login of a 
 
 ==== A formula property of a joined or union subclass
 
-As of Grails 7.0.19, with GORM for Hibernate 5, a formula property of a joined or union subclass, an enum property with a formula included, is read from the formula and has no column. An enum property with a formula in a root class changes in the same way. A formula on an association of a joined or union subclass is still ignored, as before.
+As of Grails 7.0.19, with GORM for Hibernate 5, a formula property of a joined or union subclass is read from the formula and has no column. An enum property with a formula changes in the same way, in any class.
+
+Two kinds of property keep their column, as before: an association with a formula in a joined or union subclass, and a property that a unique group or a natural id names.
 
 Before, such a property was mapped to a column. It was read from that column, so it was `null` unless the application, or something else that writes to the database, had given it a value.
 
 * A value that the application set was stored and read back. The formula is now read instead. Check the values in the column before you upgrade.
 * The column is no longer written. Hibernate `update` leaves it in place, so if it is `NOT NULL` without a default, remove it or drop the constraint, or new rows cannot be inserted.
 
-There is no setting to restore the earlier results.
+To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.

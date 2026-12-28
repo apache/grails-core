@@ -101,6 +101,60 @@ class JoinedSubclassFormulaSpec extends Specification {
     }
 
     @Unroll
+    void 'an enum with a formula in a #kind class is read from the formula'() {
+        given:
+        HibernateDatastore enums = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'dataSource.url': "jdbc:h2:mem:${kind.replace('-', '')}EnumFormula;LOCK_TIMEOUT=10000"), types as Class[])
+        Class type = types.last()
+
+        expect:
+        type.withTransaction {
+            type.newInstance().save(flush: true, failOnError: true)
+            type.withSession { it.clear() }
+            type.list()*.state
+        } == [FormulaState.ACTIVE]
+
+        cleanup:
+        enums?.close()
+
+        where:
+        kind           | types
+        'root'         | [FormulaEnumRoot]
+        'single-table' | [FormulaSingleRoot, FormulaSingleChild]
+    }
+
+    @Unroll
+    void 'a formula on a property that #key keeps the column, as before: #types'() {
+        when: 'a schema export that stops at its first error succeeds'
+        HibernateDatastore keys = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'hibernate.hbm2ddl.halt_on_error': true,
+                'dataSource.url': "jdbc:h2:mem:${types.last().simpleName};LOCK_TIMEOUT=10000"), types as Class[])
+        Class type = types.last()
+
+        then: 'the stored value is read'
+        type.withTransaction {
+            type.newInstance(code: 'x', state: FormulaState.DONE).save(flush: true, failOnError: true)
+            type.withSession { it.clear() }
+            type.list()*.state
+        } == [FormulaState.DONE]
+
+        cleanup:
+        keys?.close()
+
+        where:
+        key                               | types
+        'declares a unique group'         | [FormulaGroupRoot]
+        'a unique group names'            | [FormulaGroupedRoot]
+        'declares a unique group'         | [FormulaRoot, FormulaGroupJoined]
+        'a unique group names'            | [FormulaRoot, FormulaGroupedJoined]
+        'declares a unique group'         | [FormulaUnionRoot, FormulaGroupUnion]
+        'a composite natural id names'    | [FormulaNaturalRoot]
+        'a unique group of a subclass names' | [FormulaParent, FormulaGroupingChild]
+    }
+
+    @Unroll
     void 'a formula on an association of a #strategy subclass is ignored, as before'() {
         given:
         HibernateDatastore associations = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
@@ -226,5 +280,153 @@ class FormulaAssociationUnion extends FormulaUnionRoot {
         single formula: 'ignored'
         owner formula: 'ignored'
         tags formula: "'x'"
+    }
+}
+
+@Entity
+class FormulaEnumRoot {
+    FormulaState state
+
+    static constraints = {
+        state nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaSingleRoot {
+    String name
+
+    static constraints = {
+        name nullable: true
+    }
+}
+
+@Entity
+class FormulaSingleChild extends FormulaSingleRoot {
+    FormulaState state
+
+    static constraints = {
+        state nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaGroupRoot {
+    String code
+    FormulaState state
+
+    static constraints = {
+        code nullable: true
+        state nullable: true, unique: 'code'
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaGroupedRoot {
+    String code
+    FormulaState state
+
+    static constraints = {
+        code nullable: true, unique: 'state'
+        state nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaGroupJoined extends FormulaRoot {
+    String code
+    FormulaState state
+
+    static constraints = {
+        code nullable: true
+        state nullable: true, unique: 'code'
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaGroupedJoined extends FormulaRoot {
+    String code
+    FormulaState state
+
+    static constraints = {
+        code nullable: true, unique: 'state'
+        state nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaGroupUnion extends FormulaUnionRoot {
+    String code
+    FormulaState state
+
+    static constraints = {
+        code nullable: true
+        state nullable: true, unique: 'code'
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaNaturalRoot {
+    String code
+    FormulaState state
+
+    static constraints = {
+        code nullable: true
+        state nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+        id natural: ['code', 'state']
+    }
+}
+
+@Entity
+class FormulaParent {
+    FormulaState state
+
+    static constraints = {
+        state nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+class FormulaGroupingChild extends FormulaParent {
+    String code
+
+    static constraints = {
+        code nullable: true, unique: 'state'
     }
 }

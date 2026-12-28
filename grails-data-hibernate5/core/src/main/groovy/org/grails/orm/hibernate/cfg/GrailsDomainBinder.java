@@ -1842,10 +1842,40 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
     }
 
+    /**
+     * Whether a unique group or the natural id of the class, or a unique group of a subclass, names the property. A key
+     * needs a column, so such a property keeps its column, also with a formula.
+     */
+    private boolean isKeyMember(PersistentEntity entity, String name) {
+        List<PersistentEntity> entities = new ArrayList<>(entity.getMappingContext().getChildEntities(entity));
+        entities.add(entity);
+        for (PersistentEntity candidate : entities) {
+            evaluateMapping(candidate, defaultMapping);
+            Mapping m = getMapping(candidate.getJavaClass());
+            if (m == null) {
+                continue;
+            }
+            Object identity = m.getIdentity();
+            NaturalId naturalId = identity instanceof Identity ? ((Identity) identity).getNatural() : null;
+            if (naturalId != null && naturalId.getPropertyNames().contains(name)) {
+                return true;
+            }
+            for (PersistentProperty prop : candidate.getPersistentProperties()) {
+                PropertyConfig config = m.getPropertyConfig(prop.getName());
+                if (config != null && config.isUniqueWithinGroup() &&
+                        (prop.getName().equals(name) || config.getUniquenessGroup().contains(name))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void configureDerivedValues(PersistentEntity domainClass, Mapping m) {
         for (PersistentProperty prop : domainClass.getPersistentProperties()) {
             PropertyConfig propertyConfig = m.getPropertyConfig(prop.getName());
-            if (!(prop instanceof Association) && propertyConfig != null && propertyConfig.getFormula() != null) {
+            if (!(prop instanceof Association) && propertyConfig != null && propertyConfig.getFormula() != null &&
+                    !isKeyMember(domainClass, prop.getName())) {
                 propertyConfig.setDerived(true);
             }
         }
@@ -2250,7 +2280,7 @@ public class GrailsDomainBinder implements MetadataContributor {
             simpleValue.setTypeName(typeName);
         }
 
-        if (pc != null && pc.isDerived() && !(property instanceof TenantId)) {
+        if (pc != null && pc.isDerived() && !(property instanceof TenantId) && !isKeyMember(owner, property.getName())) {
             // the value of a derived enum property is read from its formula, as the value of any other property is, and
             // there is no column of its own to hold it
             Formula formula = new Formula();
