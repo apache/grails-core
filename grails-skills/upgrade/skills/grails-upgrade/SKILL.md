@@ -2025,12 +2025,12 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 
 ## GORM: a cascadeValidate that names no mode is refused when the mapping is read
 
-`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of 8.0.3, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. With GORM for Hibernate 5 and the other GORM datastores, this holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`. With GORM for Hibernate 7, it holds in `MappingBuilder.define`, and for `true` and `false` in a `mapping` block and in the global default, where Hibernate 7 reads `cascadeValidate` only as a Boolean and ignores a String, as before.
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of 8.0.3, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. With GORM for Hibernate 5, GORM for Hibernate 7 and the other GORM datastores, this holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`.
 
 - Search domain classes, `grails.gorm.default.mapping` and shared mapping blocks for `cascadeValidate`.
 - On an association, `validate()` used to fail with `No enum constant ...CascadeValidateType.TRUE` when validation reached it. Such an application now fails at startup instead.
 - Where validation never reached the value, the application ran and now fails to start: a to-one that was null at every validation, an entity never validated or validated with `deepValidate: false`, and the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
-- A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate 5 `mapping` block it was stored like a String.
+- A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate 5 `mapping` block it was stored like a String. In a Hibernate 7 `mapping` block it was ignored, and is refused now.
 - Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
 ## GORM for Hibernate 5: the total of a grouped paged criteria counts the groups
@@ -2054,6 +2054,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - `JsonSlurper` returns a `BigInteger` for a JSON integer outside the range of a `long`. With Groovy 5.1.4, which Grails 8.0.1 and 8.0.2 manage, the default parser returned a `Long` with a different value, without an error: `9223372036854775808` was read as `-9223372036854775808`. Integers in the range of a `long` are read as before.
 - Binding a JSON request to a command object follows: a `Long` property gets a `typeMismatch` error instead of the different value, and a `BigInteger`, `BigDecimal` or `String` property is bound to the value that was sent. A `Double` property is bound to the nearest value it can hold, which can differ from the one sent. A value in a `Map` property is a `BigInteger`.
 - Search for code that casts a number from `JsonSlurper` to `Long` or tests it with `instanceof Long`, and let it handle a `BigInteger` where clients can send such integers.
+
+## GORM for Hibernate 7: A Named `cascadeValidate` Mode Is Kept
+
+- Search the mappings and `grails.gorm.default.mapping` for `cascadeValidate` given as a name (`'*'(cascadeValidate: 'dirty')`, `publisher(cascadeValidate: 'owned')`). Hibernate 7 in Grails 8.0.0 to 8.0.2 dropped a named mode and validated every association in the `default` way; as of 8.0.3 it keeps the mode, as Hibernate 5 does. A `Boolean`, and a name that is none of the four modes (which Hibernate 7 ignored before), now stop the application at startup.
+- `validate()` of an owner now follows the mode: with `dirty` a referenced instance whose changes are tracked and that has none is not validated, so an owner whose referenced instance breaks a constraint can now pass, while a new instance is validated; with `none` the constraints of the referenced instance are not evaluated through the owner; with `owned` they are evaluated for the instances the owner owns.
+- No setting is needed. To keep the result of Grails 8.0.0 to 8.0.2 with Hibernate 7, remove the named mode or set it to `default`.
 
 ## Hibernate 7: a tenant schema that cannot map an association fails with a message that names it
 

@@ -5656,13 +5656,13 @@ The exception is still Hibernate's `MappingException`, at startup and from `addT
 
 ==== A cascadeValidate that names no mode is refused when the mapping is read
 
-`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 8.0.3, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. With GORM for Hibernate 5 and the other GORM datastores, such as MongoDB, this holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`. With GORM for Hibernate 7, it holds in `MappingBuilder.define`, and for `true` and `false` in a `mapping` block and in the global default, where Hibernate 7 reads `cascadeValidate` only as a Boolean and ignores a String, as before.
+`cascadeValidate` is one of `default`, `none`, `owned` or `dirty`, in any letter case. As of Grails 8.0.3, a value that names none of them, such as `true`, `false`, an empty string or a misspelling, is refused when the mapping is read, and the application fails to start with `cascadeValidate must be one of default, none, owned or dirty, but was 'true'`. With GORM for Hibernate 5, GORM for Hibernate 7 and the other GORM datastores, such as MongoDB, this holds in a `mapping` block, in `MappingBuilder.define` and in the global default, `grails.gorm.default.mapping`.
 
 Before, such a value was not checked when the mapping was read:
 
 * On an association, `validate()` failed with `No enum constant ...CascadeValidateType.TRUE` when validation reached it: at every validation of the owner of a `hasMany`, and whenever a to-one was set. Such an application now fails at startup instead.
 * Where validation never reached the value, the application ran, and now fails to start: on a to-one that was null at every validation, on an entity that was never validated or was validated with `deepValidate: false`, and on the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
-* A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate 5 `mapping` block it was stored like a String.
+* A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate 5 `mapping` block it was stored like a String. In a Hibernate 7 `mapping` block it was ignored, and is refused now.
 
 Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
@@ -5693,6 +5693,19 @@ Grails reads the body of a JSON request with `JsonSlurper` when it binds it to a
 * A value in a `Map` property is a `BigInteger`. It was a `Long` with the different value.
 
 Code that casts a number `JsonSlurper` returned to `Long`, or tests it with `instanceof Long`, has to expect a `BigInteger` for such an integer.
+
+==== A Named `cascadeValidate` Mode Is Kept With Hibernate 7
+
+With Hibernate 7, a `cascadeValidate` that was given as a name, `none`, `default`, `dirty` or `owned`, in the default mapping (`'*'(cascadeValidate: 'dirty')` in `grails.gorm.default.mapping`) or on an association, was dropped by the mapping builder, so every association was validated in the `default` way. Only a `Boolean` was kept. The setting is documented, and Hibernate 5 honours it.
+
+As of Grails 8.0.3, Hibernate 7 keeps the named mode, as Hibernate 5 does, so `validate()` of an owner follows it:
+
+* With `dirty`, a referenced instance whose changes are tracked and that has none is not validated, so an owner whose referenced instance breaks a constraint now passes `validate()`. A new referenced instance is validated.
+* With `none`, the constraints of the referenced instance are not evaluated through the owner.
+* With `owned`, they are evaluated for the referenced instances that the owner owns, as `belongsTo` makes them.
+* A `Boolean`, and a name that is none of the four modes, are refused when the mapping is read, so the application does not start. Hibernate 7 ignored such a name before. See "A cascadeValidate that names no mode is refused when the mapping is read".
+
+No compatibility setting is needed: this restores the Hibernate 5 result for an option that is documented and that Hibernate 7 ignored. To keep the result of Grails 8.0.0 to 8.0.2 with Hibernate 7, leave the named mode out of the default mapping and the association, or set it to `default`.
 
 ==== With Hibernate 7, a tenant schema that cannot map an association fails with a message that names it
 
