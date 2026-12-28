@@ -74,7 +74,7 @@ final class HqlText {
             return;
         }
         groupedEntityName = null;
-        selectIndex = scan.indexOfTopLevel(SELECT + " ", 0);
+        selectIndex = findTopLevelSelect(scan, lower);
         fromIndex = scan.indexOfTopLevel(" " + FROM + " ", Math.max(selectIndex, 0));
 
         // the projections: none without a select or with an empty clause, one, or two or more
@@ -83,8 +83,11 @@ final class HqlText {
         String clauseLower = null;
         int count = 0;
         if (selectIndex >= 0) {
-            int selectStart = selectIndex + SELECT.length();
+            int selectStart = scan.skipTrivia(selectIndex + SELECT.length());
             int selectEnd = fromIndex < 0 ? text.length() : fromIndex;
+            if (selectStart > selectEnd) {
+                selectStart = selectEnd;
+            }
             clauseOriginal = text.substring(selectStart, selectEnd).trim();
             clauseLower = lower.substring(selectStart, selectEnd).trim();
             if (!clauseOriginal.isEmpty()) {
@@ -161,14 +164,31 @@ final class HqlText {
             close = end;
             inner = scan.skipTrivia(inner + 1);
         }
-        int contentStart = Math.min(inner, close);
-        int afterSelect = contentStart + SELECT.length();
-        if (afterSelect < close && text.regionMatches(true, contentStart, SELECT, 0, SELECT.length()) &&
-                !Character.isJavaIdentifierPart(text.charAt(afterSelect)) && text.charAt(afterSelect) != '.') {
-            int projectionStart = Math.min(scan.skipTrivia(afterSelect), close);
-            return SELECT + " " + text.substring(projectionStart, close);
+        return text.substring(Math.min(inner, close), close);
+    }
+
+    /**
+     * Locates a top-level {@code select} keyword delimited on both sides so that comments,
+     * tabs, line breaks or parentheses after {@code select} are recognized for both leading
+     * and trailing {@code select} clauses.
+     */
+    private static int findTopLevelSelect(SqlText scan, String lower) {
+        int from = 0;
+        while (from < lower.length()) {
+            int candidate = scan.indexOfTopLevel(SELECT, from);
+            if (candidate < 0) {
+                return -1;
+            }
+            int after = candidate + SELECT.length();
+            if (after < lower.length()) {
+                char next = lower.charAt(after);
+                if (!Character.isJavaIdentifierPart(next) && next != '.') {
+                    return candidate;
+                }
+            }
+            from = after;
         }
-        return text.substring(contentStart, close);
+        return -1;
     }
 
     /**

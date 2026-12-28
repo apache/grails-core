@@ -370,6 +370,24 @@ class HqlQueryContextSpec extends Specification {
         'b.title, b.id from HqlQueryContextSpecBook b'| Object[]
         'distinct b from HqlQueryContextSpecBook b'   | HqlQueryContextSpecBook
     }
+
+    @Unroll
+    void "a parenthesized trailing SELECT union keeps the full HQL and infers scalar target across separators"() {
+        given:
+        String hql = '(from HqlQueryContextSpecBook b select' + separator +
+                "b.title) union select 'Green' from HqlQueryContextSpecBook b"
+
+        when:
+        def ctx = HqlQueryContext.prepare(bookEntity, hql, [:], null, [:], [:], false, false)
+
+        then:
+        ctx.targetClass() == Object
+        ctx.hql() == hql.replace('\n', ' ')
+        ctx.parameters().isEmpty()
+
+        where:
+        separator << ['/*titles*/ ', '/*titles*/', '\t', '\r\n']
+    }
 }
 
 @Entity

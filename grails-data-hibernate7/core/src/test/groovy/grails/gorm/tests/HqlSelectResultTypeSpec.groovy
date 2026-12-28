@@ -152,6 +152,28 @@ class HqlSelectResultTypeSpec extends HibernateGormDatastoreSpec {
         ]
     }
 
+    void 'executeQuery retains both scalar union operands after trailing SELECT separators'() {
+        given:
+        String hql = '(from HqlResultTypeBook b select' + separator +
+                "b.title) union select 'Green' from HqlResultTypeBook b"
+
+        when:
+        List results = HqlResultTypeBook.executeQuery(hql)
+
+        then:
+        results.sort() == ['Emma', 'Green', 'Persuasion', 'The Hobbit']
+        results.every { it instanceof String }
+
+        where:
+        separator << [
+            '/*titles*/ ',
+            '/*titles*/',
+            '\t',
+            '\r\n',
+            ' /*titles*/ '
+        ]
+    }
+
     void 'executeQuery infers mixed-case and CTE parenthesized SELECT after comments'() {
         when:
         List results = HqlResultTypeBook.executeQuery(hql)
