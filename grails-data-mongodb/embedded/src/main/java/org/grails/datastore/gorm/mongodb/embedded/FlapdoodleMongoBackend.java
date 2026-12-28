@@ -170,8 +170,9 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     }
 
     /**
-     * A version is either the name flapdoodle has for a release line, which is the newest release of
-     * that line it knows, or the exact number of a release, which it need not know.
+     * A version is either a {@link Version.Main} release-line name, which selects the release
+     * assigned to that name by the flapdoodle library on the classpath, or an exact release
+     * number, which the library need not list.
      */
     private static IFeatureAwareVersion versionNamed(String versionName) {
         if (EXACT_VERSION.matcher(versionName).matches()) {
