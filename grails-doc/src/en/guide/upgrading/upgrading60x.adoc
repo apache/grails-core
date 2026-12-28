@@ -1839,7 +1839,7 @@ A custom `authenticationSuccessHandler` that handled the remember-me login of a 
 
 As of Grails 7.0.19, with GORM for Hibernate 5, a formula property of a joined or union subclass is read from the formula and has no column. An enum property with a formula changes in the same way, in any class.
 
-Two kinds of property keep their column, as before: an association with a formula in a joined or union subclass, and a property that a unique group or a natural id names.
+Three kinds of property keep their column, as before: an association with a formula in a joined or union subclass, a collection of enums, and a property that a unique group or a natural id names.
 
 Before, such a property was mapped to a column. It was read from that column, so it was `null` unless the application, or something else that writes to the database, had given it a value.
 

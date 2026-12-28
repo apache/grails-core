@@ -101,6 +101,36 @@ class JoinedSubclassFormulaSpec extends Specification {
     }
 
     @Unroll
+    void 'a collection of enums with a formula keeps its element column in #hierarchy'() {
+        given:
+        HibernateDatastore collections = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'hibernate.hbm2ddl.halt_on_error': true,
+                'dataSource.url': "jdbc:h2:mem:enumCollection${entity.simpleName};LOCK_TIMEOUT=10000"),
+                *classes)
+
+        when:
+        Long id = entity.withNewTransaction {
+            def saved = entity.newInstance()
+            saved.addToStates(FormulaState.DONE)
+            saved.save(flush: true, failOnError: true).id
+        }
+
+        then:
+        entity.withNewSession { entity.get(id).states as List } == [FormulaState.DONE]
+
+        cleanup:
+        collections?.close()
+
+        where:
+        hierarchy      | entity              | classes
+        'a root class' | FormulaStatesRoot   | [FormulaStatesRoot]
+        'single-table' | FormulaStatesSingle | [FormulaStatesBase, FormulaStatesSingle]
+        'joined'       | FormulaStatesJoined | [FormulaRoot, FormulaStatesJoined]
+        'union'        | FormulaStatesUnion  | [FormulaUnionRoot, FormulaStatesUnion]
+    }
+
+    @Unroll
     void 'an enum with a formula in a #kind class is read from the formula'() {
         given:
         HibernateDatastore enums = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
@@ -428,5 +458,50 @@ class FormulaGroupingChild extends FormulaParent {
 
     static constraints = {
         code nullable: true, unique: 'state'
+    }
+}
+
+@Entity
+class FormulaStatesBase {
+    String own
+
+    static constraints = {
+        own nullable: true
+    }
+}
+
+@Entity
+class FormulaStatesRoot {
+    static hasMany = [states: FormulaState]
+
+    static mapping = {
+        states formula: "'ACTIVE'", joinTable: [name: 'STATES_ROOT', key: 'OWNER_ID', column: 'STATE_NAME']
+    }
+}
+
+@Entity
+class FormulaStatesSingle extends FormulaStatesBase {
+    static hasMany = [states: FormulaState]
+
+    static mapping = {
+        states formula: "'ACTIVE'", joinTable: [name: 'STATES_SINGLE', key: 'OWNER_ID', column: 'STATE_NAME']
+    }
+}
+
+@Entity
+class FormulaStatesJoined extends FormulaRoot {
+    static hasMany = [states: FormulaState]
+
+    static mapping = {
+        states formula: "'ACTIVE'", joinTable: [name: 'STATES_JOINED', key: 'OWNER_ID', column: 'STATE_NAME']
+    }
+}
+
+@Entity
+class FormulaStatesUnion extends FormulaUnionRoot {
+    static hasMany = [states: FormulaState]
+
+    static mapping = {
+        states formula: "'ACTIVE'", joinTable: [name: 'STATES_UNION', key: 'OWNER_ID', column: 'STATE_NAME']
     }
 }

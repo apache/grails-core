@@ -2280,9 +2280,11 @@ public class GrailsDomainBinder implements MetadataContributor {
             simpleValue.setTypeName(typeName);
         }
 
-        if (pc != null && pc.isDerived() && !(property instanceof TenantId) && !isKeyMember(owner, property.getName())) {
+        if (pc != null && pc.isDerived() && !(property instanceof TenantId) && !(property instanceof Association) &&
+                !isKeyMember(owner, property.getName())) {
             // the value of a derived enum property is read from its formula, as the value of any other property is, and
             // there is no column of its own to hold it
+            // (the enum elements of a collection are stored in their column, as those of any association are)
             Formula formula = new Formula();
             formula.setFormula(pc.getFormula());
             simpleValue.addFormula(formula);
