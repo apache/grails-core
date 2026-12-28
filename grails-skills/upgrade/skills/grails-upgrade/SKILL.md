@@ -1934,10 +1934,6 @@ As of 8.0.2, an error in a GSP names the line of the page it is on. The line was
 - Precompiled pages carry these lines in their classes, so they differ from those of earlier versions for the same source. They are compiled again when the application is built.
 - No setting restores the previous lines.
 
-## OAuth2 authorization URLs and account linking
-
-Migrate custom OAuth2 services, providers and direct calls from `getAuthorizationUrl(providerName)` to `getAuthorizationUrl(providerName, state)` and from `getAuthUrl(params)` to `getAuthUrl(state, params)`. Include the controller-supplied state unchanged in the URL. Verify that a fresh callback succeeds once and that an invalid state preserves an existing login. Update overrides of `/oauth2/ask` to use a confirmation form with `useToken="true"` and POST to `/oauth2/linkcurrentaccount`.
-
 ## Work That Outlives Its Request
 
 Since 8.0.0, work started during a request, such as `task { }`, a subscriber of the default event bus or an `@Async` method, has a web request of its own for that request. Once the container had recycled the request, code in such work that finds the request through `GrailsWebRequest.lookup()` failed, and binding a `Map` to a domain class recorded `The request object has been recycled and is no longer associated with this facade` as a binding error. As of 8.0.2, when the async plugin is active, `GrailsWebRequest.lookup()` returns `null` there once the request has completed, as in Grails 7, and work that only starts after that runs without a web request.
@@ -2084,6 +2080,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Search for paged criteria queries (`list(max: n) { ... }`) that use `groupProperty` and read `totalCount`. It was a count of every row, which disagreed with the grouped page it came with (3 groups of 6 rows reported 6); as of 8.0.3 it is the number of groups, counted by the database.
 - Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
 - No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
+
+## OAuth2 authorization URLs and account linking
+
+- Migrate custom OAuth2 services, providers and direct calls from `getAuthorizationUrl(providerName)` to `getAuthorizationUrl(providerName, state)` and from `getAuthUrl(params)` to `getAuthUrl(state, params)`. Include the controller-supplied state unchanged in the URL. Verify that a fresh callback succeeds once and that an invalid state preserves an existing login.
+- `/oauth2/linkaccount`, `/oauth2/createaccount` and `/oauth2/linkcurrentaccount` are now `POST`-only (`GET` returns HTTP `405`). Search views, controllers and tests for links or redirects to `/oauth2/linkaccount` or `/oauth2/createaccount` and update them to open `/oauth2/ask` and submit the appropriate form instead.
+- Update overrides of `/oauth2/ask` to use a confirmation form with `useToken="true"` and `POST` to `/oauth2/linkcurrentaccount`.
 
 # After the Upgrade
 

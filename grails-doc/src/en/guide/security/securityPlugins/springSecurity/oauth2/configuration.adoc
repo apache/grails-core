@@ -21,7 +21,7 @@ under the License.
 
 You can configure the following parameters in your application.yml.
 
-Linking an OAuth2 identity to the currently logged-in account requires explicit confirmation using the POST form on `/oauth2/ask`; custom views must use `useToken="true"` for the `linkCurrentAccount` form.
+Linking or creating an account through `/oauth2/linkaccount`, `/oauth2/createaccount` or `/oauth2/linkcurrentaccount` requires a `POST` request (`GET` returns HTTP `405`). Direct users to `/oauth2/ask` to submit the appropriate form; custom views must use `useToken="true"` for the `linkCurrentAccount` form.
 
 .Plugin Configuration Options
 [cols="3,1,1,10"]
