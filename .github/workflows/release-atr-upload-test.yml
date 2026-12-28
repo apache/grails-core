@@ -15,6 +15,13 @@
 
 name: "Test ATR upload preparation"
 on:
+  push:
+    branches:
+      - '[0-9]+.[0-9]+.x'
+    paths:
+      - '.github/workflows/release-atr-upload.yml'
+      - '.github/workflows/release-atr-upload-test.yml'
+      - '.github/scripts/test-release-atr-upload.sh'
   pull_request:
     types: [ opened, synchronize, reopened, ready_for_review ]
     paths:
