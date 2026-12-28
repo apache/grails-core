@@ -1602,16 +1602,16 @@ public class GrailsDomainBinder implements MetadataContributor {
                                 InFlightMetadataCollector mappings, String sessionFactoryBeanName) {
         evaluateMapping(sub, defaultMapping);
         Mapping m = getMapping(parent.getMappedClass());
-        // A formula property is derived whatever the strategy: a joined or union subclass would otherwise bind it as a
-        // column of its own table, which holds no value for it.
         Mapping subMapping = getMapping(sub);
-        if (subMapping != null) {
-            configureDerivedProperties(sub, subMapping);
-        }
         Subclass subClass;
         boolean tablePerSubclass = m != null && !m.getTablePerHierarchy() && !m.isTablePerConcreteClass();
         boolean tablePerConcreteClass = m != null && m.isTablePerConcreteClass();
         final String fullName = sub.getName();
+        // A formula property is derived in a joined or union subclass too, which would otherwise bind it as a column of
+        // its own table. An association keeps its columns there: the binder cannot build one from a formula.
+        if (subMapping != null && (tablePerSubclass || tablePerConcreteClass)) {
+            configureDerivedValues(sub, subMapping);
+        }
         if (tablePerSubclass) {
             subClass = new JoinedSubclass(parent, this.metadataBuildingContext);
         }
@@ -1626,6 +1626,10 @@ public class GrailsDomainBinder implements MetadataContributor {
             DiscriminatorConfig discriminatorConfig = subMapping != null ? subMapping.getDiscriminator() : null;
 
             subClass.setDiscriminatorValue(discriminatorConfig != null && discriminatorConfig.getValue() != null ? discriminatorConfig.getValue() : fullName);
+
+            if (subMapping != null) {
+                configureDerivedProperties(sub, subMapping);
+            }
         }
         Integer bs = (m == null) ? null : m.getBatchSize();
         if (bs != null) {
@@ -1833,6 +1837,15 @@ public class GrailsDomainBinder implements MetadataContributor {
         for (PersistentProperty prop : domainClass.getPersistentProperties()) {
             PropertyConfig propertyConfig = m.getPropertyConfig(prop.getName());
             if (propertyConfig != null && propertyConfig.getFormula() != null) {
+                propertyConfig.setDerived(true);
+            }
+        }
+    }
+
+    private void configureDerivedValues(PersistentEntity domainClass, Mapping m) {
+        for (PersistentProperty prop : domainClass.getPersistentProperties()) {
+            PropertyConfig propertyConfig = m.getPropertyConfig(prop.getName());
+            if (!(prop instanceof Association) && propertyConfig != null && propertyConfig.getFormula() != null) {
                 propertyConfig.setDerived(true);
             }
         }

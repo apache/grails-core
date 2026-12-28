@@ -99,6 +99,38 @@ class JoinedSubclassFormulaSpec extends Specification {
         cleanup:
         union?.close()
     }
+
+    @Unroll
+    void 'a formula on an association of a #strategy subclass is ignored, as before'() {
+        given:
+        HibernateDatastore associations = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'dataSource.url': "jdbc:h2:mem:${strategy}SubclassFormulaAssociation;LOCK_TIMEOUT=10000"),
+                [FormulaTarget] + types as Class[])
+        Class child = types.last()
+
+        when: 'the associations are saved and read back'
+        Map found = child.withTransaction {
+            def one = new FormulaTarget(name: 'one').save(flush: true, failOnError: true)
+            def instance = child.newInstance(single: one, owner: new FormulaTarget(name: 'owner').save(failOnError: true))
+            instance.addToTags('a')
+            instance.save(flush: true, failOnError: true)
+            child.withSession { it.clear() }
+            def read = child.list()[0]
+            [single: read.single?.name, owner: read.owner?.name, tags: read.tags?.toList()]
+        }
+
+        then: 'they keep their columns and table, so the saved values are read'
+        found == [single: 'one', owner: 'owner', tags: ['a']]
+
+        cleanup:
+        associations?.close()
+
+        where:
+        strategy | types
+        'joined' | [FormulaRoot, FormulaAssociationJoined]
+        'union'  | [FormulaUnionRoot, FormulaAssociationUnion]
+    }
 }
 
 enum FormulaState { ACTIVE, DONE }
@@ -149,5 +181,50 @@ class FormulaUnionChild extends FormulaUnionRoot {
 
     static mapping = {
         doubled formula: 'amount * 2'
+    }
+}
+
+@Entity
+class FormulaTarget {
+    String name
+}
+
+@Entity
+class FormulaAssociationJoined extends FormulaRoot {
+    FormulaTarget single
+    Long ignored
+
+    static belongsTo = [owner: FormulaTarget]
+    static hasMany = [tags: String]
+
+    static constraints = {
+        single nullable: true
+        ignored nullable: true
+    }
+
+    static mapping = {
+        single formula: 'ignored'
+        owner formula: 'ignored'
+        tags formula: "'x'"
+    }
+}
+
+@Entity
+class FormulaAssociationUnion extends FormulaUnionRoot {
+    FormulaTarget single
+    Long ignored
+
+    static belongsTo = [owner: FormulaTarget]
+    static hasMany = [tags: String]
+
+    static constraints = {
+        single nullable: true
+        ignored nullable: true
+    }
+
+    static mapping = {
+        single formula: 'ignored'
+        owner formula: 'ignored'
+        tags formula: "'x'"
     }
 }
