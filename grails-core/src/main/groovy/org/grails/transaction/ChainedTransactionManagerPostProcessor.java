@@ -19,6 +19,8 @@
 
 package org.grails.transaction;
 
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -26,15 +28,22 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.BeanFactoryUtils;
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.SmartFactoryBean;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.config.ConstructorArgumentValues;
 import org.springframework.beans.factory.config.RuntimeBeanReference;
+import org.springframework.beans.factory.config.SingletonBeanRegistry;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.beans.factory.support.ManagedList;
 import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.Ordered;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.jta.JtaTransactionManager;
@@ -42,6 +51,7 @@ import org.springframework.util.ClassUtils;
 
 import grails.config.Config;
 import org.grails.config.PropertySourcesConfig;
+import org.grails.spring.beans.factory.InstanceFactoryBean;
 
 /**
  *  A {@link BeanDefinitionRegistryPostProcessor} for using the "Best Effort 1 Phase Commit" (BE1PC) in Grails
@@ -77,18 +87,19 @@ public class ChainedTransactionManagerPostProcessor implements BeanDefinitionReg
     private static final String PRIMARY_TRANSACTION_MANAGER = "$primaryTransactionManager";
     private static final String TRANSACTION_MANAGER = "transactionManager";
     private static final String READONLY = "readOnly";
+    private static final String DATASTORE_INSTANCE_FACTORY_BEAN_CLASS_NAME =
+            "org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean";
+    private static final ThreadLocal<String[]> TRANSACTION_MANAGER_BEAN_NAMES = new ThreadLocal<>();
 
     private Config config;
 
     private Map<String, Map> dsConfigs;
-    private static String[] transactionManagerBeanNames = null;
 
     public ChainedTransactionManagerPostProcessor(Config config) {
         this(config, null, null);
     }
 
     public ChainedTransactionManagerPostProcessor(Config config, String whitelistPattern, String blacklistPattern) {
-        transactionManagerBeanNames = null;
         this.config = config;
         if (whitelistPattern != null) {
             beanNameWhitelistPattern = whitelistPattern;
@@ -121,24 +132,149 @@ public class ChainedTransactionManagerPostProcessor implements BeanDefinitionReg
     }
 
     protected static String[] getTransactionManagerBeanNames(BeanDefinitionRegistry registry) {
-        if (transactionManagerBeanNames == null) {
+        String[] names = TRANSACTION_MANAGER_BEAN_NAMES.get();
+        if (names != null) {
+            return names;
+        }
+        return resolveTransactionManagerBeanNames(registry);
+    }
 
-            if (registry instanceof ListableBeanFactory) {
-                transactionManagerBeanNames = ((ListableBeanFactory) registry).getBeanNamesForType(PlatformTransactionManager.class, false, false);
-            }
-            else {
-                transactionManagerBeanNames = registry.getBeanDefinitionNames();
+    private static String[] resolveTransactionManagerBeanNames(BeanDefinitionRegistry registry) {
+        if (registry instanceof ListableBeanFactory) {
+            return findTransactionManagerBeanNames(registry, (ListableBeanFactory) registry);
+        }
+        return registry.getBeanDefinitionNames();
+    }
+
+    private static String[] findTransactionManagerBeanNames(BeanDefinitionRegistry registry, ListableBeanFactory beanFactory) {
+        Set<String> singletonNames = new LinkedHashSet<>(Arrays.asList(
+                beanFactory.getBeanNamesForType(PlatformTransactionManager.class, false, false)));
+        ConfigurableListableBeanFactory configurableBeanFactory = resolveConfigurableBeanFactory(registry);
+        Set<String> names = new LinkedHashSet<>();
+        for (String candidateName : beanFactory.getBeanNamesForType(PlatformTransactionManager.class, true, false)) {
+            if (singletonNames.contains(candidateName) ||
+                    isUninstantiatedSingletonFactoryBeanProduct(candidateName, registry, configurableBeanFactory)) {
+                names.add(candidateName);
             }
         }
-        return transactionManagerBeanNames;
+        names.addAll(singletonNames);
+        return names.toArray(new String[0]);
+    }
+
+    private static ConfigurableListableBeanFactory resolveConfigurableBeanFactory(BeanDefinitionRegistry registry) {
+        if (registry instanceof ConfigurableListableBeanFactory) {
+            return (ConfigurableListableBeanFactory) registry;
+        }
+        if (registry instanceof ConfigurableApplicationContext) {
+            return ((ConfigurableApplicationContext) registry).getBeanFactory();
+        }
+        return null;
+    }
+
+    private static boolean isUninstantiatedSingletonFactoryBeanProduct(
+            String beanName,
+            BeanDefinitionRegistry registry,
+            ConfigurableListableBeanFactory beanFactory) {
+        if (BeanFactoryUtils.isFactoryDereference(beanName) || !registry.containsBeanDefinition(beanName)) {
+            return false;
+        }
+        if (beanFactory != null && beanFactory.containsSingleton(beanName)) {
+            return false;
+        }
+        if (beanFactory == null && registry instanceof SingletonBeanRegistry &&
+                ((SingletonBeanRegistry) registry).containsSingleton(beanName)) {
+            return false;
+        }
+        BeanDefinition beanDefinition = beanFactory != null ?
+                beanFactory.getMergedBeanDefinition(beanName) :
+                registry.getBeanDefinition(beanName);
+        if (beanDefinition.isAbstract() || !beanDefinition.isSingleton()) {
+            return false;
+        }
+        if (beanFactory == null && beanDefinition.getParentName() != null) {
+            return false;
+        }
+        if (beanDefinition.getFactoryMethodName() != null) {
+            return false;
+        }
+        if (beanDefinition instanceof RootBeanDefinition &&
+                ((RootBeanDefinition) beanDefinition).getDecoratedDefinition() != null) {
+            return false;
+        }
+        Class<?> factoryBeanClass = resolveBeanClass(beanDefinition, beanFactory);
+        if (beanDefinition instanceof RootBeanDefinition &&
+                ((RootBeanDefinition) beanDefinition).getInstanceSupplier() != null &&
+                (factoryBeanClass == null || !Modifier.isFinal(factoryBeanClass.getModifiers()))) {
+            return false;
+        }
+        return isKnownSingletonFactoryBeanClass(factoryBeanClass);
+    }
+
+    private static Class<?> resolveBeanClass(BeanDefinition beanDefinition, ConfigurableListableBeanFactory beanFactory) {
+        if (beanDefinition instanceof AbstractBeanDefinition) {
+            AbstractBeanDefinition abd = (AbstractBeanDefinition) beanDefinition;
+            if (abd.hasBeanClass()) {
+                return abd.getBeanClass();
+            }
+        }
+        String beanClassName = beanDefinition.getBeanClassName();
+        if (beanClassName != null) {
+            ClassLoader classLoader = beanFactory != null ?
+                    beanFactory.getBeanClassLoader() :
+                    ClassUtils.getDefaultClassLoader();
+            try {
+                return ClassUtils.forName(beanClassName, classLoader);
+            }
+            catch (ClassNotFoundException | LinkageError ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isKnownSingletonFactoryBeanClass(Class<?> factoryBeanClass) {
+        if (factoryBeanClass == null ||
+                factoryBeanClass.isInterface() ||
+                Modifier.isAbstract(factoryBeanClass.getModifiers()) ||
+                !FactoryBean.class.isAssignableFrom(factoryBeanClass)) {
+            return false;
+        }
+        try {
+            if (SmartFactoryBean.class.isAssignableFrom(factoryBeanClass) &&
+                    factoryBeanClass.getMethod("isPrototype").getDeclaringClass() != SmartFactoryBean.class) {
+                return false;
+            }
+            Class<?> isSingletonDeclaringClass = factoryBeanClass.getMethod("isSingleton").getDeclaringClass();
+            return isSingletonDeclaringClass == FactoryBean.class ||
+                    isSingletonDeclaringClass == InstanceFactoryBean.class ||
+                    DATASTORE_INSTANCE_FACTORY_BEAN_CLASS_NAME.equals(isSingletonDeclaringClass.getName());
+        }
+        catch (NoSuchMethodException ex) {
+            return false;
+        }
     }
 
     @Override
     public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
-        if (registry.containsBeanDefinition(TRANSACTION_MANAGER) && countChainableTransactionManagerBeans(registry) > 1 && !hasJtaOrChainedTransactionManager(registry)) {
-            BeanDefinition chainedTransactionManagerBeanDefinition = addChainedTransactionManager(registry);
-            ManagedList<RuntimeBeanReference> transactionManagerRefs = createTransactionManagerBeanReferences(chainedTransactionManagerBeanDefinition);
-            registerAdditionalTransactionManagers(registry, chainedTransactionManagerBeanDefinition, transactionManagerRefs);
+        if (!registry.containsBeanDefinition(TRANSACTION_MANAGER)) {
+            return;
+        }
+        String[] previousNames = TRANSACTION_MANAGER_BEAN_NAMES.get();
+        TRANSACTION_MANAGER_BEAN_NAMES.set(resolveTransactionManagerBeanNames(registry));
+        try {
+            if (countChainableTransactionManagerBeans(registry) > 1 && !hasJtaOrChainedTransactionManager(registry)) {
+                BeanDefinition chainedTransactionManagerBeanDefinition = addChainedTransactionManager(registry);
+                ManagedList<RuntimeBeanReference> transactionManagerRefs = createTransactionManagerBeanReferences(chainedTransactionManagerBeanDefinition);
+                registerAdditionalTransactionManagers(registry, chainedTransactionManagerBeanDefinition, transactionManagerRefs);
+            }
+        }
+        finally {
+            if (previousNames != null) {
+                TRANSACTION_MANAGER_BEAN_NAMES.set(previousNames);
+            }
+            else {
+                TRANSACTION_MANAGER_BEAN_NAMES.remove();
+            }
         }
     }
 
@@ -173,10 +309,19 @@ public class ChainedTransactionManagerPostProcessor implements BeanDefinitionReg
         if (!registry.containsBeanDefinition(TRANSACTION_MANAGER)) {
             return null;
         }
+        if (registry instanceof BeanFactory) {
+            Class<?> type = ((BeanFactory) registry).getType(TRANSACTION_MANAGER, false);
+            if (type != null) {
+                return type;
+            }
+        }
         BeanDefinition transactionManagerBeanDefinition = registry.getBeanDefinition(TRANSACTION_MANAGER);
+        String beanClassName = transactionManagerBeanDefinition.getBeanClassName();
+        if (beanClassName == null) {
+            return null;
+        }
         ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-        Class<?> transactionManagerBeanClass = ClassUtils.resolveClassName(transactionManagerBeanDefinition.getBeanClassName(), classLoader);
-        return transactionManagerBeanClass;
+        return ClassUtils.resolveClassName(beanClassName, classLoader);
     }
 
     protected int countChainableTransactionManagerBeans(BeanDefinitionRegistry registry) {

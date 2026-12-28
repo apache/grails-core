@@ -23,6 +23,7 @@ import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.hibernate.SessionFactory
+import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.expression.StandardBeanExpressionResolver
@@ -109,10 +110,15 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         names.length == 0
         !created
 
-        and: 'their own types are known as well'
+        and: 'their own types are known as well, including without eager initialisation'
         registry.getBeanNamesForType(DataSource) as Set == ['dataSource', 'dataSource_readOnly'] as Set
         registry.getBeanNamesForType(SessionFactory) as List == ['sessionFactory_readOnly']
         registry.getBeanNamesForType(PlatformTransactionManager) as List == ['transactionManager_readOnly']
+        registry.getBeanNamesForType(PlatformTransactionManager, true, false) as List == ['transactionManager_readOnly']
+        registry.getBeanDefinition('dataSource').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == DataSource
+        registry.getBeanDefinition('dataSource_readOnly').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == DataSource
+        registry.getBeanDefinition('sessionFactory_readOnly').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == SessionFactory
+        registry.getBeanDefinition('transactionManager_readOnly').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == PlatformTransactionManager
         !created
     }
 

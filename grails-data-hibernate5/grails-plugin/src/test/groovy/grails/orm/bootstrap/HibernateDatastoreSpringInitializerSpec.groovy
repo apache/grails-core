@@ -21,12 +21,20 @@ package grails.orm.bootstrap
 import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
+import org.grails.config.PropertySourcesConfig
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
+import org.grails.transaction.ChainedTransactionManager
+import org.grails.transaction.ChainedTransactionManagerPostProcessor
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.expression.StandardBeanExpressionResolver
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.Specification
@@ -166,6 +174,93 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
 
         then: 'the dataSource bean is the given data source'
         applicationContext.getBean('dataSource', DataSource).is(dataSource)
+
+        cleanup:
+        applicationContext?.close()
+    }
+
+    void "ChainedTransactionManagerPostProcessor discovers secondary Hibernate 5 transaction managers without eager instantiation"() {
+        given: 'a bean factory with default, secondary writable, and readOnly Hibernate 5 connection sources'
+        def registry = new DefaultListableBeanFactory()
+        registry.beanExpressionResolver = new StandardBeanExpressionResolver()
+        boolean datastoreCreated = false
+        boolean dataSourceFactoryCreated = false
+        registry.registerBeanDefinition('dataSourceConnectionSourceFactory', new RootBeanDefinition(Object, {
+            dataSourceFactoryCreated = true
+            new Object()
+        }))
+        registry.registerBeanDefinition('hibernateDatastore', new RootBeanDefinition(Object, {
+            datastoreCreated = true
+            new Object()
+        }))
+        def primaryTm = new RootBeanDefinition(PlatformTransactionManager)
+        primaryTm.primary = true
+        registry.registerBeanDefinition('transactionManager', primaryTm)
+
+        def config = new PropertySourcesConfig()
+        config['dataSources.readOnly.readOnly'] = true
+
+        when: 'the Hibernate 5 registrar runs at +100 and ChainedTransactionManagerPostProcessor runs at +200'
+        def registrar = new HibernateDatastoreConnectionSourcesRegistrar([ConnectionSource.DEFAULT, 'secondary', 'readOnly'])
+        def chainedPostProcessor = new ChainedTransactionManagerPostProcessor(config)
+        registrar.postProcessBeanDefinitionRegistry(registry)
+        chainedPostProcessor.postProcessBeanDefinitionRegistry(registry)
+
+        then: 'no factory bean or datastore is instantiated during post-processing'
+        registrar.order < chainedPostProcessor.order
+        !datastoreCreated
+        !dataSourceFactoryCreated
+        !registry.containsSingleton('hibernateDatastore')
+        !registry.containsSingleton('dataSourceConnectionSourceFactory')
+        !registry.containsSingleton('transactionManager_secondary')
+        !registry.containsSingleton('transactionManager_readOnly')
+
+        and: 'ChainedTransactionManager replaces transactionManager with only primary and writable secondary managers'
+        registry.getBeanDefinition('transactionManager').beanClassName == ChainedTransactionManager.name
+        registry.getBeanDefinition('transactionManager').primary
+        registry.containsBeanDefinition('$primaryTransactionManager')
+        !registry.getBeanDefinition('$primaryTransactionManager').primary
+        def refs = registry.getBeanDefinition('transactionManager')
+                .constructorArgumentValues
+                .getIndexedArgumentValue(0, List)
+                .value
+        refs*.beanName == ['$primaryTransactionManager', 'transactionManager_secondary']
+    }
+
+    void "ChainedTransactionManager chains default and secondary writable Hibernate 5 transaction managers in a real context"() {
+        given: 'Hibernate 5 configured with default, writable secondary, and readOnly data sources plus chainedTransactionManager'
+        Map configMap = [
+                'dataSource.url': 'jdbc:h2:mem:chainedPrimary;LOCK_TIMEOUT=10000',
+                'dataSource.dialect': H2Dialect.name,
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.secondary.url': 'jdbc:h2:mem:chainedSecondary;LOCK_TIMEOUT=10000',
+                'dataSources.readOnly.url': 'jdbc:h2:mem:chainedReadOnly;LOCK_TIMEOUT=10000',
+                'dataSources.readOnly.readOnly': true
+        ]
+        def config = new PropertySourcesConfig(configMap)
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(configMap, Person, Book, Author)
+        def applicationContext = new GenericApplicationContext()
+        datastoreInitializer.configureForBeanDefinitionRegistry(applicationContext)
+        applicationContext.beanFactory.registerBeanDefinition(
+                'chainedTransactionManagerPostProcessor',
+                new RootBeanDefinition(ChainedTransactionManagerPostProcessor, {
+                    new ChainedTransactionManagerPostProcessor(config)
+                }))
+
+        when: 'the application context refreshes'
+        applicationContext.refresh()
+        def transactionManager = applicationContext.getBean('transactionManager')
+        def primaryTransactionManager = applicationContext.getBean('$primaryTransactionManager', PlatformTransactionManager)
+        def secondaryTransactionManager = applicationContext.getBean('transactionManager_secondary', PlatformTransactionManager)
+        def readOnlyTransactionManager = applicationContext.getBean('transactionManager_readOnly', PlatformTransactionManager)
+
+        then: 'transactionManager is a ChainedTransactionManager containing primary and writable secondary only'
+        transactionManager instanceof ChainedTransactionManager
+        def chained = (ChainedTransactionManager) transactionManager
+        chained.transactionManagers.size() == 2
+        chained.transactionManagers.any { it.is(primaryTransactionManager) }
+        chained.transactionManagers.any { it.is(secondaryTransactionManager) }
+        !chained.transactionManagers.any { it.is(readOnlyTransactionManager) }
 
         cleanup:
         applicationContext?.close()

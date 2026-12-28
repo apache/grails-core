@@ -22,6 +22,10 @@ package functionaltests
 import datasources.Application
 import grails.gorm.transactions.Rollback
 import grails.testing.mixin.integration.Integration
+import org.grails.transaction.ChainedTransactionManager
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.ApplicationContext
+import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.Specification
 import ds1.Book
 import ds2.Book as SecondBook
@@ -35,7 +39,24 @@ import ds2.Book as SecondBook
 @Rollback
 class CrossDatasourceTransactionSpec extends Specification {
 
+    @Autowired
+    ApplicationContext applicationContext
+
     // ========== Chained Transaction Manager Tests ==========
+
+    def "chained transaction manager bean wraps primary and secondary datasource transaction managers"() {
+        when:
+        def transactionManager = applicationContext.getBean('transactionManager')
+        def primaryTransactionManager = applicationContext.getBean('$primaryTransactionManager', PlatformTransactionManager)
+        def secondaryTransactionManager = applicationContext.getBean('transactionManager_secondary', PlatformTransactionManager)
+
+        then:
+        transactionManager instanceof ChainedTransactionManager
+        def chained = (ChainedTransactionManager) transactionManager
+        chained.transactionManagers.size() == 2
+        chained.transactionManagers.any { it.is(primaryTransactionManager) }
+        chained.transactionManagers.any { it.is(secondaryTransactionManager) }
+    }
 
     def "chained transaction manager coordinates transactions across datasources"() {
         given: "initial counts"
