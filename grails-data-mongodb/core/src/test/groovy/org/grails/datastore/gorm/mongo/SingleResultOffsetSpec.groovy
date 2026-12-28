@@ -40,6 +40,20 @@ class SingleResultOffsetSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager
         Plant.where {}.offset(1).find() == null
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/17567')
+    void 'findBy selects the first match in the requested order without an offset'() {
+        given:
+        ['mint', 'basil', 'thyme'].each { name ->
+            new Plant(name: name, goesInPatch: true).save()
+        }
+        manager.session.flush()
+        manager.session.clear()
+
+        expect:
+        Plant.findByGoesInPatch(true, [sort: 'name', order: 'asc'])?.name == 'basil'
+        Plant.findByGoesInPatch(true, [sort: 'name', order: 'desc'])?.name == 'thyme'
+    }
+
     void 'a single-result query accepts null query arguments'() {
         given:
         new Plant(name: 'ann').save(flush: true)
