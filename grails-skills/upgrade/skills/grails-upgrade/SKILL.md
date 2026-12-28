@@ -1047,6 +1047,17 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A detached MongoDB instance with an assigned id is updated
+
+- With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or an unacknowledged write concern behaves as before.
+- A versioned instance whose row was changed throws `OptimisticLockingException`. Setting `version` in application code is not supported.
+- A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before.
+- A detached instance saved inside `withDatabase` / `withCollection`, or after `useDatabase` / `useCollection`, is inserted, as before. Under another tenant with a database per tenant, it updates the row there, or is inserted where there is none.
+- With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+  - An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+  - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+  - When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
 ## In-memory datastore: a block on an association that is mapped under another key
 
 An association block in a criteria query on the in-memory datastore, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored it under another key, as in `static mapping = { holder key: 'stored_holder' }`. As of 7.0.19 it reads it under the key of its mapping, and returns the owners the block matches.
