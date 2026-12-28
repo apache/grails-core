@@ -47,6 +47,9 @@ import static org.apache.grails.buildsrc.GradleUtils.findRootGrailsCoreDir
 @CompileStatic
 class PublishPlugin implements Plugin<Project> {
 
+    /** Set on the build once it has said that signing is disabled, so that it says so once and not for every project */
+    private static final String SIGNING_DISABLED_LOGGED = 'grailsSigningDisabledLogged'
+
     @Override
     void apply(Project project) {
         def initialized = new AtomicBoolean(false)
@@ -183,7 +186,11 @@ class PublishPlugin implements Plugin<Project> {
     private static void disableSigningWhenTesting(Project project) {
         project.pluginManager.withPlugin('signing') {
             if (System.getenv('TEST_BUILD_REPRODUCIBLE')) {
-                project.logger.lifecycle('Signing is disabled for this build to test build reproducibility.')
+                final buildProperties = project.gradle.extensions.extraProperties
+                if (!buildProperties.has(SIGNING_DISABLED_LOGGED)) {
+                    buildProperties.set(SIGNING_DISABLED_LOGGED, true)
+                    project.logger.lifecycle('Signing is disabled for this build to test build reproducibility.')
+                }
                 project.tasks.withType(Sign).configureEach {
                     it.enabled = false
                 }
