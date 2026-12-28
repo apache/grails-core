@@ -78,6 +78,27 @@ class JoinedSubclassFormulaSpec extends Specification {
             true
         }
     }
+
+    void 'the value of a formula property of a union subclass is the value of the formula'() {
+        given:
+        HibernateDatastore union = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'dataSource.url': 'jdbc:h2:mem:unionSubclassFormula;LOCK_TIMEOUT=10000'),
+                FormulaUnionRoot, FormulaUnionChild)
+
+        when:
+        List<Integer> doubled = FormulaUnionChild.withTransaction {
+            new FormulaUnionChild(amount: 7).save(flush: true, failOnError: true)
+            FormulaUnionChild.withSession { it.clear() }
+            FormulaUnionChild.list()*.doubled
+        }
+
+        then:
+        doubled == [14]
+
+        cleanup:
+        union?.close()
+    }
 }
 
 enum FormulaState { ACTIVE, DONE }
@@ -109,5 +130,24 @@ class FormulaJoined extends FormulaRoot {
     static mapping = {
         label formula: "'fixed'"
         state formula: "'ACTIVE'"
+    }
+}
+
+@Entity
+abstract class FormulaUnionRoot {
+    Long id
+
+    static mapping = {
+        tablePerConcreteClass true
+    }
+}
+
+@Entity
+class FormulaUnionChild extends FormulaUnionRoot {
+    Integer amount
+    Integer doubled
+
+    static mapping = {
+        doubled formula: 'amount * 2'
     }
 }
