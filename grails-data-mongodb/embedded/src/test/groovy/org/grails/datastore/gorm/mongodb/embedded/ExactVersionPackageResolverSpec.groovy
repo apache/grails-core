@@ -148,7 +148,13 @@ class ExactVersionPackageResolverSpec extends Specification {
         resolver.packageFor(Distribution.of(ProcessVersion.of('6.0.0'), platform))
 
         then:
-        thrown(IllegalArgumentException)
+        ExactVersionPackageResolver.UnresolvedPackageException ex =
+                thrown(ExactVersionPackageResolver.UnresolvedPackageException)
+        ex.distribution().version().asInDownloadPath() == '6.0.0'
+        ex.distribution().platform() == platform
+        ex.message.contains('6.0.0')
+        ex.message.contains('AmazonLinux2023')
+        ex.cause instanceof IllegalArgumentException
     }
 
     private static Platform amazonLinux2023(Architecture architecture) {

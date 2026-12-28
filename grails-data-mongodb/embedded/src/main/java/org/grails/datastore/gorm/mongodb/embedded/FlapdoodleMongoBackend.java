@@ -117,14 +117,42 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
             return new RunningMongod(this, mongod, version, settings.getReplicaSet());
         }
         catch (RuntimeException ex) {
-            String failedDownload = failedDownload(ex);
-            if (failedDownload == null) {
-                throw ex;
-            }
-            throw new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
-                    " could not be downloaded. Either MongoDB does not offer it for this platform or its " +
-                    "download server cannot be reached: " + failedDownload, ex);
+            throw translateStartFailure(ex, versionName);
         }
+    }
+
+    /**
+     * Distinguishes package-resolution exhaustion and failed HTTP downloads from genuine startup
+     * failures (such as a port already in use), translating the former two into
+     * {@link IllegalStateException}s that {@link EmbeddedMongoInitializer} propagates unchanged.
+     */
+    private static RuntimeException translateStartFailure(RuntimeException failure, String versionName) {
+        ExactVersionPackageResolver.UnresolvedPackageException unresolved = unresolvedPackage(failure);
+        if (unresolved != null) {
+            String resolvedVersion = unresolved.distribution().version().asInDownloadPath();
+            String versionLabel = versionName.equals(resolvedVersion) ?
+                    versionName :
+                    versionName + " (" + resolvedVersion + ")";
+            return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionLabel +
+                    ": no MongoDB package could be resolved for platform " +
+                    unresolved.distribution().platform() + ".", failure);
+        }
+        String failedDownload = failedDownload(failure);
+        if (failedDownload != null) {
+            return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    " could not be downloaded. Either MongoDB does not offer it for this platform or its " +
+                    "download server cannot be reached: " + failedDownload, failure);
+        }
+        return failure;
+    }
+
+    private static ExactVersionPackageResolver.UnresolvedPackageException unresolvedPackage(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ExactVersionPackageResolver.UnresolvedPackageException unresolved) {
+                return unresolved;
+            }
+        }
+        return null;
     }
 
     /**

@@ -20,6 +20,14 @@ package org.grails.datastore.gorm.mongodb.embedded
 
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+
+import de.flapdoodle.embed.mongo.packageresolver.Command
+import de.flapdoodle.embed.process.distribution.Distribution
+import de.flapdoodle.embed.process.distribution.Version as ProcessVersion
+import de.flapdoodle.os.CommonOS
+import de.flapdoodle.os.Platform
 
 import org.bson.Document
 
@@ -537,6 +545,98 @@ class EmbeddedMongoInitializerSpec extends Specification {
         !listening(27993)
     }
 
+    void 'an exact version with no package template for the platform reports version and platform instead of a port conflict'() {
+        given: 'Amazon Linux 2023 ARM64 has no MongoDB 6.0 package or earlier fallback template'
+        String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        System.setProperty('de.flapdoodle.os.override', 'Linux|ARM_64|Amazon|AmazonLinux2023')
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '6.0.0',
+                'grails.mongodb.url'              : 'mongodb://embedded:27964',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then: 'version and platform are identified with the original cause, without suggesting a port change'
+        IllegalStateException e = thrown()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=6.0.0")
+        e.message.contains('no MongoDB package could be resolved for platform')
+        e.message.contains('AmazonLinux2023')
+        e.message.contains('ARM_64')
+        !e.message.contains('could not be downloaded')
+        !e.message.contains('something else may already be using')
+        !e.message.contains('port')
+        e.cause != null
+        hasCause(e, ExactVersionPackageResolver.UnresolvedPackageException)
+
+        and:
+        !listening(27964)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+    }
+
+    void 'a failed MongoDB HTTP download keeps its actual URL through the initializer'() {
+        given: 'a local HTTP server rejecting the resolved archive path with HTTP 403'
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        String baseUrl = "http://127.0.0.1:${server.address.port}"
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
+        Platform currentPlatform = Platform.detect(CommonOS.list())
+        String expectedPath = new ExactVersionPackageResolver(Command.MongoD)
+                .packageFor(Distribution.of(ProcessVersion.of('9.0.999'), currentPlatform))
+                .url()
+        String expectedUrl = baseUrl + expectedPath
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '9.0.999',
+                'grails.mongodb.url'              : 'mongodb://embedded:27963',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then: 'the actual HTTP download URL survives without being replaced by a port-conflict message'
+        IllegalStateException e = thrown()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.999 could not be downloaded")
+        e.message.contains(expectedUrl)
+        !e.message.contains('something else may already be using')
+        e.cause != null
+
+        and:
+        !listening(27963)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        server?.stop(0)
+    }
+
+    void 'a port held by another process still reports a possible port conflict for flapdoodle'() {
+        given: 'an unrelated listener holding the port requested for flapdoodle'
+        ServerSocket intruder = new ServerSocket(27962, 1, InetAddress.getByName('localhost'))
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                'grails.mongodb.url'              : 'mongodb://embedded:27962/bookstore',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then: 'genuine startup failures keep the port-conflict diagnostic'
+        IllegalStateException e = thrown()
+        e.message.contains('Failed to start the flapdoodle embedded MongoDB on port 27962')
+        e.message.contains('something else may already be using')
+
+        cleanup:
+        intruder.close()
+    }
+
     void 'a database directory that cannot be created is reported by path'() {
         given: 'a file where the directory should be, which is how a mistyped path usually looks'
         Path file = temp.resolve('prodDb')
@@ -615,6 +715,24 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         cleanup:
         System.clearProperty(AbstractAotProcessor.AOT_PROCESSING)
+    }
+
+    private static boolean hasCause(Throwable failure, Class<? extends Throwable> type) {
+        for (Throwable cause = failure; cause != null; cause = cause.cause) {
+            if (type.isInstance(cause)) {
+                return true
+            }
+        }
+        false
+    }
+
+    private static void restoreSystemProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key)
+        }
+        else {
+            System.setProperty(key, previous)
+        }
     }
 
     private static boolean listening(int port) {

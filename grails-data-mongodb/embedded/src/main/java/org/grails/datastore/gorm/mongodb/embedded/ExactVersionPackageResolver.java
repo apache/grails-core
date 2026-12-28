@@ -96,7 +96,7 @@ final class ExactVersionPackageResolver implements PackageResolver {
                     templateVersion);
             return ImmutablePackage.copyOf(template).withUrl(url);
         }
-        throw notListed;
+        throw new UnresolvedPackageException(distribution, notListed);
     }
 
     /**
@@ -130,5 +130,25 @@ final class ExactVersionPackageResolver implements PackageResolver {
         return NumericVersion.of(line.asInDownloadPath());
     }
 
-}
+    /**
+     * Signals that neither Flapdoodle's catalog nor any same-line or earlier release-line template
+     * matched the requested MongoDB version and platform.
+     */
+    static final class UnresolvedPackageException extends IllegalArgumentException {
 
+        private final Distribution distribution;
+
+        UnresolvedPackageException(Distribution distribution, Throwable cause) {
+            super("No MongoDB package could be resolved for " +
+                    distribution.version().asInDownloadPath() + " on platform " +
+                    distribution.platform(), cause);
+            this.distribution = distribution;
+        }
+
+        Distribution distribution() {
+            return this.distribution;
+        }
+
+    }
+
+}
