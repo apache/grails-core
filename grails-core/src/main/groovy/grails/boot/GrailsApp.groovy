@@ -19,6 +19,7 @@
 
 package grails.boot
 
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 
 import groovy.transform.CompileStatic
@@ -420,18 +421,28 @@ class GrailsApp extends SpringApplication {
     }
 
     /**
-     * The directory of the project, the application or an exploded plugin, a source file belongs to, or null
+     * The directory of the project, the application or an exploded plugin, a source file belongs to, or null.
+     * Walks up ancestor directories to find the nearest complete {@code grails-app} or {@code src/main/groovy}
+     * source root so parent directories with matching prefixes (such as {@code grails-apps}) are not matched.
      */
     private static File findProjectDirectory(File sourceFile) {
-        String path = sourceFile.path
-        String grailsAppDir = "${File.separator}grails-app"
-        String sourceMainGroovy = "${File.separator}src${File.separator}main${File.separator}groovy"
-
-        if (path.contains(grailsAppDir)) {
-            return new File(path.substring(0, path.indexOf(grailsAppDir)))
+        if (sourceFile == null) {
+            return null
         }
-        if (path.contains(sourceMainGroovy)) {
-            return new File(path.substring(0, path.indexOf(sourceMainGroovy)))
+        Path dir = sourceFile.toPath().toAbsolutePath().normalize().parent
+        while (dir != null) {
+            String name = dir.fileName?.toString()
+            if (name == 'grails-app') {
+                return dir.parent?.toFile()
+            }
+            if (name == 'groovy') {
+                Path mainDir = dir.parent
+                Path srcDir = mainDir?.parent
+                if (mainDir?.fileName?.toString() == 'main' && srcDir?.fileName?.toString() == 'src') {
+                    return srcDir.parent?.toFile()
+                }
+            }
+            dir = dir.parent
         }
         null
     }

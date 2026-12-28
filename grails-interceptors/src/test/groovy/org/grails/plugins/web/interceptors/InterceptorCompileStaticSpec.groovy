@@ -125,6 +125,26 @@ class InterceptorCompileStaticSpec extends Specification {
         !reloadFails(pluginProject)
     }
 
+    void 'an interceptor in a project under #parentPath is reloaded with its own recorded opt-in (outer #outerRecorded)'() {
+        given: 'a project nested under a parent directory whose name resembles or matches a source root'
+        if (outerRecorded != null) {
+            record(tempDir.resolve('build'), tempDir, outerRecorded)
+        }
+        Path project = Files.createDirectories(tempDir.resolve(parentPath))
+        record(project.resolve('build'), project, 'true')
+
+        expect: 'reloading finds the project build directory rather than matching the outer parent'
+        reloadFails(project, 'AuditInterceptor')
+
+        where:
+        parentPath                 | outerRecorded
+        'grails-apps/shop'         | null
+        'grails-apps/shop'         | 'false'
+        'grails-app/shop'          | 'false'
+        'src/main/groovy/shop'     | 'false'
+        'src/main/groovy-old/shop' | 'false'
+    }
+
     void 'the controllers opt-in does not cover interceptors'() {
         given:
         System.setProperty(CONTROLLERS_PROPERTY, 'true')
@@ -259,9 +279,9 @@ class InterceptorCompileStaticSpec extends Specification {
     }
 
     /** Whether development reloading refuses a changed interceptor that has a type error. */
-    private static boolean reloadFails(Path project) {
-        Path source = Files.createDirectories(project.resolve('grails-app/controllers/demo')).resolve('ReloadedInterceptor.groovy')
-        Files.writeString(source, brokenInterceptor('ReloadedInterceptor'))
+    private static boolean reloadFails(Path project, String className = 'ReloadedInterceptor') {
+        Path source = Files.createDirectories(project.resolve('grails-app/controllers/demo')).resolve("${className}.groovy")
+        Files.writeString(source, brokenInterceptor(className))
         CompilerConfiguration configuration = new CompilerConfiguration()
         configuration.targetDirectory = Files.createDirectories(project.resolve('out')).toFile()
         try {
