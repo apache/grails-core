@@ -19,6 +19,7 @@
 package grails.gorm.hibernate.mapping
 
 import jakarta.persistence.AccessType
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.orm.hibernate.cfg.CacheConfig
 import org.grails.orm.hibernate.cfg.HibernateCompositeIdentity
 import org.grails.orm.hibernate.cfg.Mapping
@@ -92,6 +93,42 @@ class HibernateMappingBuilderSpec extends Specification {
 
         then:
         !m.autoTimestamp
+    }
+
+    def "uniqueNulls selects the reading of a null in a unique key, and none is selected without it"() {
+        expect:
+        evaluate { uniqueNulls 'value' }.uniqueNulls == UniqueNulls.VALUE
+        evaluate { uniqueNulls UniqueNulls.SKIP }.uniqueNulls == UniqueNulls.SKIP
+        evaluate { table 'myTable' }.uniqueNulls == null
+    }
+
+    def "uniqueNulls that names no reading fails when the mapping is built"() {
+        when:
+        evaluate { uniqueNulls 'sometimes' }
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains("'sometimes'")
+    }
+
+    def "uniqueNulls with a map or a closure maps and constrains a property named uniqueNulls"() {
+        when: 'the mapping selects a reading and maps the property, and the constraints constrain it'
+        HibernateMappingBuilder builder = builder()
+        builder.evaluate {
+            uniqueNulls 'skip'
+            uniqueNulls column: 'null_option'
+        }
+        Mapping m = builder.evaluate {
+            uniqueNulls nullable: true
+        }
+
+        then:
+        m.uniqueNulls == UniqueNulls.SKIP
+        m.getPropertyConfig('uniqueNulls').column == 'null_option'
+        m.getPropertyConfig('uniqueNulls').nullable
+
+        and: 'a closure maps the property as well'
+        evaluate { uniqueNulls { column name: 'null_option' } }.getPropertyConfig('uniqueNulls').column == 'null_option'
     }
 
 
@@ -651,6 +688,16 @@ class HibernateMappingBuilderSpec extends Specification {
 
         then:
         m.getPropertyConfig('myProp').isUniqueWithinGroup()
+        m.getPropertyConfig('myProp').uniquenessGroup == ['a', 'b']
+    }
+
+    def "property unique as Set creates a composite unique constraint"() {
+        when:
+        Mapping m = evaluate { myProp unique: (['a', 'b'] as Set) }
+
+        then:
+        m.getPropertyConfig('myProp').isUniqueWithinGroup()
+        m.getPropertyConfig('myProp').uniquenessGroup == ['a', 'b']
     }
 
     def "property size as IntRange stores minSize and maxSize"() {

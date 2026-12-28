@@ -26,6 +26,7 @@ import org.springframework.validation.DataBinder
 
 import org.grails.datastore.mapping.config.Entity
 import org.grails.datastore.mapping.config.Property
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.reflect.NameUtils
 
 /**
@@ -36,6 +37,8 @@ import org.grails.datastore.mapping.reflect.NameUtils
 class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder {
 
     public static final String VERSION_KEY = 'VERSION_KEY'
+
+    private static final String UNIQUE_NULLS = 'uniqueNulls'
 
     Entity target
     Map<String, Property> properties = [:]
@@ -94,6 +97,18 @@ class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder 
             return
         }
 
+        if (UNIQUE_NULLS.equals(name)) {
+            // A name or a UniqueNulls selects the reading of nulls; a map is the mapping or the constraints of a
+            // property named uniqueNulls, configured as any other property.
+            if (args.size() == 1 && (args[0] instanceof CharSequence || args[0] instanceof UniqueNulls)) {
+                target.uniqueNulls(args[0])
+            }
+            else {
+                configureProperty(name, args)
+            }
+            return
+        }
+
         def setterName = NameUtils.getSetterName(name)
         if (target.respondsTo(setterName)) {
             target[name] = args.size() == 1 ? args[0] : args
@@ -102,19 +117,33 @@ class DefaultMappingConfigurationBuilder implements MappingConfigurationBuilder 
             if (target.respondsTo(name)) {
                 target."$name"(*args)
             }
-            else if (args.size() == 1 && args[0] instanceof Map) {
-                // The '*' default seeds a property's first entry only. Starting from it again on a later
-                // closure would discard what an earlier one configured, such as the mapping's index: true
-                // when the constraints closure names the same property.
-                def instance = properties[name]
-                if (instance == null) {
-                    instance = properties['*'] ? properties['*'].clone() : propertyClass.newInstance()
-                }
-
-                def binder = new DataBinder(instance)
-                binder.bind(new MutablePropertyValues(args[0]))
-                properties[name] = instance
+            else {
+                configureProperty(name, args)
             }
+        }
+    }
+
+    private void configureProperty(String name, Object[] args) {
+        if (args.size() == 1 && args[0] instanceof Map) {
+            // The '*' default seeds a property's first entry only. Starting from it again on a later
+            // closure would discard what an earlier one configured, such as the mapping's index: true
+            // when the constraints closure names the same property.
+            def instance = properties[name]
+            if (instance == null) {
+                instance = properties['*'] ? properties['*'].clone() : propertyClass.newInstance()
+            }
+
+            Map values = (Map) args[0]
+            Object unique = values.get('unique')
+            if (unique instanceof Map && !((Map) unique).get('group')) {
+                // the binder writes unique through its Boolean setter and drops the map form without a word
+                values = new LinkedHashMap(values)
+                values.put('unique', true)
+            }
+
+            def binder = new DataBinder(instance)
+            binder.bind(new MutablePropertyValues(values))
+            properties[name] = instance
         }
     }
 

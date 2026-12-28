@@ -67,8 +67,10 @@ class GrailsDataHibernate7TckManager extends GrailsDataTckManager {
         grailsApplication = new DefaultGrailsApplication(domainClasses as Class[], new GroovyClassLoader(GrailsDataHibernate7TckManager.getClassLoader()))
         grailsConfig.dataSource.dbCreate = "create-drop"
         grailsConfig.hibernate.proxy_factory_class = "org.grails.orm.hibernate.proxy.ByteBuddyGroovyProxyFactory"
-        grailsConfig.'grails.gorm.default.mapping' = {
-            id generator: 'identity'
+        if (!grailsConfig.containsKey('grails.gorm.default.mapping')) {
+            grailsConfig.'grails.gorm.default.mapping' = {
+                id generator: 'identity'
+            }
         }
         if (grailsConfig) {
             grailsApplication.config.putAll(grailsConfig)

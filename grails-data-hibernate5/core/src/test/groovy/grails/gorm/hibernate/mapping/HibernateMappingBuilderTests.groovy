@@ -18,6 +18,7 @@
  */
 package grails.gorm.hibernate.mapping
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.orm.hibernate.cfg.CompositeIdentity
 import org.grails.orm.hibernate.cfg.HibernateMappingBuilder
 import org.grails.orm.hibernate.cfg.PropertyConfig
@@ -439,6 +440,67 @@ class HibernateMappingBuilderTests {
         }
 
         assertFalse mapping.autoTimestamp
+    }
+
+    @Test
+    void testUniqueGroupWrittenAsAnArrayOrASet() {
+        [['code', 'region'] as String[], ['code', 'region'] as Set].each { group ->
+            def mapping = new HibernateMappingBuilder("Foo").evaluate { name unique: group }
+            PropertyConfig config = mapping.getPropertyConfig('name')
+
+            assertTrue config.unique
+            assertTrue config.uniqueWithinGroup
+            assertEquals(['code', 'region'], config.uniquenessGroup)
+        }
+    }
+
+    @Test
+    void testUniqueGroupThatIsEmptyLeavesThePropertyNotUnique() {
+        [[] as String[], []].each { group ->
+            def mapping = new HibernateMappingBuilder('Foo').evaluate {
+                name unique: group
+                alias column: 'other_name'
+                alias unique: group
+                code unique: true
+                code unique: group
+            }
+
+            assertFalse mapping.getPropertyConfig('name').unique
+            assertFalse mapping.getPropertyConfig('alias').unique
+            assertTrue mapping.getPropertyConfig('code').unique
+        }
+    }
+
+    @Test
+    void testUniqueNulls() {
+        assertEquals UniqueNulls.VALUE, new HibernateMappingBuilder("Foo").evaluate { uniqueNulls 'value' }.uniqueNulls
+        assertEquals UniqueNulls.SKIP, new HibernateMappingBuilder("Foo").evaluate { uniqueNulls UniqueNulls.SKIP }.uniqueNulls
+        assertNull new HibernateMappingBuilder("Foo").evaluate { table 'myTable' }.uniqueNulls
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException) {
+            new HibernateMappingBuilder("Foo").evaluate { uniqueNulls 'sometimes' }
+        }
+        assertTrue e.message.contains("'sometimes'")
+    }
+
+    @Test
+    void testUniqueNullsMapOrClosureConfiguresAPropertyOfThatName() {
+        def builder = new HibernateMappingBuilder("Foo")
+        builder.evaluate {
+            uniqueNulls 'skip'
+            uniqueNulls column: 'null_option'
+        }
+        def mapping = builder.evaluate {
+            uniqueNulls nullable: true
+        }
+
+        assertEquals UniqueNulls.SKIP, mapping.uniqueNulls
+        assertEquals 'null_option', mapping.getPropertyConfig('uniqueNulls').column
+        assertTrue mapping.getPropertyConfig('uniqueNulls').nullable
+
+        mapping = new HibernateMappingBuilder("Foo").evaluate { uniqueNulls { column name: 'null_option' } }
+        assertEquals 'null_option', mapping.getPropertyConfig('uniqueNulls').column
+        assertNull mapping.uniqueNulls
     }
 
     @Test

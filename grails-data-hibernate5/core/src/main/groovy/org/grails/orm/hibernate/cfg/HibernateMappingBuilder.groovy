@@ -26,6 +26,7 @@ import org.hibernate.FetchMode
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+import org.grails.datastore.mapping.config.UniqueNulls
 import org.grails.datastore.mapping.config.groovy.MappingConfigurationBuilder
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.datastore.mapping.reflect.ClassPropertyFetcher
@@ -252,6 +253,25 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
     }
 
     /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls 'skip' }
+     * A map or a closure is not a reading: it configures a property named uniqueNulls, as for any other property.
+     */
+    @CompileStatic
+    void uniqueNulls(CharSequence reading) {
+        mapping.uniqueNulls(reading)
+    }
+
+    /**
+     * Sets how a unique constraint of the entity reads a null in its key when the constraint names no reading
+     * <code> { uniqueNulls UniqueNulls.SKIP }
+     */
+    @CompileStatic
+    void uniqueNulls(UniqueNulls reading) {
+        mapping.uniqueNulls(reading)
+    }
+
+    /**
      * <p>Configures whether to use versioning for optimistic locking
      * <code> { version false }
      *
@@ -466,7 +486,9 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
             property.batchSize = namedArgs.batchSize instanceof Integer ? namedArgs.batchSize : property.batchSize
             property.ignoreNotFound = namedArgs.ignoreNotFound instanceof Boolean ? namedArgs.ignoreNotFound : property.ignoreNotFound
             property.typeParams = namedArgs.params ?: property.typeParams
-            property.setUnique(namedArgs.unique ? namedArgs.unique : property.unique)
+            def uniqueVal = namedArgs.unique ?: property.unique
+            // an array has no setter of its own
+            property.setUnique(uniqueVal instanceof Object[] ? uniqueVal.toList() : uniqueVal)
             if (namedArgs.nullable instanceof Boolean) {
                 property.nullable = namedArgs.nullable
             }
@@ -521,7 +543,7 @@ class HibernateMappingBuilder implements MappingConfigurationBuilder<Mapping, Pr
                 if (namedArgs['sqlType']) cc.sqlType = namedArgs['sqlType']
                 if (namedArgs['enumType']) cc.enumType = namedArgs['enumType']
                 if (namedArgs['index']) cc.index = namedArgs['index']
-                if (namedArgs['unique']) cc.unique = namedArgs['unique']
+                if (namedArgs['unique']) cc.unique = namedArgs['unique'] instanceof Map ? true : namedArgs['unique']
                 if (namedArgs['read']) cc.read = namedArgs['read']
                 if (namedArgs['write']) cc.write = namedArgs['write']
                 if (namedArgs.defaultValue) cc.defaultValue = namedArgs.defaultValue
