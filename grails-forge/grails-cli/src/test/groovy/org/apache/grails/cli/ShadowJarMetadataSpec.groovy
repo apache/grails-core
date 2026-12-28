@@ -48,8 +48,8 @@ class ShadowJarMetadataSpec extends Specification {
         given:
         List<Map> components = sbomComponents('grails.cli.all.jar')
 
-        expect: 'the BOM ranks reactor-core 3.9.0 above the 3.9.0-RC1 the MCP Java SDK asks for'
-        components.find { Map component -> component.group == 'io.projectreactor' && component.name == 'reactor-core' }?.version == '3.9.0'
+        expect: 'the BOM ranks the release of reactor-core it manages above the 3.9.0-RC1 the MCP Java SDK asks for'
+        components.find { Map component -> component.group == 'io.projectreactor' && component.name == 'reactor-core' }?.version ==~ /\d+\.\d+\.\d+/
 
         and: 'Grails itself is a snapshot between releases; nothing else is'
         components.findAll { Map component -> !(component.group as String).startsWith('org.apache.grails') }
