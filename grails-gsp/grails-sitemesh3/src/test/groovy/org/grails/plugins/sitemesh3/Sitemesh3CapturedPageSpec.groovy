@@ -25,6 +25,44 @@ import spock.lang.Specification
 
 class Sitemesh3CapturedPageSpec extends Specification {
 
+    void 'rendering the final output leaves every captured property available to another decorator'() {
+        given:
+        def page = pageWithHead('<title>Book</title><meta name="author">')
+        page.setBodyBuffer(bufferOf('body'))
+        page.addContentBuffer('sidebar', bufferOf('links'))
+        page.addProperty('meta.layout', 'main')
+        page.setRenderedContent('complete')
+        def writer = new StringWriter()
+
+        when:
+        page.data.writeValueTo(writer)
+        def root = page.extractedProperties
+
+        then:
+        writer.toString() == 'complete'
+        root.is(page.extractedProperties)
+        root.getChild('head').value == '<meta name="author">'
+        root.getChild('body').value == 'body'
+        root.getChild('page').getChild('sidebar').value == 'links'
+        root.getChild('meta').getChild('layout').value == 'main'
+        page.data.value == 'complete'
+    }
+
+    void 'a data-only buffer can be created before the page is captured'() {
+        given:
+        def page = new Sitemesh3CapturedPage()
+
+        when:
+        def data = page.createDataOnlyBuffer()
+        page.setPageBuffer(bufferOf('full'))
+        page.setBodyBuffer(bufferOf('body'))
+
+        then:
+        data != null
+        page.data.value == 'full'
+        page.extractedProperties.getChild('body').value == 'body'
+    }
+
     void "strips the captured title element from the head"() {
         given:
         Sitemesh3CapturedPage page = pageWithHead('<meta charset="UTF-8"><title>My Page</title><link rel="x">')

@@ -461,6 +461,13 @@ public class GrailsPrintWriter extends Writer implements GrailsWrappedWriter, En
 
     @Override
     public GrailsPrintWriter append(final CharSequence csq) {
+        // Layout engines append captured buffers through Appendable. Keep their
+        // chunks and encoding states when composing another buffered result.
+        if (!trouble && csq instanceof StreamCharBuffer buffer && buffer.isPreferSubChunkWhenWritingToOtherBuffer() &&
+                (getOut() instanceof EncodedAppenderWriter || getOut() instanceof StreamCharBuffer.StreamCharBufferWriter)) {
+            write(buffer);
+            return this;
+        }
         try {
             usageFlag = true;
             if (csq == null)

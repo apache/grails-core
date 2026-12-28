@@ -18,6 +18,9 @@
  */
 package org.grails.taglib;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -139,10 +142,13 @@ public final class TagMethodInvoker {
         private final ParameterSource[] sources;
         private final String[] attributeNames;
         private final boolean[] primitive;
+        private final MethodHandle singleArgument;
+        private final Class<?> argumentType;
 
         private TagMethodBinding(Method method) {
             this.method = method;
             Parameter[] parameters = method.getParameters();
+            this.argumentType = parameters.length == 1 ? parameters[0].getType() : null;
             this.sources = new ParameterSource[parameters.length];
             this.attributeNames = new String[parameters.length];
             this.primitive = new boolean[parameters.length];
@@ -164,6 +170,29 @@ public final class TagMethodInvoker {
                 method.setAccessible(true);
             } catch (RuntimeException ignored) {
                 // A module boundary may refuse; the call still works, it just keeps the access check.
+            }
+            singleArgument = singleArgumentHandle();
+        }
+
+        private MethodHandle singleArgumentHandle() {
+            if (argumentType == null || argumentType.isPrimitive()) {
+                return null;
+            }
+            try {
+                return MethodHandles.lookup().unreflect(method).asFixedArity()
+                        .asType(MethodType.methodType(Object.class, GroovyObject.class, Object.class));
+            } catch (IllegalAccessException ignored) {
+                return null;
+            }
+        }
+
+        private Object invokeSingle(GroovyObject library, Object argument) {
+            try {
+                return singleArgument.invokeExact(library, argument);
+            } catch (RuntimeException | Error e) {
+                throw e;
+            } catch (Throwable e) {
+                throw new RuntimeException(e);
             }
         }
 
@@ -205,13 +234,60 @@ public final class TagMethodInvoker {
 
     public static Object getClosureTagProperty(GroovyObject tagLib, String tagName) {
         Field field = CLOSURE_FIELDS_BY_NAME.get(tagLib.getClass()).get(tagName);
+        return readClosure(tagLib, field);
+    }
+
+    private static Closure<?> readClosure(GroovyObject tagLib, Field field) {
         if (field == null) {
             return null;
         }
         try {
-            return field.get(tagLib);
+            return (Closure<?>) field.get(tagLib);
         } catch (IllegalAccessException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /** Per-registration dispatch metadata. Read the field on each call so a replaced closure takes effect. */
+    public static final class TagDescriptor {
+        private final GroovyObject library;
+        private final String name;
+        private final boolean returnsObject;
+        private final Map<String, Object> encodeAs;
+        private final Field closure;
+        private final List<TagMethodBinding> methods;
+
+        TagDescriptor(GroovyObject library, String name, boolean returnsObject, Map<String, Object> encodeAs) {
+            this.library = library;
+            this.name = name;
+            this.returnsObject = returnsObject;
+            this.encodeAs = encodeAs;
+            closure = CLOSURE_FIELDS_BY_NAME.get(library.getClass()).get(name);
+            methods = INVOKABLE_METHODS_BY_NAME.get(library.getClass()).get(name);
+        }
+
+        public GroovyObject library() {
+            return library;
+        }
+
+        public boolean returnsObject() {
+            return returnsObject;
+        }
+
+        public Map<String, Object> encodeAs() {
+            return encodeAs;
+        }
+
+        public Closure<?> closure() {
+            return readClosure(library, closure);
+        }
+
+        public boolean hasMethod() {
+            return methods != null;
+        }
+
+        public Object invokeMethod(Map<?, ?> attrs, Closure<?> body) {
+            return invokeTagMethod(library, name, attrs, body, methods);
         }
     }
 
@@ -235,11 +311,32 @@ public final class TagMethodInvoker {
 
     public static Object invokeTagMethod(GroovyObject tagLib, String tagName, Map<?, ?> attrs, Closure<?> body) {
         List<TagMethodBinding> bindings = INVOKABLE_METHODS_BY_NAME.get(tagLib.getClass()).get(tagName);
-        if (bindings == null) {
-            throw new MissingMethodException(tagName, tagLib.getClass(), new Object[] { attrs, body });
-        }
-        for (TagMethodBinding binding : bindings) {
-            Object[] args = binding.toArguments(attrs, body);
+        return invokeTagMethod(tagLib, tagName, attrs, body, bindings);
+    }
+
+    private static Object invokeTagMethod(GroovyObject tagLib, String tagName, Map<?, ?> attrs, Closure<?> body, List<TagMethodBinding> bindings) {
+        for (int i = 0; bindings != null && i < bindings.size(); i++) {
+            TagMethodBinding binding = bindings.get(i);
+            // Avoid a reflective argument array for a matching one-argument tag.
+            // Leave mismatches to reflection so its conversion and failure semantics are unchanged.
+            Object[] args;
+            if (binding.singleArgument != null) {
+                String name = binding.attributeNames[0];
+                if (name != null && (attrs == null || !attrs.containsKey(name))) {
+                    continue;
+                }
+                Object argument = switch (binding.sources[0]) {
+                    case ATTRS -> attrs;
+                    case BODY -> body != null ? body : TagOutput.EMPTY_BODY_CLOSURE;
+                    case NAMED_ATTRIBUTE -> attrs.get(name);
+                };
+                if (argument == null || binding.argumentType.isInstance(argument)) {
+                    return binding.invokeSingle(tagLib, argument);
+                }
+                args = new Object[] {argument};
+            } else {
+                args = binding.toArguments(attrs, body);
+            }
             if (args != null) {
                 try {
                     return binding.getMethod().invoke(tagLib, args);

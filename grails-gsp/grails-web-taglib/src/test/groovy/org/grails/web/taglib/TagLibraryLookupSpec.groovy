@@ -70,6 +70,14 @@ class TagLibraryLookupSpec extends Specification {
             result.toString() == "good"
 
 
+        when: 'the closure field is reassigned after resolution'
+            def tag = lookup.lookupTag('two', 'foo')
+            applicationContext.getBean(TwoTagLib.name).foo = { Map attrs -> attrs.test }
+
+        then:
+            lookup.lookupTag('two', 'foo').is(tag)
+            tag.closure().call([test: 'new']) == 'new'
+
         cleanup:"cleanup request context"
             RequestContextHolder.resetRequestAttributes()
 

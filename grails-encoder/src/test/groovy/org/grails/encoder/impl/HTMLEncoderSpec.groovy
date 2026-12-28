@@ -27,6 +27,21 @@ import spock.lang.Specification
 import spock.lang.Unroll
 
 class HTMLEncoderSpec extends Specification {
+    void 'clean strings keep their identity and stream without replacement'() {
+        given:
+        def encoder = new HTMLEncoder()
+        String text = 'Grails 123 \t café 漢字'
+        def writer = new StringWriter()
+
+        when:
+        encoder.encodeToWriter(text, 0, text.length(), writer, null)
+
+        then:
+        encoder.encode(text).is(text)
+        writer.toString() == text
+        encoder.encode('@\u00a0\u2028') == '&#64;&#160;&#8232;'
+    }
+
     def "html encoding should support streaming interface"() {
         given:
             def encoder=new HTMLEncoder()

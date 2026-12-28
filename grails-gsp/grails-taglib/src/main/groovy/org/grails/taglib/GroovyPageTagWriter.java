@@ -29,7 +29,7 @@ import org.grails.buffer.FastStringWriter;
  */
 public class GroovyPageTagWriter extends FastStringWriter {
 
-    private static final int DEFAULT_CHUNK_SIZE = Integer.getInteger("groovypagetagwriter.chunksize", 512);
+    private static final int DEFAULT_CHUNK_SIZE = Integer.getInteger("groovypagetagwriter.chunksize", 64);
 
     public GroovyPageTagWriter() {
         super(DEFAULT_CHUNK_SIZE);

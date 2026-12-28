@@ -23,12 +23,37 @@ import grails.compiler.GrailsCompileStatic
 import grails.gsp.Tag
 import grails.testing.web.taglib.TagLibUnitTest
 import org.grails.taglib.GrailsTagException
+import org.grails.taglib.TagMethodContext
 import spock.lang.Specification
 
 class MethodDefinedTagLibSpec extends Specification implements TagLibUnitTest<MethodTagLib> {
 
     void setupSpec() {
         mockTagLibs(MethodTagLib, SharedNsMethodTagLib, SharedNsClosureTagLib, StaticMethodTagLib)
+    }
+
+    void 'nested method tags restore implicit attributes after the inner body returns'() {
+        expect:
+        applyTemplate('<g:around value="A"><g:around value="B">text</g:around></g:around>') == 'ABtextBA'
+        TagMethodContext.currentAttrs() == null
+        TagMethodContext.currentBody() == null
+    }
+
+    void 'a failed nested invocation clears the outer attributes and body before the next render'() {
+        when:
+        applyTemplate('<g:around value="old"><g:mismatchedArgTag foo="bar"/></g:around>')
+
+        then:
+        thrown(GrailsTagException)
+        TagMethodContext.currentAttrs() == null
+        TagMethodContext.currentBody() == null
+        applyTemplate('<g:around value="new">text</g:around>') == 'newtextnew'
+    }
+
+    void 'single attributes can be mutated, iterated and removed for each row'() {
+        expect:
+        applyTemplate('<g:each in="${rows}" var="row"><g:mutate value="${row}"/></g:each>',
+                [rows: [null, 'next']]) == 'value,added:null!value,added:next!'
     }
 
     void "method tag can use implicit attrs"() {
@@ -147,6 +172,21 @@ class StaticMethodTagLib {
 class MethodTagLib {
     String getShared() {
         'real-shared'
+    }
+
+    @Tag
+    def around() {
+        out << attrs.value
+        out << body()
+        out << attrs.value
+    }
+
+    def mutate(Map attrs) {
+        def original = attrs.put('value', 'changed')
+        attrs.put('added', '!')
+        out << attrs.keySet().join(',')
+        out << ":${original}"
+        out << attrs.remove('added')
     }
 
     @Tag

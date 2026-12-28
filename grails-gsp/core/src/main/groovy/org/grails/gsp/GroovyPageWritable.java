@@ -53,7 +53,7 @@ public class GroovyPageWritable implements Writable {
     private OutputContextLookup outputContextLookup;
     private boolean allowSettingContentType;
     @SuppressWarnings("rawtypes")
-    private Map additionalBinding = new LinkedHashMap();
+    private Map additionalBinding;
     private boolean showSource;
 
     private static final String GROOVY_SOURCE_CONTENT_TYPE = "text/plain";
@@ -193,7 +193,11 @@ public class GroovyPageWritable implements Writable {
     }
 
     private GroovyPageBinding createBinding(Binding parent) {
-        GroovyPageBinding binding = new GroovyPageBinding();
+        // Allow room for it, pluginContextPath, pagePlugin and the two writers.
+        int modelSize = additionalBinding == null ? 0 : additionalBinding.size();
+        int capacity = modelSize + 5;
+        GroovyPageBinding binding = new GroovyPageBinding(capacity <= 12 ?
+                new PageDataMap(capacity) : LinkedHashMap.newLinkedHashMap(capacity));
         binding.setParent(parent);
         binding.setVariableDirectly("it", null);
         if (additionalBinding != null) {

@@ -24,6 +24,36 @@ import spock.lang.Specification
 
 class TagMethodInvokerSpec extends Specification {
 
+    void 'one argument tags preserve the supplied map, missing body and void return'() {
+        given:
+        def library = new SingleArgumentTagLib()
+        def attributes = [value: 'before']
+
+        expect:
+        TagMethodInvoker.invokeTagMethod(library, 'change', attributes, null) == null
+        attributes.value == 'after'
+        TagMethodInvoker.invokeTagMethod(library, 'readBody', [:], null).is(TagOutput.EMPTY_BODY_CLOSURE)
+    }
+
+    void 'typed argument mismatches and checked exceptions retain their original failure types'() {
+        given:
+        def library = new SingleArgumentTagLib()
+
+        when:
+        TagMethodInvoker.invokeTagMethod(library, 'fail', [value: 42], null)
+
+        then:
+        thrown(IllegalArgumentException)
+
+        when:
+        TagMethodInvoker.invokeTagMethod(library, 'fail', [value: 'test'], null)
+
+        then:
+        def failure = thrown(RuntimeException)
+        failure.cause instanceof IOException
+        failure.cause.message == 'test'
+    }
+
     void "Error thrown by tag method propagates unwrapped"() {
         given:
         def tagLib = new ErrorThrowingTagLib()
@@ -184,6 +214,21 @@ class TagMethodInvokerSpec extends Specification {
 
         then:
         thrown(MissingMethodException)
+    }
+}
+
+class SingleArgumentTagLib {
+    void change(Map attrs) {
+        attrs.value = 'after'
+    }
+
+    Closure readBody(Closure body) {
+        body
+    }
+
+    @Tag
+    void fail(String value) {
+        throw new IOException(value)
     }
 }
 

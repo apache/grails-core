@@ -35,6 +35,35 @@ import spock.lang.Specification
  */
 class TagPrecedenceSpec extends Specification {
 
+    void 'dispatch metadata follows replacement and clear'() {
+        given:
+        TagLibraryLookup lookup = newLookup()
+        lookup.registerTagLib(new DefaultGrailsTagLibClass(FirstDuplicateTagLib))
+        def first = lookup.lookupTag('dup', 'shared')
+
+        expect:
+        first.is(lookup.lookupTag('dup', 'shared'))
+        first.returnsObject()
+        first.encodeAs().taglib == 'HTML'
+        first.invokeMethod([:], null) == 'first'
+
+        when:
+        lookup.registerTagLib(new DefaultGrailsTagLibClass(SecondDuplicateTagLib))
+        def replacement = lookup.lookupTag('dup', 'shared')
+
+        then:
+        !replacement.returnsObject()
+        replacement.encodeAs().taglib == 'none'
+        replacement.invokeMethod([:], null) == 'second'
+        lookup.lookupTag('dup', 'onlyFirst').invokeMethod([:], null) == 'onlyFirst'
+
+        when:
+        lookup.clear()
+
+        then:
+        lookup.lookupTag('dup', 'shared') == null
+    }
+
     void 'the tag library registered last wins a duplicated namespace and tag'() {
         given:
         TagLibraryLookup lookup = newLookup()
@@ -101,6 +130,7 @@ class TagPrecedenceSpec extends Specification {
 class FirstDuplicateTagLib {
     static namespace = 'dup'
     static returnObjectForTags = ['shared']
+    static defaultEncodeAs = 'HTML'
     def shared(Map attrs) { 'first' }
     def onlyFirst(Map attrs) { 'onlyFirst' }
 }
@@ -108,5 +138,6 @@ class FirstDuplicateTagLib {
 @TagLib
 class SecondDuplicateTagLib {
     static namespace = 'dup'
+    static defaultEncodeAs = 'none'
     def shared(Map attrs) { 'second' }
 }

@@ -80,6 +80,16 @@ public static final String TAGLIB_CODEC = 'none'
         '<div>hi</div>' == result.htmlParts[0]
     }
 
+    void 'only direct reads of named loop variables skip development error wrapping'() {
+        when:
+        def source = parseCode('rows', '<g:each in="${rows}" var="row"><g:message code="${row}"/>${row.name}</g:each>${row}').generatedGsp
+
+        then:
+        source.contains("invokeTag('message','g',1,'code',(row),-1)")
+        source.contains("evaluate('row.name',")
+        source.contains("evaluate('row',")
+    }
+
     void 'parse with unclosed square brackets'() {
         given:
         String expected = makeImports() +
@@ -90,7 +100,7 @@ public static final String TAGLIB_CODEC = 'none'
                 'Writer out = getOut()\n' +
                 "Writer expressionOut = getExpressionOut()\n" +
 
-                "invokeTag('message','g',1,['code':evaluate('\"testing [\"', 1, it) { return \"testing [\" }],-1)\n" +
+                "invokeTag('message','g',1,'code',evaluate('\"testing [\"', 1, it) { return \"testing [\" },-1)\n" +
                 '}\n' + GSP_FOOTER
 
         when:
@@ -219,7 +229,7 @@ public static final String TAGLIB_CODEC = 'none'
                 'Writer out = getOut()\n' +
                 'Writer expressionOut = getExpressionOut()\n' +
                 'createClosureForHtmlPart(0, 1)\n' +
-                "invokeTag('captureBody','grailsLayout',1,['class':evaluate('\"\${page.name} \${page.group.name.toLowerCase()}\"', 1, it) { return \"\${page.name} \${page.group.name.toLowerCase()}\" }],1)\n" +
+                "invokeTag('captureBody','grailsLayout',1,'class',evaluate('\"\${page.name} \${page.group.name.toLowerCase()}\"', 1, it) { return \"\${page.name} \${page.group.name.toLowerCase()}\" },1)\n" +
                 '}\n' + GSP_FOOTER
 
         when:

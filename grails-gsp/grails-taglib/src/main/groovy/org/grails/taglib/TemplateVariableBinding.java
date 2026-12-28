@@ -37,7 +37,7 @@ public class TemplateVariableBinding extends AbstractTemplateVariableBinding {
 
     private Binding parent;
     private Object owner;
-    private Set<String> cachedParentVariableNames = new HashSet<>();
+    private Set<String> cachedParentVariableNames;
     private boolean root;
 
     public TemplateVariableBinding() {
@@ -76,12 +76,19 @@ public class TemplateVariableBinding extends AbstractTemplateVariableBinding {
                     if (!(variableBinding instanceof AbstractTemplateVariableBinding) || ((AbstractTemplateVariableBinding) variableBinding).isVariableCachingAllowed(name)) {
                         // cache variable in this context since parent context cannot change during usage of this context
                         getVariablesMap().put(name, val);
+                        if (cachedParentVariableNames == null) {
+                            cachedParentVariableNames = new HashSet<>();
+                        }
                         cachedParentVariableNames.add(name);
                     }
                 }
             }
         }
         return val;
+    }
+
+    private boolean isCached(String name) {
+        return cachedParentVariableNames != null && cachedParentVariableNames.contains(name);
     }
 
     @Override
@@ -96,7 +103,7 @@ public class TemplateVariableBinding extends AbstractTemplateVariableBinding {
      * @return The binding
      */
     public Binding findBindingForVariable(String name) {
-        if (cachedParentVariableNames.contains(name)) {
+        if (isCached(name)) {
             if (parent instanceof AbstractTemplateVariableBinding) {
                 return ((AbstractTemplateVariableBinding) parent).findBindingForVariable(name);
             }
@@ -138,7 +145,7 @@ public class TemplateVariableBinding extends AbstractTemplateVariableBinding {
                 bindingToUse.getVariables().put(name, value);
             }
 
-            if (bindingToUse != this && cachedParentVariableNames.contains(name)) {
+            if (bindingToUse != this && isCached(name)) {
                 // maintain cached value
                 getVariablesMap().put(name, value);
             }
@@ -203,7 +210,7 @@ public class TemplateVariableBinding extends AbstractTemplateVariableBinding {
     @Override
     public boolean hasVariable(String name) {
         return super.hasVariable(name) ||
-                cachedParentVariableNames.contains(name) ||
+                isCached(name) ||
                 (parent != null && parent.hasVariable(name));
     }
 }

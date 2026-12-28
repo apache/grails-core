@@ -22,6 +22,28 @@ import spock.lang.Specification
 
 class TemplateVariableBindingSpec extends Specification {
 
+    void 'writes update the cached parent value while local nulls shadow the parent'() {
+        given:
+        def parent = new TemplateVariableBinding([shared: 'old', local: 'parent'])
+        def child = new TemplateVariableBinding(parent)
+        child.addMap([local: null])
+
+        expect:
+        child.hasVariable('local')
+        child.getVariable('local') == null
+        child.getVariable('shared') == 'old'
+
+        when:
+        child.setVariable('shared', 'new')
+        child.setVariable('local', 'child')
+
+        then:
+        child.getVariable('shared') == 'new'
+        parent.getVariable('shared') == 'new'
+        child.getVariable('local') == 'child'
+        parent.getVariable('local') == 'parent'
+    }
+
     def "should be able to read variables of parent binding"() {
         when:
         def vars = [foo: 'bar']

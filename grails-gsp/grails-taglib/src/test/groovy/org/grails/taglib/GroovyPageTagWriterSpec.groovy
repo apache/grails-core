@@ -24,6 +24,21 @@ import spock.lang.Specification
 
 class GroovyPageTagWriterSpec extends Specification {
 
+    void 'a tag body can grow across chunks and stream into another writer'() {
+        given:
+        def writer = new GroovyPageTagWriter()
+        String row = '<p>Résumé 漢字</p>'
+        def target = new StringWriter()
+
+        when:
+        250.times { writer.print(row) }
+        writer.buffer.writeTo(target)
+
+        then:
+        target.toString() == row * 250
+        writer.toString() == target.toString()
+    }
+
     @Issue("GRAILS-10666")
     def "toString returns string value"() {
         given:

@@ -439,6 +439,19 @@ hello
     }
 
     @Test
+    void testBindingChangesAreLocalToEachRender() {
+        def engine = new GroovyPagesTemplateEngine()
+        engine.afterPropertiesSet()
+        def template = engine.createTemplate('<% pageScope.extra = value ?: "none" %>${extra}:${value}', 'binding_scope')
+        for (Map model : [[value: 'a'], [value: null], [value: 'c', a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7]]) {
+            def writer = new StringWriter()
+            template.make(model).writeTo(writer)
+            assertEquals "${model.value ?: 'none'}:${model.value ?: ''}".toString(), writer.toString()
+            assert !model.containsKey('extra')
+        }
+    }
+
+    @Test
     void testCreateTemplateWithBinding() {
         def gpte = new GroovyPagesTemplateEngine()
         gpte.afterPropertiesSet()

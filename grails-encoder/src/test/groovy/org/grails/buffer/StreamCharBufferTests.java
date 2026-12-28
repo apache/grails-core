@@ -30,6 +30,7 @@ import java.io.Writer;
 import java.util.Arrays;
 
 import grails.io.IOUtils;
+import org.grails.encoder.impl.HTMLEncoder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -135,6 +136,33 @@ public class StreamCharBufferTests {
         writer.close();
         assertEquals("ABCDE12345A1234567ABCDE67890", sw.toString());
         assertEquals(0, charBuffer.size());
+    }
+
+    @Test
+    public void appendablePreservesOptedInSubBuffersAndSnapshotsOrdinaryBuffers() throws IOException {
+        StreamCharBuffer page = new StreamCharBuffer();
+        StreamCharBuffer body = new StreamCharBuffer(8);
+        body.getWriter().write("before");
+        Appendable layout = new GrailsPrintWriter(page.getWriter());
+        layout.append(body).append('|');
+        body.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        layout.append(body).append('|').append(body, 0, 3);
+        body.getWriter().write(" after");
+        body.getWriter().flush();
+        assertEquals("before|before after|bef", page.toString());
+    }
+
+    @Test
+    public void appendableRetainsEncodingAcrossNestedBuffers() throws IOException {
+        HTMLEncoder html = new HTMLEncoder();
+        StreamCharBuffer body = new StreamCharBuffer();
+        body.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        body.getWriterForEncoder(html, null).write("<a>");
+        body.getWriter().write("&");
+        StreamCharBuffer layout = new StreamCharBuffer();
+        Appendable out = new GrailsPrintWriter(layout.getWriterForEncoder(html, null));
+        out.append(body);
+        assertEquals("&lt;a&gt;&amp;", layout.toString());
     }
 
     @Test

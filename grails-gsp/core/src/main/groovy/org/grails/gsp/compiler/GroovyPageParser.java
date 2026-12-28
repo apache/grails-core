@@ -64,6 +64,7 @@ import org.grails.gsp.CompileStaticGroovyPage;
 import org.grails.gsp.GroovyPage;
 import org.grails.gsp.ModelRecordingGroovyPage;
 import org.grails.gsp.compiler.tags.GrailsTagRegistry;
+import org.grails.gsp.compiler.tags.GroovyEachTag;
 import org.grails.gsp.compiler.tags.GroovySyntaxTag;
 import org.grails.io.support.SpringIOUtils;
 import org.grails.taglib.GrailsTagException;
@@ -290,6 +291,7 @@ public class GroovyPageParser implements Tokens {
         Object instance;
         boolean isDynamic;
         boolean hasAttributes;
+        String loopVariable;
         int lineNumber;
         boolean emptyTag;
         int tagIndex;
@@ -718,7 +720,7 @@ public class GroovyPageParser implements Tokens {
             safeDereference = _safeDereference;
         }
         if (!precompileMode && !isCompileStaticMode() &&
-                (environment == Environment.DEVELOPMENT || environment == Environment.TEST)) {
+                (environment == Environment.DEVELOPMENT || environment == Environment.TEST) && !isLoopVariable(text)) {
             String escaped = escapeGroovy(text);
             text = "evaluate('" + escaped + "', " +
                     getCurrentOutputLineNumber() + ", it) { return " + text +
@@ -730,6 +732,17 @@ public class GroovyPageParser implements Tokens {
             text = "(" + text + ")" + (safeDereference ? "?" : "");
         }
         return text;
+    }
+
+    // A local variable read cannot throw. Keep the diagnostic closure for property access
+    // and other expressions, but avoid capturing a reference and a closure for every row.
+    private boolean isLoopVariable(String text) {
+        for (TagMeta tag : tagMetaStack) {
+            if (text.equals(tag.loopVariable) && text.indexOf(',') < 0 && !"it".equals(text)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String escapeGroovy(String text) {
@@ -1383,6 +1396,9 @@ public class GroovyPageParser implements Tokens {
             tag.doStartTag();
 
             tm.instance = tag;
+            if (tag instanceof GroovyEachTag) {
+                tm.loopVariable = attributeText(attrs, "var");
+            }
         } else {
             // Custom taglibs have to always flush the whitespace, there's no
             // "allowPrecedingWhitespace" property on tags yet
@@ -1392,7 +1408,11 @@ public class GroovyPageParser implements Tokens {
 
             if (attrs.size() > 0) {
                 FastStringWriter buffer = new FastStringWriter();
-                buffer.print("[");
+                boolean single = attrs.size() == 1 && !jspTags.containsKey(ns) &&
+                        !GroovyPage.TEMPLATE_NAMESPACE.equals(ns) && !GroovyPage.LINK_NAMESPACE.equals(ns);
+                if (!single) {
+                    buffer.print("[");
+                }
                 for (Iterator<?> i = attrs.keySet().iterator(); i.hasNext(); ) {
                     String name = (String) i.next();
                     String cleanedName = name;
@@ -1400,12 +1420,12 @@ public class GroovyPageParser implements Tokens {
                         cleanedName = "'" + name.substring(1, name.length() - 1) + "'";
                     }
                     buffer.print(cleanedName);
-                    buffer.print(':');
+                    buffer.print(single ? ',' : ':');
 
                     buffer.print(getExpressionText(attrs.get(name).toString()));
                     if (i.hasNext()) {
                         buffer.print(',');
-                    } else {
+                    } else if (!single) {
                         buffer.print("]");
                     }
                 }
