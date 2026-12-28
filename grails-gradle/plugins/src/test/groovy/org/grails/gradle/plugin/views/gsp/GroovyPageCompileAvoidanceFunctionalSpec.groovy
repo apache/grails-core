@@ -67,6 +67,30 @@ class GroovyPageCompileAvoidanceFunctionalSpec extends GradleSpecification {
         result.output.contains('Configuration cache entry reused')
     }
 
+    def "changing an application helper body with #pageKind gives #expectedOutcome for webapp pages"() {
+        given: 'an application with no project dependencies or Groovy configuration'
+        project()
+        String helper = 'package demo; public class Labels { public static String value() { return "blue"; } }'
+        write('src/main/java/demo/Labels.java', helper)
+        write('src/main/webapp/index.gsp', page)
+        compile('compileWebappGroovyPages')
+
+        when:
+        write('src/main/java/demo/Labels.java', helper.replace('blue', 'gold'))
+        BuildResult result = compile('compileWebappGroovyPages')
+
+        then:
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
+        result.task(':compileWebappGroovyPages').outcome == expectedOutcome
+        result.output.contains('Configuration cache entry reused')
+
+        where:
+        pageKind                    | expectedOutcome        | page
+        'an AST test'               | TaskOutcome.SUCCESS    | '<% @groovy.transform.ASTTest(phase=org.codehaus.groovy.control.CompilePhase.SEMANTIC_ANALYSIS, value={ node.rightExpression = new org.codehaus.groovy.ast.expr.ConstantExpression(demo.Labels.value()) }) def label = "" %>${label}'
+        'a type-checking extension' | TaskOutcome.SUCCESS    | '<%! @groovy.transform.TypeChecked(extensions="checks/rules.txt") def check() {} %>'
+        'a runtime helper call'     | TaskOutcome.UP_TO_DATE | '${demo.Labels.value()}'
+    }
+
     def "a change to the project's classes that a page can see compiles the pages again"() {
         given:
         project()

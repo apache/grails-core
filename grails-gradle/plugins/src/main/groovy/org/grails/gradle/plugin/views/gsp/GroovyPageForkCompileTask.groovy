@@ -85,7 +85,7 @@ import org.grails.gradle.plugin.views.ViewCompileOptions
  * them does, with the files among them other than classes by content, as
  * {@link #getProjectResources()}; and the project's AST transformations by content, with the resources that register them,
  * as {@link #getAstTransformationClasses()}, since they run while the pages are compiled, as are all of
- * the project's classes when an {@code application.groovy} runs with them, as
+ * the project's classes when a page's compile-time code or an {@code application.groovy} can call them, as
  * {@link #getConfigurationClasses()}.
  * {@link #getJavaLauncher()} and the target compatibility say which Java. The Grails
  * environment whose configuration the pages are compiled with, {@link #getGrailsEnvironment()}, is
@@ -122,7 +122,7 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
      * leaves the pages as they were, where a page is otherwise compiled again for every change to any
      * class of the project. AST transformations among them run their code while the pages are compiled,
      * and are an input by content as well, as {@link #getAstTransformationClasses()}, and so is all of
-     * them when an {@code application.groovy} configures the pages, as
+     * them when an {@code application.groovy} configures the pages or a page names compile-time code, as
      * {@link #getConfigurationClasses()}.
      *
      * @since 9.0
@@ -293,12 +293,9 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
     final ConfigurableFileCollection astTransformationClasses
 
     /**
-     * {@link #getProjectClasses()} by content when a Groovy configuration is among
-     * {@link #getGrailsConfigurationPaths()}, and nothing otherwise. The compiler runs an
-     * {@code application.groovy} with the project's classes, and takes the codecs and the other
-     * settings of the pages from what it computes, so with one a method body of the project can
-     * decide what a page compiles to. A project configured by {@code application.yml} alone has its
-     * pages compiled again only for what they can see.
+     * {@link #getProjectClasses()} by content when an {@code application.groovy}, a page's
+     * {@code @ASTTest}, or a page's type-checking extension can call them during compilation.
+     * A method body of the project can then decide what a page compiles to even if its ABI is unchanged.
      *
      * @since 9.0
      */
@@ -307,7 +304,7 @@ abstract class GroovyPageForkCompileTask extends AbstractCompile {
         // filtered rather than chosen here: Gradle reads this while it calculates the task graph, and
         // whether a configuration exists, looked for then, is an input of the configuration cache, whose
         // entry a new application.groovy would throw away
-        projectClasses.filter { File entry -> hasGroovyConfiguration() }
+        projectClasses.filter { File entry -> hasGroovyConfiguration() || hasCompileTimeCodePages() }
     }
 
     /** Whether a Groovy configuration, which runs while the pages are compiled, is there to run. */
