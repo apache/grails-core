@@ -23,6 +23,12 @@ public class JSONTokener {
      * The length of the longest unquoted value that {@link #nextValue()} converts to a number. A longer value is
      * kept as a {@code String}, as a value that is not a number is, unless the tokener was constructed to convert
      * values of any length.
+     * <p>
+     * Converting a value to a {@code BigDecimal} takes time that grows with the square of its length, about two
+     * seconds for 400,000 digits, and {@code request.JSON} parses the request body with this class. Without the
+     * limit, a request with a long number in its body held the thread that parsed it for that long. org.json, which
+     * this class was copied from, had the same flaw (CVE-2026-59171) and converts at most 1,000 characters since
+     * release 20260719.
      */
     private static final int MAX_NUMBER_LENGTH = 1000;
 
@@ -410,23 +416,39 @@ public class JSONTokener {
             } catch (Exception e) {
                 return s;
             }
-
-            if (number.scale() == 0) {
-                try {
-                    return number.intValueExact();
-                } catch (Exception e) {
-                    try {
-                        return number.longValueExact();
-                    } catch (Exception f) {
-                        return number.toBigInteger();
-                    }
-                }
-            } else {
-                double doubleValue = number.doubleValue();
-                return number.equals(BigDecimal.valueOf(doubleValue)) ? doubleValue : number;
-            }
+            return number(number);
         }
         return s;
+    }
+
+    /**
+     * The number type Grails' JSON parsing gives a number: an {@code Integer}, a {@code Long} or a {@code BigInteger}
+     * for a number written with as many digits after the decimal point as its exponent moves, such as {@code 15} or
+     * {@code 1.5e1}; a {@code Double} for any other number written with the digits {@code Double.toString} writes for
+     * it, such as {@code 2.5}; and otherwise a {@code BigDecimal}, which keeps the scale a {@code Double} would lose, as
+     * that of {@code 1.00} or {@code 1e3}, or the value of a number beyond the range of a {@code Double}, such as
+     * {@code 1e400}.
+     *
+     * @param number a parsed number
+     * @return the number, as the type Grails' JSON parsing gives it
+     */
+    static Number number(BigDecimal number) {
+        if (number.scale() == 0) {
+            try {
+                return number.intValueExact();
+            } catch (ArithmeticException e) {
+                try {
+                    return number.longValueExact();
+                } catch (ArithmeticException f) {
+                    return number.toBigInteger();
+                }
+            }
+        }
+        double doubleValue = number.doubleValue();
+        if (Double.isInfinite(doubleValue)) {
+            return number;
+        }
+        return number.equals(BigDecimal.valueOf(doubleValue)) ? doubleValue : number;
     }
 
     /**

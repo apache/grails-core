@@ -17,6 +17,7 @@
 package org.grails.gradle.plugin.scaffolding
 
 import java.util.jar.JarEntry
+import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 
 import groovyjarjarasm.asm.AnnotationVisitor
@@ -452,6 +453,60 @@ class GenerateScaffoldedViewsTaskSpec extends Specification {
 
         then:
             handed(task) == ['com.example.User/show': ['show ${className}']]
+    }
+
+    void 'a superclass read from a jar leaves that jar open for the rest of the build'() {
+        given: 'a controller whose superclass, declaring a namespace, is in a jar the JVM shares between its readers'
+            writeTemplateJar(templateJar, [show: 'show ${className}', 'admin/show': 'admin show ${className}'])
+            File library = new File(projectDir, 'library.jar')
+            writeJar(library, ['com/library/AdminController.class': plain('com/library/AdminController', 'java/lang/Object') { ClassWriter writer ->
+                writer.visitField(Opcodes.ACC_STATIC, 'namespace', 'Ljava/lang/String;', null, null).visitEnd()
+            }])
+            writeClass(classesDir, 'com/example/UserController',
+                    scaffolded('com/example/UserController', 'com/example/User', 'com/library/AdminController'))
+            def task = task()
+            task.runtimeClasspath.from(library)
+            URLConnection connection = new URL("jar:${library.toURI()}!/com/library/AdminController.class").openConnection()
+            connection.useCaches = true
+            JarFile shared = ((JarURLConnection) connection).jarFile
+
+        when: 'the task is fingerprinted, and the pages are expanded'
+            List<String> declarations = task.namespaceDeclarations
+            task.generate()
+
+        then: 'the namespace is declared in the jar, which the runtime classpath compares by content, and not among the classes'
+            declarations == []
+
+        and: 'it is seen, and the jar is still open for another task of the build reading it'
+            handed(task).containsKey('com.example.User/admin/show')
+            shared.getInputStream(shared.getEntry('com/library/AdminController.class')).withCloseable { InputStream input -> input.bytes }
+
+        cleanup:
+            shared?.close()
+    }
+
+    void 'every declaration of a namespace among the classes is an input, a private one and one no controller makes included'() {
+        given:
+            File other = new File(projectDir, 'other-classes')
+            writeClass(classesDir, 'com/example/Base', plain('com/example/Base', 'java/lang/Object') { ClassWriter writer ->
+                writer.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, 'namespace', 'Ljava/lang/String;', null, null).visitEnd()
+            })
+            writeClass(classesDir, 'com/example/Area', plain('com/example/Area', 'java/lang/Object') { ClassWriter writer ->
+                writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, 'getNamespace', '()Ljava/lang/String;', null, null).visitEnd()
+            })
+            writeClass(classesDir, 'com/example/Plain', plain('com/example/Plain', 'java/lang/Object') { })
+            writeNamespacedController('com/example/UserController', 'com/example/User')
+            new File(other, 'com/example').mkdirs()
+            new File(other, 'com/example/Damaged.class').bytes = ([0xCA, 0xFE, 0xBA, 0xBE] + ('namespace'.bytes as List)) as byte[]
+            def task = task()
+            task.classesDirs.from(other)
+
+        expect: 'each by the place of its directory among them, and the path in it'
+            task.namespaceDeclarations == [
+                    '0 com/example/Area.class accessor public',
+                    '0 com/example/Base.class field private',
+                    '0 com/example/UserController.class field package',
+                    '1 com/example/Damaged.class unreadable']
     }
 
     void 'the templates the application packages are read from where they are packaged'() {

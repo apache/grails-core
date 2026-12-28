@@ -16,8 +16,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics]]
-== Persistence Basics
 
 This section covers the core persistence operations available on every GORM domain class: saving, updating, deleting, querying for changes, and transaction management.
 
@@ -46,7 +44,7 @@ Book.withTransaction {
 NOTE: *Hibernate 7 — direct Session API changes.* If you call the Hibernate `Session` directly inside a `withSession` block (rather than using GORM's own methods), note that `session.save()`, `session.update()`, `session.delete()`, `session.load()`, and `session.get()` were removed in Hibernate 7. Use the JPA equivalents: `session.persist()`, `session.merge()`, `session.remove()`, `session.getReference()`, and `session.find()` respectively. GORM's dynamic methods (`save()`, `delete()`, `get()`, etc. on the domain class) are *not* affected — they go through GORM's own API and work unchanged.
 
 
-==== Transactional Write-Behind
+=== Transactional Write-Behind
 
 
 A useful feature of Hibernate over direct JDBC calls and even other frameworks is that when you call link:../api/org/grails/datastore/gorm/GormEntity.html#save()[save()] or link:../api/org/grails/datastore/gorm/GormEntity.html#delete()[delete()] it does not necessarily perform any SQL operations *at that point*. Hibernate batches up SQL statements and executes them as late as possible, often at the end of the request when flushing and closing the session.

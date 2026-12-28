@@ -43,12 +43,11 @@ class RequestedJoinZeroPageSpec extends HibernateGormDatastoreSpec {
     }
 
     /**
-     * A page of zero rows with a join type for the club runs no query for its rows, so it lists nothing and counts
-     * both teams, also with the sort {@code bogus.name}, as GORM for Hibernate 5 on 7.0.x does, which drops a sort it
-     * cannot read. The other pages with that sort are rejected as on 8.0.x; GORM for Hibernate 5 lists the first team
-     * at {@code max} 1, and nothing at {@code max} 0, with a total of 2, so these three rows differ from it. A sort by
-     * the name of a team gives an empty page of two teams, with and without the join type, on 8.0.x and with
-     * Hibernate 5.
+     * A page of zero rows with a join type for the club runs no query for its rows, so it lists nothing, also with the
+     * sort {@code bogus.name}; its total is rejected, because a count checks its sort. On 8.0.x that page counts both
+     * teams. The other pages with that sort are rejected as on 8.0.x, and as with GORM for Hibernate 5, which rejects
+     * all four. A sort by the name of a team gives an empty page of two teams, with and without the join type, on
+     * 8.0.x and with Hibernate 5.
      */
     @Unroll
     void 'a static list with max #max, sort #sort and the fetch #fetch lists #rows of #total or fails with #failure'() {
@@ -64,11 +63,11 @@ class RequestedJoinZeroPageSpec extends HibernateGormDatastoreSpec {
         }
 
         then:
-        observed == (failure ? [failure: failure] : [rows: rows, total: total])
+        observed == [rows: rows, total: total, failure: failure].findAll { it.value != null }
 
         where:
         sort         | max | fetch                 || rows | total | failure
-        'bogus.name' | 0   | [club: JoinType.LEFT] || []   | 2     | null
+        'bogus.name' | 0   | [club: JoinType.LEFT] || []   | null  | 'Invalid sort property'
         'bogus.name' | 1   | [club: JoinType.LEFT] || null | null  | 'Invalid sort property'
         'bogus.name' | 0   | [:]                   || null | null  | 'Invalid sort property'
         'bogus.name' | 1   | [:]                   || null | null  | 'Invalid sort property'
