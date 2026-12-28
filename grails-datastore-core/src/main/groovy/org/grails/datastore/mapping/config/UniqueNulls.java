@@ -26,7 +26,7 @@ import java.util.Locale;
  * or in a property of its group. A database decides this for the unique index it keeps, and the validation can follow
  * it or choose its own rule.
  *
- * @since 8.1
+ * @since 9.1
  */
 public enum UniqueNulls {
 

@@ -50,7 +50,7 @@ import org.grails.datastore.mapping.config.NullKeyStrategy;
  * conflicts. {@link NullKeyStrategy#SKIP}.</li>
  * </ul>
  *
- * @since 8.1
+ * @since 9.1
  */
 public enum UniqueNullsPerDialect {
 

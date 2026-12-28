@@ -23,7 +23,7 @@ package org.grails.datastore.mapping.config;
  * What the {@code unique} validation does with a key that has a {@code null} in it: the constrained property and the
  * properties of its group.
  *
- * @since 8.1
+ * @since 9.1
  */
 public enum NullKeyStrategy {
 

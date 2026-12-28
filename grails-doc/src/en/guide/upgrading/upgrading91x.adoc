@@ -26,4 +26,14 @@ The changes are listed by release. Apply the section of every release after the 
 [[grails-9-1-0]]
 === Grails 9.1.0
 
-This release carries the changes of every Grails 9.0 release up to <<grails-9-0-0,Grails 9.0.0>>. It has no upgrade notes of its own.
+This release carries the changes of every Grails 9.0 release up to <<grails-9-0-0,Grails 9.0.0>>.
+
+==== `unique` Constraints Written as a Map, a Set or an Array
+
+Earlier releases ran no uniqueness check for a `unique` constraint written as a map or as an array, and the Hibernate 5 mapping could not read the array form. Grails now accepts an array of property names or a map with `group` and `nulls` options. The `nulls` option selects how to treat a `null` in the key. An empty map or a map with any other key is rejected with an `IllegalArgumentException`.
+
+With Hibernate, a group written as a `Set` was validated as a composite key, but the schema mapping did not treat it as one and could make the constrained column unique on its own. The schema now has the composite key.
+
+===== Required Actions
+
+A map or an array that was ignored is now checked, so look for existing rows that would fail validation. `dbCreate: update` does not remove an existing constraint, so drop a single-column one yourself if a `Set` group created it.
