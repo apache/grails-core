@@ -16,15 +16,13 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package databasemigration
+package testapp
 
 import groovy.transform.CompileStatic
 
 import grails.boot.GrailsApp
 import grails.boot.config.GrailsAutoConfiguration
-import grails.plugins.metadata.PluginSource
 
-@PluginSource
 @CompileStatic
 class Application extends GrailsAutoConfiguration {
 

@@ -1047,6 +1047,17 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A detached MongoDB instance with an assigned id is updated
+
+- With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or an unacknowledged write concern behaves as before.
+- A versioned instance whose row was changed throws `OptimisticLockingException`. Setting `version` in application code is not supported.
+- A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before.
+- A detached instance saved inside `withDatabase` / `withCollection`, or after `useDatabase` / `useCollection`, is inserted, as before. Under another tenant with a database per tenant, it updates the row there, or is inserted where there is none.
+- With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+  - An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+  - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+  - When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
 ## HTML encoding for link IDs
 
 Review `g:link` calls with `elementId`. Replace literal character references and concatenated, pre-encoded fragments with plain characters. Direct `encodeAsHTML()` results retain their encoding, and `raw()` still bypasses it. Test the resulting DOM ID, especially for ampersands and quotes.
@@ -1063,6 +1074,14 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 - On the other side of a `hasOne` whose child maps the property under a `key`, a child linked or moved to another parent only by saving the parent may keep its old stored key. An association block now answers from that key, as `findAllBy` does.
 - Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
 - A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
+
+## GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block inside `or { }`, and a where query with `||` over an association, join the association with an inner join, so an entity without the association is left out before the other branch can match it. That is unchanged by default. 7.0.19 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`.
+
+- Nothing needs to change to keep the previous results of such queries.
+- Search the criteria closures for an association block inside `or`, and where queries for `||` over an association. If the application expects the entities without the association from them, set `grails.gorm.leftJoinAssociationInOr: true` in `application.yml`. With it, a block in a `not` still requires the association unless an `or` is between the block and the `not`, and a criteria block on an association of the entity's own class keeps its results. Only a block on an association to one entity changes: a block on a collection stays an inner join, with or without the setting. An association that a query gives an alias, or requests a join type for, is joined as before: a block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
+- Explicitly setting it to `false` logs a startup warning naming Grails 9, which removes the setting. Grails 8.2.0 is planned to turn it on by default.
 
 ## `length` on the id in `MappingBuilder.orm`
 
