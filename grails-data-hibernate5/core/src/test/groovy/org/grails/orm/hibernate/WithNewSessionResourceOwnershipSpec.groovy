@@ -26,6 +26,7 @@ import org.hibernate.engine.spi.SessionImplementor
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.jdbc.datasource.DelegatingDataSource
+import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 import org.springframework.orm.hibernate5.SessionHolder
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronization
@@ -59,30 +60,54 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
     }
 
     @RestoreSystemProperties
-    void 'a JdbcTemplate query on the data source of a SCHEMA tenant inside withNewSession leaves no connection in use'() {
+    @Issue('https://github.com/apache/grails-core/issues/17620')
+    void 'SCHEMA withNewSession releases only its own JDBC holders with transactionAware=#transactionAware and outerQuery=#outerQuery'() {
         given:
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'ownedschema')
         datastore = new HibernateDatastore(config('ownershipSchema') + [
-                'dataSource.transactionAware': false,
+                'dataSource.transactionAware': transactionAware,
                 'grails.gorm.multiTenancy.mode': 'SCHEMA',
                 'grails.gorm.multiTenancy.tenantResolverClass': OwnershipTenantResolver,
         ], OwnershipTenantEntry)
-        def pool = unwrap(datastore.connectionSources.defaultConnectionSource.dataSource)
-        def tenantDataSource = datastore.getDatastoreForConnection('ownedschema').connectionSources.defaultConnectionSource.dataSource
+        def defaultDataSource = datastore.dataSource
+        def target = transactionAware ? ((TransactionAwareDataSourceProxy) defaultDataSource).targetDataSource : defaultDataSource
+        def pool = unwrap(defaultDataSource)
+        def tenant = datastore.getDatastoreForConnection('ownedschema')
 
         int inUseBefore = pool.pool.active
 
         when:
         3.times {
             OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
-                OwnershipTenantEntry.withNewSession {
-                    assert new JdbcTemplate(tenantDataSource).queryForObject('select 1', Integer) == 1
+                if (outerQuery) {
+                    assert new JdbcTemplate(target).queryForObject('select 1', Integer) == 1
+                }
+                def outerHolder = TransactionSynchronizationManager.getResource(target)
+                tenant.withNewSession {
+                    assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
+                }
+                assert !TransactionSynchronizationManager.hasResource(tenant.dataSource)
+                if (outerQuery) {
+                    assert TransactionSynchronizationManager.getResource(target).is(outerHolder)
+                    assert new JdbcTemplate(target).queryForObject('select 1', Integer) == 1
                 }
             }
+            assert !TransactionSynchronizationManager.hasResource(tenant.dataSource)
+            assert !TransactionSynchronizationManager.hasResource(target)
         }
 
         then:
         pool.pool.active == inUseBefore
+
+        cleanup:
+        ConnectionHolder leaked = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(target)
+        leaked?.connection?.close()
+
+        where:
+        transactionAware | outerQuery
+        false            | false
+        true             | false
+        true             | true
     }
 
     void 'the outer session stays bound when it cannot be prepared for withNewSession'() {

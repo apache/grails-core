@@ -69,6 +69,8 @@ import org.springframework.orm.hibernate5.SessionHolder;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.Assert;
 
+import org.grails.datastore.gorm.jdbc.MultiTenantDataSource;
+
 public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     private static final Logger LOG = LoggerFactory.getLogger(GrailsHibernateTemplate.class);
@@ -169,6 +171,12 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
         // prepare() takes nothing from the outer session, so when it fails there is nothing to clean up or to put back
         strategy.prepare();
 
+        // A schema connection can borrow from a second Spring holder. Only a holder first
+        // acquired in this scope loses its release callback when we clear synchronization.
+        DataSource schemaTarget = dataSource instanceof MultiTenantDataSource tenant &&
+                tenant.getTarget() instanceof TransactionAwareDataSourceProxy proxy ? proxy.getTargetDataSource() : null;
+        boolean releaseSchemaTarget = schemaTarget != null && TransactionSynchronizationManager.isSynchronizationActive() &&
+                !TransactionSynchronizationManager.hasResource(schemaTarget);
         Session newSession = null;
         try {
             strategy.suspendAndUnbind();
@@ -195,7 +203,14 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                         TransactionSynchronizationManager.unbindResourceIfPossible(dataSource);
                     }
                 }
-                strategy.restore();
+                try {
+                    if (releaseSchemaTarget) {
+                        releaseBoundConnection(schemaTarget);
+                    }
+                }
+                finally {
+                    strategy.restore();
+                }
             }
         }
     }
@@ -206,26 +221,28 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                 TransactionSynchronizationManager.clearSynchronization();
             }
             TransactionSynchronizationManager.unbindResourceIfPossible(sessionFactory);
-            ConnectionHolder connectionHolder = dataSource != null ?
-                    (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(dataSource) : null;
-            try {
-                if (connectionHolder != null && dataSource != null &&
-                        !connectionHolder.getConnection().isClosed()) {
-                    Connection conn = connectionHolder.getConnection();
-                    DataSourceUtils.releaseConnection(conn, dataSource);
-                }
-            } catch (SQLException e) {
-                if (LOG.isDebugEnabled()) {
-                    LOG.debug(
-                            "Could not close opened JDBC connection. Did the application close the connection manually?: " +
-                                    e.getMessage());
-                }
+            if (dataSource != null) {
+                releaseBoundConnection(dataSource);
             }
         }
         finally {
             // the new session is closed also when what it left bound could not be cleaned up
             if (newSession != null) {
                 SessionFactoryUtils.closeSession(newSession);
+            }
+        }
+    }
+
+    private static void releaseBoundConnection(DataSource source) {
+        ConnectionHolder holder = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(source);
+        if (holder != null) {
+            Connection connection = holder.getConnection();
+            try {
+                if (!connection.isClosed()) {
+                    DataSourceUtils.releaseConnection(connection, source);
+                }
+            } catch (SQLException e) {
+                LOG.debug("Could not close opened JDBC connection. Did the application close the connection manually?", e);
             }
         }
     }
