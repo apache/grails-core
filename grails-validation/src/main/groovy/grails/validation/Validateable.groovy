@@ -202,9 +202,9 @@ trait Validateable {
 
         Map<String, ConstrainedProperty> constraints = evaluator.evaluate(this.class, this.defaultNullable(), !shouldInherit, adHocConstraintsClosures)
 
-        ValidationErrors localErrors = doValidate(constraints, fieldsToValidate)
-
         boolean clearErrors = Boolean.valueOf(params?.clearErrors?.toString() ?: 'true')
+        ValidationErrors localErrors = doValidate(constraints, fieldsToValidate, clearErrors)
+
         if (errors && !clearErrors) {
             errors.addAllErrors(localErrors)
         } else {
@@ -213,19 +213,17 @@ trait Validateable {
         return !errors.hasErrors()
     }
 
-    private ValidationErrors doValidate(Map<String, ConstrainedProperty> constraints, List fieldsToValidate) {
+    private ValidationErrors doValidate(Map<String, ConstrainedProperty> constraints, List fieldsToValidate, boolean clearErrors) {
         ValidationErrors localErrors = new ValidationErrors(this, this.class.name)
-        if (constraints) {
-            Errors originalErrors = getErrors()
+        Errors originalErrors = getErrors()
+        if (clearErrors) {
             for (originalError in originalErrors.allErrors) {
-                if (originalError instanceof FieldError) {
-                    if (originalErrors.getFieldError(((FieldError) originalError).field)?.bindingFailure) {
-                        localErrors.addError(originalError)
-                    }
-                } else {
+                if (!(originalError instanceof FieldError) || ((FieldError) originalError).bindingFailure) {
                     localErrors.addError(originalError)
                 }
             }
+        }
+        if (constraints) {
             for (prop in constraints.values()) {
                 if (fieldsToValidate == null || fieldsToValidate.contains(prop.propertyName)) {
                     FieldError fieldError = originalErrors.getFieldError(prop.propertyName)

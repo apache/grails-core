@@ -1385,6 +1385,28 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         mappingContext.proxyFactory = originalProxyFactory
     }
 
+    void 'validation retains a conversion failure when a command has no evaluated constraints'() {
+        given:
+        def command = new OptionalInput()
+
+        when:
+        binder.bind(command, new SimpleMapDataBindingSource([count: 'abc']), ['count'])
+
+        then:
+        command.count == 7
+        def error = command.errors.getFieldError('count')
+        error.bindingFailure
+        error.code == 'typeMismatch'
+        error.rejectedValue == 'abc'
+
+        when:
+        def valid = command.validate()
+
+        then:
+        !valid
+        command.errors.allErrors == [error]
+    }
+
     void 'Test that binding errors are populated on a @Validateable instance'() {
 
         given:
@@ -2454,6 +2476,14 @@ class PrimitiveContainer implements Validateable {
 @SuppressWarnings('unused')
 class SomeValidateableClass implements Validateable {
     Integer someNumber
+}
+
+class OptionalInput implements Validateable {
+    Integer count = 7
+
+    static boolean defaultNullable() {
+        true
+    }
 }
 
 class ReportWithValidation {

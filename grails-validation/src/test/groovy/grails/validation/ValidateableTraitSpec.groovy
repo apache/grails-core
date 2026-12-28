@@ -223,6 +223,19 @@ class ValidateableTraitSpec extends Specification {
         obj.errors != null
     }
 
+    void 'validation retains a global error once without constraints (clearErrors: #clearErrors)'() {
+        given:
+        def obj = new NoConstraintsValidateable()
+        obj.errors.reject('invalid.command')
+
+        expect:
+        !obj.validate(clearErrors: clearErrors)
+        obj.errors.allErrors*.code == ['invalid.command']
+
+        where:
+        clearErrors << [true, false]
+    }
+
     @Issue('9513')
     void 'Ensure validation may be done for classes with private and protected getters'() {
         given:
