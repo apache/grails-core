@@ -17,13 +17,13 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-[[introduction]]
+[[databaseMigrationIntroduction]]
 include::introduction.adoc[]
 
-[[gettingStarted]]
+[[databaseMigrationGettingStarted]]
 include::gettingStarted.adoc[]
 
-[[configuration]]
+[[databaseMigrationConfiguration]]
 include::configuration.adoc[]
 
 [[generalUsage]]

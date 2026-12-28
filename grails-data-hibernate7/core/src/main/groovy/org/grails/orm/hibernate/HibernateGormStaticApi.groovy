@@ -65,6 +65,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import grails.orm.HibernateCriteriaBuilder
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormStaticApi
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.gorm.finders.FinderMethod
 import org.grails.datastore.gorm.internal.RefreshLockArguments
@@ -151,6 +152,15 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     GormStaticApi<D> getApi(String qualifier) {
         (GormStaticApi<D>) HibernateGormEnhancer.findStaticApi(persistentClass, qualifier)
+    }
+
+    /**
+     * Hibernate saves an instance through the datastore this API is bound to, inside a tenant block as well, so this
+     * is that datastore's listener.
+     */
+    @Override
+    AutoTimestampEventListener getAutoTimestampEventListener() {
+        autoTimestampEventListenerOf(getDatastore())
     }
 
     @Override
@@ -448,6 +458,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     @Override
     D findWhere(Map queryMap, Map args) {
+        validateWhereSort(args)
         if (!queryMap) return null
         if (requestsJoinType(args) || requestsSort(args)) {
             return (D) withWhereCriteria(queryMap, buildFindWhereArgs(args)) { GormQuery query -> query.singleResult() }
@@ -457,6 +468,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     @Override
     List<D> findAllWhere(Map queryMap, Map args) {
+        validateWhereSort(args)
         if (!queryMap) return null
         if (requestsJoinType(args) || requestsSort(args)) {
             // a plain list, as the HQL query returns. The criteria query takes a limit only when it is positive, and
@@ -466,6 +478,13 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             })
         }
         executeListHqlQuery(prepareWhereHqlQuery(queryMap, buildQuerySettings(args)))
+    }
+
+    private void validateWhereSort(Map args) {
+        if (args?.containsKey(HibernateQueryArgument.SORT.value())) {
+            // These calls declare no aliases, including when an empty example returns before querying.
+            new HqlListQueryBuilder((GrailsHibernatePersistentEntity) persistentEntity, [sort: args.sort]).buildListHql()
+        }
     }
 
     /**
@@ -480,8 +499,8 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     /**
      * Whether the arguments sort the query. The HQL of {@code findWhere} and {@code findAllWhere} has no order, so
-     * a sorted query is run as a criteria query, which sorts it and joins the associations of the sort as the
-     * {@code grails.gorm.leftJoinAssociationSort} setting says, as GORM for Hibernate 5 does.
+     * a sorted query is run as a criteria query, which sorts it and joins the associations of the sort with left
+     * joins, as GORM for Hibernate 5 does.
      */
     private static boolean requestsSort(Map args) {
         args?.get(DynamicFinder.ARGUMENT_SORT) != null

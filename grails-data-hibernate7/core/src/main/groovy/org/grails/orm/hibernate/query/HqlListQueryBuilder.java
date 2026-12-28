@@ -107,12 +107,11 @@ public class HqlListQueryBuilder {
                 hql.append(' ').append(alias);
             }
         });
-        // with the leftJoinAssociationSort setting, a left join, which keeps the rows where the association is null,
-        // as with Hibernate 5. A collection that only the count joins, and an association after it, are joined with
-        // an inner join in both modes, as the list reads them through the elements of the collection
-        String sortJoin = ((HibernateMappingContext) entity.getMappingContext()).isLeftJoinAssociationSort() ? " left join " : " join ";
+        // a left join, which keeps the rows where the association is null, as with Hibernate 5. A collection that only
+        // the count joins, and an association after it, are joined with an inner join, as the list reads them through
+        // the elements of the collection
         sortJoins.forEach((path, alias) ->
-                hql.append(collectionSortJoins.contains(path) || afterCollectionSortJoins.contains(path) ? " join " : sortJoin)
+                hql.append(collectionSortJoins.contains(path) || afterCollectionSortJoins.contains(path) ? " join " : " left join ")
                         .append(path).append(' ').append(alias));
         if (count) {
             // The list has a row for each element of a collection that it sorts by, and max and offset page
@@ -190,10 +189,9 @@ public class HqlListQueryBuilder {
      * mapping before it is interpolated into HQL, in the one walk that also decides where it is read from: a path
      * that the mapping does not know is rejected, and a property of an association is read from a join of the
      * association that the query makes for the sort, or from the join of a fetch of it. The join is a left join,
-     * which keeps the rows where the association is {@code null}, with the {@code grails.gorm.leftJoinAssociationSort}
-     * setting, and an inner join without it.
+     * which keeps the rows where the association is {@code null}.
      * <p>
-     * A collection is read with an inner join in both modes. The list reads its elements through the path, with
+     * A collection is read with an inner join. The list reads its elements through the path, with
      * {@code element()}, which Hibernate joins with an inner join and which lists an instance once for each element,
      * and it reads the rest of the path through the elements, which Hibernate joins with inner joins as well. The
      * count joins the collection and every association after it with an inner join, so that it counts the rows that
@@ -250,8 +248,8 @@ public class HqlListQueryBuilder {
                     fetchJoins.put(joined, alias);
                 }
             } else if (association instanceof ToMany<?> && !counting) {
-                // The elements of a collection are read without a join of the query, also with the
-                // leftJoinAssociationSort setting: Hibernate joins them with an inner join and lists an instance once
+                // The elements of a collection are read without a join of the query: Hibernate joins them with an
+                // inner join and lists an instance once
                 // for each element, as list does with Hibernate 5, where a join of the query would make it list the
                 // instance once
                 collectionSortJoins.add(joined);

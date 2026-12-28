@@ -221,8 +221,14 @@ class SortArgumentValidationSpec extends HibernateGormDatastoreSpec {
         new DetachedCriteria(Sav5Team, 't').count(sort: 't.unknown') == 2
         new DetachedCriteria(Sav5Team, 't').count(sort: 't.unknown', order: 'desc') == 2
         new DetachedCriteria(Sav5Team, 't').count(sort: ['t.unknown': 'desc']) == 2
-        new DetachedCriteria(Sav5Team, 't').count(sort: 't.club.unknown') == 2
         new DetachedCriteria(Sav5Team, 't').sort('t.unknown').count() == 2
+
+        when: 'the rest after the alias is a path that does not resolve'
+        new DetachedCriteria(Sav5Team, 't').count(sort: 't.club.unknown')
+
+        then: 'the query rejects it, also in a count, as it rejects club.unknown'
+        def e = thrown(IllegalArgumentException)
+        e.message == 'Invalid sort property'
     }
 
     @Unroll

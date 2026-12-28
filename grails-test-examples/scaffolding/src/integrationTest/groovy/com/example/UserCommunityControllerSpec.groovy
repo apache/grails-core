@@ -21,6 +21,7 @@ package com.example
 import com.example.pages.LoginPage
 import com.example.pages.LogoutPage
 import com.example.pages.CommunityUserListPage
+import com.example.pages.CommunityUserSummaryPage
 
 import grails.plugin.geb.ContainerGebConfiguration
 import grails.plugin.geb.ContainerGebSpec
@@ -50,5 +51,16 @@ class UserCommunityControllerSpec extends ContainerGebSpec {
         then: 'the saved request redirects to the community user list'
         def page = at(CommunityUserListPage)
         !page.scaffoldTable
+    }
+
+    void "User summary renders the community template rather than the view outside the namespace"() {
+        when: 'a user requests the summary, which grails-app/views/user/summary.gsp also has outside the namespace, and signs in'
+        via(CommunityUserSummaryPage)
+        at(LoginPage).login()
+
+        then: 'the saved request renders the scaffolded template of the community namespace'
+        def page = at(CommunityUserSummaryPage)
+        page.heading.text() == 'User community summary'
+        !pageSource.contains('User plain summary')
     }
 }

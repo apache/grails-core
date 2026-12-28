@@ -52,8 +52,6 @@ import org.hibernate.dialect.function.SQLFunction;
 import org.hibernate.internal.CriteriaImpl;
 import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.type.BasicType;
-import org.hibernate.type.ManyToOneType;
-import org.hibernate.type.Type;
 import org.hibernate.type.TypeResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -635,8 +633,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * Makes a join, with the join type that the query requests for the association. Without a
      * requested join type, a join that criteria use is an inner join, and a join that only a projection
      * or the path to a requested association uses is a left join, which keeps the rows where the
-     * association is null. A join that only a sort uses is a left join with the
-     * <code>grails.gorm.leftJoinAssociationSort</code> setting, and an inner join without it. A join
+     * association is null. A join that only a sort uses is a left join as well. A join
      * that criteria use keeps a join type that the query requested before a fetch mode replaced it,
      * as it did when the join was made at once. A right join of a collection is made as an inner join:
      * it would return a row without an instance for each element that no instance has.
@@ -859,7 +856,7 @@ public abstract class AbstractHibernateQuery extends Query {
         String property = order.getProperty();
         int i = property.indexOf('.');
         String rootAlias = criteria != null ? criteria.getAlias() : detachedCriteria.getAlias();
-        if (i > 0 && property.substring(0, i).equals(rootAlias) && !isAssociationSortPath(property)) {
+        if (i > 0 && property.substring(0, i).equals(rootAlias) && !isAssociationSortPath(entity, property)) {
             // Strip the root alias once: the remaining path can start with a property of the same name.
             property = property.substring(i + 1);
             i = property.indexOf('.');
@@ -870,28 +867,25 @@ public abstract class AbstractHibernateQuery extends Query {
         }
 
         String sortHead = property.substring(0, i);
-        if (!createdAssociationPaths.containsKey(sortHead)) {
-            PersistentProperty persistentProperty = entity.getPropertyByName(sortHead);
-            if (persistentProperty == null) {
-                // neither an alias of this query nor a property of the entity, so there is nothing to sort by: the sort is ignored
-                return;
-            }
-            if (!(persistentProperty instanceof Association)) {
-                // a property that is not an association has no properties to sort by: the sort is ignored
-                return;
-            }
-            if (persistentProperty instanceof Embedded) {
-                // a component path, which Hibernate resolves against the entity itself
-                addSimpleOrder(order, property);
-                return;
-            }
+        CriteriaAndAlias declared = createdAssociationPaths.get(sortHead);
+        PersistentEntity sortEntity = declared != null ? getAssociatedEntity(declared.associationPath) : entity;
+        String sortPath = declared != null ? property.substring(i + 1) : property;
+        if (!isAssociationSortPath(sortEntity, sortPath)) {
+            // neither an alias of this query nor a path from the queried class, so there is nothing to sort by,
+            // and ignoring the order would hide a misspelled or missing alias
+            throw new IllegalArgumentException("Invalid sort property");
+        }
+        if (declared == null && entity.getPropertyByName(sortHead) instanceof Embedded) {
+            // a component path, which Hibernate resolves against the entity itself
+            addSimpleOrder(order, property);
+            return;
         }
 
         addAliasedOrder(order, calculateSortPropertyName(property));
     }
 
-    private boolean isAssociationSortPath(String path) {
-        return GrailsHibernateUtil.isPropertyPath(entity, path);
+    private boolean isAssociationSortPath(PersistentEntity current, String path) {
+        return GrailsHibernateUtil.isPropertyPath(current, path);
     }
 
     /**
@@ -900,10 +894,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * through the alias of the join. The head of the path is either an alias defined by a where
      * query or an association of the entity. A join that the query has for an association, for
      * example for a where query criterion, is reused; an association that it has no join for is
-     * joined for the sort. With the <code>grails.gorm.leftJoinAssociationSort</code> setting that is a
-     * left join, so that the rows where the association is null are kept. Without it, it is an inner
-     * join, except for the identifier of an association that follows another one on the path, which is
-     * sorted by its foreign key instead, as a join would leave out the rows where the association is null.
+     * joined for the sort with a left join, so that the rows where the association is null are kept.
      */
     private String calculateSortPropertyName(String property) {
         String[] tokens = property.split("\\.");
@@ -941,39 +932,11 @@ public abstract class AbstractHibernateQuery extends Query {
             associationPath.append(token);
             String path = associationPath.toString();
             Association association = (Association) persistentProperty;
-            boolean leftJoin = GrailsHibernateUtil.isLeftJoinAssociationSort(entity);
-            if (!leftJoin && currentAlias != null && i == tokens.length - 2 && isForeignKeyIdentifier(currentEntity, association, tokens[i + 1])) {
-                // the first association of a path is joined even for its identifier, as it always has been
-                return currentAlias + '.' + token + '.' + tokens[i + 1];
-            }
-            boolean joined = joinsByPath.containsKey(path);
             CriteriaAndAlias join = getOrRegisterJoinAt(path, token);
-            if (!joined && !leftJoin && !hasRequestedLeftJoinBelow(path)) {
-                // without the leftJoinAssociationSort setting, an association is joined for a sort as it is
-                // for criteria, with an inner join
-                join.usedByCriteria = true;
-            }
             currentAlias = join.alias;
             currentEntity = association.getAssociatedEntity();
         }
         return currentAlias + '.' + tokens[tokens.length - 1];
-    }
-
-    /**
-     * Whether a property is the identifier of an association that the given entity maps to a foreign key
-     * of its own. Hibernate then reads the identifier from the foreign key, without a join. That is not
-     * the case for a <code>hasOne</code> or for the inverse side of a one-to-one, where the foreign key
-     * is on the other side.
-     */
-    private boolean isForeignKeyIdentifier(PersistentEntity owner, Association association, String property) {
-        PersistentEntity associatedEntity = association.getAssociatedEntity();
-        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
-        if (session == null || identity == null || !identity.getName().equals(property)) {
-            return false;
-        }
-        SessionFactory sessionFactory = ((IHibernateTemplate) session.getNativeInterface()).getSessionFactory();
-        Type type = getEntityPersister(owner.getJavaClass().getName(), sessionFactory).toType(association.getName());
-        return type instanceof ManyToOneType && ((ManyToOneType) type).isReferenceToPrimaryKey();
     }
 
     /**
@@ -986,9 +949,8 @@ public abstract class AbstractHibernateQuery extends Query {
      * detached criteria are handed to the query that embeds them.
      * <p>
      * Each association is joined once, by its path from the root entity, with the join type that
-     * {@link #createJoin(CriteriaAndAlias)} describes. With the
-     * <code>grails.gorm.leftJoinAssociationSort</code> setting, a sort does not change which rows the
-     * query returns or what it fetches: an association that only a sort uses is joined with a left
+     * {@link #createJoin(CriteriaAndAlias)} describes. A sort does not change which rows the query
+     * returns or what it fetches: an association that only a sort uses is joined with a left
      * join, and a collection is not fetched through that join. A requested join type other than a
      * left join is applied whether or not anything else in the query uses the association: a fetch
      * mode alone always joins with an outer join.
@@ -1090,7 +1052,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     private Association getAssociation(String associationPath) {
         String path = associationPath;
-        if (alias != null && path.startsWith(alias + '.') && !isAssociationSortPath(path)) {
+        if (alias != null && path.startsWith(alias + '.') && !isAssociationSortPath(entity, path)) {
             path = path.substring(alias.length() + 1);
         }
         PersistentEntity currentEntity = entity;

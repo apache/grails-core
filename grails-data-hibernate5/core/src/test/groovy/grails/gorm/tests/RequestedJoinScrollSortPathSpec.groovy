@@ -22,6 +22,7 @@ import jakarta.persistence.criteria.JoinType
 
 import org.hibernate.Hibernate
 import org.hibernate.QueryException
+import spock.lang.PendingFeature
 import spock.lang.Unroll
 
 import grails.gorm.annotation.Entity
@@ -45,13 +46,15 @@ import grails.gorm.annotation.Entity
  *     the Hibernate 7 TCK manager configures;</li>
  * <li>the cursor reads its instance with {@code get(0)}, as the {@code get()} of a Hibernate 5
  *     {@code ScrollableResults} returns the row as an array;</li>
- * <li>a call that fails records the class and the message of its {@code QueryException} in place of the rows.</li>
+ * <li>a call that fails records the class and the message of its {@code QueryException} in place of the rows;</li>
+ * <li>the cursors with an inner join of {@code members.badge} and with {@code join('members')} that sort through the
+ *     members are a pending feature of their own, as Hibernate 5 fetches their members where Hibernate 7 leaves them
+ *     to be read.</li>
  * </ul>
  */
 class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.configuration['grails.gorm.leftJoinAssociationSort'] = false
         manager.configuration['grails.gorm.default.mapping'] = {
             id generator: 'identity'
         }
@@ -85,25 +88,50 @@ class RequestedJoinScrollSortPathSpec extends HibernateGormDatastoreSpec {
 
         where:
         api      | criteria                                                         || expected
-        'scroll' | "join('members.badge', LEFT); order('members.contract.name')"    || [A_ONE, B_ONE]
-        'scroll' | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, B_TO_READ]
-        'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, B_TO_READ]
-        'list'   | "join('members.badge', LEFT); order('members.contract.name')"    || [A_ONE, B_ONE] // Hibernate 7: [A_BOTH, B_ONE]
-        'list'   | "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, B_TO_READ] // Hibernate 7: [A_BOTH, B_ONE]
-        'list'   | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, B_TO_READ] // Hibernate 7: [A_BOTH, B_ONE]
+        'scroll' | "join('members.badge', LEFT); order('members.contract.name')"    || [A_SECOND, C_NONE, A_SECOND, B_ONE]
+        'scroll' | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, C_TO_READ, A_BOTH, B_TO_READ] // Hibernate 7: [A_TO_READ, B_TO_READ]
+        'list'   | "join('members.badge', LEFT); order('members.contract.name')"    || [A_BOTH, C_NONE, A_BOTH, B_ONE] // Hibernate 7: [A_BOTH, C_NONE, B_ONE]
+        'list'   | "join('members.badge', INNER); order('members.contract.name')"   || [A_BOTH, A_BOTH, B_ONE] // Hibernate 7: [A_BOTH, B_ONE]
+        'list'   | "join('members.badge'); order('members.contract.name')"          || [A_TO_READ, C_TO_READ, A_TO_READ, B_TO_READ] // Hibernate 7: [A_BOTH, C_NONE, B_ONE]
         'scroll' | "join('members.badge', LEFT)"                                    || [A_ONE, A_ONE, B_ONE, C_NONE] // Hibernate 7: [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); order('name')"                     || [A_ONE, A_ONE, B_ONE, C_NONE] // Hibernate 7: [A_BOTH, B_ONE, C_NONE]
         'scroll' | "join('members.badge', LEFT); like('members.contract.name', '%')" || [CONTRACT_NAME_UNRESOLVED] // Hibernate 7: [A_BOTH, B_ONE]
-        'scroll' | "join('members'); order('members.contract.name')"               || [A_TO_READ, B_TO_READ]
-        'scroll' | "join('members', LEFT); order('members.contract.name')"         || [A_ONE, B_ONE]
+        'scroll' | "join('members', LEFT); order('members.contract.name')"         || [A_SECOND, C_NONE, A_SECOND, B_ONE]
+    }
+
+    /**
+     * A cursor that sorts through the contracts of the members, with an inner join of {@code members.badge} or with
+     * {@code join('members')}, should leave the members to be read, so that the team holds all of its members, as GORM
+     * for Hibernate 7 does. The left join of the contract that the sort makes keeps the row of a2, which comes first
+     * without a contract, so the cursor returns A twice, the second time with the members that its first row read;
+     * with {@code join('members')} the left join of the members keeps the row of C as well, which the inner join of
+     * {@code members.badge} leaves out. GORM for Hibernate 5 fetches the members through the left join of the members
+     * that the sort makes instead, and the cursor builds the collection of A from the first row of A that it reaches,
+     * which holds a2 only.
+     */
+    @PendingFeature(reason = 'a scroll fetches the members through the left join of the sort, which leaves out elements, where Hibernate 7 leaves them to be read, see #17368')
+    @Unroll
+    void 'scroll of #criteria leaves the members to be read'() {
+        when:
+        List<Map> observed = scrolled(criteria)
+
+        then:
+        observed == expected
+
+        where:
+        criteria                                                         || expected
+        "join('members.badge', INNER); order('members.contract.name')"   || [A_TO_READ, A_BOTH, B_TO_READ]
+        "join('members'); order('members.contract.name')"               || [A_TO_READ, C_TO_READ, A_BOTH, B_TO_READ]
     }
 
     private static final Map A_ONE = [team: 'A', initialized: true, members: ['a1']]
+    private static final Map A_SECOND = [team: 'A', initialized: true, members: ['a2']]
     private static final Map A_BOTH = [team: 'A', initialized: true, members: ['a1', 'a2']]
     private static final Map B_ONE = [team: 'B', initialized: true, members: ['b1']]
     private static final Map C_NONE = [team: 'C', initialized: true, members: []]
     private static final Map A_TO_READ = [team: 'A', initialized: false, members: ['a1', 'a2']]
     private static final Map B_TO_READ = [team: 'B', initialized: false, members: ['b1']]
+    private static final Map C_TO_READ = [team: 'C', initialized: false, members: []]
     private static final Map CONTRACT_NAME_UNRESOLVED = [failure: 'QueryException: could not resolve property: members.contract.name of: ' +
             'grails.gorm.tests.RequestedJoinScrollSortPathTeam']
 

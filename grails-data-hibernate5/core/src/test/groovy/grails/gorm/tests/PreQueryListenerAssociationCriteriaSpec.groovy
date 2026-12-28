@@ -46,7 +46,6 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
                 'dataSource.url'        : 'jdbc:h2:mem:preQueryListenerAssociationCriteria;LOCK_TIMEOUT=10000',
                 'dataSource.dialect'    : H2Dialect.name,
                 'hibernate.hbm2ddl.auto': 'create',
-                'grails.gorm.leftJoinAssociationSort': false,
         ]
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), ListenerClub, ListenerTeam)
         ((ConfigurableApplicationEventPublisher) datastore.applicationEventPublisher).addApplicationListener(listener)
@@ -62,7 +61,7 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
         listener.sortProperty = null
     }
 
-    void 'a count removes the order a listener adds by #property but keeps its joins for #api'() {
+    void 'a count removes the order a listener adds by #property and counts every team for #api'() {
         given:
         listener.sortProperty = property
 
@@ -76,8 +75,8 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
         api                | property    | query                                                  | expected
         'count'            | 'name'      | { criteria -> criteria.count() }                       | 3
         'count projection' | 'name'      | { criteria -> criteria.projections { count() }.list() } | [3]
-        'count'            | 'club.name' | { criteria -> criteria.count() }                       | 2
-        'count projection' | 'club.name' | { criteria -> criteria.projections { count() }.list() } | [2]
+        'count'            | 'club.name' | { criteria -> criteria.count() }                       | 3
+        'count projection' | 'club.name' | { criteria -> criteria.projections { count() }.list() } | [3]
     }
 
     void '#api applies criteria on an association that a listener adds to the query'() {

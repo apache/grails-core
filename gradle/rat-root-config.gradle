@@ -36,6 +36,7 @@ tasks.named('rat') {
             'GIT_TAGS', // build artifact for storing the git tags the release documentation was built with
             'licenses/**', // licenses directory excluded
             'grails-doc/distribution-artifacts/licenses/**', // third-party license texts bundled in the documentation distribution
+            'grails-forge/grails-cli/licenses/**', // license texts of components the CLI distribution bundles
             '.git-blame-ignore-revs', // git configuration isn't code
             'grails-web-common/src/main/groovy/org/grails/web/json/JSONObject.java',
             'grails-web-common/src/main/groovy/org/grails/web/json/JSONArray.java',
@@ -178,6 +179,7 @@ tasks.named('rat') {
             '**/*.log', // exclude log files
             'local-tasks.gradle', // exclude local helper scripts
             '**/spring-configuration-metadata.json', // JSON files cannot contain license headers
+            'end-to-end/native-i18n/src/native/resources/META-INF/native-image/reachability-metadata.json', // JSON files cannot contain license headers
             'grails-test-examples/spring-security/cas/test1/src/main/resources/cas/services/*.json', // CAS service registry definitions; JSON files cannot contain license headers
             'grails-test-examples/benchmarks/src/reportTest/resources/jmh-golden/**', // byte-exact JMH report fixtures; a license header would alter the compared bytes
     ] + rootProject.subprojects.collectMany { project ->

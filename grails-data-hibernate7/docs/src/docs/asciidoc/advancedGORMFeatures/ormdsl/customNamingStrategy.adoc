@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-customNamingStrategy]]
-== Custom Naming Strategy
 
 By default GORM uses Hibernate's snake_case physical naming strategy (`PhysicalNamingStrategySnakeCaseImpl`), which converts camelCase class and property names to `snake_case` table and column names (e.g., `BookAuthor` → `book_author`, `firstName` → `first_name`).
 
-=== Configuring a Custom Strategy
+===== Configuring a Custom Strategy
 
 You can replace this with any Hibernate `PhysicalNamingStrategy` implementation via application configuration:
 
@@ -41,7 +39,7 @@ dataSources:
             physicalNamingStrategy: com.example.LegacyNamingStrategy
 ----
 
-=== Implementing a Custom Strategy
+===== Implementing a Custom Strategy
 
 Implement Hibernate's `org.hibernate.boot.model.naming.PhysicalNamingStrategy` interface:
 

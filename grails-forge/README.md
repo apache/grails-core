@@ -72,7 +72,7 @@ Run `curl https://latest.grails.org/` for more information on how to use the API
 
 If you prefer a browser based user interface you can visit [Grails Forge](https://start.grails.org).
 
-The user interface is [written in React](https://github.com/apache/grails-forge-ui/tree/main/app/launch) and is a static single page application. It lives at https://start.grails.org and calls the Forge APIs at `latest.grails.org`, `snapshot.grails.org`, `next.grails.org`, `next-snapshot.grails.org`, `prev.grails.org`, `prev-snapshot.grails.org`, and `older.grails.org`.
+The user interface is [written in React](https://github.com/apache/grails-forge-ui/tree/main/app/launch) and is a static single page application. It lives at https://grails.apache.org/start/ (with `https://start.grails.org` redirecting there) and calls the Forge APIs at `latest.grails.org`, `apple.grails.org`, `pear.grails.org`, `banana.grails.org`, `cherry.grails.org`, `grape.grails.org`, `orange.grails.org`, `peach.grails.org`, `mango.grails.org`, `lemon.grails.org`, `lime.grails.org`, and `plum.grails.org`.
 
 ## API
 
@@ -102,9 +102,9 @@ A release is performed with the following steps:
 
 ## Distribution to AWS Elastic Beanstalk
 
-The seven Forge API slots run on AWS Elastic Beanstalk behind one shared application load balancer. The UI remains at `https://start.grails.org`.
+The twelve Forge API slots run on AWS Elastic Beanstalk behind one shared application load balancer. The UI lives at `https://grails.apache.org/start/` (`https://start.grails.org` redirects there).
 
-The API hosts are `latest.grails.org`, `snapshot.grails.org`, `next.grails.org`, `next-snapshot.grails.org`, `prev.grails.org`, `prev-snapshot.grails.org`, and `older.grails.org`. GitHub Actions authenticates to AWS through OIDC using the repository variable `AWS_FORGE_DEPLOY_ROLE_ARN`; it does not use static AWS access keys.
+The API hosts are `latest.grails.org` plus eleven fruit hosts (`apple`, `pear`, `banana`, `cherry`, `grape`, `orange`, `peach`, `mango`, `lemon`, `lime`, and `plum` under `.grails.org`); the six legacy hostnames (`snapshot`, `next`, `next-snapshot`, `prev`, `prev-snapshot`, and `older`) also remain routed for compatibility. GitHub Actions authenticates to AWS through OIDC using the repository variable `AWS_FORGE_DEPLOY_ROLE_ARN`; it does not use static AWS access keys.
 
 Deployments package the Grails 8 `grails-forge-web` Tomcat `bootJar` as `app.jar` in the `grails-forge-web-aws.zip` source bundle. The bundle also contains `Procfile` and `start.sh`. Analytics is not deployed.
 
