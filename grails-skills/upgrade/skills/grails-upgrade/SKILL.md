@@ -1958,6 +1958,12 @@ Since 8.0.0, work started during a request, such as `task { }`, a subscriber of 
 
 Apply this part when the application is on Grails 7 or on Grails 8.0.0, 8.0.1 or 8.0.2.
 
+## GORM for Hibernate 7: an enum stored as a string takes the length of its maxSize
+
+- A scalar enum property with the `default` or `string` `enumType` ignored `maxSize`, so its column was the default `VARCHAR(255)`. It now takes the length of the `maxSize`, as a `String` property does: on PostgreSQL an enum with `maxSize: 100` is `VARCHAR(100)`. A `maxSize` shorter than the longest constant name is raised to that name, because `maxSize` does not validate an enum. An enum that has only an `inList` keeps the default length. A native `enum` column (H2, MySQL, MariaDB) has no length.
+- With `hbm2ddl.auto: update` the schema update alters an existing column to the new length: on PostgreSQL an existing `VARCHAR(255)` becomes `VARCHAR(20)` for `maxSize: 20`, and the alteration fails when a stored value is longer. An application with a managed schema keeps the columns it has.
+- Search for enum properties with a `maxSize` constraint. To keep the width, give the column a `length` in the `column` mapping of the property, or remove the `maxSize`.
+
 ## Log4j 2.25.6: a new serialized form of log events and messages
 
 Grails 8.0.3 manages Log4j 2.25.6 through Spring Boot 4.1.4 (up from 2.25.5 in Grails 8.0.1 and 8.0.2), which changes the `serialVersionUID` of `ParameterizedMessage`, `ObjectArrayMessage` and `SortedArrayStringMap`, the map that holds the data of a `MapMessage` such as `StringMapMessage` and the context data of a `Log4jLogEvent`. An object serialized by Log4j 2.25.5 or earlier that contains any of these classes cannot be deserialized by 2.25.6, and the other way around (`InvalidClassException`); this includes every `Log4jLogEvent`, whatever its message. A `SimpleMessage` or an `ObjectMessage` serialized on its own is read by both versions. Normal logging with the default setup of a Grails application, through Logback, `log4j-api` and `log4j-to-slf4j`, serializes nothing and is not affected on its own.
