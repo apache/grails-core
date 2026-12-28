@@ -246,6 +246,15 @@ class SimpleDataBinder implements DataBinder {
         doBind(obj, source, filter, whiteList, blackList, listener, null)
     }
 
+    /** Bind a child reached through a property, as distinct from starting an independent bind. */
+    protected void bindChild(Object child, DataBindingSource source, DataBindingListener listener = null) {
+        if (listener == null) {
+            bind(child, source)
+        } else {
+            bind(child, source, listener)
+        }
+    }
+
     protected void doBind(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
         boolean outermost = SCALE_CHECKED_CONTAINERS.get() == null
         if (outermost) {
@@ -430,7 +439,7 @@ class SimpleDataBinder implements DataBinder {
                         }
                     } else if (val instanceof DataBindingSource) {
                         indexedInstance = genericType.getDeclaredConstructor().newInstance()
-                        bind(indexedInstance, val, listener)
+                        bindChild(indexedInstance, val, listener)
                         addElementToCollectionAt(obj, propName, collectionInstance, index, indexedInstance)
                     } else if (genericType.isEnum() && val instanceof CharSequence) {
                         def enumValue = convertStringToEnum(genericType, val.toString())
@@ -443,9 +452,9 @@ class SimpleDataBinder implements DataBinder {
                 }
             } else {
                 if (val instanceof Map) {
-                    bind(indexedInstance, new SimpleMapDataBindingSource(val), listener)
+                    bindChild(indexedInstance, new SimpleMapDataBindingSource(val), listener)
                 } else if (val instanceof DataBindingSource) {
-                    bind(indexedInstance, val, listener)
+                    bindChild(indexedInstance, val, listener)
                 } else if (val == null && indexedInstance != null) {
                     addElementToCollectionAt(obj, propName, collectionInstance, index, null)
                 }
@@ -465,7 +474,7 @@ class SimpleDataBinder implements DataBinder {
                         }
                     } else if (val instanceof DataBindingSource) {
                         def indexedInstance = referencedType.getDeclaredConstructor().newInstance()
-                        bind(indexedInstance, val, listener)
+                        bindChild(indexedInstance, val, listener)
                         mapInstance.put(indexedPropertyReferenceDescriptor.index, indexedInstance)
                     } else {
                         mapInstance.put(indexedPropertyReferenceDescriptor.index, convert(referencedType, val))
@@ -484,7 +493,7 @@ class SimpleDataBinder implements DataBinder {
         } catch (NoSuchMethodException | IllegalAccessException ignored) {
             return newInstanceFromMapArguments(referencedType, values)
         }
-        bind(instance, new SimpleMapDataBindingSource(values), listener)
+        bindChild(instance, new SimpleMapDataBindingSource(values), listener)
         instance
     }
 
@@ -775,7 +784,7 @@ class SimpleDataBinder implements DataBinder {
                     if (obj[propName] == null) {
                         initializeProperty(obj, propName, propertyType, source)
                     }
-                    bind(obj[propName], new SimpleMapDataBindingSource(propertyValue), listener)
+                    bindChild(obj[propName], new SimpleMapDataBindingSource(propertyValue), listener)
                 }
             } else if (propertyValue instanceof DataBindingSource) {
                 if (Collection.isAssignableFrom(propertyType) &&
@@ -788,7 +797,7 @@ class SimpleDataBinder implements DataBinder {
                     if (obj[propName] == null) {
                         initializeProperty(obj, propName, propertyType, source)
                     }
-                    bind(obj[propName], propertyValue, listener)
+                    bindChild(obj[propName], propertyValue, listener)
                 }
             } else if (Collection.isAssignableFrom(propertyType) && propertyValue instanceof String) {
                 addElementToCollection(obj, propName, propertyType, propertyValue, true)
@@ -831,7 +840,7 @@ class SimpleDataBinder implements DataBinder {
                 addBindingError(obj, propName, propertyValue, e, listener, errors)
             }
         } else if (listener != null && propertyValue instanceof Map && obj[propName] != null) {
-            bind(obj[propName], new SimpleMapDataBindingSource(propertyValue))
+            bindChild(obj[propName], new SimpleMapDataBindingSource(propertyValue))
         }
         listener?.afterBinding(obj, propName, errors)
     }
@@ -937,7 +946,7 @@ class SimpleDataBinder implements DataBinder {
             return value
         } else if (value instanceof Map) {
             def obj = typeToConvertTo.getDeclaredConstructor().newInstance()
-            bind(obj, new SimpleMapDataBindingSource(value))
+            bindChild(obj, new SimpleMapDataBindingSource(value))
             return obj
         } else if (Enum.isAssignableFrom(typeToConvertTo) && value instanceof String) {
             return convertStringToEnum((Class<? extends Enum>) typeToConvertTo, value)

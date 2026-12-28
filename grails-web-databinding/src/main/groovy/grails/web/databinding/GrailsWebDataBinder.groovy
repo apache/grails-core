@@ -105,12 +105,16 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     void bind(obj, DataBindingSource source) {
-        List nestedIncludeList = nestedBindingIncludeList.get()
-        bind(obj, source, null, nestedIncludeList != null ? nestedIncludeList : getBindingIncludeList(obj), null, null)
+        bind(obj, source, null, getBindingIncludeList(obj), null, null)
     }
 
     @Override
     void bind(obj, DataBindingSource source, DataBindingListener listener) {
+        bind(obj, source, null, getBindingIncludeList(obj), null, listener)
+    }
+
+    @Override
+    protected void bindChild(Object obj, DataBindingSource source, DataBindingListener listener) {
         List nestedIncludeList = nestedBindingIncludeList.get()
         bind(obj, source, null, nestedIncludeList != null ? nestedIncludeList : getBindingIncludeList(obj), null, listener)
     }
@@ -775,9 +779,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                         }
                         if (instance != null) {
                             if (val instanceof Map) {
-                                bind(instance, new SimpleMapDataBindingSource(val), listener)
+                                bindChild(instance, new SimpleMapDataBindingSource(val), listener)
                             } else if (val instanceof DataBindingSource) {
-                                bind(instance, val, listener)
+                                bindChild(instance, val, listener)
                             }
                         }
                     } else if (Collection.isAssignableFrom(metaProperty.type)) {
@@ -795,9 +799,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                             addElementToCollectionAt(obj, propName, collection, idx, instance)
                             if (instance != null) {
                                 if (val instanceof Map) {
-                                    bind(instance, new SimpleMapDataBindingSource(val), listener)
+                                    bindChild(instance, new SimpleMapDataBindingSource(val), listener)
                                 } else if (val instanceof DataBindingSource) {
-                                    bind(instance, val, listener)
+                                    bindChild(instance, val, listener)
                                 }
                             }
                         }
@@ -814,9 +818,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                                 if (map.size() < autoGrowCollectionLimit || map.containsKey(indexedPropertyReferenceDescriptor.index)) {
                                     map.put(indexedPropertyReferenceDescriptor.index, persistedInstance)
                                     if (val instanceof Map) {
-                                        bind(persistedInstance, new SimpleMapDataBindingSource(val), listener)
+                                        bindChild(persistedInstance, new SimpleMapDataBindingSource(val), listener)
                                     } else if (val instanceof DataBindingSource) {
-                                        bind(persistedInstance, val, listener)
+                                        bindChild(persistedInstance, val, listener)
                                     }
                                 }
                             } else {

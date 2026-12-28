@@ -21,7 +21,9 @@ package org.grails.web.servlet
 import grails.artefact.Artefact
 import grails.config.Settings
 import grails.core.GrailsApplication
+import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
+import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import grails.persistence.Entity
 import grails.testing.web.controllers.ControllerUnitTest
@@ -656,6 +658,26 @@ class BindDataMethodTests extends Specification implements ControllerUnitTest<Bi
         then:
         target.childArray*.name == ['Array Child']
         !target.childArray[0].admin
+    }
+
+    void 'a short bind during a child bind uses the independent target allowlist (listener: #withListener)'() {
+        given:
+        enableSecureBinding()
+        def target = new GeneratedNestedContainerCommandObject()
+        def auxiliary = new ExistingAllowlistCommandObject()
+        def binder = new AuxiliaryBindingDataBinder(grailsApplication, target.child, auxiliary, withListener)
+
+        when:
+        binder.bind(target, new SimpleMapDataBindingSource([child: [name: 'Child', admin: true]]), ['child.admin'])
+
+        then:
+        auxiliary.displayName == 'Saved'
+        !auxiliary.admin
+        target.child.name == null
+        target.child.admin
+
+        where:
+        withListener << [false, true]
     }
 
     void 'listener fallback preserves the explicit nested allowlist'() {
@@ -1444,6 +1466,32 @@ class ErrorCollectingCommandObject implements Validateable {
 
 class NestedFailingClearCommandObject {
     FailingClearCommandObject child
+}
+
+class AuxiliaryBindingDataBinder extends GrailsWebDataBinder {
+    final Object child
+    final Object auxiliary
+    final boolean withListener
+
+    AuxiliaryBindingDataBinder(GrailsApplication application, Object child, Object auxiliary, boolean withListener) {
+        super(application)
+        this.child = child
+        this.auxiliary = auxiliary
+        this.withListener = withListener
+    }
+
+    @Override
+    void bind(Object object, DataBindingSource source, String filter, List includes, List excludes, DataBindingListener listener) {
+        if (object.is(child)) {
+            def auxiliarySource = new SimpleMapDataBindingSource([displayName: 'Saved', admin: true])
+            if (withListener) {
+                bind(auxiliary, auxiliarySource, new DataBindingListenerAdapter())
+            } else {
+                bind(auxiliary, auxiliarySource)
+            }
+        }
+        super.bind(object, source, filter, includes, excludes, listener)
+    }
 }
 
 class RecordingGrailsWebDataBinder extends GrailsWebDataBinder {
