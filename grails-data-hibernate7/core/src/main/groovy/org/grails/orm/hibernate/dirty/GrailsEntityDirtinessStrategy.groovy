@@ -33,6 +33,8 @@
  */
 package org.grails.orm.hibernate.dirty
 
+import java.util.concurrent.ConcurrentHashMap
+
 import groovy.transform.CompileStatic
 
 import org.hibernate.CustomEntityDirtinessStrategy
@@ -66,6 +68,9 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     protected static final Logger LOG = LoggerFactory.getLogger(GrailsEntityDirtinessStrategy)
 
+    // Hibernate creates a strategy for each session factory, so the cache does not outlive the mapping it was read from
+    private final Map<Class<?>, PersistentEntity> entitiesByClass = new ConcurrentHashMap<>()
+
     @Override
     boolean canDirtyCheck(Object entity, EntityPersister persister, Session session) {
         return entity instanceof DirtyCheckable
@@ -73,7 +78,7 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     @Override
     boolean isDirty(Object entity, EntityPersister persister, Session session) {
-        !session.contains(entity) || cast(entity).hasChanged() || DirtyCheckingSupport.areEmbeddedDirty(GormEnhancer.findEntity(Hibernate.getClass(entity)), entity)
+        !session.contains(entity) || cast(entity).hasChanged() || DirtyCheckingSupport.areEmbeddedDirty(findPersistentEntity(entity), entity)
     }
 
     @Override
@@ -81,7 +86,7 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
         if (canDirtyCheck(entity, persister, session)) {
             cast(entity).trackChanges()
             try {
-                PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity))
+                PersistentEntity persistentEntity = findPersistentEntity(entity)
                 if (persistentEntity != null) {
                     resetDirtyEmbeddedObjects(persistentEntity, entity, persister, session)
                 }
@@ -110,25 +115,7 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
     @Override
     void findDirty(Object entity, EntityPersister persister, Session session, DirtyCheckContext dirtyCheckContext) {
         if (!(entity instanceof DirtyCheckable)) return
-        Status status = getStatus(session, entity)
-        DirtyCheckable dirtyCheckable = cast(entity)
-        dirtyCheckContext.doDirtyChecking({ AttributeInformation info ->
-            // new object not yet in session — always dirty
-            if (status == null) return true
-            // deleted/gone/loading — not dirty
-            if (status != Status.MANAGED) return false
-            // lastUpdated is refreshed whenever anything changes
-            if (GormProperties.LAST_UPDATED == info.name) return dirtyCheckable.hasChanged()
-            // property-level check
-            if (dirtyCheckable.hasChanged(info.name)) return true
-            // embedded component — delegate to the embedded object's dirty tracking
-            PersistentProperty prop = GormEnhancer.findEntity(Hibernate.getClass(entity))?.getPropertyByName(info.name)
-            if (prop instanceof Embedded) {
-                def val = prop.reader.read(entity)
-                return val instanceof DirtyCheckable && val.hasChanged()
-            }
-            return false
-        } as AttributeChecker)
+        dirtyCheckContext.doDirtyChecking(new GormAttributeChecker(entity, getStatus(session, entity), findPersistentEntity(entity)))
     }
 
     static Status getStatus(Session session, Object entity) {
@@ -137,7 +124,60 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
         return entry != null ? entry.getStatus() : null
     }
 
+    private PersistentEntity findPersistentEntity(Object entity) {
+        Class<?> entityClass = Hibernate.getClass(entity)
+        PersistentEntity persistentEntity = entitiesByClass.get(entityClass)
+        if (persistentEntity == null) {
+            persistentEntity = GormEnhancer.findEntity(entityClass)
+            if (persistentEntity != null) {
+                entitiesByClass.put(entityClass, persistentEntity)
+            }
+        }
+        persistentEntity
+    }
+
     private static DirtyCheckable cast(Object entity) {
         return DirtyCheckable.cast(entity)
+    }
+
+    /**
+     * Answers which attributes of one entity are dirty. Everything that is the same for each attribute is read once,
+     * as Hibernate asks for every attribute of the entity.
+     */
+    private static final class GormAttributeChecker implements AttributeChecker {
+
+        private final Object entity
+        private final DirtyCheckable dirtyCheckable
+        private final boolean inSession
+        private final boolean managed
+        private final PersistentEntity entityWithEmbedded
+
+        GormAttributeChecker(Object entity, Status status, PersistentEntity persistentEntity) {
+            this.entity = entity
+            this.dirtyCheckable = DirtyCheckable.cast(entity)
+            this.inSession = status != null
+            this.managed = Status.MANAGED.is(status)
+            this.entityWithEmbedded = persistentEntity?.getEmbedded() ? persistentEntity : null
+        }
+
+        @Override
+        boolean isDirty(AttributeInformation info) {
+            // new object not yet in session — always dirty
+            if (!inSession) return true
+            // deleted/gone/loading — not dirty
+            if (!managed) return false
+            String name = info.name
+            // lastUpdated is refreshed whenever anything changes
+            if (GormProperties.LAST_UPDATED.equals(name)) return dirtyCheckable.hasChanged()
+            // property-level check
+            if (dirtyCheckable.hasChanged(name)) return true
+            // embedded component — delegate to the embedded object's dirty tracking
+            PersistentProperty prop = entityWithEmbedded?.getPropertyByName(name)
+            if (prop instanceof Embedded) {
+                Object value = prop.reader.read(entity)
+                return value instanceof DirtyCheckable && value.hasChanged()
+            }
+            false
+        }
     }
 }

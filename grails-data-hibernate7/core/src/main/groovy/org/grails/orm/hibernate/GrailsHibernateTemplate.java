@@ -30,7 +30,6 @@ import java.util.Objects;
 import javax.sql.DataSource;
 
 import groovy.lang.Closure;
-import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -209,10 +208,8 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     @Override
     public <T> T execute(Closure<T> callable) {
-        @SuppressWarnings("unchecked")
-        HibernateCallback<T> hibernateCallback =
-                (HibernateCallback<T>) DefaultGroovyMethods.asType(callable, HibernateCallback.class);
-        return execute(hibernateCallback);
+        // a lambda, as coercing the closure would create a JDK proxy for each call
+        return execute((HibernateCallback<T>) callable::call);
     }
 
     @SuppressWarnings("PMD.DataflowAnomalyAnalysis")

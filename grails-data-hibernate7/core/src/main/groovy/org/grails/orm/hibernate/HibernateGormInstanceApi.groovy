@@ -33,6 +33,8 @@
  */
 package org.grails.orm.hibernate
 
+import java.lang.reflect.Method
+
 import groovy.transform.CompileStatic
 import org.codehaus.groovy.runtime.InvokerHelper
 
@@ -91,15 +93,7 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
     private static final String ARGUMENT_MERGE = 'merge'
     private static final String ARGUMENT_FAIL_ON_ERROR = 'failOnError'
     private static final String REFRESH_LOCK_REQUIRES_ATTACHED = 'The instance must be attached to the current session.'
-    private static final Class DEFERRED_BINDING
-
-    static {
-        try {
-            DEFERRED_BINDING = Class.forName('grails.validation.DeferredBindingActions')
-        } catch (Throwable ignored) {
-            DEFERRED_BINDING = null
-        }
-    }
+    private static final Method RUN_DEFERRED_BINDING_ACTIONS = findRunDeferredBindingActions()
 
     static final ThreadLocal<Boolean> insertActiveThreadLocal = new ThreadLocal<Boolean>()
 
@@ -172,9 +166,17 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
         }
     }
 
+    private static Method findRunDeferredBindingActions() {
+        try {
+            return Class.forName('grails.validation.DeferredBindingActions').getMethod('runActions')
+        } catch (Throwable ignored) {
+            return null
+        }
+    }
+
     private static void runDeferredBinding() {
-        if (DEFERRED_BINDING != null) {
-            DEFERRED_BINDING.getMethod('runActions').invoke(null)
+        if (RUN_DEFERRED_BINDING_ACTIONS != null) {
+            RUN_DEFERRED_BINDING_ACTIONS.invoke(null)
         }
     }
 
@@ -384,9 +386,9 @@ class HibernateGormInstanceApi<D> extends GormInstanceApi<D> {
             if (flush) {
                 flushSession session
             }
-            // Sync version after flush so the incremented value is captured
+            // Sync version after flush so the incremented value is captured. A managed target already holds it.
             PersistentProperty versionProperty = persistentEntity.version
-            if (versionProperty != null) {
+            if (versionProperty != null && !merged.is(target)) {
                 InvokerHelper.setProperty(target, versionProperty.name, InvokerHelper.getProperty(merged, versionProperty.name))
             }
             return target

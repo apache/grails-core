@@ -836,9 +836,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     protected List<D> executeListHqlQuery(GormQuery hqlQuery) {
-        firePreQueryEvent()
+        firePreQueryEvent(hqlQuery)
         def ds = (List<D>) hqlQuery.list()
-        firePostQueryEvent(ds)
+        firePostQueryEvent(hqlQuery, ds)
         return ds
     }
 
@@ -854,9 +854,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
     @SuppressWarnings('GroovyAssignabilityCheck')
     private D executeSingleHqlQuery(GormQuery hqlQuery) {
-        firePreQueryEvent()
+        firePreQueryEvent(hqlQuery)
         def sm = hqlQuery.singleResult()
-        firePostQueryEvent(sm)
+        firePostQueryEvent(hqlQuery, sm)
         return (D) sm
     }
 
@@ -875,9 +875,9 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                                             Collection positionalParams,
                                             Map args) {
         def hqlQuery = prepareHqlQuery(hql, false, true, namedParams, positionalParams, args)
-        firePreQueryEvent()
+        firePreQueryEvent(hqlQuery)
         def execute = ((MutationHqlQuery) hqlQuery).executeUpdate()
-        firePostQueryEvent(execute)
+        firePostQueryEvent(hqlQuery, execute)
         return (Integer) execute
     }
 
@@ -890,16 +890,49 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                                         , Map<String, Object> querySettings
                                         , Map<String, Object> hints = [:]) {
         if (hints.isEmpty() && querySettings != null) {
-            hints = querySettings.findAll { AvailableHints.getDefinedHints().contains(it.key) }
+            hints = definedHints(querySettings)
         }
-        Map<String, Object> coercedParams = namedParams?.collectEntries { k, v -> [k.toString(), v] } ?: [:]
-        def ctx = HqlQueryContext.prepare(persistentEntity, hql, coercedParams, positionalParams, querySettings, hints, isNative, isUpdate)
+        def ctx = HqlQueryContext.prepare(persistentEntity, hql, withStringKeys(namedParams), positionalParams, querySettings, hints, isNative, isUpdate)
         return HibernateHqlQueryCreator.createHqlQuery(
                 (HibernateDatastore) datastore,
                 sessionFactory,
                 persistentEntity,
                 ctx
         )
+    }
+
+    private static Map<String, Object> definedHints(Map<?, Object> querySettings) {
+        Map<String, Object> hints = Collections.emptyMap()
+        Set<String> definedHints = AvailableHints.definedHints
+        for (Map.Entry<?, Object> setting : querySettings.entrySet()) {
+            if (definedHints.contains(setting.key)) {
+                if (hints.isEmpty()) {
+                    hints = new LinkedHashMap<String, Object>()
+                }
+                hints.put((String) setting.key, setting.value)
+            }
+        }
+        hints
+    }
+
+    /**
+     * The parameters by the text of their names, which can be GStrings. A map that has only String names is returned
+     * as it is, since the query context copies it.
+     */
+    private static Map<String, Object> withStringKeys(Map<?, Object> namedParams) {
+        if (!namedParams) {
+            return Collections.emptyMap()
+        }
+        for (Object name : namedParams.keySet()) {
+            if (!(name instanceof String)) {
+                Map<String, Object> coerced = new LinkedHashMap<>()
+                for (Map.Entry<?, Object> parameter : namedParams.entrySet()) {
+                    coerced.put(parameter.key.toString(), parameter.value)
+                }
+                return coerced
+            }
+        }
+        (Map<String, Object>) namedParams
     }
 
     protected Serializable convertIdentifier(Serializable id) {
@@ -931,7 +964,6 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (requiresCriteriaFetch(params)) {
             return listAsCriteria(params)
         }
-        firePreQueryEvent()
         HqlListQueryBuilder builder = new HqlListQueryBuilder((GrailsHibernatePersistentEntity) persistentEntity, params)
         String hql = builder.buildListHql()
         HqlQueryContext ctx = HqlQueryContext.prepare(persistentEntity, hql, Collections.emptyMap(), Collections.emptyList(), params, new HashMap<String, Object>(), false, false)
@@ -941,11 +973,12 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 persistentEntity,
                 ctx
         )
+        firePreQueryEvent(hqlQuery)
         if (params.containsKey('max')) {
             return new HibernatePagedResultList(getHibernateTemplate(), persistentEntity, hqlQuery)
         }
         List<D> result = (List<D>) hqlQuery.list()
-        firePostQueryEvent(result)
+        firePostQueryEvent(hqlQuery, result)
         result
     }
 
@@ -1134,15 +1167,12 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         return new HibernateCriteriaBuilder(persistentClass, sessionFactory, (HibernateDatastore) datastore)
     }
 
-    protected void firePostQueryEvent(Object result) {
-        def hibernateQuery = new HibernateQuery(new HibernateSession((HibernateDatastore) datastore, sessionFactory), (GrailsHibernatePersistentEntity) persistentEntity)
+    protected void firePostQueryEvent(GormQuery query, Object result) {
         def list = result instanceof List ? (List) result : Collections.singletonList(result)
-        datastore.applicationEventPublisher.publishEvent(new PostQueryEvent(datastore, hibernateQuery, list))
+        datastore.applicationEventPublisher.publishEvent(new PostQueryEvent(datastore, query, list))
     }
 
-    protected void firePreQueryEvent() {
-        def hibernateSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
-        def hibernateQuery = new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
-        datastore.applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, hibernateQuery))
+    protected void firePreQueryEvent(GormQuery query) {
+        datastore.applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, query))
     }
 }

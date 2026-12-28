@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.dirty
 
 import grails.gorm.annotation.Entity
+import grails.gorm.dirty.checking.DirtyCheck
 import grails.gorm.hibernate.HibernateEntity
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
@@ -30,7 +31,7 @@ import org.hibernate.persister.entity.EntityPersister
 class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(DSBook, DSEmbeddedEntity)
+        manager.registerDomainClasses(DSBook, DSEmbeddedEntity, DSOrder)
     }
 
     def "canDirtyCheck returns true for DirtyCheckable"() {
@@ -129,6 +130,64 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
         }
     }
 
+    def "a change of an embedded object alone makes its owner dirty"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def nativeSession = sessionFactory.currentSession
+        def order = new DSOrder(name: 'O1', address: new DSAddress(city: 'Paris')).save(flush: true)
+
+        expect:
+        !strategy.isDirty(order, null, nativeSession)
+        dirtyAttributes(strategy, order) == []
+
+        when:
+        order.address.city = 'Rome'
+
+        then:
+        strategy.isDirty(order, null, nativeSession)
+        dirtyAttributes(strategy, order) == ['address']
+
+        when:
+        strategy.resetDirty(order, null, nativeSession)
+
+        then:
+        !strategy.isDirty(order, null, nativeSession)
+        dirtyAttributes(strategy, order) == []
+    }
+
+    def "a flush writes only the entities that changed"() {
+        given:
+        def changedOrder = new DSOrder(name: 'O1', address: new DSAddress(city: 'Paris')).save()
+        def changedAddress = new DSOrder(name: 'O2', address: new DSAddress(city: 'Paris')).save()
+        def unchanged = new DSOrder(name: 'O3', address: new DSAddress(city: 'Paris')).save(flush: true)
+
+        when:
+        changedOrder.name = 'O1 changed'
+        changedAddress.address.city = 'Rome'
+        sessionFactory.currentSession.flush()
+        sessionFactory.currentSession.clear()
+
+        then:
+        DSOrder.get(changedOrder.id).name == 'O1 changed'
+        DSOrder.get(changedOrder.id).version == 1
+        DSOrder.get(changedAddress.id).address.city == 'Rome'
+        DSOrder.get(changedAddress.id).version == 1
+        DSOrder.get(unchanged.id).version == 0
+    }
+
+    def "no attribute of a deleted entity is dirty"() {
+        given:
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def book = new DSBook(title: 'B1').save(flush: true)
+        book.title = 'B2'
+
+        when:
+        sessionFactory.currentSession.remove(book)
+
+        then:
+        dirtyAttributes(strategy, book, ['title', 'lastUpdated', 'embeddedProp']) == []
+    }
+
     def "resetDirty tracks changes"() {
         given:
         def strategy = new GrailsEntityDirtinessStrategy()
@@ -142,6 +201,16 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
 
         then:
         !book.hasChanged()
+    }
+
+    private List<String> dirtyAttributes(GrailsEntityDirtinessStrategy strategy, Object entity, List<String> names = ['name', 'address', 'lastUpdated']) {
+        List<String> dirty = null
+        strategy.findDirty(entity, null, sessionFactory.currentSession, { CustomEntityDirtinessStrategy.AttributeChecker checker ->
+            dirty = names.findAll { String attribute ->
+                checker.isDirty(Stub(CustomEntityDirtinessStrategy.AttributeInformation) { getName() >> attribute })
+            }
+        } as CustomEntityDirtinessStrategy.DirtyCheckContext)
+        dirty
     }
 }
 
@@ -166,4 +235,20 @@ class DSEmbeddedEntity implements HibernateEntity<DSEmbeddedEntity> {
     static constraints = {
         name nullable: true
     }
+}
+
+@Entity
+class DSOrder implements HibernateEntity<DSOrder> {
+    String name
+    DSAddress address
+    Date lastUpdated
+    static embedded = ['address']
+    static constraints = {
+        lastUpdated nullable: true
+    }
+}
+
+@DirtyCheck
+class DSAddress {
+    String city
 }

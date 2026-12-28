@@ -136,6 +136,12 @@ class GrailsHibernateTemplateSpec extends HibernateGormDatastoreSpec {
         count >= 1L
     }
 
+    void "execute with Closure passes the current session and returns the result of the closure"() {
+        expect:
+        template.execute { Session sess -> sess.is(sessionFactory.currentSession) }
+        template.execute { Session sess -> null } == null
+    }
+
     void "execute with HibernateCallback runs query inside a session"() {
         given:
         TemplateBook.withTransaction {

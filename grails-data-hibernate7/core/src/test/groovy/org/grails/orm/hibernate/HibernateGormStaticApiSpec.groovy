@@ -24,8 +24,13 @@ import grails.gorm.tests.HibernateGormDatastoreSpec
 import grails.gorm.annotation.Entity
 import grails.gorm.tests.entities.Club
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.query.event.AbstractQueryEvent
+import org.grails.datastore.mapping.query.event.PostQueryEvent
+import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.hibernate.Hibernate
 import org.hibernate.jpa.AvailableHints
+import org.springframework.context.ApplicationEvent
+import org.springframework.context.ApplicationListener
 
 class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
 
@@ -607,6 +612,67 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         names.size() == 2
         names.contains('test1')
         names.contains('test2')
+    }
+
+    void "Test executeQuery with parameters that are named by GStrings"() {
+        given:
+        new HibernateGormStaticApiEntity(name: "test1").save(failOnError: true)
+        new HibernateGormStaticApiEntity(name: "test2").save(flush: true, failOnError: true)
+        String suffix = 'Name'
+        Map params = [("the${suffix}"): 'test1', other: 'none']
+
+        when:
+        def names = HibernateGormStaticApiEntity.executeQuery("select h.name from HibernateGormStaticApiEntity h where h.name = :theName or h.name = :other", params, [:])
+
+        then:
+        names == ['test1']
+        params.size() == 2
+    }
+
+    void "Test executeQuery applies a hint next to the other arguments"() {
+        given:
+        new HibernateGormStaticApiEntity(name: "test1").save(failOnError: true)
+        new HibernateGormStaticApiEntity(name: "test2").save(flush: true, failOnError: true)
+        sessionFactory.currentSession.clear()
+
+        when:
+        List<HibernateGormStaticApiEntity> entities = HibernateGormStaticApiEntity.executeQuery(
+                "from HibernateGormStaticApiEntity h order by h.name", [:], [max: 1, (AvailableHints.HINT_READ_ONLY): true])
+
+        then:
+        entities*.name == ['test1']
+        sessionFactory.currentSession.isReadOnly(entities[0])
+    }
+
+    void "Test #description publishes one event before and one after the query, both with the query that runs"() {
+        given:
+        new HibernateGormStaticApiEntity(name: "test1").save(flush: true, failOnError: true)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when:
+        call.call()
+
+        then:
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(events[1].query)
+        events[0].query.entity.javaClass == HibernateGormStaticApiEntity
+        ((PostQueryEvent) events[1]).results == results
+
+        cleanup:
+        listening = false
+
+        where:
+        description     | results   | call
+        'executeQuery'  | ['test1'] | { HibernateGormStaticApiEntity.executeQuery('select h.name from HibernateGormStaticApiEntity h') }
+        'count'         | [1L]      | { HibernateGormStaticApiEntity.count() }
+        'list'          | []        | { HibernateGormStaticApiEntity.list(offset: 1) }
+        'executeUpdate' | [1]       | { HibernateGormStaticApiEntity.executeUpdate("update HibernateGormStaticApiEntity set name = 'test2'") }
     }
 
     void "Test findAll with positional parameters"() {
