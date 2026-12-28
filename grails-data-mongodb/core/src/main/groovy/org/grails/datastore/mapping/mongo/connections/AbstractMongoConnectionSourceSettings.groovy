@@ -88,6 +88,14 @@ abstract class AbstractMongoConnectionSourceSettings extends ConnectionSourceSet
     boolean decimalType = true
 
     /**
+     * Whether a negated condition on a property of an embedded value also requires the embedded value, so that an
+     * instance without it is not returned. When false, MongoDB's own rule applies and the missing value matches.
+     *
+     * @since 7.0.19
+     */
+    boolean requireEmbeddedValueForNegation = false
+
+    /**
      * The collection name to use to resolve connections when using {@link MongoConnectionSources}
      */
     String connectionsCollection = 'mongo.connections'

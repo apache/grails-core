@@ -27,6 +27,7 @@ import org.bson.Document
 class EmbeddedNegationReproSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
+        manager.configuration.put('grails.mongodb.requireEmbeddedValueForNegation', true)
         manager.domainClasses.addAll([RpOwner])
     }
 

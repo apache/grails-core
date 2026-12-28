@@ -906,7 +906,14 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
 
         populateMongoQuery(queryEncoder, query, criteria, entity);
-        requireEmbeddedValuesOfNegations(entity, query);
+        if (requiresEmbeddedValueForNegation(session)) {
+            requireEmbeddedValuesOfNegations(entity, query);
+        }
+    }
+
+    private static boolean requiresEmbeddedValueForNegation(AbstractMongoSession session) {
+        return session.getDatastore().getConnectionSources()
+                .getDefaultConnectionSource().getSettings().isRequireEmbeddedValueForNegation();
     }
 
     @SuppressWarnings("unchecked")

@@ -66,6 +66,7 @@ class EmbeddedNegationMatrixSpec extends GrailsDataTckSpec<GrailsDataMongoTckMan
     ]
 
     void setupSpec() {
+        manager.configuration.put('grails.mongodb.requireEmbeddedValueForNegation', true)
         manager.domainClasses.addAll([SnOwner, SnCity, SnClub, SnTeam])
     }
 

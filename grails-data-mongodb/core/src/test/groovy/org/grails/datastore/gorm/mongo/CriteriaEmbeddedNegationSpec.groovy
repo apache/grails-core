@@ -38,6 +38,7 @@ import spock.lang.Unroll
 class CriteriaEmbeddedNegationSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
+        manager.configuration.put('grails.mongodb.requireEmbeddedValueForNegation', true)
         manager.domainClasses.addAll([NegationOwner])
     }
 
