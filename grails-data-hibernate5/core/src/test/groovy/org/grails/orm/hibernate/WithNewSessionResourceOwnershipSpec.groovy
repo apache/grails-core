@@ -25,12 +25,14 @@ import java.lang.reflect.Proxy
 import org.hibernate.engine.spi.SessionImplementor
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.ConnectionHolder
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 import org.springframework.orm.hibernate5.SessionHolder
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.TransactionTemplate
 import spock.lang.AutoCleanup
 import spock.lang.Issue
 import spock.lang.Specification
@@ -63,16 +65,10 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
     @Issue('https://github.com/apache/grails-core/issues/17620')
     void 'SCHEMA withNewSession releases only its own JDBC holders with transactionAware=#transactionAware and outerQuery=#outerQuery'() {
         given:
-        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'ownedschema')
-        datastore = new HibernateDatastore(config('ownershipSchema') + [
-                'dataSource.transactionAware': transactionAware,
-                'grails.gorm.multiTenancy.mode': 'SCHEMA',
-                'grails.gorm.multiTenancy.tenantResolverClass': OwnershipTenantResolver,
-        ], OwnershipTenantEntry)
+        def tenant = openSchemaTenant('ownershipSchema', ['dataSource.transactionAware': transactionAware])
         def defaultDataSource = datastore.dataSource
         def target = transactionAware ? ((TransactionAwareDataSourceProxy) defaultDataSource).targetDataSource : defaultDataSource
         def pool = unwrap(defaultDataSource)
-        def tenant = datastore.getDatastoreForConnection('ownedschema')
 
         int inUseBefore = pool.pool.active
 
@@ -108,6 +104,88 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
         false            | false
         true             | false
         true             | true
+    }
+
+    @RestoreSystemProperties
+    void 'a SCHEMA request transaction can #completion after withNewSession releases its JDBC bindings'() {
+        given:
+        def tenant = openSchemaTenant("sharedTarget${completion}", [
+                'dataSource.properties.maxActive': '1',
+                'hibernate.connection.handling_mode': 'DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION',
+        ])
+        def target = datastore.dataSource.targetDataSource
+        def pool = unwrap(target)
+        def jdbc = new JdbcTemplate(target)
+        jdbc.execute('create table public.request_write (id integer)')
+        requestSession = tenant.sessionFactory.openSession()
+        requestSession.disconnect()
+        TransactionSynchronizationManager.bindResource(tenant.sessionFactory, new SessionHolder(requestSession))
+
+        when:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            tenant.withNewSession {
+                assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
+                requestSession.beginTransaction()
+                requestSession.createNativeQuery('insert into public.request_write values (1)').executeUpdate()
+            }
+        }
+        assert pool.pool.active == 1
+        assert !TransactionSynchronizationManager.hasResource(target)
+        if (completion == 'commit') {
+            requestSession.transaction.commit()
+        } else {
+            requestSession.transaction.rollback()
+        }
+
+        then:
+        pool.pool.active == 0
+        !TransactionSynchronizationManager.hasResource(target)
+        new TransactionTemplate(new DataSourceTransactionManager(target)).execute {
+            jdbc.queryForObject('select count(*) from public.request_write', Integer)
+        } == expectedRows
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(tenant.sessionFactory)
+        ConnectionHolder leaked = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(target)
+        leaked?.connectionHandle?.connection?.close()
+
+        where:
+        completion | expectedRows
+        'commit'   | 1
+        'rollback' | 0
+    }
+
+    @RestoreSystemProperties
+    void 'SCHEMA withNewSession removes an empty target holder resumed after REQUIRED'() {
+        given:
+        def tenant = openSchemaTenant('resumedTarget', [:])
+        def target = datastore.dataSource.targetDataSource
+
+        when:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            tenant.withNewSession { session ->
+                assert session.createNativeQuery('select 1').uniqueResult() == 1
+                new TransactionTemplate(tenant.transactionManager).execute { }
+            }
+        }
+
+        then:
+        !TransactionSynchronizationManager.hasResource(target)
+        !TransactionSynchronizationManager.hasResource(tenant.dataSource)
+        unwrap(target).pool.active == 0
+
+        cleanup:
+        ConnectionHolder leaked = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(target)
+        leaked?.connectionHandle?.connection?.close()
+    }
+
+    private HibernateDatastore openSchemaTenant(String database, Map overrides) {
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'ownedschema')
+        datastore = new HibernateDatastore(config(database) + [
+                'grails.gorm.multiTenancy.mode': 'SCHEMA',
+                'grails.gorm.multiTenancy.tenantResolverClass': OwnershipTenantResolver,
+        ] + overrides, OwnershipTenantEntry)
+        datastore.getDatastoreForConnection('ownedschema')
     }
 
     void 'the outer session stays bound when it cannot be prepared for withNewSession'() {

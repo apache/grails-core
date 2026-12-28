@@ -205,7 +205,12 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                 }
                 try {
                     if (releaseSchemaTarget) {
-                        releaseBoundConnection(schemaTarget);
+                        ConnectionHolder targetHolder = unbindConnectionHolder(schemaTarget);
+                        // Once unbound, a transaction-aware proxy still using the target will
+                        // release it on close. Only an idle target needs releasing here.
+                        if (targetHolder != null && !targetHolder.isOpen()) {
+                            releaseConnection(targetHolder, schemaTarget);
+                        }
                     }
                 }
                 finally {
@@ -222,7 +227,7 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             }
             TransactionSynchronizationManager.unbindResourceIfPossible(sessionFactory);
             if (dataSource != null) {
-                releaseBoundConnection(dataSource);
+                releaseConnection(unbindConnectionHolder(dataSource), dataSource);
             }
         }
         finally {
@@ -233,9 +238,12 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
         }
     }
 
-    private static void releaseBoundConnection(DataSource source) {
-        ConnectionHolder holder = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(source);
-        if (holder != null) {
+    private static ConnectionHolder unbindConnectionHolder(DataSource source) {
+        return (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(source);
+    }
+
+    private static void releaseConnection(ConnectionHolder holder, DataSource source) {
+        if (holder != null && holder.getConnectionHandle() != null) {
             Connection connection = holder.getConnection();
             try {
                 if (!connection.isClosed()) {
