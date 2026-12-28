@@ -932,15 +932,17 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 	def "a number in an input that is neither a number nor a range input is localized: #property with type '#typeAttribute' in #locale"() {
 		given:
 		request.addPreferredLocale(locale)
-		def command = new NumberInputCommand(count: 1280, ratio: 1280.5d)
+		def command = new NumberInputCommand(count: 1280, ratio: 1280.5d, amount: new BigDecimal('1000.00'))
 
 		expect:
 		inputValue(renderInput(command, property, typeAttribute ? [type: typeAttribute] : [:])) == expected
 
 		where:
 		locale         | property | typeAttribute || expected
-		Locale.ENGLISH | 'ratio'  | 'text'        || '1,280.5'
-		Locale.GERMANY | 'ratio'  | 'text'        || '1.280,5'
+		Locale.ENGLISH | 'ratio'  | 'text'        || '1280.5'
+		Locale.GERMANY | 'ratio'  | 'text'        || '1280,5'
+		Locale.ENGLISH | 'amount' | 'text'        || '1000'
+		Locale.GERMANY | 'amount' | 'text'        || '1000'
 		Locale.ENGLISH | 'count'  | 'text'        || '1,280'
 		Locale.GERMANY | 'count'  | 'text'        || '1.280'
 	}
@@ -1176,9 +1178,45 @@ class DefaultInputRenderingSpec extends AbstractFormFieldsTagLibSpec  implements
 						['count', 1280],
 						['total', 1000000L],
 						['ratio', 1280.5d],
+						['ratio', 1280d],
+						['rate', 1280.5f],
+						['rate', 1280f],
 						['amount', new BigDecimal('1280.5')],
+						['amount', new BigDecimal('1000.00')],
 				]
 		].combinations().collect { Locale l, List row -> [l] + row }
+	}
+
+	def "#tag renders #property (#value) in a text input in #locale without grouping on decimals and binds back"() {
+		given:
+		request.addPreferredLocale(locale)
+		def bean = new NumberInputCommand((property): value)
+
+		when:
+		def output = renderWidget(template, [bean: bean, property: property])
+		def submitted = inputValue(output)
+		def bound = new NumberInputCommand()
+		def bindingResult = DataBindingUtils.bindObjectToInstance(bound, [(property): submitted])
+
+		then:
+		output =~ /type="text"/
+		!bindingResult?.hasErrors()
+		bound[property] == value
+
+		where:
+		[locale, tag, template, property, value] << [
+				[Locale.ENGLISH, Locale.GERMANY, Locale.FRANCE, Locale.forLanguageTag('de-CH')],
+				[
+						['f:widget', '<f:widget bean="${bean}" property="${property}" type="text"/>'],
+						['f:field', '<f:field bean="${bean}" property="${property}" widget-type="text"/>'],
+				],
+				[
+						['ratio', 1280d],
+						['ratio', 1280.5d],
+						['amount', new BigDecimal('1000.00')],
+						['amount', new BigDecimal('1280.5')],
+				]
+		].combinations().collect { Locale l, List tagRow, List propRow -> [l] + tagRow + propRow }
 	}
 
 	def "f:widget renders the numeric override #value of the integral property #property as #expected in #locale, which binds back"() {

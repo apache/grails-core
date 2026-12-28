@@ -883,7 +883,13 @@ class FormFieldsTagLib implements EnvironmentAware {
                 attrs.value = integral ? toInputInteger(attrs.value) : toInputNumber(attrs.value)
             }
         } else if (localizeNumbers && propertyAccessor?.value != null) {
-            attrs.value = numberFormatter.format(propertyAccessor.value)
+            NumberFormat formatter = numberFormatter
+            if (isDecimalType(model)) {
+                // Omit grouping on decimal properties so a locale that groups with '.' does not write 1280 as
+                // '1.280', which data binding reads as the plain decimal 1.28.
+                formatter.groupingUsed = false
+            }
+            attrs.value = formatter.format(propertyAccessor.value)
         }
 
         return g.field(attrs)
