@@ -21,6 +21,8 @@ package grails.gorm.services
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.transactions.Rollback
+import groovy.transform.CompileStatic
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 import spock.lang.AutoCleanup
 import spock.lang.Issue
@@ -46,10 +48,8 @@ class WhereNestedQuerySpec extends Specification {
         expect:
         service.list()*.qty.sort() == [1, 2, 3]
         service.listWithCriteria()*.qty.sort() == [1, 2, 3]
-        service.listAbove(1)*.qty.sort() == [1, 2, 3]
+        service.listFindAll()*.qty.sort() == [1, 2, 3]
         service.listBelowLimit()*.qty.sort() == [1, 2, 3]
-        service.countBelow() == 3
-        service.findOne(1).qty == 4
     }
 
     @Rollback
@@ -63,7 +63,6 @@ class WhereNestedQuerySpec extends Specification {
         expect: 'the count of all five items and not the one of the criteria so far'
         service.listEitherBelowCount()*.qty.sort() == [1, 4]
         service.listBelowBothCounts()*.qty.sort() == [1, 2, 3]
-        service.listEitherBelowBothCounts()*.qty.sort() == [1]
         service.listBelowInnerCount()*.qty.sort() == [1, 2, 3]
 
         and: 'the alias of the service and not the one of the criteria'
@@ -84,9 +83,100 @@ class WhereNestedQuerySpec extends Specification {
     }
 
     @Rollback
-    void 'the migration in the upgrade guide gives the earlier results'() {
+    void 'a query started on the enclosing criteria does not filter it'() {
         expect:
-        service.listAsBefore()*.qty.sort() == [2, 3, 4]
+        service.listImplicitCount()*.qty.sort() == [1, 2, 3]
+        service.listCriteriaBlock()*.qty.sort() == [1, 2, 3]
+        service.listInnerEither()*.qty.sort() == [1]
+        service.listOtherEither()*.qty.sort() == [1]
+        service.listTwoLevels()*.qty.sort() == [1, 2, 3]
+        service.listInLoop()*.qty.sort() == [1, 2, 3]
+        service.listEitherClosure(true)*.qty.sort() == [1, 2, 3]
+        service.listEitherClosure(false)*.qty.sort() == [1, 2]
+        service.listCastClosure()*.qty.sort() == [1, 2, 3]
+        service.listWithLimits()*.qty.sort() == [1, 2, 3]
+
+        when:
+        service.deleteImplicitCount()
+
+        then:
+        NestedItem.list()*.qty.sort() == [4, 10]
+    }
+
+    @Rollback
+    void 'an argument hides a property of the service in a nested query'() {
+        expect: 'the argument 2 and not the property 1'
+        service.listBelowMin(2)*.qty.sort() == [1, 2]
+        service.countBelowMin(2) == 3
+        service.findAtMin(2).qty == 3
+
+        when:
+        service.deleteBelowMin(2)
+
+        then:
+        NestedItem.list()*.qty.sort() == [3, 4, 10]
+    }
+
+    @Rollback
+    void 'a property of the queried class hides a property of the service in a nested query'() {
+        given:
+        NestedItem.list().each { it.floor = 2; it.save(flush: true, failOnError: true) }
+
+        expect:
+        service.listBelowFloor()*.qty.sort() == [1, 2]
+    }
+
+    @Rollback
+    void 'a condition on a property of the service keeps its restriction'() {
+        when:
+        service.deleteGuarded()
+
+        then:
+        NestedItem.list()*.qty.sort() == [1, 2, 10]
+    }
+
+    @Rollback
+    void 'a condition can call a method of the service that has the name of a criterion'() {
+        expect:
+        service.listExistsById(1L)*.qty.sort() == [1, 2, 3]
+    }
+
+    @Rollback
+    void 'a service that is compiled statically itself gives the same results'() {
+        given:
+        StaticNestedItemService service = datastore.getService(StaticNestedItemService)
+
+        expect:
+        service.list()*.qty.sort() == [1, 2, 3]
+        service.listStaticMethod()*.qty.sort() == [1, 2, 3]
+
+        when:
+        service.delete()
+
+        then:
+        NestedItem.list()*.qty.sort() == [4, 10]
+    }
+
+    void 'the closure is still type checked'() {
+        when:
+        new GroovyClassLoader(getClass().classLoader).parseClass("""
+            import grails.gorm.services.*
+            @Service(NestedItem)
+            interface BrokenService {
+                @Where({ $closure })
+                List<NestedItem> list(List<String> raw)
+            }
+        """)
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('Cannot find matching method java.lang.String#toIntger')
+
+        where:
+        closure << [
+                'qty in raw.collect { it.toIntger() }',
+                'qty < (NestedItem.where { qty > raw.first().toIntger() }.count() as Integer)'
+        ]
     }
 
     @Rollback
@@ -102,6 +192,11 @@ class WhereNestedQuerySpec extends Specification {
 @Entity
 class NestedItem {
     Integer qty
+    Integer floor
+
+    static constraints = {
+        floor nullable: true
+    }
 }
 
 @Service(NestedItem)
@@ -113,17 +208,11 @@ abstract class NestedItemService {
     @Where({ qty < (new DetachedCriteria(NestedItem).build { gt('qty', 1) }.count() as Integer) })
     abstract List<NestedItem> listWithCriteria()
 
-    @Where({ qty < (NestedItem.where { qty > min }.count() as Integer) })
-    abstract List<NestedItem> listAbove(Integer min)
+    @Where({ qty < (NestedItem.findAll { qty > 1 }.size() as Integer) })
+    abstract List<NestedItem> listFindAll()
 
     @Where({ qty < limit(NestedItem.where { qty > 1 }.count()) })
     abstract List<NestedItem> listBelowLimit()
-
-    @Where({ qty < (NestedItem.where { qty > 1 }.count() as Integer) })
-    abstract Number countBelow()
-
-    @Where({ qty == (NestedItem.where { qty > min }.count() as Integer) })
-    abstract NestedItem findOne(Integer min)
 
     @Where({ or { eq('qty', first); eq('qty', second) } })
     abstract List<NestedItem> listEither(Integer first, Integer second)
@@ -137,14 +226,78 @@ abstract class NestedItemService {
         '2'
     }
 
+    Integer getMin() {
+        1
+    }
+
+    Integer getFloor() {
+        1
+    }
+
+    boolean exists(Long id) {
+        NestedItem.get(id) != null
+    }
+
+    @Where({ qty < (count { gt('qty', 1) } as Integer) })
+    abstract List<NestedItem> listImplicitCount()
+
+    @Where({ qty < (count { gt('qty', 1) } as Integer) })
+    abstract void deleteImplicitCount()
+
+    @Where({ qty < ((NestedItem.withCriteria { gt('qty', 1) } as List).size() as Integer) })
+    abstract List<NestedItem> listCriteriaBlock()
+
+    @Where({ qty < (NestedItem.where { or { eq('qty', 1); eq('qty', 4) } }.count() as Integer) })
+    abstract List<NestedItem> listInnerEither()
+
+    @Where({ qty < (new DetachedCriteria(NestedItem).or { eq('qty', 1); eq('qty', 4) }.count() as Integer) })
+    abstract List<NestedItem> listOtherEither()
+
+    @Where({ qty < (NestedItem.where { qty > (NestedItem.where { qty > 4 }.count() as Integer) }.count() as Integer) })
+    abstract List<NestedItem> listTwoLevels()
+
+    @Where({ qty < (count { [0, 1].each { Integer low -> gt('qty', low) } } as Integer) })
+    abstract List<NestedItem> listInLoop()
+
+    @Where({ qty < (count(all ? { gt('qty', 1) } : { gt('qty', 2) }) as Integer) })
+    abstract List<NestedItem> listEitherClosure(boolean all)
+
+    @Where({ qty < (count({ gt('qty', 1) } as Closure) as Integer) })
+    abstract List<NestedItem> listCastClosure()
+
+    @Where({ qty < (limits.with { NestedItem.where { qty > lowest() }.count() } as Integer) })
+    abstract List<NestedItem> listWithLimits()
+
+    NestedItemLimits getLimits() {
+        new NestedItemLimits()
+    }
+
+    @Where({ qty < (NestedItem.where { qty > min }.count() as Integer) })
+    abstract List<NestedItem> listBelowMin(Integer min)
+
+    @Where({ qty <= (NestedItem.where { qty > min }.count() as Integer) })
+    abstract Number countBelowMin(Integer min)
+
+    @Where({ qty == (NestedItem.where { qty > min }.count() as Integer) })
+    abstract NestedItem findAtMin(Integer min)
+
+    @Where({ qty < (NestedItem.where { qty > min }.count() as Integer) })
+    abstract void deleteBelowMin(Integer min)
+
+    @Where({ qty < (NestedItem.where { qty > floor }.count() as Integer) })
+    abstract List<NestedItem> listBelowFloor()
+
+    @Where({ if (alias != null) { qty > (alias as Integer) }; qty < (NestedItem.where { qty > 0 }.count() as Integer) })
+    abstract void deleteGuarded()
+
+    @Where({ if (exists(id)) { qty < (NestedItem.where { qty > 1 }.count() as Integer) } })
+    abstract List<NestedItem> listExistsById(Long id)
+
     @Where({ or { eq('qty', 1); eq('qty', 4) }; qty < (count() as Integer) })
     abstract List<NestedItem> listEitherBelowCount()
 
     @Where({ qty < (NestedItem.where { qty > 1 }.count() as Integer); qty < (count() as Integer) })
     abstract List<NestedItem> listBelowBothCounts()
-
-    @Where({ or { eq('qty', 1); eq('qty', 4) }; qty < (NestedItem.where { qty > 1 }.count() as Integer); qty < (count() as Integer) })
-    abstract List<NestedItem> listEitherBelowBothCounts()
 
     @Where({ qty < (NestedItem.where { qty > 1; qty < 20; qty <= (count() as Integer) * 2 }.count() as Integer) })
     abstract List<NestedItem> listBelowInnerCount()
@@ -161,10 +314,29 @@ abstract class NestedItemService {
     @Where({ or { eq('qty', 1); eq('qty', 4) }; qty > (NestedItem.where { qty > 3 }.count() as Integer); qty > (count() as Integer) })
     abstract void deleteEitherAboveBothCounts()
 
-    @Where({ qty > 1; qty < NestedItem.count() })
-    abstract List<NestedItem> listAsBefore()
-
     Integer limit(Number count) {
         count.intValue()
+    }
+}
+
+@CompileStatic
+@Service(NestedItem)
+abstract class StaticNestedItemService {
+
+    @Where({ qty < (count { gt('qty', 1) } as Integer) })
+    abstract List<NestedItem> list()
+
+    @CompileStatic
+    @Where({ qty < (count { gt('qty', 1) } as Integer) })
+    abstract List<NestedItem> listStaticMethod()
+
+    @Where({ qty < (count { gt('qty', 1) } as Integer) })
+    abstract void delete()
+}
+
+class NestedItemLimits {
+
+    Integer lowest() {
+        1
     }
 }

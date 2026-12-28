@@ -1066,8 +1066,8 @@ In the `@Where` of a data service, the criteria of a query built inside the clos
 
 - Before and after, with items whose `qty` is 1, 2, 3, 4 and 10: `@Where({ qty < (Item.where { qty > 1 }.count() as Integer) }) List<Item> list()` returned 2, 3 and 4, and returns 1, 2 and 3.
 - Search data services for a `@Where` that builds another query inside its closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query. That alone does not restore the earlier results: the inner query is filtered as well now, so its count can differ. In the example, `@Where({ qty > 1; qty < Item.count() })` gives 2, 3 and 4 again.
-- The method generated for such a `@Where` is no longer compiled statically, so a type error in its closure is reported when the method is called, not when the service is compiled.
-- A `@Where` without such a query, also one with blocks such as `or { .. }`, is compiled as before and gives the same results. No setting restores the earlier results.
+- A closure that is stored in a variable first, or passed to a method of your own that builds the query, still filters the enclosing query. Write the closure directly in the call to `where`, `count` or another query method.
+- A `@Where` without such a query, also one with blocks such as `or { .. }`, gives the same results as before. No setting restores the earlier results.
 
 ## `length` on the id in `MappingBuilder.orm`
 

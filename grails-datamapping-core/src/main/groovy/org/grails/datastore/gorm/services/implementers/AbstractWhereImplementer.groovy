@@ -20,16 +20,12 @@
 package org.grails.datastore.gorm.services.implementers
 
 import groovy.transform.CompileStatic
-import groovy.transform.TypeCheckingMode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
-import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
-import org.codehaus.groovy.ast.expr.MethodCallExpression
-import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.Statement
@@ -46,7 +42,6 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.classX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ctorX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.declS
-import static org.codehaus.groovy.ast.tools.GeneralUtils.propX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.processVariableScopes
@@ -89,22 +84,9 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
         SourceUnit sourceUnit = abstractMethodNode.declaringClass.module.context
         if (expr instanceof ClosureExpression) {
             ClosureExpression originalClosureExpression = (ClosureExpression) expr
-            boolean nestedQuery = containsNestedQuery(originalClosureExpression)
-            if (nestedQuery) {
-                // the static compiler applies the criteria of a nested query to the enclosing one (GROOVY-9283)
-                AnnotationNode compileDynamic = new AnnotationNode(AstUtils.COMPILE_STATIC_TYPE)
-                compileDynamic.setMember('value', propX(classX(TypeCheckingMode), TypeCheckingMode.SKIP.name()))
-                newMethodNode.addAnnotation(compileDynamic)
-                // the criteria come first at runtime, the static compiler puts the service first
-                new ServiceCallTransformer(sourceUnit, abstractMethodNode.declaringClass).visitClosureExpression(originalClosureExpression)
-            }
             ClosureExpression closureExpression = AstUtils.makeClosureAwareOfArguments(newMethodNode, originalClosureExpression)
             DetachedCriteriaTransformer transformer = new DetachedCriteriaTransformer(sourceUnit)
             transformer.transformClosureExpression(domainClassNode, closureExpression)
-            if (nestedQuery) {
-                // only now, the names left are not properties of the domain class
-                new ServicePropertyTransformer(sourceUnit, abstractMethodNode.declaringClass).visitClosureExpression(closureExpression)
-            }
 
             BlockStatement body = (BlockStatement) newMethodNode.getCode()
 
@@ -133,37 +115,6 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
         else {
             AstUtils.error(sourceUnit, annotationNode, '@Where value must be a closure')
         }
-    }
-
-    /**
-     * Whether the closure contains another closure that is not just a block of the same query, such as {@code or { .. }}
-     */
-    private static boolean containsNestedQuery(ClosureExpression closureExpression) {
-        boolean found = false
-        closureExpression.code.visit(new CodeVisitorSupport() {
-            @Override
-            void visitMethodCallExpression(MethodCallExpression call) {
-                if (call.implicitThis && call.arguments instanceof TupleExpression) {
-                    for (Expression argument in ((TupleExpression) call.arguments).expressions) {
-                        if (argument instanceof ClosureExpression) {
-                            ((ClosureExpression) argument).code.visit(this)
-                        }
-                        else {
-                            argument.visit(this)
-                        }
-                    }
-                }
-                else {
-                    super.visitMethodCallExpression(call)
-                }
-            }
-
-            @Override
-            void visitClosureExpression(ClosureExpression expression) {
-                found = true
-            }
-        })
-        return found
     }
 
     // domainClassNode is unused here, but kept so subclasses can override this as a
