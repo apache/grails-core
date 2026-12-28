@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 is in development. It does not differ from Grails 9 yet, so there is nothing to change in an application today. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
+Grails 10 is in development. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
 
 [TIP]
 ====
@@ -79,3 +79,10 @@ Grails 9 added settings that keep the Grails 8 behavior by default, and its upgr
 |===
 
 The Grails 9 guide also announces that the web starter and `grails-web-boot` stop bringing `org.apache.grails:grails-xml` in Grails 10, and that `@Resource` then defaults to JSON only. An application that serves or reads XML declares the module itself.
+
+==== 3. Exceptions From Domain Class Accessors With Hibernate 7
+
+With Hibernate 7, GORM reads and writes the properties of a domain class through a class that Hibernate generates, instead of through reflection.
+An exception that a property getter or setter of a domain class throws while Hibernate loads or flushes an instance now reaches the caller as it was thrown.
+In Grails 9 it arrived wrapped in a Hibernate `PropertyAccessException`, which GORM methods report as a `HibernateSystemException`.
+Change any `catch` block, or test, that expects the wrapper.

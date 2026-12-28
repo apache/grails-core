@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development. Read the guide of the target version, since each change an application has to act on is added to it, and to this skill, with the pull request that makes it.
 
 Verify these before touching application code:
 
@@ -99,6 +99,13 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
   ```
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
+
+## Exceptions From Domain Class Accessors With Hibernate 7
+
+Grails 10 reads and writes domain class properties through classes that Hibernate 7 generates.
+
+- An exception that a property getter or setter of a domain class throws while Hibernate loads or flushes an instance reaches the caller as it was thrown, not wrapped in a `PropertyAccessException`, or in the `HibernateSystemException` that GORM methods report it as.
+- Search for `catch` blocks and tests that expect `HibernateSystemException` or `PropertyAccessException` from a domain class with its own accessors, and expect the accessor's exception instead.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 

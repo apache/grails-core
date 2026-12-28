@@ -20,11 +20,16 @@ package org.grails.orm.hibernate.proxy
 
 import grails.gorm.annotation.Entity
 import groovy.transform.CompileStatic
+import jakarta.persistence.AccessType
 
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.bytecode.enhance.spi.EnhancementContext
 import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.engine.spi.SharedSessionContractImplementor
+import org.hibernate.metamodel.internal.EntityInstantiatorPojoOptimized
+import org.hibernate.metamodel.internal.EntityInstantiatorPojoStandard
+import org.hibernate.property.access.internal.PropertyAccessStrategyBasicImpl
+import org.hibernate.property.access.spi.PropertyAccess
 import org.hibernate.proxy.HibernateProxy
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -33,7 +38,8 @@ import spock.lang.Subject
 
 class GrailsBytecodeProviderSpec extends Specification {
 
-    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(ProviderProxyEntity)
+    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
+            ProviderProxyEntity, ProviderOptimizedEntity, ProviderFieldAccessEntity)
 
     @Subject
     GrailsBytecodeProvider provider = new GrailsBytecodeProvider()
@@ -75,14 +81,111 @@ class GrailsBytecodeProviderSpec extends Specification {
         provider.getProxyFactoryFactory() instanceof GrailsProxyFactoryFactory
     }
 
-    def "getReflectionOptimizer with getter/setter names returns null"() {
-        expect:
-        provider.getReflectionOptimizer(String, ["getName"] as String[], ["setName"] as String[], [String] as Class[]) == null
+    def "the optimizer built from property accessors instantiates an entity and reads and writes its properties"() {
+        given:
+        def accessors = [title: accessTo('title'), pages: accessTo('pages'), inPrint: accessTo('inPrint')]
+
+        when:
+        def optimizer = provider.getReflectionOptimizer(ProviderOptimizedEntity, accessors)
+        def entity = optimizer.instantiationOptimizer.newInstance() as ProviderOptimizedEntity
+        def names = optimizer.accessOptimizer.propertyNames as List<String>
+        def values = [title: 'Dune', pages: 412, inPrint: true]
+        optimizer.accessOptimizer.setPropertyValues(entity, names.collect { values[it] } as Object[])
+
+        then:
+        entity.title == 'Dune'
+        entity.pages == 412
+        entity.inPrint
+        optimizer.accessOptimizer.getPropertyValues(entity) as List == names.collect { values[it] }
     }
 
-    def "getReflectionOptimizer with propertyAccessMap returns null"() {
+    def "the optimizer built from getter and setter names reads and writes properties"() {
+        when:
+        def optimizer = provider.getReflectionOptimizer(
+                ProviderOptimizedEntity,
+                ['getTitle', 'getPages'] as String[],
+                ['setTitle', 'setPages'] as String[],
+                [String, int] as Class[])
+        def entity = optimizer.instantiationOptimizer.newInstance() as ProviderOptimizedEntity
+        optimizer.accessOptimizer.setPropertyValues(entity, ['Emma', 474] as Object[])
+
+        then:
+        entity.title == 'Emma'
+        entity.pages == 474
+        optimizer.accessOptimizer.getPropertyValues(entity) as List == ['Emma', 474]
+    }
+
+    def "there is no optimizer for accessors that do not exist"() {
         expect:
-        provider.getReflectionOptimizer(String, [:]) == null
+        provider.getReflectionOptimizer(
+                ProviderOptimizedEntity,
+                ['getMissing'] as String[],
+                ['setMissing'] as String[],
+                [String] as Class[]) == null
+    }
+
+    def "there is no optimizer when generating one fails"() {
+        given: 'a property access that cannot be asked for its getter'
+        def broken = Stub(PropertyAccess) {
+            getGetter() >> { throw new IllegalStateException('no getter') }
+        }
+
+        expect:
+        provider.getReflectionOptimizer(ProviderOptimizedEntity, [title: broken]) == null
+    }
+
+    def "the session factory instantiates #type.simpleName through #instantiator.simpleName"() {
+        given:
+        def sessionFactory = datastore.sessionFactory as SessionFactoryImplementor
+
+        expect: 'no optimizer is generated for the private fields behind a field access mapping'
+        sessionFactory.mappingMetamodel.getEntityDescriptor(type)
+                .representationStrategy.instantiator.getClass() == instantiator
+
+        where:
+        type                      || instantiator
+        ProviderProxyEntity       || EntityInstantiatorPojoOptimized
+        ProviderOptimizedEntity   || EntityInstantiatorPojoOptimized
+        ProviderFieldAccessEntity || EntityInstantiatorPojoStandard
+    }
+
+    def "a loaded entity is populated and tracks changes, with #type.simpleName"() {
+        given:
+        def id = type.withTransaction {
+            def entity = type.newInstance()
+            entity.title = 'Dune'
+            entity.pages = 412
+            entity.inPrint = true
+            entity.publisherName = 'Chilton'
+            entity.save(failOnError: true, flush: true).id
+        }
+
+        when:
+        def loaded = type.withNewSession { type.get(id) }
+
+        then:
+        loaded.title == 'Dune'
+        loaded.pages == 412
+        loaded.inPrint
+        loaded.publisherName == 'Chilton'
+        loaded.version == 0
+        !loaded.hasChanged()
+
+        when:
+        type.withTransaction {
+            def managed = type.get(id)
+            managed.title = 'Dune Messiah'
+            managed.publisherName = 'Putnam'
+        }
+        def updated = type.withNewSession { type.get(id) }
+
+        then:
+        updated.title == 'Dune Messiah'
+        updated.publisherName == 'Putnam'
+        updated.version == 1
+
+        where:
+        type << [ProviderOptimizedEntity, ProviderFieldAccessEntity]
     }
 
     def "getEnhancer returns null"() {
@@ -104,6 +207,10 @@ class GrailsBytecodeProviderSpec extends Specification {
         basicProxy == null
     }
 
+    private static PropertyAccess accessTo(String property) {
+        PropertyAccessStrategyBasicImpl.INSTANCE.buildPropertyAccess(ProviderOptimizedEntity, property, true)
+    }
+
     @CompileStatic
     private static Class<?> classOf(HibernateProxy proxy) {
         proxy.getClass()
@@ -113,4 +220,29 @@ class GrailsBytecodeProviderSpec extends Specification {
 @Entity
 class ProviderProxyEntity {
     Long id
+}
+
+trait ProviderPublished {
+    String publisherName
+}
+
+@Entity
+class ProviderOptimizedEntity implements ProviderPublished {
+    String title
+    int pages
+    boolean inPrint
+}
+
+@Entity
+class ProviderFieldAccessEntity implements ProviderPublished {
+    String title
+    int pages
+    boolean inPrint
+
+    static mapping = {
+        title accessType: AccessType.FIELD
+        pages accessType: AccessType.FIELD
+        inPrint accessType: AccessType.FIELD
+        publisherName accessType: AccessType.FIELD
+    }
 }

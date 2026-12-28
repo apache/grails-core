@@ -19,18 +19,25 @@
 package org.grails.orm.hibernate.proxy;
 
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.hibernate.bytecode.enhance.spi.EnhancementContext;
 import org.hibernate.bytecode.enhance.spi.Enhancer;
 import org.hibernate.bytecode.internal.bytebuddy.ByteBuddyState;
+import org.hibernate.bytecode.internal.bytebuddy.BytecodeProviderImpl;
 import org.hibernate.bytecode.spi.BytecodeProvider;
 import org.hibernate.bytecode.spi.ProxyFactoryFactory;
 import org.hibernate.bytecode.spi.ReflectionOptimizer;
 import org.hibernate.property.access.spi.PropertyAccess;
 import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyProxyHelper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A {@link BytecodeProvider} implementation for Hibernate 7 that provides Groovy-aware proxies.
+ *
+ * <p>Entities are instantiated, and their properties read and written, through the classes Hibernate's own ByteBuddy
+ * provider generates. Where no such class can be generated, Hibernate uses reflection.
  *
  * @since 8.0
  */
@@ -38,8 +45,13 @@ public class GrailsBytecodeProvider implements BytecodeProvider, java.io.Seriali
 
     private static final long serialVersionUID = 1L;
 
+    private static final Logger LOG = LoggerFactory.getLogger(GrailsBytecodeProvider.class);
+
     private final ByteBuddyState byteBuddyState;
     private final ByteBuddyProxyHelper proxyHelper;
+
+    // Only generates the reflection optimizers; the proxies are loaded through the state above.
+    private transient volatile BytecodeProviderImpl optimizerProvider;
 
     public GrailsBytecodeProvider() {
         this.byteBuddyState = new ByteBuddyState();
@@ -65,18 +77,49 @@ public class GrailsBytecodeProvider implements BytecodeProvider, java.io.Seriali
     }
 
     @Override
+    @SuppressWarnings("removal")
     public ReflectionOptimizer getReflectionOptimizer(
             Class clazz, String[] getterNames, String[] setterNames, Class[] types) {
-        return null;
+        return optimizerOrNull(
+                clazz, () -> optimizerProvider().getReflectionOptimizer(clazz, getterNames, setterNames, types));
     }
 
     @Override
+    @SuppressWarnings("removal")
     public ReflectionOptimizer getReflectionOptimizer(Class<?> clazz, Map<String, PropertyAccess> propertyAccessMap) {
-        return null;
+        return optimizerOrNull(clazz, () -> optimizerProvider().getReflectionOptimizer(clazz, propertyAccessMap));
     }
 
     @Override
     public Enhancer getEnhancer(EnhancementContext enhancementContext) {
         return null;
+    }
+
+    @Override
+    public void resetCaches() {
+        BytecodeProviderImpl provider = this.optimizerProvider;
+        if (provider != null) {
+            provider.resetCaches();
+        }
+    }
+
+    private BytecodeProviderImpl optimizerProvider() {
+        BytecodeProviderImpl provider = this.optimizerProvider;
+        if (provider == null) {
+            provider = new BytecodeProviderImpl();
+            this.optimizerProvider = provider;
+        }
+        return provider;
+    }
+
+    private static ReflectionOptimizer optimizerOrNull(Class<?> clazz, Supplier<ReflectionOptimizer> generator) {
+        try {
+            return generator.get();
+        }
+        catch (RuntimeException | LinkageError e) {
+            LOG.warn("Unable to generate a reflection optimizer for [{}], reflection is used instead",
+                    clazz.getName(), e);
+            return null;
+        }
     }
 }
