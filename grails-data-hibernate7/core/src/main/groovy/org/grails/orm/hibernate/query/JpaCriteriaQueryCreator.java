@@ -238,7 +238,8 @@ public class JpaCriteriaQueryCreator<T> {
      * fetch join in a count or another projection is invalid.
      */
     private void applyMappedToOneFetches(Root<?> root) {
-        if (hibernateQuery == null) {
+        // a locking query keeps the lock in the select that reads its rows
+        if (hibernateQuery == null || hibernateQuery.isLocking()) {
             return;
         }
         Set<String> requestedFetches = new HashSet<>(hibernateQuery.getFetchJoinPaths());

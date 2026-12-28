@@ -36,6 +36,7 @@ import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.model.types.ToOne;
+import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.reflect.NameUtils;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Mapping;
@@ -87,7 +88,8 @@ public class HqlListQueryBuilder {
 
         Object fetchObj = params.get(HibernateQueryArgument.FETCH.value());
         Set<String> explicitFetches = fetchObj instanceof Map ? ((Map<String, Object>) fetchObj).keySet() : Collections.emptySet();
-        if (!count) {
+        // a locking query keeps the lock in the select that reads its rows
+        if (!count && !ClassUtils.getBooleanFromMap(DynamicFinder.ARGUMENT_LOCK, params)) {
             // a count query has no entity to fetch into, and Hibernate rejects a fetch join in it
             appendMappedToOneFetchJoins(hql, explicitFetches);
         }

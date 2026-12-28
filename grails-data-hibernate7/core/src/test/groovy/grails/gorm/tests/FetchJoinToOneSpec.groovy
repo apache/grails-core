@@ -97,6 +97,37 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         flights.totalCount == 3
     }
 
+    void "a locking query does not add the mapped fetch join: #request"() {
+        when: 'the query runs with an explicit select, which has no fetch join'
+        long before = statements()
+        session.clear()
+        query.call([destination: 'select'])
+        long expected = statements() - before
+
+        and: 'and with the mapping alone'
+        session.clear()
+        before = statements()
+        query.call([:])
+
+        then: 'it takes the same statements: the select that reads the rows locks them'
+        statements() - before == expected
+
+        where:
+        request            | query
+        'list'             | { Map fetch -> FjFlight.list(lock: true, fetch: fetch) }
+        'sorted list'      | { Map fetch -> FjFlight.list(sort: 'number', lock: true, fetch: fetch) }
+        'paged list'       | { Map fetch -> FjFlight.list(max: 2, lock: true, fetch: fetch) }
+        'findAll'          | { Map fetch -> FjFlight.findAll([lock: true, fetch: fetch]) }
+        'finder'           | { Map fetch -> FjFlight.findAllByNumberLike('F%', [lock: true, fetch: fetch]) }
+        'where query'      | { Map fetch -> FjFlight.where { number != null }.list(lock: true, fetch: fetch) }
+        'criteria builder' | { Map fetch -> FjFlight.createCriteria().list {
+            lock true
+            if (fetch) {
+                fetchMode('destination', FetchMode.SELECT)
+            }
+        } }
+    }
+
     private static final Map<String, Closure> FETCH_REQUESTS = [
         'the criteria builder'        : { String assoc, String mode ->
             FjFlight.createCriteria().list {
