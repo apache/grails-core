@@ -167,16 +167,16 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * authenticates worth submitting: the pages that follow it are only reachable once it has been.
      *
      * <p>Its own cookie store rather than the JVM's, so two traces at once cannot share a session
-     * and none of it is global to the daemon.</p>
+     * and none of it is global to the daemon. Redirects are followed by {@link #follow} rather than
+     * by the client itself, so headers named by the build are dropped when a redirect leaves the
+     * origin, the destination after up to {@link #MAX_REDIRECTS} redirects is inspected, and a
+     * redirect past the limit fails the trace.</p>
      *
      * <p>Built for the run and closed when it ends. The client owns a selector thread and an
      * executor, which do not stop being owned when the build does -- so it is closed rather than
      * left for the daemon to carry until it exits.</p>
      */
     private HttpClient client
-
-    /** As {@link #client}, with its cookies, but answering with a redirect rather than following it. */
-    private HttpClient clientStayingPut
 
     /** The archive to run, which has to be the one the image will be built from. */
     @InputFile
@@ -246,9 +246,11 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
                 .redirectOutput(output)
                 .start()
 
-        CookieManager cookies = new CookieManager()
-        client = clientFollowing(HttpClient.Redirect.NORMAL, cookies)
-        clientStayingPut = clientFollowing(HttpClient.Redirect.NEVER, cookies)
+        client = HttpClient.newBuilder()
+                .cookieHandler(new CookieManager())
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build()
 
         List<Answer> answered = []
         try {
@@ -266,7 +268,8 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
                 stop(process)
             }
             finally {
-                closeClients()
+                client.close()
+                client = null
             }
         }
 
@@ -416,12 +419,15 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * wrong thing under the right name, and only saying where it landed tells the two apart.</p>
      */
     private Answer ask(String path) {
-        HttpResponse<String> response = client.send(
-                requestTo(path).GET().build(), HttpResponse.BodyHandlers.ofString())
+        HttpResponse<String> response = follow(requestTo(path).GET().build())
         String asked = uriOf(path).path
         String landed = response.uri().path
         boolean elsewhere = landed != asked
         String where = elsewhere ? "  (landed on ${landed})" : ''
+        if (redirectTarget(response.uri(), response) != null) {
+            return new Answer("GET  ${path} -> ${response.statusCode()}, redirected more than ${MAX_REDIRECTS} times${where}".toString(),
+                    false)
+        }
         new Answer("GET  ${path} -> ${response.statusCode()}${where}".toString(),
                 response.statusCode() < 400, elsewhere)
     }
@@ -441,16 +447,20 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         if (request.contentType) {
             builder.header('Content-Type', request.contentType.toString())
         }
-        ((Map<?, ?>) request.headers)?.each { name, value -> builder.setHeader(name.toString(), value.toString()) }
+        Map<?, ?> headers = (Map<?, ?>) request.headers
+        headers?.each { name, value -> builder.setHeader(name.toString(), value.toString()) }
         builder.method(method, request.body == null ? HttpRequest.BodyPublishers.noBody() :
                 HttpRequest.BodyPublishers.ofString(request.body.toString()))
-        HttpResponse<String> response = request.headers ?
-                sendWithin(builder.build(), ((Map<?, ?>) request.headers).keySet()*.toString()) :
-                client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        Collection<String> headerNames = headers ? headers.keySet()*.toString() : Collections.<String>emptyList()
+        HttpResponse<String> response = follow(builder.build(), headerNames)
         String landed = response.uri().path
         boolean elsewhere = landed != uriOf(path).path
         String where = elsewhere ? "  (landed on ${landed})" : ''
         int status = response.statusCode()
+        if (redirectTarget(response.uri(), response) != null) {
+            return new Answer("${method} ${path} -> ${status}, redirected more than ${MAX_REDIRECTS} times${where}".toString(),
+                    false)
+        }
         Integer expected = request.status == null ? null : Integer.valueOf(request.status.toString())
         boolean recorded = expected == null ? status < 400 : status == expected
         String instead = expected == null || recorded ? '' : ", where ${expected} was expected"
@@ -458,34 +468,70 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
     }
 
     /**
-     * Sends a request that carries headers of the build's own, following redirects as {@link #client} does but
-     * without those headers once one leads out of the application: the client drops {@code Authorization} there and
-     * passes on everything else, such as the key of an API.
+     * Sends a request and follows up to {@link #MAX_REDIRECTS} redirects, dropping the headers the build named (and
+     * {@code Authorization}) once a redirect leaves the origin.
+     *
+     * <p>The final request after {@link #MAX_REDIRECTS} hops is sent so its response is inspected rather than returning
+     * the last redirect. When that response is still a redirect, callers detect it with {@link #redirectTarget} and
+     * fail the trace rather than counting the redirect as success.</p>
      */
-    private HttpResponse<String> sendWithin(HttpRequest first, List<String> headers) {
+    private HttpResponse<String> follow(HttpRequest first, Collection<String> headers = Collections.emptyList()) {
         HttpRequest request = first
-        HttpResponse<String> response = null
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString())
         for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
-            response = clientStayingPut.send(request, HttpResponse.BodyHandlers.ofString())
-            String location = response.headers().firstValue('Location').orElse(null)
-            if (!(response.statusCode() in REDIRECTS) || !location) {
+            URI target = redirectTarget(request.uri(), response)
+            if (target == null) {
                 return response
             }
-            URI target = request.uri().resolve(location)
-            boolean within = target.scheme == request.uri().scheme && target.authority == request.uri().authority
-            HttpRequest.Builder next = HttpRequest.newBuilder(request) { String name, String value ->
-                within || !headers.any { String header -> header.equalsIgnoreCase(name) }
-            }.uri(target)
-            boolean posted = request.method() == 'POST' && response.statusCode() in [301, 302]
-            if (posted || response.statusCode() == 303) {
-                next.method('GET', HttpRequest.BodyPublishers.noBody())
-            }
-            request = next.build()
-            if (!within) {
-                return client.send(request, HttpResponse.BodyHandlers.ofString())
-            }
+            request = redirected(request, response.statusCode(), target, headers)
+            response = client.send(request, HttpResponse.BodyHandlers.ofString())
         }
         response
+    }
+
+    private static HttpRequest redirected(HttpRequest request, int status, URI target, Collection<String> headers) {
+        boolean within = sameOrigin(request.uri(), target)
+        HttpRequest.Builder next = HttpRequest.newBuilder(request) { String name, String value ->
+            within || (!name.equalsIgnoreCase('Authorization') &&
+                    !headers.any { String header -> header.equalsIgnoreCase(name) })
+        }.uri(target)
+        boolean posted = request.method() == 'POST' && status in [301, 302]
+        if (posted || status == 303) {
+            next.method('GET', HttpRequest.BodyPublishers.noBody())
+        }
+        next.build()
+    }
+
+    private static URI redirectTarget(URI from, HttpResponse<String> response) {
+        if (!(response.statusCode() in REDIRECTS)) {
+            return null
+        }
+        String location = response.headers().firstValue('Location').orElse(null)?.trim()
+        if (!location) {
+            return null
+        }
+        URI target = from.resolve(location)
+        canRedirect(from, target) ? target : null
+    }
+
+    private static boolean canRedirect(URI from, URI to) {
+        String scheme = to.scheme
+        to.host != null && scheme != null && (scheme.equalsIgnoreCase('https') ||
+                (scheme.equalsIgnoreCase('http') && from.scheme?.equalsIgnoreCase('http')))
+    }
+
+    private static boolean sameOrigin(URI from, URI to) {
+        from.scheme?.equalsIgnoreCase(to.scheme) &&
+                from.host != null && from.host.equalsIgnoreCase(to.host) &&
+                effectivePort(from) == effectivePort(to) &&
+                from.rawUserInfo == to.rawUserInfo
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.port != -1) {
+            return uri.port
+        }
+        'https'.equalsIgnoreCase(uri.scheme) ? 443 : 'http'.equalsIgnoreCase(uri.scheme) ? 80 : -1
     }
 
     /**
@@ -517,8 +563,10 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             }
         }
 
-        HttpResponse<String> page = client.send(
-                requestTo(path).GET().build(), HttpResponse.BodyHandlers.ofString())
+        HttpResponse<String> page = follow(requestTo(path).GET().build())
+        if (redirectTarget(page.uri(), page) != null) {
+            return new Answer("FORM ${path} -> ${page.statusCode()}, redirected more than ${MAX_REDIRECTS} times asking for the page".toString(), false)
+        }
         if (page.statusCode() >= 400) {
             return new Answer("FORM ${path} -> ${page.statusCode()} asking for the page".toString(), false)
         }
@@ -577,16 +625,19 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             "${URLEncoder.encode(name, 'UTF-8')}=${URLEncoder.encode(value, 'UTF-8')}"
         }.join('&')
 
-        HttpResponse<String> posted = client.send(
+        HttpResponse<String> posted = follow(
                 requestTo(target)
                         .header('Content-Type', 'application/x-www-form-urlencoded')
                         .POST(HttpRequest.BodyPublishers.ofString(encoded))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString())
+                        .build())
         // Which form was submitted is said out loud. A page can carry more than one -- a layout's
         // search or sign-out beside the one that was meant -- and submitting the wrong one records
         // nothing of the binding it was listed for while reporting that it did.
         String which = describeChoice(markups, markup, named)
+        if (redirectTarget(posted.uri(), posted) != null) {
+            return new Answer("POST ${target} -> ${posted.statusCode()}, redirected more than ${MAX_REDIRECTS} times  " +
+                    "(${fields.size()} fields, from ${path}${which})".toString(), false)
+        }
         new Answer("POST ${target} -> ${posted.statusCode()}  " +
                 "(${fields.size()} fields, from ${path}${which})".toString(),
                 posted.statusCode() < 400)
@@ -864,30 +915,6 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
         catch (NumberFormatException ignored) {
             null
         }
-    }
-
-    /**
-     * Closes the clients with the run that needed them. Each owns a selector thread and an executor, and the daemon
-     * outlives the build -- so a client left open is a set of threads left running, and another set for every later
-     * build that traces again.
-     */
-    private void closeClients() {
-        try {
-            client.close()
-        }
-        finally {
-            client = null
-            clientStayingPut.close()
-            clientStayingPut = null
-        }
-    }
-
-    private static HttpClient clientFollowing(HttpClient.Redirect redirects, CookieManager cookies) {
-        HttpClient.newBuilder()
-                .cookieHandler(cookies)
-                .followRedirects(redirects)
-                .connectTimeout(Duration.ofSeconds(10))
-                .build()
     }
 
     private HttpRequest.Builder requestTo(String path) {
