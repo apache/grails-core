@@ -2057,6 +2057,11 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - `validate()` of an owner now follows the mode: with `dirty` a referenced instance whose changes are tracked and that has none is not validated, so an owner whose referenced instance breaks a constraint can now pass, while a new instance is validated; with `none` the constraints of the referenced instance are not evaluated through the owner; with `owned` they are evaluated for the instances the owner owns.
 - No setting is needed. To keep the result of Grails 8.0.0 to 8.0.2 with Hibernate 7, remove the named mode or set it to `default`.
 
+## Hibernate 7: a tenant schema that cannot map an association fails with a message that names it
+
+- With `SCHEMA` multi-tenancy, a tenant schema that cannot map an association from a `MultiTenant` entity now throws Hibernate's `MappingException` with the schema name and the ways out. Before, a `RuntimeException` wrapped Hibernate's `MappingException`.
+- No code has to change unless it inspects that exception: the `MappingException` of Hibernate is now the exception thrown, not its cause.
+
 ## GORM for Hibernate 5: `rlike` on CockroachDB with its dialect
 
 - With `CockroachDB192Dialect` configured, Grails 8.0.1 and 8.0.2 render `rlike` as `like`; 8.0.3 matches with `~*`, a case-insensitive regular expression. The same query can return different rows: `%` and `_` are literal characters. A plain pattern such as `abc` matches every text that contains it, in any case. Regular expression metacharacters such as `+`, `.` and `^` keep their regex meaning, so `A+B` matches `AAB` and not the text `A+B`.
