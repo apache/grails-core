@@ -37,6 +37,7 @@ import grails.plugin.springsecurity.AbstractUnitSpec
 import grails.plugin.springsecurity.InterceptedUrl
 import grails.plugin.springsecurity.access.vote.ClosureConfigAttribute
 import grails.plugin.springsecurity.annotation.Secured
+import grails.web.Action
 import grails.web.CamelCaseUrlConverter
 import grails.web.mapping.UrlMappingInfo
 import grails.web.mapping.UrlMappingsHolder
@@ -274,6 +275,62 @@ class AnnotationFilterInvocationDefinitionSpec extends AbstractUnitSpec {
         'ROLE_ADMIN' == iu.configAttributes.iterator().next().attribute
     }
 
+    void 'the actions of a #controller.simpleName are the ones the JDK lists as public methods'() {
+        when:
+        def actions = fid.findActions(controller)
+
+        then:
+        actions*.toString() == controller.methods.findAll { it.getAnnotation(Action) != null }*.toString()
+        actions*.name.sort() == names
+
+        when: 'a caller changes the collection it was given'
+        actions.clear()
+
+        then:
+        fid.findActions(controller)*.name.sort() == names
+
+        where:
+        controller                      || names
+        PlainActionsController          || ['index', 'open', 'show']
+        InheritingActionsController     || ['extra', 'index', 'open', 'show']
+        OverridingActionsController     || ['index', 'open']
+        OverloadingActionsController    || ['index', 'open', 'show', 'show']
+        DefaultMethodActionsController  || ['fromInterface', 'own']
+        InheritedInterfaceController    || ['fromInterface', 'own']
+        OverriddenInterfaceController   || ['own']
+        TraitActionsController          || ['fromTrait']
+        ActionlessController            || []
+    }
+
+    void 'initialize secures the annotated actions of controllers and of their superclasses'() {
+        given:
+        def definition = new AnnotationFilterInvocationDefinition(httpServletResponseExtension: httpServletResponseExtension,
+                application: grailsApplication, grailsUrlConverter: new CamelCaseUrlConverter())
+        def urlMappingsHolder = [matchAll: { String uri, String httpMethod, String version -> [] as UrlMappingInfo[] }] as UrlMappingsHolder
+        GrailsClass[] controllerClasses = [new DefaultGrailsControllerClass(SecuredActionsController),
+                                           new DefaultGrailsControllerClass(SecuredChildActionsController)]
+        controllerClasses.each { cc -> grailsApplication.addArtefact(ControllerArtefactHandler.TYPE, cc) }
+
+        when: 'initialized twice, as a reload does'
+        2.times { definition.initialize([], urlMappingsHolder, controllerClasses, [] as GrailsClass[]) }
+
+        then:
+        roles(definition, '/securedactions/index', null) == ['ROLE_ADMIN']
+        roles(definition, '/securedactions', null) == ['ROLE_ADMIN']
+        roles(definition, '/securedactions/save', HttpMethod.POST) == ['ROLE_EDITOR']
+        definition.getInterceptedUrl('/securedactions/guarded', null).configAttributes.first() instanceof ClosureConfigAttribute
+        definition.getInterceptedUrl('/securedactions/open', null) == null
+
+        and:
+        roles(definition, '/securedchildactions/index', null) == ['ROLE_CHILD']
+        roles(definition, '/securedchildactions/save', HttpMethod.POST) == ['ROLE_EDITOR']
+        definition.getInterceptedUrl('/securedchildactions/guarded', null) == null
+    }
+
+    private static List<String> roles(AnnotationFilterInvocationDefinition definition, String pattern, HttpMethod method) {
+        definition.getInterceptedUrl(pattern, method).configAttributes*.attribute
+    }
+
     void 'findConfigAttribute'() {
         when:
         String pattern = '/foo/**'
@@ -323,4 +380,101 @@ class MethodAnnotatedController {
 
     @Secured(value = ['ROLE_ADMIN'], httpMethod = 'PUT')
     def bar() { [results: []] }
+}
+
+class PlainActionsController {
+
+    @Action
+    def index() {}
+
+    @Action
+    def show() {}
+
+    @Action
+    static open() {}
+
+    @Action
+    protected hidden() {}
+
+    def helper() {}
+}
+
+class InheritingActionsController extends PlainActionsController {
+
+    @Action
+    def extra() {}
+}
+
+class OverridingActionsController extends PlainActionsController {
+
+    @Action
+    def index() {}
+
+    def show() {}
+}
+
+class OverloadingActionsController extends PlainActionsController {
+
+    @Action
+    def show(String id) {}
+}
+
+interface DefaultMethodActions {
+
+    @Action
+    default fromInterface() {}
+}
+
+class DefaultMethodActionsController implements DefaultMethodActions {
+
+    @Action
+    def own() {}
+}
+
+class InheritedInterfaceController extends DefaultMethodActionsController {}
+
+class OverriddenInterfaceController extends DefaultMethodActionsController {
+
+    def fromInterface() {}
+}
+
+trait ActionsTrait {
+
+    @Action
+    def fromTrait() {}
+}
+
+class TraitActionsController implements ActionsTrait {}
+
+class ActionlessController {
+
+    def helper() {}
+}
+
+class SecuredActionsController {
+
+    @Action
+    @Secured('ROLE_ADMIN')
+    def index() {}
+
+    @Action
+    @Secured(value = ['ROLE_EDITOR'], httpMethod = 'POST')
+    def save() {}
+
+    @Action
+    @Secured(closure = { true })
+    def guarded() {}
+
+    @Action
+    def open() {}
+}
+
+class SecuredChildActionsController extends SecuredActionsController {
+
+    @Action
+    @Secured('ROLE_CHILD')
+    def index() {}
+
+    @Action
+    def guarded() {}
 }

@@ -21,6 +21,7 @@ package org.grails.core
 import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.web.Action
+import org.codehaus.groovy.reflection.ClassInfo
 import spock.lang.Specification
 
 /**
@@ -80,6 +81,23 @@ class DefaultGrailsControllerClassSpec extends Specification {
 
         where:
         configScopeValue << [SINGLETON, SESSION]
+    }
+
+    void "conventions a controller does not declare are looked up without creating its metaclass"() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(ConventionFreeController)
+
+        expect:
+        controllerClass.namespace == null
+        controllerClass.defaultAction == 'index'
+        !controllerClass.hasProperty('lazyInit')
+        !controllerClass.isReadableProperty('scaffold')
+        controllerClass.getPropertyValue('lazyInit') == null
+        ClassInfo.getClassInfo(ConventionFreeController).metaClassForClass == null
+
+        and: 'a declared one is still found, static or not'
+        controllerClass.hasProperty('message')
+        new DefaultGrailsControllerClass(PrototypeController).hasProperty('scope')
     }
 
     void "an action that fails throws its own exception from a #description"() {
@@ -238,4 +256,12 @@ class DefaultGrailsControllerClassSpec extends Specification {
 trait TraitActionProvider {
     @Action
     String fromTrait() { 'trait' }
+}
+
+class ConventionFreeController {
+
+    String message
+
+    @Action
+    def index() {}
 }

@@ -19,6 +19,10 @@
 
 package org.grails.datastore.mapping.reflect
 
+import groovy.runtime.metaclass.org.grails.datastore.mapping.reflect.ConventionPropertiesMetaClass
+import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
+
 import org.codehaus.groovy.reflection.ClassInfo
 import spock.lang.Specification
 
@@ -90,6 +94,322 @@ class StaticPropertyFetcherSpec extends Specification {
         ClassInfo.getClassInfo(ChildProperties).metaClassForClass == null
     }
 
+    void 'a missing static property is answered without creating a metaclass'() {
+        given:
+        def info = ClassInfo.getClassInfo(MissingChild)
+        def parentInfo = ClassInfo.getClassInfo(MissingParent)
+        def interfaceInfo = ClassInfo.getClassInfo(MissingContract)
+        assert info.metaClassForClass == null
+
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(MissingChild, 'namespace', String) == null
+        ClassPropertyFetcher.getStaticPropertyValue(MissingChild, 'instance', String) == null
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(MissingChild, 'mapping', Closure) == []
+        ClassPropertyFetcher.getPropertyType(MissingChild, 'lazyInit') == null
+        info.metaClassForClass == null
+        parentInfo.metaClassForClass == null
+        interfaceInfo.metaClassForClass == null
+    }
+
+    void 'a missing property does not create the metaclass of an interface once the class has a metaclass'() {
+        given:
+        def fetcher = ClassPropertyFetcher.forClass(FetchedProperties)
+        assert ClassInfo.getClassInfo(FetchedProperties).metaClassForClass != null
+
+        expect:
+        fetcher.getStaticPropertyValue('missing', String) == null
+        fetcher.getStaticPropertyValue('scope', String) == 'scope'
+        ClassPropertyFetcher.getStaticPropertyValue(FetchedProperties, 'missing', String) == null
+        fetcher.getStaticPropertyValuesFromInheritanceHierarchy('missing', String) == []
+        ClassInfo.getClassInfo(FetchedContract).metaClassForClass == null
+    }
+
+    void 'a property type is found for every kind of declared property'() {
+        expect:
+        ClassPropertyFetcher.getPropertyType(type, name) == expected
+
+        where:
+        type               | name        || expected
+        TypedProperties    | 'instance'  || Integer
+        TypedProperties    | 'fixed'     || Long
+        TypedProperties    | 'computed'  || BigDecimal
+        TypedProperties    | 'active'    || boolean
+        TypedProperties    | 'writeOnly' || String
+        TypedProperties    | 'internal'  || String
+        TypedProperties    | 'constant'  || String
+        TypedProperties    | 'URL'       || URL
+        TypedProperties    | 'lower'     || String
+        TypedProperties    | 'class'     || Class
+        TypedChild         | 'instance'  || Integer
+        TypedProperties    | 'missing'   || null
+        TypedProperties    | ''          || null
+    }
+
+    void 'a static property added to a class is seen after it was missing'() {
+        given:
+        assert ClassPropertyFetcher.getStaticPropertyValue(LateProperties, 'extra', String) == null
+        assert ClassPropertyFetcher.getPropertyType(LateProperties, 'extra') == null
+
+        when:
+        LateProperties.metaClass.static.getExtra = { -> 'added' }
+
+        then:
+        ClassPropertyFetcher.getStaticPropertyValue(LateProperties, 'extra', String) == 'added'
+        ClassPropertyFetcher.getPropertyType(LateProperties, 'extra') != null
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(LateProperties)
+    }
+
+    void 'a static property added to a #kind is inherited by a class without a metaclass'() {
+        given:
+        assert ClassPropertyFetcher.getStaticPropertyValue(child, 'extra', String) == null
+
+        when:
+        customized.metaClass.static.getExtra = { -> 'inherited' }
+
+        then: 'whatever Groovy itself answers for the child'
+        def property = GroovySystem.metaClassRegistry.getMetaClass(child).getMetaProperty('extra')
+        property != null
+        ClassPropertyFetcher.getStaticPropertyValue(child, 'extra', String) == 'inherited'
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(child, 'extra', String).contains('inherited')
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(child)
+        GroovySystem.metaClassRegistry.removeMetaClass(customized)
+
+        where:
+        kind                   | child                | customized
+        'superclass'           | LateChild            | LateParent
+        'interface'            | LateImplementor      | LateContract
+        'superclass interface' | LateImplementorChild | LateParentContract
+    }
+
+    void 'a static getter dynamically replaced on a superclass is inherited while metaclasses are expandos globally'() {
+        given:
+        def registry = GroovySystem.metaClassRegistry
+        def handle = registry.metaClassCreationHandler
+        registry.metaClassCreationHandle = ExpandoMetaClassCreationHandle.instance
+
+        expect: 'an expando that nothing changed is as good as none'
+        registry.getMetaClass(ExpandoParent) instanceof ExpandoMetaClass
+        ClassPropertyFetcher.getStaticPropertyValue(ExpandoChild, 'extra', String) == null
+        ClassPropertyFetcher.getStaticPropertyValue(ExpandoChild, 'scope', String) == 'original'
+        ClassInfo.getClassInfo(ExpandoChild).metaClassForClass == null
+
+        when:
+        ExpandoParent.metaClass.static.getScope = { -> 'replacement' }
+        ExpandoParent.metaClass.static.getExtra = { -> 'added' }
+
+        then:
+        ClassPropertyFetcher.getStaticPropertyValue(ExpandoChild, 'scope', String) == 'replacement'
+        ClassPropertyFetcher.getStaticPropertyValue(ExpandoChild, 'extra', String) == 'added'
+
+        cleanup:
+        registry.removeMetaClass(ExpandoChild)
+        registry.removeMetaClass(ExpandoParent)
+        registry.metaClassCreationHandle = handle
+    }
+
+    void 'a custom metaclass creation handle is always asked'() {
+        given:
+        def registry = GroovySystem.metaClassRegistry
+        def handle = registry.metaClassCreationHandler
+        registry.metaClassCreationHandle = new AddingCreationHandle()
+
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(HandledProperties, 'scope', String) == 'convention'
+
+        cleanup:
+        registry.metaClassCreationHandle = handle
+        registry.removeMetaClass(HandledProperties)
+    }
+
+    void 'a metaclass found by the Groovy naming convention is always asked'() {
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(ConventionProperties, 'scope', String) == 'convention'
+        ClassPropertyFetcher.getStaticPropertyValue(ConventionProperties, 'missing', String) == null
+    }
+
+    void 'a property added by an extension module is found'() {
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'extended', String) == 'static extension'
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, 'extended', String).contains('static extension')
+        ClassPropertyFetcher.getPropertyType(type, 'extended') == String
+        ClassPropertyFetcher.getPropertyType(type, 'extendedInstance') == Integer
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'extendedInstance', Integer) == null
+
+        where:
+        type << [ExtendedProperties, ExtendedChild]
+    }
+
+    void 'static members that are not public properties keep the answer Groovy gives'() {
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(type, name, Object) == expected
+        ClassPropertyFetcher.getStaticPropertyValue(type, name, Object) ==
+                GroovySystem.metaClassRegistry.getMetaClass(type).getMetaProperty(name)?.getProperty(type)
+
+        where:
+        type           | name            || expected
+        VisibleParent  | 'privateField'  || 'private'
+        VisibleParent  | 'guardedField'  || 'protected'
+        VisibleParent  | 'packageField'  || 'package'
+        VisibleParent  | 'guardedGetter' || 'protected getter'
+        VisibleChild   | 'privateField'  || null
+        VisibleChild   | 'guardedField'  || 'protected'
+        VisibleChild   | 'packageField'  || 'package'
+        VisibleChild   | 'constant'      || 'constant'
+        VisibleChild   | 'lower'         || 'lower case accessor'
+    }
+
+    void 'a static trait property is read from the class that implements the trait'() {
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(TraitChild, 'missing', String) == null
+        ClassInfo.getClassInfo(TraitChild).metaClassForClass == null
+
+        and: 'reading the value initializes the class, for which the trait itself needs a metaclass'
+        ClassPropertyFetcher.getStaticPropertyValue(TraitProperties, 'fromTrait', String) == 'trait'
+        ClassPropertyFetcher.getStaticPropertyValue(TraitChild, 'fromTrait', String) == 'trait'
+    }
+
+    void 'hierarchy reads give the same values before and after Groovy creates the metaclasses'() {
+        when:
+        def cold = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, name, Object)
+        def untouched = ClassInfo.getClassInfo(type).metaClassForClass == null
+        GroovySystem.metaClassRegistry.getMetaClass(type)
+        GroovySystem.metaClassRegistry.getMetaClass(type.superclass)
+        def warm = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, name, Object)
+
+        then:
+        cold == expected
+        warm == expected
+        untouched == reflective
+
+        where:
+        type              | name       || expected                | reflective
+        HierarchyInherits | 'getter'   || ['getter', 'getter']    | true
+        HierarchyMissing  | 'missing'  || []                      | true
+        HierarchyOwn      | 'property' || ['base', 'own']         | true
+        HierarchyGap      | 'property' || ['base', 'base']        | true
+        HierarchyConstant | 'property' || ['base', 'constant']    | false
+        HierarchyOpen     | 'open'     || ['open', 'open']        | false
+    }
+
+    static class MissingParent implements MissingContract {}
+
+    static class MissingChild extends MissingParent {
+        String instance
+        static String present = 'present'
+    }
+
+    interface MissingContract {}
+
+    interface FetchedContract {}
+
+    static class FetchedProperties implements FetchedContract {
+        static String scope = 'scope'
+    }
+
+    interface TypedContract {
+        String constant = 'constant'
+    }
+
+    static class TypedProperties implements TypedContract {
+        private static String internal = 'internal'
+        public final Long fixed = 1L
+        Integer instance
+        BigDecimal getComputed() { 1.0 }
+        boolean isActive() { true }
+        void setWriteOnly(String value) {}
+        URL getURL() { null }
+        String getlower() { 'lower' }
+    }
+
+    static class TypedChild extends TypedProperties {}
+
+    static class LateProperties {}
+
+    static class LateParent {}
+
+    static class LateChild extends LateParent {}
+
+    interface LateContract {}
+
+    static class LateImplementor implements LateContract {}
+
+    interface LateParentContract {}
+
+    static class LateImplementorParent implements LateParentContract {}
+
+    static class LateImplementorChild extends LateImplementorParent {}
+
+    static class ExpandoParent {
+        static String getScope() { 'original' }
+    }
+
+    static class ExpandoChild extends ExpandoParent {}
+
+    static class HandledProperties {}
+
+    @CompileStatic
+    static class AddingCreationHandle extends MetaClassRegistry.MetaClassCreationHandle {
+        @Override
+        protected MetaClass createNormalMetaClass(Class theClass, MetaClassRegistry registry) {
+            if (theClass !== HandledProperties) {
+                return new MetaClassImpl(registry, theClass)
+            }
+            new ConventionPropertiesMetaClass(new MetaClassImpl(registry, theClass))
+        }
+    }
+
+    static class ConventionSource {
+        static String getScope() { 'convention' }
+    }
+
+    static class ExtendedChild extends ExtendedProperties {}
+
+    interface VisibleContract {
+        String constant = 'constant'
+    }
+
+    static class VisibleParent implements VisibleContract {
+        private static String privateField = 'private'
+        protected static String guardedField = 'protected'
+        @PackageScope static String packageField = 'package'
+        protected static String getGuardedGetter() { 'protected getter' }
+        static String getlower() { 'lower case accessor' }
+    }
+
+    static class VisibleChild extends VisibleParent {}
+
+    static class TraitProperties implements StaticTrait {}
+
+    static class TraitChild extends TraitProperties {}
+
+    static class HierarchyBase {
+        public static String open = 'open'
+        static String property = 'base'
+        static String getGetter() { 'getter' }
+    }
+
+    static class HierarchyInherits extends HierarchyBase {}
+
+    static class HierarchyMissing extends HierarchyBase {}
+
+    static class HierarchyGap extends HierarchyBase {}
+
+    static class HierarchyOpen extends HierarchyBase {}
+
+    static class HierarchyOwn extends HierarchyBase {
+        static String property = 'own'
+    }
+
+    interface HierarchyContract {
+        String property = 'constant'
+    }
+
+    static class HierarchyConstant extends HierarchyBase implements HierarchyContract {}
+
     static class ParentProperties {
         static String inherited = 'parent'
     }
@@ -132,5 +452,28 @@ class StaticPropertyFetcherSpec extends Specification {
     static class ChildProperties extends BaseProperties {
         static List labels = ['child']
         static List getLabels() { ['getter'] }
+    }
+}
+
+trait StaticTrait {
+
+    static String fromTrait = 'trait'
+}
+
+class ConventionProperties {}
+
+class ExtendedProperties {}
+
+class StaticPropertyExtension {
+
+    static String getExtended(ExtendedProperties self) {
+        'static extension'
+    }
+}
+
+class InstancePropertyExtension {
+
+    static Integer getExtendedInstance(ExtendedProperties self) {
+        1
     }
 }

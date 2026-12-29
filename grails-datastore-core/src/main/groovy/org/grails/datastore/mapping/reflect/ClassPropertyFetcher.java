@@ -35,7 +35,6 @@ import java.util.Set;
 import groovy.lang.GroovySystem;
 import groovy.lang.MetaBeanProperty;
 import groovy.lang.MetaClass;
-import groovy.lang.MetaClassImpl;
 import groovy.lang.MetaMethod;
 import groovy.lang.MetaProperty;
 import org.codehaus.groovy.reflection.CachedClass;
@@ -163,6 +162,11 @@ public class ClassPropertyFetcher {
 
     public Object getPropertyValue(String name) {
         MetaClass theMetaClass = this.theMetaClass;
+        // A miss makes the MetaClass look at, and create, the MetaClass of every supertype
+        if (theMetaClass == classInfo.getMetaClassForClass() && MissingProperties.hasStockMetaClass(clazz) &&
+                MissingProperties.isStaticPropertyMissing(clazz, name)) {
+            return null;
+        }
         return getStaticPropertyValue(theMetaClass, name);
     }
 
@@ -189,36 +193,25 @@ public class ClassPropertyFetcher {
 
     public static <T> T getStaticPropertyValue(Class clazz, String name, Class<T> requiredType) {
         ClassInfo info = ClassInfo.getClassInfo(clazz);
-        // This lookup, unlike getMetaClass(), never creates a MetaClass. Always honor one
-        // already installed, including a plugin's replacement of a real static getter.
-        MetaClass existing = info.getMetaClassForClass();
-        if (existing != null) {
-            return returnOnlyIfInstanceOf(getStaticPropertyValue(existing, name), requiredType);
-        }
-        if (hasCustomParentMetaClass(clazz)) {
-            return returnOnlyIfInstanceOf(getStaticPropertyValue(info.getMetaClass(), name), requiredType);
-        }
-        Method getter = staticGetter(clazz, name);
-        if (getter != null && getter.trySetAccessible()) {
-            return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.invokeMethod(getter, null), requiredType);
-        }
-        Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
-        if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) && field.trySetAccessible()) {
-            return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.getField(field, null), requiredType);
-        }
-        return returnOnlyIfInstanceOf(getStaticPropertyValue(info.getMetaClass(), name), requiredType);
-    }
-
-    // Groovy can inherit a dynamic replacement of a parent's real static getter even
-    // before the subclass has a MetaClass of its own.
-    private static boolean hasCustomParentMetaClass(Class<?> clazz) {
-        for (Class<?> parent = clazz.getSuperclass(); parent != null && parent != Object.class; parent = parent.getSuperclass()) {
-            MetaClass installed = ClassInfo.getClassInfo(parent).getMetaClassForClass();
-            if (installed != null && installed.getClass() != MetaClassImpl.class) {
-                return true;
+        if (MissingProperties.hasStockMetaClass(clazz)) {
+            if (MissingProperties.isStaticPropertyMissing(clazz, name)) {
+                return null;
+            }
+            // This lookup, unlike getMetaClass(), never creates a MetaClass
+            if (info.getMetaClassForClass() == null) {
+                Method getter = staticGetter(clazz, name);
+                if (getter != null && getter.trySetAccessible()) {
+                    return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.invokeMethod(getter, null), requiredType);
+                }
+                Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
+                if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) && field.trySetAccessible()) {
+                    return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.getField(field, null), requiredType);
+                }
             }
         }
-        return false;
+        // Always honor an installed MetaClass, including a plugin's replacement of a real static getter, on the
+        // class or on a supertype: Groovy inherits it even before the subclass has a MetaClass of its own.
+        return returnOnlyIfInstanceOf(getStaticPropertyValue(info.getMetaClass(), name), requiredType);
     }
 
     private static Method staticGetter(Class<?> clazz, String name) {
@@ -269,17 +262,28 @@ public class ClassPropertyFetcher {
         List<T> values = new ArrayList<>(hierarchy.size());
         for (ClassInfo current : hierarchy) {
             if (current.getCachedClass().isInterface()) continue;
-            if (current.getMetaClassForClass() == null && !hasCustomParentMetaClass(current.getTheClass())) {
-                // Hierarchy reads prefer the backing field even when a getter is present.
-                Class<?> owner = current.getTheClass();
-                Field field = org.springframework.util.ReflectionUtils.findField(owner, name);
-                if (field != null && field.getDeclaringClass() == owner && Modifier.isStatic(field.getModifiers()) &&
-                        (field.getType() == Object.class || c.isAssignableFrom(field.getType())) && field.trySetAccessible()) {
-                    Object value = org.springframework.util.ReflectionUtils.getField(field, null);
-                    if (c.isInstance(value)) {
-                        values.add(c.cast(value));
-                    }
+            Class<?> owner = current.getTheClass();
+            if (MissingProperties.hasStockMetaClass(owner)) {
+                if (MissingProperties.isStaticPropertyMissing(owner, name)) {
                     continue;
+                }
+                if (current.getMetaClassForClass() == null) {
+                    // Hierarchy reads prefer the backing field even when a getter is present.
+                    Field field = org.springframework.util.ReflectionUtils.findField(owner, name);
+                    if (field != null && field.getDeclaringClass() == owner && Modifier.isStatic(field.getModifiers()) &&
+                            isReadableAs(field.getType(), c) && field.trySetAccessible()) {
+                        addIfInstanceOf(values, org.springframework.util.ReflectionUtils.getField(field, null), c);
+                        continue;
+                    }
+                    // The private backing field of a superclass property is not visible here, only its getter is
+                    if ((field == null || (field.getDeclaringClass() != owner && Modifier.isPrivate(field.getModifiers()))) &&
+                            !hasInterfaceConstant(hierarchy, name)) {
+                        Method getter = staticGetter(owner, name);
+                        if (getter != null && isReadableAs(getter.getReturnType(), c) && getter.trySetAccessible()) {
+                            addIfInstanceOf(values, org.springframework.util.ReflectionUtils.invokeMethod(getter, null), c);
+                            continue;
+                        }
+                    }
                 }
             }
             MetaProperty metaProperty = current.getMetaClass().getMetaProperty(name);
@@ -325,6 +329,25 @@ public class ClassPropertyFetcher {
         }
         Collections.reverse(values);
         return values;
+    }
+
+    private static boolean isReadableAs(Class<?> declaredType, Class<?> requiredType) {
+        return declaredType == Object.class || requiredType.isAssignableFrom(declaredType);
+    }
+
+    private static <T> void addIfInstanceOf(List<T> values, Object value, Class<T> type) {
+        if (type.isInstance(value)) {
+            values.add(type.cast(value));
+        }
+    }
+
+    private static boolean hasInterfaceConstant(Collection<ClassInfo> hierarchy, String name) {
+        for (ClassInfo info : hierarchy) {
+            if (info.getCachedClass().isInterface() && !MissingProperties.isStaticPropertyMissing(info.getTheClass(), name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public <T> T getPropertyValue(String name, Class<T> c) {
@@ -476,6 +499,9 @@ public class ClassPropertyFetcher {
     }
 
     public static Class<?> getPropertyType(Class<?> cls, String propertyName) {
+        if (MissingProperties.hasStockMetaClass(cls) && MissingProperties.isPropertyMissing(cls, propertyName)) {
+            return null;
+        }
         MetaProperty metaProperty = GroovySystem.getMetaClassRegistry().getMetaClass(cls).getMetaProperty(propertyName);
         if (metaProperty != null) {
             return metaProperty.getType();

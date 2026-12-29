@@ -23,6 +23,7 @@ import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Constructor
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
@@ -74,6 +75,8 @@ import org.grails.web.util.WebUtils
 class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefinition implements ServletContextAware {
 
     protected static String SLASH = '/'
+
+    private static final ActionMethods ACTIONS = new ActionMethods()
 
     protected UrlMappingsHolder urlMappingsHolder
 
@@ -497,7 +500,75 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
     }
 
     protected Collection<Method> findActions(Class<?> clazz) {
-        return clazz.methods.findAll { it.getAnnotation(Action) != null }
+        new ArrayList<Method>(ACTIONS.get(clazz))
+    }
+
+    /**
+     * The public action methods of a controller, as <code>Class.getMethods()</code> would list them. They are read for
+     * the roles and again for the closures, and that list also holds every method of the traits, GroovyObject and Object.
+     */
+    private static class ActionMethods extends ClassValue<List<Method>> {
+
+        private static final InterfaceActions INTERFACE_ACTIONS = new InterfaceActions()
+
+        @Override
+        protected List<Method> computeValue(Class<?> clazz) {
+            List<Class<?>> types = []
+            for (Class<?> type = clazz; type != null && type != Object; type = type.superclass) {
+                types << type
+                for (Class<?> declared in type.interfaces) {
+                    if (INTERFACE_ACTIONS.get(declared)) {
+                        // Which interface methods a class inherits is for the JDK to resolve
+                        return annotated(clazz.methods)
+                    }
+                }
+            }
+
+            List<Method> actions = []
+            List<Method[]> subclassMethods = []
+            for (Class<?> type in types) {
+                Method[] declared = type.declaredMethods
+                for (Method method in annotated(declared)) {
+                    if (Modifier.isPublic(method.modifiers) && !isOverridden(method, subclassMethods)) {
+                        actions << method
+                    }
+                }
+                subclassMethods << declared
+            }
+            actions
+        }
+
+        // An override hides the inherited method even when it is not an action itself
+        private static boolean isOverridden(Method method, List<Method[]> subclassMethods) {
+            for (Method[] declared in subclassMethods) {
+                for (Method candidate in declared) {
+                    if (candidate.name == method.name && Modifier.isPublic(candidate.modifiers) &&
+                            candidate.returnType == method.returnType && Arrays.equals(candidate.parameterTypes, method.parameterTypes)) {
+                        return true
+                    }
+                }
+            }
+            false
+        }
+
+        static List<Method> annotated(Method[] methods) {
+            List<Method> actions = []
+            for (Method method in methods) {
+                if (method.getAnnotation(Action) != null) {
+                    actions << method
+                }
+            }
+            actions
+        }
+    }
+
+    /** Whether an interface, usually a trait shared by many controllers, declares or inherits an action. */
+    private static class InterfaceActions extends ClassValue<Boolean> {
+
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            !ActionMethods.annotated(type.methods).empty
+        }
     }
 
     protected Class<?> findClosureClass(PluginSecured annotation) {
