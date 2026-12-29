@@ -64,10 +64,12 @@ import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.event.SmartApplicationListener;
 
 import org.grails.datastore.gorm.events.AutoTimestampEventListener;
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher;
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher;
+import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher;
 import org.grails.datastore.gorm.events.ListenerAwareEventPublisher;
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable;
 import org.grails.datastore.mapping.engine.EntityAccess;
@@ -79,6 +81,7 @@ import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.orm.hibernate.HibernateDatastore;
 import org.grails.orm.hibernate.event.listener.HibernateEventListener;
+import org.grails.orm.hibernate.multitenancy.MultiTenantEventListener;
 
 /**
  * Listens for Hibernate events and publishes corresponding Datastore events.
@@ -391,6 +394,15 @@ public class ClosureEventTriggeringInterceptor
 
     private boolean hasLoadEventListener(
             ListenerAwareEventPublisher publisher, boolean preLoad, Object entity, EntityPersister persister) {
+        // Standalone dispatch checks smart listeners on every event. Only the built-in classes have known fixed
+        // filters. For any other smart listener, leave the decision to dispatch, even if it would decline this load.
+        if (publisher instanceof DefaultApplicationEventPublisher standalone &&
+                standalone.hasRegisteredListener(listener -> listener instanceof SmartApplicationListener &&
+                        listener.getClass() != AutoTimestampEventListener.class &&
+                        listener.getClass() != MultiTenantEventListener.class &&
+                        listener.getClass() != HibernateEventListener.class)) {
+            return true;
+        }
         PersistentEntity persistentEntity = resolvePersistentEntity(Hibernate.getClass(entity));
         AbstractPersistenceEvent probe = preLoad ?
                 new org.grails.datastore.mapping.engine.event.PreLoadEvent(

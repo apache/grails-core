@@ -214,6 +214,23 @@ class DefaultApplicationEventPublisherSpec extends Specification {
         !publisher.hasListener(event, { false })
     }
 
+    void 'registered listeners include smart listeners regardless of their current eligibility'() {
+        given:
+        SmartApplicationListener listener = Mock(SmartApplicationListener)
+
+        expect:
+        !publisher.hasRegisteredListener { true }
+
+        when:
+        publisher.addApplicationListener(listener)
+
+        then:
+        publisher.hasRegisteredListener { it.is(listener) }
+        !publisher.hasRegisteredListener { false }
+        0 * listener.supportsEventType(_)
+        0 * listener.supportsSourceType(_)
+    }
+
     void "the listener state changes when a listener is added"() {
         given:
         def state = publisher.listenerState

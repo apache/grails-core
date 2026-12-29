@@ -88,6 +88,20 @@ class DefaultApplicationEventPublisher implements ConfigurableApplicationEventPu
     }
 
     /**
+     * Tests the registered listeners without consulting their event or source filters, which may change between events.
+     *
+     * @since 10.0
+     */
+    boolean hasRegisteredListener(Predicate<? super ApplicationListener<?>> predicate) {
+        for (listener in applicationListeners) {
+            if (predicate.test((ApplicationListener<?>) listener)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
      * @since 10.0
      */
     @Override

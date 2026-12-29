@@ -26,6 +26,7 @@ import org.springframework.context.ApplicationListener
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.event.ContextRefreshedEvent
 import org.springframework.context.event.EventListener
+import org.springframework.context.event.SmartApplicationListener
 import org.springframework.core.ResolvableType
 
 import grails.gorm.annotation.Entity
@@ -88,6 +89,28 @@ class LoadEventPublicationSpec extends Specification {
         then:
         loaded.calls == ['afterLoad']
         loadEvents() == [PostLoadEvent]
+    }
+
+    void 'inherited load callbacks rebuild transient state once per hydration'() {
+        given:
+        startWithGormMulticaster()
+        Long id = RevisedBook.withTransaction {
+            new RevisedBook(name: 'second').save(flush: true, failOnError: true).id
+        }
+
+        when:
+        def first = RevisedBook.withNewSession {
+            def loaded = RevisedBook.get(id)
+            assert RevisedBook.get(id).is(loaded)
+            loaded
+        }
+        def second = RevisedBook.withNewSession { RevisedBook.get(id) }
+
+        then:
+        !first.is(second)
+        first.calls == ['afterLoad', 'second']
+        second.calls == ['afterLoad', 'second']
+        !first.calls.is(second.calls)
     }
 
     void "each datasource decides by the callbacks and listeners of its own events"() {
@@ -203,6 +226,51 @@ class LoadEventPublicationSpec extends Specification {
         received.findAll { it in [PreLoadEvent, PostLoadEvent] } == [PreLoadEvent, PostLoadEvent]
     }
 
+    void 'a standalone listener can change #filter between loads starting enabled = #initiallyEnabled'() {
+        given:
+        def publisher = new DefaultApplicationEventPublisher()
+        datastore = createDatastore(publisher)
+        Long id = savePlain()
+        boolean enabled = initiallyEnabled
+        boolean toggleEventType = filter == 'supportsEventType'
+        def received = []
+        publisher.addApplicationListener(new SmartApplicationListener() {
+            @Override
+            boolean supportsEventType(Class<? extends ApplicationEvent> eventType) {
+                eventType == PostLoadEvent && (!toggleEventType || enabled)
+            }
+
+            @Override
+            boolean supportsSourceType(Class<?> sourceType) {
+                toggleEventType || enabled
+            }
+
+            @Override
+            void onApplicationEvent(ApplicationEvent event) {
+                received << event.entityObject
+            }
+        })
+
+        when:
+        def deliveries = (1..4).collect {
+            received.clear()
+            def loaded = loadPlain(id)
+            assert received.every { it.is(loaded) }
+            enabled = !enabled
+            received.size()
+        }
+
+        then:
+        deliveries == expected
+
+        where:
+        filter               | initiallyEnabled || expected
+        'supportsEventType'  | false            || [0, 1, 0, 1]
+        'supportsEventType'  | true             || [1, 0, 1, 0]
+        'supportsSourceType' | false            || [0, 1, 0, 1]
+        'supportsSourceType' | true             || [1, 0, 1, 0]
+    }
+
     private void startWithGormMulticaster() {
         List<Class> events = published
         context.registerBean('applicationEventMulticaster', GormApplicationEventMulticaster, {
@@ -217,7 +285,7 @@ class LoadEventPublicationSpec extends Specification {
                 'dataSource.url': "jdbc:h2:mem:loadEvents${UUID.randomUUID()};LOCK_TIMEOUT=10000",
                 'dataSources.secondary.url': "jdbc:h2:mem:loadEventsSecondary${UUID.randomUUID()};LOCK_TIMEOUT=10000",
                 'hibernate.hbm2ddl.auto': 'create-drop'),
-                publisher, LoadPlainBook, LoadCallbackBook, AfterLoadBook, LoadSecondaryBook)
+                publisher, LoadPlainBook, LoadCallbackBook, AfterLoadBook, RevisedBook, LoadSecondaryBook)
     }
 
     private Long savePlain() {
@@ -288,6 +356,15 @@ class AfterLoadBook {
 
     def afterLoad() {
         calls << 'afterLoad'
+    }
+}
+
+@Entity
+class RevisedBook extends AfterLoadBook {
+    @Override
+    def afterLoad() {
+        super.afterLoad()
+        calls << name
     }
 }
 

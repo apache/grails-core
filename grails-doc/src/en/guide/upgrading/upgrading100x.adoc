@@ -136,4 +136,5 @@ An application that defines its own `applicationEventMulticaster` bean keeps it,
 Two things behave differently:
 
 * Spring remembers which listeners receive a type of event until a listener is added or removed. A `SmartApplicationListener` whose `supportsEventType` or `supportsSourceType` answer changes while the application runs may therefore not see the change for load events. Decide in `onApplicationEvent` instead.
+  A standalone `HibernateDatastore` using its default publisher checks listener eligibility on each load, so the listener can change its answer without registering again.
 * An application context class that overrides `publishEvent` to observe every event no longer sees the load events that no listener receives.

@@ -28,7 +28,8 @@ import org.springframework.context.ApplicationListener;
  * skip creating it when nothing would act on it.
  * <p>
  * A caller reads {@link #getListenerState()} first. While it is {@code null} the listeners are unknown and every event
- * has to be published. Otherwise the answer of {@link #hasListener} holds for as long as the same state is returned.
+ * has to be published. Otherwise the same state identifies the same registered listeners. A caller may cache the
+ * answer of {@link #hasListener} only if those listeners' event and source filters are stable.
  *
  * @since 10.0
  */
