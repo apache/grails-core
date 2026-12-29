@@ -810,6 +810,30 @@ class JsonMapperRenderingSpec extends Specification {
         context.close()
     }
 
+    void 'null map entries follow the application mapper unless legacy is enabled with #settings'() {
+        given:
+        initialize(settings, applicationContext {
+            it.registerBean(JsonMapper, {
+                JsonMapper.builder().changeDefaultPropertyInclusion { inclusion ->
+                    inclusion.withContentInclusion(JsonInclude.Include.NON_NULL)
+                }.build()
+            })
+        })
+        JSON.registerObjectMarshaller(NamedMapperBean) { NamedMapperBean bean ->
+            [id: 1, title: bean.firstName]
+        }
+
+        expect:
+        new JSON([note: null, book: [id: 1, title: null]]).toString() == expected
+        new JSON([note: null, book: new NamedMapperBean()]).toString() == expected
+
+        where:
+        settings                                 || expected
+        [:]                                      || '{"book":{"id":1}}'
+        ['grails.converters.json.legacy': false] || '{"book":{"id":1}}'
+        ['grails.converters.json.legacy': true]  || '{"note":null,"book":{"id":1,"title":null}}'
+    }
+
     void 'a registered marshaller is selected once for each bean in a list'() {
         given:
         def selected = []
