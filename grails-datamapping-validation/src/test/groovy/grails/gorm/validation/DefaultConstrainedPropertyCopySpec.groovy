@@ -95,8 +95,24 @@ class DefaultConstrainedPropertyCopySpec extends Specification {
         original.metaConstraints == [bindable: false]
         original.order == 3
     }
+
+    void 'a copy keeps an inList range, which matches numbers regardless of their scale'() {
+        given:
+        def range = 1.0..3.0
+        def property = new DefaultConstrainedProperty(CopiedThing, 'price', BigDecimal, new DefaultConstraintRegistry())
+        property.applyConstraint('inList', range)
+
+        when:
+        def copy = property.copy()
+
+        then:
+        copy.inList.is(range)
+        copy.inList.contains(2.00)
+        !copy.inList.contains(4.00)
+    }
 }
 
 class CopiedThing {
     String name
+    BigDecimal price
 }

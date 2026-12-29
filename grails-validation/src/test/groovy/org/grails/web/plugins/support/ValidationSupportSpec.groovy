@@ -200,6 +200,24 @@ class ValidationSupportSpec extends Specification {
         errors.getFieldError('letter').arguments[3] instanceof ObjectRange
     }
 
+    void 'reading an inList range does not change the result of validation'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def price = ValidationSupport.getConstrainedPropertiesForClass(PricedCommand).price
+
+        expect: 'a number in the range is valid whatever its scale'
+        priceErrors(price, 2.00).errorCount == 0
+        priceErrors(price, 4.00).getFieldError('price').code == 'not.inList'
+
+        when:
+        def inList = price.inList
+
+        then:
+        priceErrors(price, 2.00).errorCount == 0
+        priceErrors(price, 4.00).getFieldError('price').code == 'not.inList'
+        inList instanceof NumberRange
+    }
+
     void 'a caller cannot change the constraints of others through #description'() {
         given:
         useApplicationContext(new DefaultConstraintEvaluator())
@@ -393,6 +411,13 @@ class ValidationSupportSpec extends Specification {
         ValidationSupport.validateInstance(new Object())
     }
 
+    private static Errors priceErrors(Constrained constrained, BigDecimal price) {
+        def command = new PricedCommand(price: price)
+        def errors = new ValidationErrors(command)
+        constrained.validate(command, command.price, errors)
+        errors
+    }
+
     private void useApplicationContext(ConstraintsEvaluator evaluator) {
         def context = new GenericApplicationContext()
         context.refresh()
@@ -476,6 +501,15 @@ class MutableValuesCommand {
         name maxSize: 5, format: 'declared', order: 3, inList: ['a', 'b'], bindable: false
         letter inList: 'a'..'b'
         site url: true
+    }
+}
+
+class PricedCommand {
+
+    BigDecimal price
+
+    static constraints = {
+        price inList: 1.0..3.0
     }
 }
 
