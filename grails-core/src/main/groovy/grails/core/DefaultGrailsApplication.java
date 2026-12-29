@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -97,6 +98,9 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
     protected static final Pattern GETCLASSESMETH_PATTERN = Pattern.compile("(get)(\\w+)(Classes)");
     protected static final Pattern ISCLASS_PATTERN = Pattern.compile("(is)(\\w+)(Class)");
     protected static final Pattern GETCLASS_PATTERN = Pattern.compile("(get)(\\w+)Class");
+
+    // the artefact type each xxxClasses property name stands for, which depends on the name alone
+    private static final Map<String, String> ARTEFACT_TYPES_BY_PROPERTY_NAME = new ConcurrentHashMap<>();
 
     protected Class<?>[] allClasses = new Class[0];
     protected static Log log = LogFactory.getLog(DefaultGrailsApplication.class);
@@ -715,17 +719,32 @@ public class DefaultGrailsApplication extends AbstractGrailsApplication implemen
      */
     @Override
     public Object getProperty(String propertyName) {
-        // look for getXXXXClasses
-        final Matcher match = GETCLASSESPROP_PATTERN.matcher(propertyName);
-        // find match
-        match.find();
-        if (match.matches()) {
-            String artefactName = GrailsNameUtils.getClassNameRepresentation(match.group(1));
-            if (artefactHandlersByName.containsKey(artefactName)) {
-                return getArtefacts(artefactName);
+        // look for getXXXXClasses, without matching every other property, such as config, against a pattern
+        if (propertyName.endsWith("Classes")) {
+            String artefactType = getArtefactTypeForProperty(propertyName);
+            if (artefactType != null) {
+                return getArtefacts(artefactType);
             }
         }
         return super.getProperty(propertyName);
+    }
+
+    private String getArtefactTypeForProperty(String propertyName) {
+        String artefactType = ARTEFACT_TYPES_BY_PROPERTY_NAME.get(propertyName);
+        if (artefactType == null) {
+            Matcher match = GETCLASSESPROP_PATTERN.matcher(propertyName);
+            if (!match.matches()) {
+                return null;
+            }
+            artefactType = GrailsNameUtils.getClassNameRepresentation(match.group(1));
+            if (!artefactHandlersByName.containsKey(artefactType)) {
+                return null;
+            }
+            ARTEFACT_TYPES_BY_PROPERTY_NAME.put(propertyName, artefactType);
+            return artefactType;
+        }
+        // handlers differ between applications and can be cleared, so they are asked every time
+        return artefactHandlersByName.containsKey(artefactType) ? artefactType : null;
     }
 
     public void initialise() {

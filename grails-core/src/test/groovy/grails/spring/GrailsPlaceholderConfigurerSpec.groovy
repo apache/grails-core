@@ -25,6 +25,7 @@ import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.spring.context.support.GrailsPlaceholderConfigurer
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.support.BeanDefinitionBuilder
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.convert.ApplicationConversionService
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.context.annotation.Bean
@@ -38,6 +39,8 @@ import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.ByteArrayResource
 import spock.lang.Issue
 import spock.lang.Specification
+
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * @author Graeme Rocher
@@ -293,6 +296,175 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
     }
 
+    void "a placeholder resolved again is not bound again, with the configurationProperties source #description"() {
+        given:
+        def source = new CountingPropertySource(['app.names[0]': 'first', 'app.names[1]': 'second'])
+        def runner = contextRunner(load('app.other: value'))
+                .withInitializer { context ->
+                    context.environment.propertySources.addFirst(source)
+                    if (attached) {
+                        // as SpringApplication attaches it
+                        ConfigurationPropertySources.attach(context.environment)
+                    }
+                }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            def beanFactory = context.beanFactory
+            assert beanFactory.resolveEmbeddedValue('${app.names}') == 'first,second'
+            assert beanFactory.resolveEmbeddedValue('${app.missing}') == '${app.missing}'
+            assert beanFactory.resolveEmbeddedValue('${app.missing:none}') == 'none'
+            assert source.reads('app.names[0]') > 0
+            assert source.reads('app.missing[0]') > 0
+
+            source.forgetReads()
+            3.times {
+                assert beanFactory.resolveEmbeddedValue('${app.names}') == 'first,second'
+                assert beanFactory.resolveEmbeddedValue('${app.missing}') == '${app.missing}'
+                assert beanFactory.resolveEmbeddedValue('${app.missing:none}') == 'none'
+            }
+            assert source.reads('app.names[0]') == 0
+            assert source.reads('app.missing[0]') == 0
+        }
+
+        where:
+        description    | attached
+        'attached'     | true
+        'not attached' | false
+    }
+
+    void "a placeholder resolved again follows changes to the property sources"() {
+        given:
+        def runner = contextRunner(load('app.other: value'))
+                .withInitializer { context -> ConfigurationPropertySources.attach(context.environment) }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            def sources = context.environment.propertySources
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'none'
+
+            // added
+            sources.addLast(load('app.names: [low]', 'low'))
+            assert names() == 'low'
+
+            // added ahead of another, with as many keys
+            sources.addFirst(load('app.names: [high]', 'high'))
+            assert names() == 'high'
+
+            // replaced by one of the same name, with as many keys
+            sources.replace('high', load('app.names: [replaced]', 'high'))
+            assert names() == 'replaced'
+
+            // moved
+            def moved = sources.remove('low')
+            sources.addFirst(moved)
+            assert names() == 'low'
+
+            // removed
+            sources.remove('low')
+            assert names() == 'replaced'
+            sources.remove('high')
+            assert names() == 'none'
+        }
+    }
+
+    void "a placeholder resolved again follows keys added to and removed from a source backed by a map"() {
+        given:
+        Map<String, Object> configuration = ['app.other': 'value']
+        def runner = contextRunner(load('app.unrelated: value'))
+                .withInitializer { context ->
+                    context.environment.propertySources.addFirst(new MapPropertySource('mutable', configuration))
+                    ConfigurationPropertySources.attach(context.environment)
+                }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'none'
+
+            configuration['app.names[0]'] = 'first'
+            assert names() == 'first'
+
+            configuration['app.names[1]'] = 'second'
+            assert names() == 'first,second'
+
+            configuration.remove('app.names[1]')
+            assert names() == 'first'
+
+            configuration.remove('app.names[0]')
+            assert names() == 'none'
+        }
+    }
+
+    void "the placeholders in the elements of a list are resolved anew each time"() {
+        given:
+        Map<String, Object> configuration = ['app.origin': 'https://first.example.com']
+        def runner = contextRunner(load('app.origins: ["${app.origin}"]'))
+                .withInitializer { context ->
+                    context.environment.propertySources.addFirst(new MapPropertySource('mutable', configuration))
+                }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            assert context.beanFactory.resolveEmbeddedValue('${app.origins}') == 'https://first.example.com'
+
+            configuration['app.origin'] = 'https://second.example.com'
+            assert context.beanFactory.resolveEmbeddedValue('${app.origins}') == 'https://second.example.com'
+        }
+    }
+
+    void "a value set under the name of a list after the list was read is used instead of the list"() {
+        given:
+        def runner = contextRunner(load('app.names: [first, second]'))
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            assert context.beanFactory.resolveEmbeddedValue('${app.names}') == 'first,second'
+
+            context.environment.propertySources.addLast(new MapPropertySource('lower', ['app.names': 'single']))
+            assert context.beanFactory.resolveEmbeddedValue('${app.names}') == 'single'
+        }
+    }
+
+    void "relaxed names and lists of objects resolve the same way each time"() {
+        given:
+        def runner = contextRunner(load('app.allowed-origins: [first, second]\napp.items: [{name: first}]'))
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            def beanFactory = context.beanFactory
+            2.times {
+                assert beanFactory.resolveEmbeddedValue('${app.allowedOrigins}') == 'first,second'
+                assert beanFactory.resolveEmbeddedValue('${app.allowed-origins}') == 'first,second'
+                assert beanFactory.resolveEmbeddedValue('${app.items}') == '${app.items}'
+                assert beanFactory.resolveEmbeddedValue('${app.items:none}') == 'none'
+            }
+        }
+    }
+
+    void "placeholders still resolve after more names than are remembered"() {
+        given:
+        def runner = contextRunner(load('app.names: [first, second]'))
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            def beanFactory = context.beanFactory
+            3000.times {
+                assert beanFactory.resolveEmbeddedValue('${app.missing' + it + ':none}') == 'none'
+            }
+            assert beanFactory.resolveEmbeddedValue('${app.names}') == 'first,second'
+            assert beanFactory.resolveEmbeddedValue('${app.missing2999:other}') == 'other'
+        }
+    }
+
     private static ApplicationContextRunner contextRunner(NavigableMapPropertySource configuration) {
         new ApplicationContextRunner()
                 .withInitializer { context ->
@@ -374,4 +546,27 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
 }
 class TestBean {
     String name
+}
+
+class CountingPropertySource extends MapPropertySource {
+
+    private final Map<String, Integer> readsByName = new ConcurrentHashMap<>()
+
+    CountingPropertySource(Map<String, Object> source) {
+        super('counting', source)
+    }
+
+    @Override
+    Object getProperty(String name) {
+        readsByName.merge(name, 1) { previous, one -> previous + one }
+        super.getProperty(name)
+    }
+
+    int reads(String name) {
+        readsByName.getOrDefault(name, 0)
+    }
+
+    void forgetReads() {
+        readsByName.clear()
+    }
 }

@@ -19,8 +19,11 @@
 package org.grails.spring.context.support;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.beans.factory.BeanDefinitionStoreException;
 import org.springframework.beans.factory.BeanFactory;
@@ -114,6 +117,12 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
      * <p>The lists are read only when the environment is one of the configurer's property sources, as
      * it is unless {@link #setPropertySources} selected others. A configurer given its own sources
      * resolves placeholders from those sources alone, as Spring's does.</p>
+     *
+     * <p>What a name reads, a list or nothing, is remembered, so that a placeholder resolved again, as
+     * one in the annotation of a request parameter is on each request, is not bound again. It is read
+     * afresh after a property source of the environment is added, removed, replaced or moved, or after
+     * a source backed by a map gains or loses keys. A value replaced under an existing key of such a
+     * map is not noticed.</p>
      */
     @Override
     protected ConfigurablePropertyResolver createPropertyResolver(MutablePropertySources propertySources) {
@@ -165,6 +174,8 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
         private final Binder binder;
 
+        private volatile Lookups lookups;
+
         ConfigurationListPropertySource(ConfigurableEnvironment environment) {
             super(CONFIGURATION_LISTS_PROPERTY_SOURCE_NAME, environment);
             // without a placeholder resolver: the placeholders in the elements are resolved with the joined value
@@ -173,21 +184,90 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
         @Override
         public Object getProperty(String name) {
+            MutablePropertySources propertySources = this.source.getPropertySources();
+            Lookups current = this.lookups;
+            if (current == null || !current.isCurrent(propertySources)) {
+                // taken before binding, so a change made while binding discards what is read here
+                current = new Lookups(propertySources);
+                this.lookups = current;
+            }
+            Object value = current.get(name);
+            if (value == null) {
+                value = bindList(name);
+                current.put(name, value);
+            }
+            return value == Lookups.NO_LIST ? null : value;
+        }
+
+        private Object bindList(String name) {
             // adapted rather than validated: a placeholder names the list in any form the binder matches,
             // such as grails.cors.allowedOrigins, which is not in Spring Boot's canonical form
             ConfigurationPropertyName propertyName = ConfigurationPropertyName.adapt(name, '.');
             if (propertyName.isEmpty()) {
-                return null;
+                return Lookups.NO_LIST;
             }
             try {
-                return this.binder.bind(propertyName, Bindable.listOf(String.class))
-                        .map(elements -> elements.isEmpty() ? null : StringUtils.collectionToCommaDelimitedString(elements))
-                        .orElse(null);
+                List<String> elements = this.binder.bind(propertyName, Bindable.listOf(String.class)).orElse(null);
+                return elements == null || elements.isEmpty() ?
+                        Lookups.NO_LIST : StringUtils.collectionToCommaDelimitedString(elements);
             }
             catch (BindException ex) {
                 // a list holding objects, whose elements are not plain values
-                return null;
+                return Lookups.NO_LIST;
             }
+        }
+    }
+
+    /**
+     * What the names looked up so far read from the property sources, as those were when this was created.
+     */
+    private static final class Lookups {
+
+        static final Object NO_LIST = new Object();
+
+        private static final int MAXIMUM_SIZE = 2048;
+
+        private final PropertySource<?>[] propertySources;
+
+        private final int[] sizes;
+
+        private final Map<String, Object> values = new ConcurrentHashMap<>();
+
+        Lookups(MutablePropertySources current) {
+            List<PropertySource<?>> snapshot = new ArrayList<>();
+            current.forEach(snapshot::add);
+            this.propertySources = snapshot.toArray(new PropertySource<?>[0]);
+            this.sizes = new int[this.propertySources.length];
+            for (int i = 0; i < this.sizes.length; i++) {
+                this.sizes[i] = sizeOf(this.propertySources[i]);
+            }
+        }
+
+        boolean isCurrent(MutablePropertySources current) {
+            int index = 0;
+            for (PropertySource<?> propertySource : current) {
+                // compared by identity: property sources are equal when their names are
+                if (index == this.propertySources.length || this.propertySources[index] != propertySource ||
+                        this.sizes[index] != sizeOf(propertySource)) {
+                    return false;
+                }
+                index++;
+            }
+            return index == this.propertySources.length;
+        }
+
+        Object get(String name) {
+            return this.values.get(name);
+        }
+
+        void put(String name, Object value) {
+            if (this.values.size() < MAXIMUM_SIZE) {
+                this.values.put(name, value);
+            }
+        }
+
+        private static int sizeOf(PropertySource<?> propertySource) {
+            return propertySource.getSource() instanceof Map<?, ?> map ? map.size() : 0;
         }
     }
 }
