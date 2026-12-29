@@ -19,11 +19,10 @@
 package org.grails.spring.context.support;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.ConcurrentModificationException;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -32,9 +31,12 @@ import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionVisitor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.boot.context.properties.bind.BindContext;
 import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.BindHandler;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationProperty;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
@@ -43,6 +45,7 @@ import org.springframework.core.env.ConfigurablePropertyResolver;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertySource;
+import org.springframework.util.ClassUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.util.StringValueResolver;
 
@@ -122,9 +125,9 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
      *
      * <p>What a name reads, a list or nothing, is remembered, so that a placeholder resolved again, as
      * one in the annotation of a request parameter is on each request, is not bound again. It is read
-     * afresh after a property source of the environment is added, removed, replaced or moved, or after
-     * the keys of a source backed by a map change, also when as many are added as are removed. A value
-     * replaced under an existing key of such a map is not noticed.</p>
+     * afresh after any change to the property sources of the environment, be it a source, a key or a
+     * value, also within a {@code CompositePropertySource}. Nothing is remembered while the environment
+     * has a property source of a type whose changes cannot be noticed, such as an application's own.</p>
      */
     @Override
     protected ConfigurablePropertyResolver createPropertyResolver(MutablePropertySources propertySources) {
@@ -174,6 +177,8 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
      */
     private static final class ConfigurationListPropertySource extends PropertySource<ConfigurableEnvironment> {
 
+        private static final Object NO_LIST = new Object();
+
         private final Binder binder;
 
         private volatile Lookups lookups;
@@ -186,137 +191,104 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
         @Override
         public Object getProperty(String name) {
-            MutablePropertySources propertySources = this.source.getPropertySources();
             Lookups current = this.lookups;
-            if (current == null || !current.isCurrent(propertySources)) {
+            if (current == null || !current.snapshot.isCurrent()) {
                 // taken before binding, so a change made while binding discards what is read here
-                current = new Lookups(propertySources);
+                PropertySourcesSnapshot snapshot = PropertySourcesSnapshot.of(this.source.getPropertySources());
+                current = snapshot == null ? null : new Lookups(snapshot);
                 this.lookups = current;
             }
-            Object value = current.get(name);
+            Object value = current == null ? null : current.values.get(name);
             if (value == null) {
-                value = bindList(name);
-                current.put(name, value);
+                value = bindList(name, current);
             }
-            return value == Lookups.NO_LIST ? null : value;
+            return value == NO_LIST ? null : value;
         }
 
-        private Object bindList(String name) {
+        private Object bindList(String name, Lookups current) {
             // adapted rather than validated: a placeholder names the list in any form the binder matches,
             // such as grails.cors.allowedOrigins, which is not in Spring Boot's canonical form
             ConfigurationPropertyName propertyName = ConfigurationPropertyName.adapt(name, '.');
             if (propertyName.isEmpty()) {
-                return Lookups.NO_LIST;
+                return NO_LIST;
             }
+            ReadValues readValues = new ReadValues();
+            Object value;
             try {
-                List<String> elements = this.binder.bind(propertyName, Bindable.listOf(String.class)).orElse(null);
-                return elements == null || elements.isEmpty() ?
-                        Lookups.NO_LIST : StringUtils.collectionToCommaDelimitedString(elements);
+                List<String> elements = this.binder.bind(propertyName, Bindable.listOf(String.class), readValues).orElse(null);
+                value = elements == null || elements.isEmpty() ?
+                        NO_LIST : StringUtils.collectionToCommaDelimitedString(elements);
             }
             catch (BindException ex) {
                 // a list holding objects, whose elements are not plain values
-                return Lookups.NO_LIST;
+                value = NO_LIST;
+            }
+            if (current != null && !readValues.canChange && !isRandom(propertyName)) {
+                current.put(name, value);
+            }
+            return value;
+        }
+
+        /**
+         * Whether the name is one Spring Boot's {@code RandomValuePropertySource} makes up a new value for each time.
+         */
+        private static boolean isRandom(ConfigurationPropertyName name) {
+            return "random".equals(name.getElement(0, ConfigurationPropertyName.Form.UNIFORM));
+        }
+    }
+
+    /**
+     * What the names looked up so far read from the property sources, as those were when the snapshot was taken.
+     */
+    private static final class Lookups {
+
+        private static final int MAXIMUM_SIZE = 2048;
+
+        private final PropertySourcesSnapshot snapshot;
+
+        private final Map<String, Object> values = new ConcurrentHashMap<>();
+
+        Lookups(PropertySourcesSnapshot snapshot) {
+            this.snapshot = snapshot;
+        }
+
+        void put(String name, Object value) {
+            // asked again, as the value read is another one when the property sources changed meanwhile
+            if (this.values.size() < MAXIMUM_SIZE && this.snapshot.isCurrent()) {
+                this.values.put(name, value);
             }
         }
     }
 
     /**
-     * What the names looked up so far read from the property sources, as those were when this was created.
-     *
-     * <p>A map does not tell that its keys changed, and as many can be added as are removed, so the keys of
-     * each source backed by a map are compared with those it had. They are compared in the order the map
-     * iterates them, which hashes nothing and finds the same key objects as long as the map is unchanged. A
-     * map iterating the same keys in another order is taken as changed, which costs no more than binding again.</p>
+     * Notes whether a value read while binding can change without being replaced in its property source, as a
+     * {@code List} or a {@code StringBuilder} can, which a {@link PropertySourcesSnapshot} does not notice.
      */
-    private static final class Lookups {
+    private static final class ReadValues implements BindHandler {
 
-        static final Object NO_LIST = new Object();
+        private boolean canChange;
 
-        private static final int MAXIMUM_SIZE = 2048;
+        @Override
+        public void onFinish(ConfigurationPropertyName name, Bindable<?> target, BindContext context, Object result) {
+            note(context);
+        }
 
-        private static final Object[] NO_KEYS = new Object[0];
+        @Override
+        public Object onFailure(ConfigurationPropertyName name, Bindable<?> target, BindContext context, Exception error) throws Exception {
+            note(context);
+            throw error;
+        }
 
-        private final PropertySource<?>[] propertySources;
-
-        /**
-         * The keys of each property source, {@code null} for one whose keys changed while they were read.
-         */
-        private final Object[][] keys;
-
-        private final Map<String, Object> values = new ConcurrentHashMap<>();
-
-        Lookups(MutablePropertySources current) {
-            List<PropertySource<?>> snapshot = new ArrayList<>();
-            current.forEach(snapshot::add);
-            this.propertySources = snapshot.toArray(new PropertySource<?>[0]);
-            this.keys = new Object[this.propertySources.length][];
-            for (int i = 0; i < this.keys.length; i++) {
-                this.keys[i] = keysOf(this.propertySources[i]);
+        private void note(BindContext context) {
+            ConfigurationProperty property = context.getConfigurationProperty();
+            if (property != null && !isImmutable(property.getValue())) {
+                this.canChange = true;
             }
         }
 
-        boolean isCurrent(MutablePropertySources current) {
-            int index = 0;
-            for (PropertySource<?> propertySource : current) {
-                // compared by identity: property sources are equal when their names are
-                if (index == this.propertySources.length || this.propertySources[index] != propertySource ||
-                        !hasKeys(propertySource, this.keys[index])) {
-                    return false;
-                }
-                index++;
-            }
-            return index == this.propertySources.length;
-        }
-
-        Object get(String name) {
-            return this.values.get(name);
-        }
-
-        void put(String name, Object value) {
-            if (this.values.size() < MAXIMUM_SIZE) {
-                this.values.put(name, value);
-            }
-        }
-
-        private static Object[] keysOf(PropertySource<?> propertySource) {
-            if (!(propertySource.getSource() instanceof Map<?, ?> map)) {
-                return NO_KEYS;
-            }
-            try {
-                List<Object> keys = new ArrayList<>(map.size());
-                for (Object key : map.keySet()) {
-                    keys.add(key);
-                }
-                return keys.toArray();
-            }
-            catch (ConcurrentModificationException ex) {
-                return null;
-            }
-        }
-
-        private static boolean hasKeys(PropertySource<?> propertySource, Object[] keys) {
-            if (keys == null) {
-                return false;
-            }
-            if (!(propertySource.getSource() instanceof Map<?, ?> map)) {
-                return true;
-            }
-            if (map.size() != keys.length) {
-                return false;
-            }
-            try {
-                int index = 0;
-                for (Object key : map.keySet()) {
-                    if (index == keys.length || !Objects.equals(keys[index], key)) {
-                        return false;
-                    }
-                    index++;
-                }
-                return index == keys.length;
-            }
-            catch (ConcurrentModificationException ex) {
-                return false;
-            }
+        private static boolean isImmutable(Object value) {
+            return value instanceof String || value instanceof BigDecimal || value instanceof BigInteger ||
+                    ClassUtils.isPrimitiveWrapper(value.getClass());
         }
     }
 }

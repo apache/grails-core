@@ -21,26 +21,37 @@ package grails.spring
 import grails.util.Holders
 import grails.core.DefaultGrailsApplication
 import org.grails.config.NavigableMapPropertySource
+import org.grails.config.PrefixedMapPropertySource
+import org.grails.config.PropertySourcesConfig
 import org.grails.config.yaml.YamlPropertySourceLoader
 import org.grails.spring.context.support.GrailsPlaceholderConfigurer
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.support.BeanDefinitionBuilder
+import org.springframework.boot.SpringApplication
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.convert.ApplicationConversionService
+import org.springframework.boot.env.OriginTrackedMapPropertySource
+import org.springframework.boot.env.RandomValuePropertySource
+import org.springframework.boot.origin.OriginTrackedValue
+import org.springframework.boot.support.SystemEnvironmentPropertySourceEnvironmentPostProcessor
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
+import org.springframework.core.env.CompositePropertySource
+import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.Environment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.MutablePropertySources
 import org.springframework.core.env.PropertySource
+import org.springframework.core.env.SimpleCommandLinePropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.ByteArrayResource
 import spock.lang.Issue
 import spock.lang.Specification
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.Consumer
 
 /**
  * @author Graeme Rocher
@@ -296,12 +307,12 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
     }
 
-    void "a placeholder resolved again is not bound again, with the configurationProperties source #description"() {
+    void "a placeholder resolved again is not bound again, from #where, with the configurationProperties source #description"() {
         given:
-        def source = new CountingPropertySource(['app.names[0]': 'first', 'app.names[1]': 'second'])
+        def source = new CountingMap(['app.names[0]': 'first', 'app.names[1]': 'second'])
         def runner = contextRunner(load('app.other: value'))
                 .withInitializer { context ->
-                    context.environment.propertySources.addFirst(source)
+                    addSources(context.environment, new MapPropertySource('counting', source))
                     if (attached) {
                         // as SpringApplication attaches it
                         ConfigurationPropertySources.attach(context.environment)
@@ -329,9 +340,22 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
 
         where:
-        description    | attached
-        'attached'     | true
-        'not attached' | false
+        [where, addSources, attached] << [
+                [
+                        ['a source', { environment, added -> environment.propertySources.addFirst(added) }],
+                        ['a source in a composite', { environment, added ->
+                            environment.propertySources.addFirst(composite('outer', composite('inner', added)))
+                        }],
+                        ['a source among those of an application', { environment, added ->
+                            addApplicationSources(environment)
+                            environment.propertySources.addFirst(added)
+                            // adds the source that is aware of the Grails environment
+                            new PropertySourcesConfig(environment.propertySources)
+                        }]
+                ],
+                [true, false]
+        ].combinations().collect { it.flatten() }
+        description = attached ? 'attached' : 'not attached'
     }
 
     void "a placeholder resolved again follows changes to the property sources"() {
@@ -437,6 +461,196 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         type = configuration.getClass().simpleName
     }
 
+    void "a placeholder resolved again follows the changes within a composite source, with the configurationProperties source #description"() {
+        given:
+        Map<String, Object> configuration = ['app.other': 'value']
+        def child = new MapPropertySource('child', configuration)
+        def composite = composite('composite', child)
+
+        expect:
+        environmentRunner(attached) { it.addFirst(composite) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'none'
+
+            // added after a miss
+            configuration['app.names[0]'] = 'one'
+            assert names() == 'one'
+
+            // appended
+            configuration['app.names[1]'] = 'two'
+            assert names() == 'one,two'
+
+            // replaced in place
+            configuration['app.names[0]'] = 'next'
+            assert names() == 'next,two'
+
+            // a child of a higher priority, and a change within it
+            Map<String, Object> higher = ['app.names[0]': 'high', 'app.names[1]': 'er']
+            composite.addFirstPropertySource(new MapPropertySource('higher', higher))
+            assert names() == 'high,er'
+            higher['app.names[1]'] = 'est'
+            assert names() == 'high,est'
+            composite.propertySources.removeIf { it.name == 'higher' }
+            assert names() == 'next,two'
+
+            // removed after a hit
+            configuration.remove('app.names[1]')
+            assert names() == 'next'
+            configuration.remove('app.names[0]')
+            assert names() == 'none'
+        }
+
+        where:
+        description    | attached
+        'attached'     | true
+        'not attached' | false
+    }
+
+    void "a placeholder resolved again follows a value replaced in place in a source backed by a #type, with the configurationProperties source #description"() {
+        given:
+        configuration['app.names[0]'] = 'one'
+        configuration['app.all-names'] = 'one,two'
+
+        expect:
+        environmentRunner(attached) { it.addFirst(new MapPropertySource('mutable', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            assert names() == 'one'
+            assert allNames() == 'one,two'
+
+            // in place
+            configuration['app.names[0]'] = 'next'
+            configuration['app.all-names'] = 'three'
+            assert names() == 'next'
+            assert allNames() == 'three'
+
+            // the whole source, by one of the same name and with the same keys
+            context.environment.propertySources.replace('mutable',
+                    new MapPropertySource('mutable', ['app.names[0]': 'replaced', 'app.all-names': 'four']))
+            assert names() == 'replaced'
+            assert allNames() == 'four'
+        }
+
+        where:
+        [configuration, attached] << [
+                new LinkedHashMap<String, Object>(), new HashMap<String, Object>(), new ConcurrentHashMap<String, Object>()
+        ].collectMany { [[it.getClass().newInstance(), true], [it.getClass().newInstance(), false]] }
+        type = configuration.getClass().simpleName
+        description = attached ? 'attached' : 'not attached'
+    }
+
+    void "a placeholder resolved again follows a value set under a key that had none"() {
+        given:
+        Map<String, Object> configuration = ['app.names[0]': null]
+
+        expect:
+        environmentRunner(attached) { it.addFirst(new MapPropertySource('mutable', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'none'
+
+            configuration['app.names[0]'] = 'one'
+            assert names() == 'one'
+
+            configuration['app.names[0]'] = null
+            assert names() == 'none'
+        }
+
+        where:
+        attached << [true, false]
+    }
+
+    void "a placeholder resolved again follows a change inside a mutable value"() {
+        given:
+        def element = new StringBuilder('one')
+        def list = ['one']
+
+        expect:
+        environmentRunner(false) {
+            it.addFirst(new MapPropertySource('mutable', ['app.names[0]': element, 'app.all-names': list]))
+        }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            assert names() == 'one'
+            assert allNames() == 'one'
+
+            element.append(' more')
+            list << 'two'
+            assert names() == 'one more'
+            assert allNames() == 'one,two'
+        }
+    }
+
+    void "a placeholder resolved again follows the changes of a #type, which cannot be inspected, #where"() {
+        given:
+        Map<String, Object> elsewhere = [:]
+        def custom = type.getConstructor(Map).newInstance(elsewhere)
+
+        expect:
+        environmentRunner(attached) { it.addFirst(inComposite ? composite('composite', custom) : custom) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'none'
+
+            elsewhere['app.names[0]'] = 'one'
+            assert names() == 'one'
+
+            elsewhere['app.names[0]'] = 'next'
+            assert names() == 'next'
+
+            elsewhere.remove('app.names[0]')
+            assert names() == 'none'
+        }
+
+        where:
+        type                    | inComposite | attached
+        CustomMapPropertySource | false       | true
+        CustomMapPropertySource | false       | false
+        CustomMapPropertySource | true        | true
+        CustomMapPropertySource | true        | false
+        CustomPropertySource    | false       | true
+        CustomPropertySource    | false       | false
+        where = "${inComposite ? 'in a composite' : 'by itself'}, ${attached ? 'attached' : 'not attached'}"
+    }
+
+    void "a placeholder resolved again follows the values set for the Grails environment"() {
+        given:
+        def key = "environments.${grails.util.Environment.current.name}.app.names[0]".toString()
+        Map<String, Object> configuration = [(key): 'one']
+
+        expect:
+        environmentRunner(attached) {
+            it.addFirst(new MapPropertySource('mutable', configuration))
+            // adds the source that is aware of the Grails environment
+            new PropertySourcesConfig(it)
+        }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'one'
+
+            configuration[key] = 'next'
+            assert names() == 'next'
+        }
+
+        where:
+        attached << [true, false]
+    }
+
+    void "a random value is made up each time"() {
+        expect:
+        environmentRunner(false) { it.addLast(new RandomValuePropertySource()) }.run { context ->
+            assert !context.startupFailure
+            // not the name the source has it under, so it is read as the binder matches it
+            def random = { context.beanFactory.resolveEmbeddedValue('${Random.uuid}') }
+            def first = random()
+            assert UUID.fromString(first)
+            assert random() != first
+        }
+    }
+
     void "the placeholders in the elements of a list are resolved anew each time"() {
         given:
         Map<String, Object> configuration = ['app.origin': 'https://first.example.com']
@@ -512,6 +726,36 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
                 .withUserConfiguration(PlaceholderConfiguration)
     }
 
+    private static ApplicationContextRunner environmentRunner(boolean attached, Consumer<MutablePropertySources> customizer) {
+        contextRunner(load('app.unrelated: value')).withInitializer { context ->
+            customizer.accept(context.environment.propertySources)
+            if (attached) {
+                // as SpringApplication attaches it
+                ConfigurationPropertySources.attach(context.environment)
+            }
+        }
+    }
+
+    private static CompositePropertySource composite(String name, PropertySource<?>... children) {
+        def composite = new CompositePropertySource(name)
+        children.each { composite.addPropertySource(it) }
+        composite
+    }
+
+    // sources of the types an application has besides those of the runner
+    private static void addApplicationSources(ConfigurableEnvironment environment) {
+        def plugin = load('plugin.enabled: true', 'plugin')
+        environment.propertySources.with {
+            addFirst(new SimpleCommandLinePropertySource('--app.argument=value'))
+            addFirst(new PropertySource.StubPropertySource('servletContextInitParams'))
+            addLast(new RandomValuePropertySource())
+            addLast(new OriginTrackedMapPropertySource('tracked', ['app.tracked': OriginTrackedValue.of('value')]))
+            addLast(new PrefixedMapPropertySource('grails.plugins.sample', plugin))
+            addLast(plugin)
+        }
+        new SystemEnvironmentPropertySourceEnvironmentPostProcessor().postProcessEnvironment(environment, new SpringApplication())
+    }
+
     private static NavigableMapPropertySource load(String yaml, String name = 'test') {
         (NavigableMapPropertySource) new YamlPropertySourceLoader().load(name, new ByteArrayResource(yaml.bytes)).first()
     }
@@ -585,18 +829,18 @@ class TestBean {
     String name
 }
 
-class CountingPropertySource extends MapPropertySource {
+class CountingMap extends LinkedHashMap<String, Object> {
 
     private final Map<String, Integer> readsByName = new ConcurrentHashMap<>()
 
-    CountingPropertySource(Map<String, Object> source) {
-        super('counting', source)
+    CountingMap(Map<String, Object> entries) {
+        super(entries)
     }
 
     @Override
-    Object getProperty(String name) {
-        readsByName.merge(name, 1) { previous, one -> previous + one }
-        super.getProperty(name)
+    Object get(Object name) {
+        readsByName.merge((String) name, 1) { previous, one -> previous + one }
+        super.get(name)
     }
 
     int reads(String name) {
@@ -605,5 +849,43 @@ class CountingPropertySource extends MapPropertySource {
 
     void forgetReads() {
         readsByName.clear()
+    }
+}
+
+/**
+ * Reads its properties from somewhere other than its map, as a source backed by a remote service does.
+ */
+class CustomMapPropertySource extends MapPropertySource {
+
+    private final Map<String, Object> elsewhere
+
+    CustomMapPropertySource(Map<String, Object> elsewhere) {
+        super('custom', [:])
+        this.elsewhere = elsewhere
+    }
+
+    @Override
+    Object getProperty(String name) {
+        elsewhere[name]
+    }
+
+    @Override
+    String[] getPropertyNames() {
+        elsewhere.keySet() as String[]
+    }
+}
+
+class CustomPropertySource extends PropertySource<Object> {
+
+    private final Map<String, Object> elsewhere
+
+    CustomPropertySource(Map<String, Object> elsewhere) {
+        super('custom', new Object())
+        this.elsewhere = elsewhere
+    }
+
+    @Override
+    Object getProperty(String name) {
+        elsewhere[name]
     }
 }

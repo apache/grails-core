@@ -180,12 +180,6 @@ source of the highest priority that sets it, and its name is matched as that bin
 source, is used instead of the list. The conversion splits an element that contains a comma in two, so bind a list
 whose elements can contain commas.
 
-What a placeholder reads is remembered, so resolving it again does not search the property sources for the list again.
-The list is read again after a property source is added, removed, replaced or moved, or after the keys of a source
-backed by a map change, even when as many keys are added as are removed. A new value put under an existing key of such
-a map is not seen by these placeholders: replace the property source to change it, or bind the list with Spring Boot's
-`Binder`, which reads it each time.
-
 A placeholder that names a list of objects has nothing to resolve to. Grails leaves a placeholder it cannot resolve as
 written, so the injection point receives the placeholder text, or the placeholder's default when it has one. Bind such
 a list, or read it through `grailsApplication.config`.
