@@ -49,12 +49,11 @@ class PreInvocationAuthorizationAdviceVoter implements AccessDecisionVoter<Metho
 
     @Override
     int vote(Authentication authentication, MethodInvocation object, Collection<ConfigAttribute> attributes) {
-        def attribute = attributes.find {
-            supports(it)
+        for (ConfigAttribute attribute : attributes) {
+            if (supports(attribute)) {
+                return preInvocationAdvice.before(authentication, object, attribute) ? ACCESS_GRANTED : ACCESS_DENIED
+            }
         }
-        if (attribute == null) {
-            return ACCESS_ABSTAIN
-        }
-        preInvocationAdvice.before(authentication, object, attribute) ? ACCESS_GRANTED : ACCESS_DENIED
+        ACCESS_ABSTAIN
     }
 }

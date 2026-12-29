@@ -23,9 +23,6 @@ import groovy.transform.CompileStatic
 import org.aopalliance.intercept.MethodInvocation
 
 import org.springframework.expression.EvaluationContext
-import org.springframework.expression.ExpressionParser
-import org.springframework.expression.spel.standard.SpelExpressionParser
-import org.springframework.expression.spel.support.StandardEvaluationContext
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.access.PermissionEvaluator
 import org.springframework.security.access.prepost.ExpressionBasedAnnotationConfigAttribute
@@ -34,9 +31,12 @@ import org.springframework.security.core.Authentication
 @CompileStatic
 class ExpressionBasedPostInvocationAdvice {
 
+    private static final String[] NO_VARIABLE_NAMES = new String[0]
+    private static final Object[] NO_VARIABLE_VALUES = new Object[0]
+
     final DefaultMethodSecurityExpressionHandler expressionHandler
 
-    private final ExpressionParser expressionParser = new SpelExpressionParser()
+    private final MethodSecurityExpressions expressions = new MethodSecurityExpressions(false)
 
     ExpressionBasedPostInvocationAdvice(DefaultMethodSecurityExpressionHandler expressionHandler) {
         this.expressionHandler = expressionHandler
@@ -47,7 +47,7 @@ class ExpressionBasedPostInvocationAdvice {
             return returnedObject
         }
 
-        def expressionAttribute = attribute as ExpressionBasedAnnotationConfigAttribute
+        def expressionAttribute = (ExpressionBasedAnnotationConfigAttribute) attribute
         def filteredObject = applyPostFilter(authentication, expressionAttribute, returnedObject)
         applyPostAuthorize(authentication, expressionAttribute, filteredObject)
         filteredObject
@@ -62,14 +62,26 @@ class ExpressionBasedPostInvocationAdvice {
             return returnedObject
         }
 
-        def collection = returnedObject as Collection<?>
+        def collection = (Collection<?>) returnedObject
         List<Object> filtered = []
+        if (collection.isEmpty()) {
+            return filtered
+        }
+
+        def permissionEvaluator = MethodSecurityExpressions.resolvePermissionEvaluator(expressionHandler)
+        def expression = expressions.get(expressionAttribute.postFilterExpression)
+        MethodSecurityExpressionRoot root = null
+        EvaluationContext context = null
         for (def candidate : collection) {
-            def context = createEvaluationContext(authentication, candidate, returnedObject)
-            def allowed = expressionParser.parseExpression(expressionAttribute.postFilterExpression)
-                    .getValue(context, Boolean)
-            if (Boolean.TRUE == allowed) {
-                filtered << candidate
+            if (root == null || expression.modifyingContext) {
+                root = new MethodSecurityExpressionRoot(authentication, permissionEvaluator)
+                context = createEvaluationContext(expression, root)
+            }
+            // an expression can also assign the properties of the root object
+            root.filterObject = candidate
+            root.returnObject = returnedObject
+            if (expression.evaluate(root, context, NO_VARIABLE_NAMES, NO_VARIABLE_VALUES)) {
+                filtered.add(candidate)
             }
         }
         filtered
@@ -84,80 +96,30 @@ class ExpressionBasedPostInvocationAdvice {
             return
         }
 
-        def context = createEvaluationContext(authentication, null, returnedObject)
-        def allowed = expressionParser.parseExpression(expressionAttribute.postAuthorizeExpression)
-                .getValue(context, Boolean)
-        if (Boolean.TRUE != allowed) {
+        def permissionEvaluator = MethodSecurityExpressions.resolvePermissionEvaluator(expressionHandler)
+        def expression = expressions.get(expressionAttribute.postAuthorizeExpression)
+        def root = new MethodSecurityExpressionRoot(authentication, permissionEvaluator)
+        root.returnObject = returnedObject
+        def context = createEvaluationContext(expression, root)
+        if (!expression.evaluate(root, context, NO_VARIABLE_NAMES, NO_VARIABLE_VALUES)) {
             throw new AccessDeniedException('Access is denied')
         }
     }
 
-    private EvaluationContext createEvaluationContext(Authentication authentication, Object filterObject, Object returnObject) {
-        def permissionEvaluator = resolvePermissionEvaluator()
-        def root = new MethodSecurityExpressionRoot(authentication, permissionEvaluator).tap {
-            it.filterObject = filterObject
-            it.returnObject = returnObject
-        }
-        new StandardEvaluationContext(root)
+    private EvaluationContext createEvaluationContext(MethodSecurityExpression expression, MethodSecurityExpressionRoot root) {
+        expression.direct ?
+                null :
+                expressions.createEvaluationContext(root, NO_VARIABLE_NAMES, NO_VARIABLE_VALUES)
     }
 
-    private PermissionEvaluator resolvePermissionEvaluator() {
-        if (expressionHandler == null) {
-            return null
-        }
-
-        def current = expressionHandler.class
-        while (current != null) {
-            try {
-                def method = current.getDeclaredMethod('getPermissionEvaluator').tap {
-                    accessible = true
-                }
-                return (PermissionEvaluator) method.invoke(expressionHandler)
-            }
-            catch (NoSuchMethodException ignored) {
-            }
-
-            try {
-                def field = current.getDeclaredField('permissionEvaluator').tap {
-                    accessible = true
-                }
-                return (PermissionEvaluator) field.get(expressionHandler)
-            }
-            catch (NoSuchFieldException ignored) {
-            }
-
-            current = current.superclass
-        }
-
-        return null
-    }
-
-    private static class MethodSecurityExpressionRoot {
-
-        final Authentication authentication
-        final PermissionEvaluator permissionEvaluator
-        final Object read = 1
-        final Object write = 2
-        final Object create = 4
-        final Object delete = 8
-        final Object admin = 16
+    @CompileStatic
+    static class MethodSecurityExpressionRoot extends AbstractMethodSecurityExpressionRoot {
 
         Object filterObject
         Object returnObject
 
         MethodSecurityExpressionRoot(Authentication authentication, PermissionEvaluator permissionEvaluator) {
-            this.authentication = authentication
-            this.permissionEvaluator = permissionEvaluator
-        }
-
-        boolean hasPermission(Object target, Object permission) {
-            permissionEvaluator != null && authentication != null &&
-                    permissionEvaluator.hasPermission(authentication, target, permission)
-        }
-
-        boolean hasPermission(Object targetId, String targetType, Object permission) {
-            permissionEvaluator != null && authentication != null &&
-                    permissionEvaluator.hasPermission(authentication, (Serializable) targetId, targetType, permission)
+            super(authentication, permissionEvaluator)
         }
     }
 }
