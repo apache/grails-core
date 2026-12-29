@@ -44,17 +44,18 @@ import org.springframework.util.ReflectionUtils;
 public final class ErrorMessages {
 
     /**
-     * Whether a type inherits Spring's lookup of a resolvable. {@link AbstractMessageSource} declares
-     * {@code getMessage} final, which leaves the default message of a resolvable as the method to override.
+     * Both lookup paths use the same internal code and parent lookup. Only the single-code lookup
+     * asks for a default after each miss, so a custom fallback can hide a later translation.
      */
     private static final ClassValue<Boolean> INHERITS_SPRING_LOOKUP = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
             if (AbstractMessageSource.class.isAssignableFrom(type)) {
-                return isDeclaredBy(AbstractMessageSource.class, type, "getDefaultMessage");
+                return isDeclaredBy(AbstractMessageSource.class, type, "getDefaultMessage", MessageSourceResolvable.class, Locale.class) &&
+                        isDeclaredBy(AbstractMessageSource.class, type, "getDefaultMessage", String.class);
             }
-            return isDeclaredBy(AbstractApplicationContext.class, type, "getMessage") ||
-                    isDeclaredBy(DelegatingMessageSource.class, type, "getMessage");
+            return isDeclaredBy(AbstractApplicationContext.class, type, "getMessage", MessageSourceResolvable.class, Locale.class) ||
+                    isDeclaredBy(DelegatingMessageSource.class, type, "getMessage", MessageSourceResolvable.class, Locale.class);
         }
     };
 
@@ -122,8 +123,8 @@ public final class ErrorMessages {
                 null;
     }
 
-    private static boolean isDeclaredBy(Class<?> declaringType, Class<?> type, String methodName) {
-        Method method = ReflectionUtils.findMethod(type, methodName, MessageSourceResolvable.class, Locale.class);
+    private static boolean isDeclaredBy(Class<?> declaringType, Class<?> type, String methodName, Class<?>... parameterTypes) {
+        Method method = ReflectionUtils.findMethod(type, methodName, parameterTypes);
         return method != null && method.getDeclaringClass() == declaringType;
     }
 }

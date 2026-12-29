@@ -49,6 +49,23 @@ class GrailsViewMessageSpec extends Specification {
         empty == ''
     }
 
+    void 'a later validation code wins over a custom single-code fallback'() {
+        given:
+        def source = new StaticMessageSource() {
+            @Override
+            protected String getDefaultMessage(String code) {
+                'Fallback ' + code
+            }
+        }
+        template.messageSource = source
+        def error = new FieldError('book', 'title', null, false,
+                ['book.title.required', 'required'] as String[], null, null)
+        source.addMessage('required', Locale.FRANCE, 'Required')
+
+        expect:
+        view.g.message(error: error) == 'Required'
+    }
+
     void 'resolvable messages use all codes before falling back to a template or the literal first code'() {
         given:
         def source = new StaticMessageSource()
@@ -126,7 +143,7 @@ class GrailsViewMessageSpec extends Specification {
 
         expect:
         view.g.message(error: new FieldError('book', 'title', null, false, codes, null, null)) == 'book.title.required'
-        messages.missingCodes == ['book.title.required', 'required']
+        messages.defaultChecks == codes.length
     }
 
     void 'an error without codes or a default message has no message'() {
@@ -198,15 +215,15 @@ class GrailsViewMessageSpec extends Specification {
         }
     }
 
-    /** Records the codes without a message. Spring's own lookup of a resolvable asks for the first one only. */
+    /** Nullable lookups check the flag per miss. A resolvable checks it only once after all codes miss. */
     private static class RecordingMessageSource extends StaticMessageSource {
 
-        final List<String> missingCodes = []
+        int defaultChecks
 
         @Override
-        protected String getDefaultMessage(String code) {
-            missingCodes << code
-            super.getDefaultMessage(code)
+        protected boolean isUseCodeAsDefaultMessage() {
+            defaultChecks++
+            super.isUseCodeAsDefaultMessage()
         }
     }
 }

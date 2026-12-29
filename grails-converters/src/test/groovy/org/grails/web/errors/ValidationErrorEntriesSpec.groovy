@@ -46,6 +46,22 @@ class ValidationErrorEntriesSpec extends Specification {
         entry == [object: 'user', field: 'name', rejectedValue: 'bad', codes: ['user.invalid', 'invalid'], message: null]
     }
 
+    void 'a later validation code wins over a custom single-code fallback'() {
+        given:
+        def source = new StaticMessageSource() {
+            @Override
+            protected String getDefaultMessage(String code) {
+                'Fallback ' + code
+            }
+        }
+        def error = new FieldError('book', 'title', null, false,
+                ['book.title.required', 'required'] as String[], null, null)
+        source.addMessage('required', locale, 'Required')
+
+        expect:
+        ValidationErrorEntries.toEntry(error, false, source).message == 'Required'
+    }
+
     void 'a later translation wins even when the source uses codes as defaults'() {
         given:
         messages.useCodeAsDefaultMessage = useCode

@@ -28,6 +28,29 @@ import spock.lang.Specification
 
 class FormatTagLibSpec extends Specification implements TagLibUnitTest<FormatTagLib> {
 
+    void 'currency formatting keeps locale and rounding local to the call and sees updated messages'() {
+        given:
+        def messages = new org.springframework.context.support.StaticMessageSource()
+        def tags = new FormatTagLib(messageSource: messages)
+        def amount = { Locale locale, String rounding ->
+            tags.formatNumber(number: 12.345G, type: 'currency', currencyCode: 'EUR',
+                    currencySymbol: 'EUR', locale: locale, roundingMode: rounding,
+                    minFractionDigits: 2, maxFractionDigits: 2)
+        }
+
+        expect:
+        amount(Locale.US, 'HALF_UP') == 'EUR12.35'
+        amount(Locale.GERMANY, 'HALF_EVEN').replace('\u00a0', ' ') == '12,34 EUR'
+        amount(Locale.US, 'HALF_UP') == 'EUR12.35'
+        tags.formatBoolean(boolean: true, locale: Locale.US) == 'True'
+
+        when:
+        messages.addMessage('boolean.true', Locale.US, 'Yes')
+
+        then:
+        tags.formatBoolean(boolean: true, locale: Locale.US) == 'Yes'
+    }
+
     void 'default formats use only nullable lookups when both message keys are missing'() {
         given:
         MessageSource messages = Mock()

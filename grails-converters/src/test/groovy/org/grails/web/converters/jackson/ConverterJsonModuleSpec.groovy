@@ -101,7 +101,7 @@ class ConverterJsonModuleSpec extends Specification {
 
         then:
         json.errors[0].message == null
-        messages.missingCodes == ['book.title.required', 'required']
+        messages.defaultChecks == codes.length
 
         cleanup:
         context.close()
@@ -158,15 +158,15 @@ class ConverterJsonModuleSpec extends Specification {
         }
     }
 
-    /** Records the codes without a message. Spring's own lookup of a resolvable asks for the first one only. */
+    /** Nullable lookups check the flag per miss. A resolvable checks it only once after all codes miss. */
     private static class RecordingMessageSource extends StaticMessageSource {
 
-        final List<String> missingCodes = []
+        int defaultChecks
 
         @Override
-        protected String getDefaultMessage(String code) {
-            missingCodes << code
-            super.getDefaultMessage(code)
+        protected boolean isUseCodeAsDefaultMessage() {
+            defaultChecks++
+            super.isUseCodeAsDefaultMessage()
         }
     }
 }
