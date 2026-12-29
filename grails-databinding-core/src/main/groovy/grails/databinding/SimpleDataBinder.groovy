@@ -114,6 +114,21 @@ class SimpleDataBinder implements DataBinder {
     static final INDEXED_PROPERTY_REGEX = /(.*)\[\s*([^\s]*)\s*\]\s*$/
     private static final Pattern INDEXED_PROPERTY_PATTERN = Pattern.compile((String) INDEXED_PROPERTY_REGEX)
 
+    private static final ClassValue<Boolean> OVERRIDES_GET_FIELD = new ClassValue<Boolean>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> current = type; current != SimpleDataBinder; current = current.superclass) {
+                try {
+                    current.getDeclaredMethod('getField', Class, String)
+                    return true
+                } catch (NoSuchMethodException ignored) {
+                    // An intermediate binder may declare the override.
+                }
+            }
+            false
+        }
+    }
+
     // ClassValue releases the fields with their declaring class. Never cache a converter
     // here: a binding closure captures the particular target and formats can be locale specific.
     private static final ClassValue<Map<String, Field>> FIELDS = new ClassValue<Map<String, Field>>() {
@@ -668,7 +683,16 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected Field getField(Class clazz, String fieldName) {
-        FIELDS.get(clazz).get(fieldName)
+        if (!OVERRIDES_GET_FIELD.get(getClass())) {
+            return FIELDS.get(clazz).get(fieldName)
+        }
+        // Give the override a chance to select the field at each level of the target hierarchy.
+        try {
+            return clazz.getDeclaredField(fieldName)
+        } catch (NoSuchFieldException ignored) {
+            Class parent = clazz.superclass
+            return parent == null || parent == Object ? null : getField(parent, fieldName)
+        }
     }
 
     protected ValueConverter getValueConverterForField(obj, String propName) {

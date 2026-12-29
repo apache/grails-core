@@ -208,14 +208,19 @@ public final class BindingIncludeLists {
      */
     public static boolean isDenyByDefaultEnabled() {
         final GrailsApplication application = Holders.findApplication();
-        // The flat config is itself a Config. Map.get on an absent key constructs a warning navigator.
         final Config config = application != null ? application.getConfig() : Holders.getConfig();
         if (config == null) {
             return false;
         }
-        // Config can change in place, including through a nested map. Check the raw value on
-        // every lookup and only reuse the decision for immutable values of this same config.
-        final Object value = config.getProperty(Settings.DATABINDING_DENY_BY_DEFAULT, Object.class, null);
+        final String key = Settings.DATABINDING_DENY_BY_DEFAULT;
+        final Object value;
+        if (application != null) {
+            value = config.getProperty(key, Object.class, null);
+        } else {
+            // Standalone setAt and put replace only the flat key. Both getProperty and containsKey
+            // prefer the nested value, and get on an absent key creates a warning navigator.
+            value = config.keySet().contains(key) ? config.get(key) : null;
+        }
         final BindingPolicy cached = lastPolicy;
         if (cached != null && cached.config().refersTo(config) && cached.value() == value) {
             return cached.enabled();

@@ -55,12 +55,8 @@ import org.grails.datastore.gorm.validation.constraints.factory.DefaultConstrain
 @CompileStatic
 class DefaultConstraintRegistry implements ConstraintRegistry {
 
-    protected Map<String, List<ConstraintFactory>> factoriesByName = new ConcurrentHashMap<String, List<ConstraintFactory>>().withDefault { String name ->
-        return [] as List<ConstraintFactory>
-    }
-    protected Map<Class<? extends Constraint>, List<ConstraintFactory>> factoriesByType = new ConcurrentHashMap<Class<? extends Constraint>, List<ConstraintFactory>>().withDefault { Class<? extends Constraint> type ->
-        return [] as List<ConstraintFactory>
-    }
+    protected Map<String, List<ConstraintFactory>> factoriesByName = new ConcurrentHashMap<>()
+    protected Map<Class<? extends Constraint>, List<ConstraintFactory>> factoriesByType = new ConcurrentHashMap<>()
 
     protected final MessageSource messageSource
 
@@ -98,8 +94,8 @@ class DefaultConstraintRegistry implements ConstraintRegistry {
 
     @Override
     void addConstraintFactory(ConstraintFactory factory) {
-        factoriesByType.get(factory.type).add(factory)
-        factoriesByName.get(factory.name).add(factory)
+        factoriesByType.computeIfAbsent(factory.type) { new ArrayList<ConstraintFactory>() }.add(factory)
+        factoriesByName.computeIfAbsent(factory.name) { new ArrayList<ConstraintFactory>() }.add(factory)
     }
 
     @Override
@@ -109,11 +105,11 @@ class DefaultConstraintRegistry implements ConstraintRegistry {
 
     @Override
     List<ConstraintFactory> findConstraintFactories(String name) {
-        return factoriesByName.get(name)
+        return factoriesByName.getOrDefault(name, Collections.<ConstraintFactory>emptyList())
     }
 
     @Override
     <T extends Constraint> List<ConstraintFactory<T>> findConstraintFactories(Class<T> constraintType) {
-        return factoriesByType.get(constraintType) as List<ConstraintFactory<T>>
+        return factoriesByType.getOrDefault(constraintType, Collections.<ConstraintFactory>emptyList()) as List<ConstraintFactory<T>>
     }
 }

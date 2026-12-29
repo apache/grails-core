@@ -50,16 +50,72 @@ class DenyByDefaultConfigSpec extends Specification {
 
     void 'standalone binds read an absent setting without invoking map navigation'() {
         given:
-        Holders.setConfig(new PropertySourcesConfig() {
+        def config = new PropertySourcesConfig(initialConfig) {
             @Override
             Object get(Object key) {
                 throw new AssertionError("Map navigation for $key")
             }
-        })
+        }
+        config.remove(Settings.DATABINDING_DENY_BY_DEFAULT)
+        Holders.setConfig(config)
 
         expect:
         bindCompatibilityProperty() == 'bound'
         bindCompatibilityProperty() == 'bound'
+
+        where:
+        initialConfig << [[:], [grails: [databinding: [denyByDefault: true]]]]
+    }
+
+    void 'standalone #api follows #write replacing #initial in #shape configuration'() {
+        given:
+        def config = new PropertySourcesConfig(shape == 'flat'
+                ? [(Settings.DATABINDING_DENY_BY_DEFAULT): initial]
+                : [grails: [databinding: [denyByDefault: initial]]])
+        Holders.setConfig(config)
+
+        expect:
+        bindGeneratedCommand(api) == before
+
+        when:
+        if (write == 'setAt') {
+            config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, !initial)
+        } else {
+            config.put(Settings.DATABINDING_DENY_BY_DEFAULT, !initial)
+        }
+
+        then:
+        bindGeneratedCommand(api) == after
+
+        when:
+        DataBindingUtils.clearBindingCaches()
+
+        then:
+        bindGeneratedCommand(api) == after
+
+        where:
+        initial || before  | after
+        false   || 'bound' | null
+        true    || null    | 'bound'
+        combined:
+        shape << ['flat', 'nested']
+        combined:
+        write << ['setAt', 'put']
+        combined:
+        api << ['GrailsWebDataBinder', 'DataBindingUtils']
+    }
+
+    private static String bindGeneratedCommand(String api) {
+        def command = new DenyByDefaultCommand()
+        def input = [allowed: 'allowed', compatibilityProperty: 'bound', forbidden: 'forbidden']
+        if (api == 'GrailsWebDataBinder') {
+            new GrailsWebDataBinder(null).bind(command, new SimpleMapDataBindingSource(input))
+        } else {
+            DataBindingUtils.bindObjectToDomainInstance(null, command, input, null, null, null)
+        }
+        assert command.allowed == 'allowed'
+        assert command.forbidden == null
+        command.compatibilityProperty
     }
 
     void 'binding follows in-place config updates, application replacement and a Holders reset'() {
@@ -173,6 +229,17 @@ class DenyByDefaultConfigSpec extends Specification {
         configuredValue << ['flase', '', 'off', 'no', 'yes', 'on', 0, 1]
     }
 
+}
+
+class DenyByDefaultCommand {
+    String allowed
+    String compatibilityProperty
+    String forbidden
+
+    static constraints = {
+        allowed bindable: true
+        forbidden bindable: false
+    }
 }
 
 class DenyByDefaultTarget {

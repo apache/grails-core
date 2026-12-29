@@ -28,11 +28,30 @@ import spock.lang.Issue
 import spock.lang.PendingFeature
 import spock.lang.Specification
 
+import java.lang.reflect.Field
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 class SimpleDataBinderSpec extends Specification {
+
+    void '#binderType.simpleName selects the binding annotation for #targetType.simpleName'() {
+        given:
+        def target = targetType.newInstance()
+
+        when:
+        binderType.newInstance().bind(target, new SimpleMapDataBindingSource(name: 'Alice'))
+
+        then:
+        target.name == expected
+
+        where:
+        binderType             | targetType      || expected
+        SimpleDataBinder       | UpperCaseParent || 'ALICE'
+        SimpleDataBinder       | UpperCaseChild  || 'ALICE'
+        IgnoreParentNameBinder | UpperCaseParent || 'Alice'
+        IgnoreParentNameBinder | UpperCaseChild  || 'Alice'
+    }
 
     void 'inherited binding closures use the current object on repeated binds'() {
         given:
@@ -1028,6 +1047,20 @@ class SimpleDataBinderSpec extends Specification {
         text      | count
         '5'       | 5
         '1e-1000' | 0
+    }
+}
+
+class UpperCaseParent {
+    @BindUsing({ target, source -> source['name'].toUpperCase(Locale.ROOT) })
+    String name
+}
+
+class UpperCaseChild extends UpperCaseParent {}
+
+class IgnoreParentNameBinder extends SimpleDataBinder {
+    @Override
+    protected Field getField(Class clazz, String fieldName) {
+        clazz == UpperCaseParent && fieldName == 'name' ? null : super.getField(clazz, fieldName)
     }
 }
 

@@ -18,11 +18,15 @@
  */
 package grails.validation
 
+import grails.gorm.validation.Constraint
 import grails.util.ClosureToMapPopulator
 import grails.util.Holders
 import org.grails.core.support.GrailsApplicationDiscoveryStrategy
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
+import org.grails.datastore.gorm.validation.constraints.factory.ConstraintFactory
+import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.context.support.StaticMessageSource
 import spock.lang.Specification
 
 class ValidateableTraitAdHocSpec extends Specification {
@@ -72,6 +76,71 @@ class ValidateableTraitAdHocSpec extends Specification {
         first.errors['age'].code == 'max.exceeded'
         first.validate()
         !first.hasErrors()
+    }
+
+    void 'standalone constraint queries and dynamic metadata leave declared constraints intact'() {
+        given:
+        def property = PersonAdHocValidateable.constraintsMap.name
+        def blank = new PersonAdHocValidateable(name: '', age: 32)
+
+        expect:
+        (0..<256).every { !property.supportsContraint("unknown$it") }
+        property.supportsContraint('blank')
+
+        when:
+        PersonAdHocValidateable.clearConstraintsMapCache()
+
+        then:
+        (0..<128).every {
+            String key = "metadata$it"
+            def command = new PersonAdHocValidateable(name: 'Alice', age: 32)
+            command.validate { name([(key): true]) }
+        }
+        !blank.validate()
+        blank.errors['name'].code == 'blank'
+
+        cleanup:
+        PersonAdHocValidateable.clearConstraintsMapCache()
+    }
+
+    void 'the registry stores missing names and types only when a factory is registered'() {
+        given:
+        def registry = new CountingConstraintRegistry()
+        int names = registry.nameCount
+        int types = registry.typeCount
+        def factory = Stub(ConstraintFactory) {
+            getName() >> 'unknown0'
+            getType() >> Constraint
+        }
+
+        expect:
+        (0..<256).every { registry.findConstraintFactories("unknown$it".toString()).empty }
+        registry.findConstraintFactories(Constraint).empty
+        registry.nameCount == names
+        registry.typeCount == types
+
+        when:
+        registry.addConstraintFactory(factory)
+
+        then:
+        registry.nameCount == names + 1
+        registry.typeCount == types + 1
+        registry.findConstraintFactories('unknown0') == [factory]
+        registry.findConstraintFactories(Constraint) == [factory]
+    }
+
+    private static class CountingConstraintRegistry extends DefaultConstraintRegistry {
+        CountingConstraintRegistry() {
+            super(new StaticMessageSource())
+        }
+
+        int getNameCount() {
+            factoriesByName.size()
+        }
+
+        int getTypeCount() {
+            factoriesByType.size()
+        }
     }
 
     void 'Test that ad-hoc constraints can be used'() {
