@@ -21,6 +21,8 @@ package org.apache.grails.gradle.model.cli
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 
+import spock.lang.IgnoreIf
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -41,6 +43,28 @@ class StandaloneToolsDocumentSpec extends Specification {
         StandaloneToolsDocument.toolsOf('not a catalog'.bytes) == [:]
         StandaloneToolsDocument.toolsOf('{"tools":[{"name":"Not A Name","target":"standalone"},7]}'.bytes) == [:]
         StandaloneToolsDocument.toolsOf('{"commands":[{"name":"local","target":"standalone"}]}'.bytes) == [:]
+        StandaloneToolsDocument.toolsOf('[{"name":"local","target":"standalone"}]'.bytes) == [:]
+        StandaloneToolsDocument.toolsOf('{"tools":[{"name":7,"target":"standalone"},{"name":"local","target":"standalone"}]}'.bytes) == [local: 'dependencies']
+    }
+
+    @Unroll
+    def "#shown is a path a document has: #taken"() {
+        expect:
+        StandaloneToolsDocument.isPath(path) == taken
+
+        where:
+        path                                  || taken
+        '/h/a b.jar'                          || true
+        '/h/' + 'a' * 1021                    || true
+        '/h/' + 'a' * 1022                    || false
+        ''                                    || false
+        null                                  || false
+        '/h/a' + File.pathSeparator + 'b.jar' || false
+        '/h/a\u0007.jar'                      || false
+        '/h/a\u2028.jar'                      || false
+        '/h/a\u2029.jar'                      || false
+
+        shown = path == null ? 'nothing' : path.length() > 40 ? "a path of ${path.length()} characters".toString() : StrictJson.write(path)
     }
 
     def "a document has the class path of the commands it lists, the same text for the same values"() {
@@ -80,6 +104,8 @@ class StandaloneToolsDocumentSpec extends Specification {
         'has a path with a line break'       | ['/p/c']    | ['/h/a\n.jar']                       | ['/p/s']                          | null                  || 'a path of the class path of the tools has more than 1024 characters, a control character or the character that separates the entries of a class path'
         'has a path with the separator'      | ['/p/c']    | ['/h/a' + File.pathSeparator + 'b']  | ['/p/s']                          | null                  || 'a path of the class path of the tools has more than 1024 characters, a control character or the character that separates the entries of a class path'
         'is of too many source directories'  | ['/p/c']    | ['/h/a.jar']                         | (1..257).collect { "/p/s${it}" }  | null                  || 'the project has more than 256 directories of sources'
+        'has an empty path'                  | ['/p/c']    | ['']                                 | ['/p/s']                          | null                  || 'a path of the class path of the tools has more than 1024 characters, a control character or the character that separates the entries of a class path'
+        'the build says it runs, at length'  | ['/p/c']    | ['/h/a.jar']                         | ['/p/s']                          | 'why ' * 150          || ('why ' * 100)
     }
 
     def "a document is never longer than what reads it reads"() {
@@ -148,6 +174,80 @@ class StandaloneToolsDocumentSpec extends Specification {
 
         then:
         StandaloneToolsDocument.changedSince([sources.path], FileTime.fromMillis(then)) == sources.path
+    }
+
+    @IgnoreIf({ os.windows })
+    @Unroll
+    def "a link among the sources counts with the time of the file it leads to, and any other link with its own: a link to #what"() {
+        given: 'sources that were changed before an instant, and a link made after it'
+        File sources = new File(dir, 'src/standalone/groovy')
+        sources.mkdirs()
+        long then = System.currentTimeMillis() - 60_000
+        File target = new File(dir, 'elsewhere/Target.groovy')
+        if (kind == 'file') {
+            target.parentFile.mkdirs()
+            target.text = 'class Target { }\n'
+            assert target.setLastModified(then + (long) changed)
+        } else if (kind == 'directory') {
+            target.mkdirs()
+            assert target.setLastModified(then - 1000)
+        }
+        Files.createSymbolicLink(new File(sources, 'Linked.groovy').toPath(), target.toPath())
+        assert sources.setLastModified(then - 1000)
+
+        expect:
+        StandaloneToolsDocument.changedSince([sources.path], FileTime.fromMillis(then)) == (isChanged ? sources.path : null)
+
+        where:
+        what                                           | kind        | changed || isChanged
+        'a file changed before the instant'            | 'file'      | -1000   || false
+        'a file changed after the instant'             | 'file'      | 1000    || true
+        'nothing, which counts as the new link it is'  | 'nothing'   | null    || true
+        'a directory, which counts as the new link'    | 'directory' | null    || true
+    }
+
+    @Requires({ !os.windows && System.getProperty('user.name') != 'root' })
+    def "a directory among the sources that cannot be read is passed over, and the rest is looked at"() {
+        given: 'sources that were changed before an instant, with a directory that cannot be read and has a newer file in it'
+        File sources = new File(dir, 'src/standalone/groovy')
+        File locked = new File(sources, 'locked')
+        locked.mkdirs()
+        File source = new File(sources, 'Thing.groovy')
+        source.text = 'class Thing { }\n'
+        new File(locked, 'Newer.groovy').text = 'class Newer { }\n'
+        long then = System.currentTimeMillis() - 60_000
+        [source, locked, sources]*.setLastModified(then - 1000)
+        assert locked.setReadable(false, false)
+        assert locked.list() == null
+
+        expect:
+        StandaloneToolsDocument.changedSince([sources.path], FileTime.fromMillis(then)) == null
+
+        when: 'a file it can read is written again'
+        source.setLastModified(then + 1000)
+
+        then:
+        StandaloneToolsDocument.changedSince([sources.path], FileTime.fromMillis(then)) == sources.path
+
+        cleanup:
+        locked.setReadable(true, false)
+    }
+
+    def "the entries of the directories of sources are counted together, and the directory that passes 100000 is taken for changed"() {
+        given: 'a directory of 999 files, which is 1000 entries with itself, and an empty one: nothing in them is newer than the instant'
+        File many = new File(dir, 'many')
+        many.mkdirs()
+        (1..999).each { int number -> new File(many, "Source${number}.groovy").text = '' }
+        File empty = new File(dir, 'empty')
+        empty.mkdirs()
+        FileTime later = FileTime.fromMillis(System.currentTimeMillis() + 3_600_000)
+
+        expect: 'a directory given again is looked at again, and 100 times 1000 entries are as many as are looked at'
+        StandaloneToolsDocument.changedSince([many.path] * 100, later) == null
+
+        and: 'one entry more cannot be said to be unchanged'
+        StandaloneToolsDocument.changedSince([many.path] * 100 + [empty.path], later) == empty.path
+        StandaloneToolsDocument.changedSince([empty.path] + [many.path] * 100, later) == many.path
     }
 
     private File element(String name, List<List<String>> commands) {
