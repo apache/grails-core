@@ -64,6 +64,17 @@ class DefaultConstrainedPropertyCopySpec extends Specification {
         copy.metaConstraints == [bindable: false]
     }
 
+    void 'a copy has its own attributes even when the original map is empty'() {
+        given:
+        original.attributes = [:]
+
+        when:
+        original.copy().attributes.rows = 9
+
+        then:
+        original.attributes.isEmpty()
+    }
+
     void 'changing a copy leaves the original as it is'() {
         given:
         def copy = original.copy()

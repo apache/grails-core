@@ -19,7 +19,10 @@
 
 package org.grails.datastore.gorm.validation.constraints;
 
+import java.util.ArrayList;
 import java.util.List;
+
+import groovy.lang.Range;
 
 import org.springframework.context.MessageSource;
 import org.springframework.validation.Errors;
@@ -75,7 +78,9 @@ public class InListConstraint extends AbstractConstraint {
     protected void processValidate(Object target, Object propertyValue, Errors errors) {
         // Check that the list contains the given value. If not, add an error.
         if (!list.contains(propertyValue)) {
-            Object[] args = new Object[] { constraintPropertyName, constraintOwningClass, propertyValue, list };
+            // A field error must not expose the mutable list of a shared constraint. Keep ranges lazy.
+            List<?> allowed = list instanceof Range<?> ? list : new ArrayList<>(list);
+            Object[] args = new Object[] { constraintPropertyName, constraintOwningClass, propertyValue, allowed };
             rejectValue(target, errors, ConstrainedProperty.DEFAULT_NOT_INLIST_MESSAGE_CODE,
                     ConstrainedProperty.NOT_PREFIX + ConstrainedProperty.IN_LIST_CONSTRAINT, args);
         }

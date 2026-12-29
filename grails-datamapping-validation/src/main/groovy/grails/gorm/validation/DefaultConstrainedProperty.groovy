@@ -122,20 +122,19 @@ class DefaultConstrainedProperty implements ConstrainedProperty {
         this.format = source.@format
         this.widget = source.@widget
         this.password = source.@password
-        this.attributes = source.@attributes ? new LinkedHashMap(source.@attributes) : source.@attributes
+        this.attributes = source.@attributes == null ? null : new LinkedHashMap(source.@attributes)
         this.@metaConstraints.putAll(source.@metaConstraints)
 
         List inList = getInList()
         if (inList != null) {
-            // the one built-in constraint that hands out a mutable value
             applyConstraint(IN_LIST_CONSTRAINT, new ArrayList(inList))
         }
     }
 
     /**
      * Copies this constrained property, so that changing the constraints, the attributes or the meta constraints of
-     * the copy leaves this one as it is, and the other way around. The {@link Constraint} instances are immutable and
-     * shared with the copy, except for the {@code inList} constraint, which gets a list of its own.
+     * the copy leaves this one as it is, and the other way around. This is a shallow copy. The {@link Constraint}
+     * instances and their parameters are shared, except for {@code inList}, which gets its own list of the same elements.
      *
      * @return The copy, which is a {@code DefaultConstrainedProperty} even when this is an instance of a subclass
      * @since 10.0

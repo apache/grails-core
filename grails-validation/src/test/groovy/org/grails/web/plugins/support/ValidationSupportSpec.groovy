@@ -32,6 +32,7 @@ import org.grails.core.support.GrailsApplicationDiscoveryStrategy
 import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
+import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 
 class ValidationSupportSpec extends Specification {
 
@@ -107,6 +108,98 @@ class ValidationSupportSpec extends Specification {
         thing.errors.getFieldError('name')
     }
 
+    void 'changing a date limit in place leaves other callers and validation unchanged'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def first = ValidationSupport.getConstrainedPropertiesForClass(DueCommand)
+        def second = ValidationSupport.getConstrainedPropertiesForClass(DueCommand)
+
+        when:
+        first.due.max.time = 2000L
+        def third = ValidationSupport.getConstrainedPropertiesForClass(DueCommand)
+
+        then:
+        first.due.max.time == 2000L
+        second.due.max.time == 1000L
+        third.due.max.time == 1000L
+
+        when:
+        def thing = new DueThing(due: new Date(1500L))
+        third.due.validate(thing, thing.due, thing.errors)
+
+        then:
+        thing.errors.getFieldError('due').code == 'max.exceeded'
+
+        when:
+        def other = new DueThing(due: new Date(1500L))
+
+        then:
+        !ValidationSupport.validateInstance(other)
+        other.errors.getFieldError('due').code == 'max.exceeded'
+    }
+
+    void 'cache eligibility depends on the values shared by a property with #description'() {
+        given:
+        ConstraintsEvaluator evaluator = Mock()
+        useApplicationContext(evaluator)
+        def registry = new DefaultConstraintRegistry()
+
+        when:
+        2.times { ValidationSupport.getConstrainedPropertiesForClass(DueCommand) }
+
+        then:
+        evaluations * evaluator.evaluate(DueCommand, false) >> {
+            def property = new DefaultConstrainedProperty(DueCommand, 'due', Date, registry)
+            configure.call(property)
+            [due: property]
+        }
+
+        where:
+        description           | configure                                                                             || evaluations
+        'a minimum date'      | { it.applyConstraint('min', new Date(1L)) }                                           || 2
+        'an excluded date'    | { it.applyConstraint('notEqual', new Date(1L)) }                                      || 2
+        'a range of dates'    | { it.applyConstraint('range', new ObjectRange(new Date(1L), new Date(2L))) }          || 2
+        'a list of dates'     | { it.applyConstraint('inList', [new Date(1L)]) }                                      || 2
+        'a validator closure' | { it.applyConstraint('validator', { value -> value != null }) }                       || 2
+        'mutable metadata'    | { it.addMetaConstraint('example', new Date(1L)) }                                     || 2
+        'an array'            | { it.addMetaConstraint('example', [1, 2] as int[]) }                                  || 2
+        'nested attributes'   | { it.attributes = [options: ['a']] }                                                  || 2
+        'immutable metadata'  | { it.addMetaConstraint('example', java.time.Instant.EPOCH) }                          || 1
+        'immutable ranges'    | { it.attributes = [sizes: 1..5, letters: 'a'..'z', numbers: 1G..5G] }                 || 1
+        'a zone and an enum'  | { it.attributes = [zone: java.time.ZoneOffset.UTC, day: java.time.DayOfWeek.MONDAY] } || 1
+    }
+
+    void 'the list in a validation error cannot change the cached inList constraint'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def first = ValidationSupport.getConstrainedPropertiesForClass(MutableValuesCommand)
+        def thing = new MutableValuesCommand(name: 'c')
+        def errors = new ValidationErrors(thing)
+
+        when:
+        first.name.validate(thing, thing.name, errors)
+        errors.getFieldError('name').arguments[3] << 'c'
+        def second = ValidationSupport.getConstrainedPropertiesForClass(MutableValuesCommand)
+
+        then:
+        second.name.inList == ['a', 'b']
+        EvaluationCounter.count == 1
+    }
+
+    void 'an inList range stays a range in a validation error'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def constraints = ValidationSupport.getConstrainedPropertiesForClass(MutableValuesCommand)
+        def thing = new MutableValuesCommand(letter: 'z')
+        def errors = new ValidationErrors(thing)
+
+        when:
+        constraints.letter.validate(thing, thing.letter, errors)
+
+        then:
+        errors.getFieldError('letter').arguments[3] instanceof ObjectRange
+    }
+
     void 'a caller cannot change the constraints of others through #description'() {
         given:
         useApplicationContext(new DefaultConstraintEvaluator())
@@ -121,6 +214,7 @@ class ValidationSupportSpec extends Specification {
 
         and: 'nobody else does'
         read.call(second.name) == declared
+        EvaluationCounter.count == 1
 
         where:
         description                | change                                                | read                                              || changed    | declared
@@ -352,12 +446,36 @@ class CountedThing {
     }
 }
 
+class DueCommand {
+
+    Date due
+
+    static constraints = {
+        due max: new Date(1000L)
+    }
+}
+
+class DueThing {
+
+    Date due
+    Errors errors = new ValidationErrors(this)
+
+    Map<String, Constrained> getConstraints() {
+        ValidationSupport.getConstrainedPropertiesForClass(DueCommand)
+    }
+}
+
 class MutableValuesCommand {
 
     String name
+    String letter
+    String site
 
     static constraints = {
+        EvaluationCounter.count++
         name maxSize: 5, format: 'declared', order: 3, inList: ['a', 'b'], bindable: false
+        letter inList: 'a'..'b'
+        site url: true
     }
 }
 
