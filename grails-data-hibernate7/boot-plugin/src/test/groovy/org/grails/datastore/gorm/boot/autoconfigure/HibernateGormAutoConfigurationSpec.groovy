@@ -19,6 +19,7 @@
 package org.grails.datastore.gorm.boot.autoconfigure
 
 import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.events.GormApplicationEventMulticaster
 import org.grails.orm.hibernate.HibernateDatastore
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
@@ -53,6 +54,7 @@ class HibernateGormAutoConfigurationSpec extends Specification {
                     assert context.containsBean('sessionFactory')
                     assert context.containsBean('hibernateTransactionManager')
                     assert context.getBean(HibernateDatastore) != null
+                    assert context.getBean('applicationEventMulticaster') instanceof GormApplicationEventMulticaster
                 }
         
         then:

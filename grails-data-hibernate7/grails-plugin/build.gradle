@@ -101,7 +101,7 @@ dependencies {
     testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
 
     testRuntimeOnly 'com.h2database:h2'
-    testRuntimeOnly 'org.apache.tomcat:tomcat-jdbc'
+    testRuntimeOnly 'com.zaxxer:HikariCP'
     testRuntimeOnly 'org.hibernate.orm:hibernate-jcache'
     testRuntimeOnly 'org.springframework:spring-aop'
     testRuntimeOnly 'org.springframework:spring-expression'

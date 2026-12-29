@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import com.zaxxer.hikari.HikariDataSource
 import org.apache.grails.data.testing.tck.domains.Book
 import org.apache.grails.data.hibernate7.core.GrailsDataHibernate7TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -51,12 +52,12 @@ class WithNewSessionAndExistingTransactionSpec extends GrailsDataTckSpec<GrailsD
         int result = Book.count()
         SessionHolder sessionHolder = TransactionSynchronizationManager.getResource(manager.sessionFactory)
         DataSource dataSource = ((HibernateDatastore) manager.session.datastore).connectionSources.defaultConnectionSource.dataSource
-        org.apache.tomcat.jdbc.pool.DataSource tomcatDataSource = dataSource.targetDataSource.targetDataSource
+        HikariDataSource pooledDataSource = dataSource.targetDataSource.targetDataSource
 
         then: "The result is correct"
         dataSource != null
-        tomcatDataSource != null
-        tomcatDataSource.pool.active == 1
+        pooledDataSource != null
+        pooledDataSource.hikariPoolMXBean.activeConnections == 1
         sessionHolder.is(previousSessionHolder)
         TransactionSynchronizationManager.isSynchronizationActive()
         sessionHolder.session.isOpen()
@@ -88,12 +89,12 @@ class WithNewSessionAndExistingTransactionSpec extends GrailsDataTckSpec<GrailsD
         SessionHolder sessionHolder = TransactionSynchronizationManager.getResource(manager.sessionFactory)
 
         DataSource dataSource = ((HibernateDatastore) manager.session.datastore).connectionSources.defaultConnectionSource.dataSource
-        org.apache.tomcat.jdbc.pool.DataSource tomcatDataSource = dataSource.targetDataSource.targetDataSource
+        HikariDataSource pooledDataSource = dataSource.targetDataSource.targetDataSource
 
         then: "The result is correct"
         dataSource != null
-        tomcatDataSource != null
-        tomcatDataSource.pool.active == 1
+        pooledDataSource != null
+        pooledDataSource.hikariPoolMXBean.activeConnections == 1
         sessionHolder.is(previousSessionHolder)
         TransactionSynchronizationManager.isSynchronizationActive()
         sessionHolder.session.isOpen()
@@ -108,12 +109,12 @@ class WithNewSessionAndExistingTransactionSpec extends GrailsDataTckSpec<GrailsD
 
         when: "the connection pool is obtained"
         DataSource dataSource = ((HibernateDatastore) manager.session.datastore).connectionSources.defaultConnectionSource.dataSource
-        org.apache.tomcat.jdbc.pool.DataSource tomcatDataSource = dataSource.targetDataSource.targetDataSource
+        HikariDataSource pooledDataSource = dataSource.targetDataSource.targetDataSource
 
         then: "the active count is correct"
         dataSource != null
-        tomcatDataSource != null
-        tomcatDataSource.pool.active == 0
+        pooledDataSource != null
+        pooledDataSource.hikariPoolMXBean.activeConnections == 0
 
         when: "An existing transaction not to pick up the current session"
         manager.sessionFactory.currentSession
@@ -133,13 +134,13 @@ class WithNewSessionAndExistingTransactionSpec extends GrailsDataTckSpec<GrailsD
 
 
         then: "After withNewSession is completed all connections are closed"
-        tomcatDataSource.pool.active == 0
+        pooledDataSource.hikariPoolMXBean.activeConnections == 0
 
         when: "A count is executed that uses the current connection"
         Book.count()
 
         then: "The result is correct"
-        tomcatDataSource.pool.active == 1
+        pooledDataSource.hikariPoolMXBean.activeConnections == 1
         sessionHolder.is(previousSessionHolder)
         TransactionSynchronizationManager.isSynchronizationActive()
         sessionHolder.session.isOpen()

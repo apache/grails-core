@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development. Read the guide of the target version, since each change an application has to act on is added to it, and to this skill, with the pull request that makes it.
 
 Verify these before touching application code:
 
@@ -100,6 +100,24 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## HikariCP Is the Default Connection Pool
+
+Without `dataSource.type`, Grails 10 selects HikariCP ahead of Tomcat JDBC Pool, where Grails 9 selected Tomcat JDBC Pool first.
+
+- An application is affected when both are on the runtime classpath. HikariCP often arrives transitively, such as through `spring-boot-starter-jdbc`, so check with `./gradlew dependencies --configuration runtimeClasspath` rather than by reading `build.gradle`.
+- Tomcat pool settings under `dataSource.properties` (and under each `dataSources.<name>.properties`), such as `maxActive`, `minIdle`, `maxWait`, `validationQuery` or `jdbcInterceptors`, are ignored by HikariCP without a warning.
+- To keep Tomcat JDBC Pool, set `dataSource.type` (and the `type` of each additional data source) to `org.apache.tomcat.jdbc.pool.DataSource`.
+- To move to HikariCP, remove `org.apache.tomcat:tomcat-jdbc` and set `maximumPoolSize`, whose default is 10 where Tomcat's `maxActive` is 100. Use `minimumIdle`, `connectionTimeout`, `maxLifetime` and `registerMbeans` (instead of `dataSource.jmxExport`).
+- Search for `org.apache.tomcat.jdbc` in code and tests: a cast to the Tomcat data source fails on HikariCP.
+
+## Hibernate 7 Load Events Are Published Only When Something Receives Them
+
+`PreLoadEvent` and `PostLoadEvent` are published only when the domain class has a load callback or a listener would receive them. Grails defines the `applicationEventMulticaster` bean to know that.
+
+- Ordinary listeners, including `@EventListener` methods and listeners added at runtime, need no change.
+- An application that defines its own `applicationEventMulticaster` bean keeps it, and every load event is published.
+- Check any `SmartApplicationListener` whose `supportsEventType` or `supportsSourceType` answer changes at runtime, and any application context class that overrides `publishEvent` to record every event.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -120,6 +138,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] The application was on the last Grails 9 release, with its tests passing, before the upgrade.
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
+- [ ] Each data source uses the connection pool the application expects, with settings that pool has.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 

@@ -18,15 +18,19 @@ import javax.sql.DataSource
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.config.SingletonBeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import grails.spring.BeanBuilder
 import org.springframework.context.ApplicationContext
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.AbstractApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.PropertyResolver
 import org.springframework.transaction.PlatformTransactionManager
 
 import org.grails.datastore.gorm.bootstrap.AbstractDatastoreInitializer
+import org.grails.datastore.gorm.events.GormApplicationEventMulticaster
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.support.AbstractDatastorePersistenceContextInterceptor
 import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
@@ -138,6 +142,21 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
         return applicationContext
     }
 
+    /**
+     * Whether the application defines a multicaster, or the context is already running with one, which a bean
+     * definition registered now would destroy without replacing it in the context.
+     */
+    @CompileStatic
+    private static boolean hasApplicationEventMulticaster(BeanDefinitionRegistry registry) {
+        String beanName = AbstractApplicationContext.APPLICATION_EVENT_MULTICASTER_BEAN_NAME
+        if (registry.containsBeanDefinition(beanName)) {
+            return true
+        }
+        Object singletons = registry instanceof ConfigurableApplicationContext ?
+                ((ConfigurableApplicationContext) registry).beanFactory : registry
+        singletons instanceof SingletonBeanRegistry && ((SingletonBeanRegistry) singletons).containsSingleton(beanName)
+    }
+
     Closure getBeanDefinitions(BeanDefinitionRegistry beanDefinitionRegistry) {
         return { ->
             def common = getCommonConfiguration(beanDefinitionRegistry, 'hibernate')
@@ -158,6 +177,11 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
             // definition, and generating code for a definition means writing out what it holds --
             // which a publisher bound to a running context is not.
             grailsDatastoreEventPublisher(findEventPublisherClass(beanDefinitionRegistry))
+            // Lets GORM skip the load events that nothing receives. An application that defines its own multicaster
+            // keeps it, and then every load event is published.
+            if (!hasApplicationEventMulticaster(beanDefinitionRegistry)) {
+                applicationEventMulticaster(GormApplicationEventMulticaster)
+            }
             dataSourceConnectionSourceFactory(CachedDataSourceConnectionSourceFactory)
             hibernateConnectionSourceFactory(HibernateConnectionSourceFactory, ref('hibernateBytecodeProvider'), persistentClasses as Class[]) { bean ->
                 bean.autowire = true

@@ -46,7 +46,7 @@ Once you have the JAR resolved you need to get familiar with how Grails manages 
 * `persistenceInterceptor` - The default datasource is automatically wired up to the persistence interceptor, other datasources are not wired up automatically unless this is set to `true`
 * `properties` - Extra properties to set on the DataSource bean. The supported properties depend on the connection pool implementation. See the https://github.com/brettwooldridge/HikariCP#gear-configuration-knobs-baby[HikariCP configuration documentation] for HikariCP, or the https://tomcat.apache.org/tomcat-11.0-doc/jdbc-pool.html#Common_Attributes[Tomcat JDBC Pool documentation] for Tomcat JDBC Pool.
 * `jmxExport` - If `true`, registers JMX MBeans for Tomcat JDBC Pool DataSources with `jmxEnabled = true` in their properties (defaults to false). For HikariCP, use `properties.registerMbeans = true` instead.
-* `type` - The connection pool class if you want to force Grails to use it when there are more than one available.
+* `type` - The connection pool class if you want to force Grails to use it when there are more than one available. Without it, Grails uses HikariCP, Tomcat JDBC Pool, Commons DBCP or Commons DBCP 2, the first of them that is on the classpath.
 
 The following examples explicitly select HikariCP. Pool properties are not portable between implementations: Grails does not translate Tomcat JDBC Pool settings such as `maxActive`, `minIdle`, `maxWait`, or `jdbcInterceptors` into HikariCP settings, and properties that the selected pool does not have are ignored without a warning. For HikariCP, use `maximumPoolSize`, `minimumIdle`, and `connectionTimeout` (in milliseconds); there is no direct equivalent for Tomcat's `maxIdle` or `jdbcInterceptors`.
 

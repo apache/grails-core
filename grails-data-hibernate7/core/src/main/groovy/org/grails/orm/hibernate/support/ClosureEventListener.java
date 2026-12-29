@@ -140,6 +140,16 @@ public class ClosureEventListener
         validateParams.put(HibernateGormValidationApi.ARGUMENT_DEEP_VALIDATE, Boolean.FALSE);
     }
 
+    /** Whether the domain class has a callback that {@link #onPreLoad} invokes. */
+    public boolean hasPreLoadCallback() {
+        return preLoadEventCaller != null;
+    }
+
+    /** Whether the domain class has a callback that {@link #onPostLoad} invokes. */
+    public boolean hasPostLoadCallback() {
+        return postLoadEventListener != null;
+    }
+
     @Override
     public void onPreLoad(PreLoadEvent event) {
         if (preLoadEventCaller != null) {

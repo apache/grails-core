@@ -101,6 +101,61 @@ class DataSourceBuilderSpec extends Specification {
 
         then:
         ds != null
+
+        cleanup:
+        ds?.close()
+    }
+
+    def "HikariCP is selected ahead of every other connection pool on the classpath"() {
+        given:
+        def classLoader = classLoaderWithPools()
+
+        expect:
+        DataSourceBuilder.create(classLoader).findType().name == 'com.zaxxer.hikari.HikariDataSource'
+    }
+
+    def "the next connection pool on the classpath is selected when HikariCP is missing"() {
+        given:
+        def classLoader = classLoaderWithPools(missing as String[])
+
+        expect:
+        DataSourceBuilder.create(classLoader).findType().name == selected
+
+        where:
+        missing                                                                           | selected
+        ['com.zaxxer.']                                                                   | 'org.apache.tomcat.jdbc.pool.DataSource'
+        ['com.zaxxer.', 'org.apache.tomcat.']                                             | 'org.apache.commons.dbcp2.BasicDataSource'
+        ['com.zaxxer.', 'org.apache.tomcat.', 'org.apache.commons.dbcp2.']                | 'org.springframework.jdbc.datasource.DriverManagerDataSource'
+    }
+
+    /**
+     * A class loader that has the three connection pools of the selection order, except the packages given as missing.
+     * Tomcat JDBC Pool and Commons DBCP are not dependencies of this module, so stand-ins are defined for them.
+     */
+    private ClassLoader classLoaderWithPools(String... missing) {
+        def generated = new GroovyClassLoader(getClass().classLoader)
+        def standIns = [
+                'org.apache.tomcat.jdbc.pool.DataSource',
+                'org.apache.commons.dbcp2.BasicDataSource'
+        ].collectEntries { String name ->
+            int dot = name.lastIndexOf('.')
+            [name, generated.parseClass("""
+                package ${name.substring(0, dot)}
+
+                abstract class ${name.substring(dot + 1)} implements javax.sql.DataSource {
+                }
+            """)]
+        }
+
+        new ClassLoader(getClass().classLoader) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (missing.any { name.startsWith(it) }) {
+                    throw new ClassNotFoundException(name)
+                }
+                standIns[name] ?: super.loadClass(name, resolve)
+            }
+        }
     }
 
     def "build with explicit type creates the correct DataSource type"() {
@@ -132,6 +187,21 @@ class DataSourceBuilderSpec extends Specification {
 
         then:
         ds instanceof DriverManagerDataSource
+    }
+
+    def "defaultReadOnly, which readOnly is passed as, makes a HikariCP pool read-only"() {
+        when:
+        HikariDataSource ds = (HikariDataSource) DataSourceBuilder.create()
+                .url("jdbc:h2:mem:hikariReadOnlyTest;DB_CLOSE_DELAY=-1")
+                .driverClassName("org.h2.Driver")
+                .properties([defaultReadOnly: 'true'])
+                .build()
+
+        then:
+        ds.readOnly
+
+        cleanup:
+        ds?.close()
     }
 
     def "build with readOnly and non-pooled creates ReadOnlyDriverManagerDataSource"() {

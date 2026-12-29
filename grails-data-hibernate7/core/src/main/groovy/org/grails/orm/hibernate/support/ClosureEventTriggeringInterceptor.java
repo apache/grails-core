@@ -22,11 +22,13 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.annotation.Nullable;
 
 import org.hibernate.Hibernate;
 import org.hibernate.HibernateException;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.internal.DefaultMergeEventListener;
 import org.hibernate.event.internal.DefaultPersistEventListener;
 import org.hibernate.event.internal.DefaultPersistOnFlushEventListener;
@@ -66,7 +68,9 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.grails.datastore.gorm.events.AutoTimestampEventListener;
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher;
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher;
+import org.grails.datastore.gorm.events.ListenerAwareEventPublisher;
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable;
+import org.grails.datastore.mapping.engine.EntityAccess;
 import org.grails.datastore.mapping.engine.ModificationTrackingEntityAccess;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.model.MappingContext;
@@ -74,6 +78,7 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.orm.hibernate.HibernateDatastore;
+import org.grails.orm.hibernate.event.listener.HibernateEventListener;
 
 /**
  * Listens for Hibernate events and publishes corresponding Datastore events.
@@ -165,17 +170,20 @@ public class ClosureEventTriggeringInterceptor
 
     private MappingContext mappingContext;
     private ProxyHandler proxyHandler;
+    private transient volatile LoadEventReceivers loadEventReceivers;
 
     /** Sets the datastore. */
     public void setDatastore(HibernateDatastore datastore) {
         this.datastore = datastore;
         this.mappingContext = datastore.getMappingContext();
         this.proxyHandler = mappingContext.getProxyHandler();
+        this.loadEventReceivers = null;
     }
 
     /** Sets the event publisher. */
     public void setEventPublisher(ConfigurableApplicationEventPublisher eventPublisher) {
         this.eventPublisher = eventPublisher;
+        this.loadEventReceivers = null;
     }
 
     @Override
@@ -277,6 +285,10 @@ public class ClosureEventTriggeringInterceptor
         persistOnFlushEventListener.injectCallbackRegistry(callbackRegistry);
     }
 
+    private record LoadEventReceivers(
+            Object listenerState, Map<Class<?>, Boolean> preLoad, Map<Class<?>, Boolean> postLoad) {
+    }
+
     /**
      * Publishes this interceptor's persist and merge events and activates change tracking, without performing
      * the operation itself. Registered in place of the interceptor when an application listener has taken over
@@ -330,17 +342,65 @@ public class ClosureEventTriggeringInterceptor
 
     @Override
     public void onPreLoad(PreLoadEvent hibernateEvent) {
-        org.grails.datastore.mapping.engine.event.PreLoadEvent grailsEvent =
-                new org.grails.datastore.mapping.engine.event.PreLoadEvent(this.datastore, hibernateEvent.getEntity());
-        publishEvent(hibernateEvent, grailsEvent);
+        Object entity = hibernateEvent.getEntity();
+        if (isLoadEventReceived(true, entity, hibernateEvent.getPersister())) {
+            org.grails.datastore.mapping.engine.event.PreLoadEvent grailsEvent =
+                    new org.grails.datastore.mapping.engine.event.PreLoadEvent(this.datastore, entity);
+            publishEvent(hibernateEvent, grailsEvent);
+        }
     }
 
     @Override
     public void onPostLoad(PostLoadEvent hibernateEvent) {
         Object entity = hibernateEvent.getEntity();
         activateDirtyChecking(entity);
-        publishEvent(
-                hibernateEvent, new org.grails.datastore.mapping.engine.event.PostLoadEvent(this.datastore, entity));
+        if (isLoadEventReceived(false, entity, hibernateEvent.getPersister())) {
+            publishEvent(
+                    hibernateEvent, new org.grails.datastore.mapping.engine.event.PostLoadEvent(this.datastore, entity));
+        }
+    }
+
+    /**
+     * Whether a load event of the entity has to be published. A load publishes two events for every entity, so they are
+     * skipped when the publisher can tell that nothing acts on them. The answer is kept for each domain class until the
+     * listeners of the publisher change.
+     */
+    private boolean isLoadEventReceived(boolean preLoad, Object entity, EntityPersister persister) {
+        if (entity == null || !(eventPublisher instanceof ListenerAwareEventPublisher publisher)) {
+            return true;
+        }
+        // read before the listeners, so that one added while they are looked at discards the answer
+        Object listenerState = publisher.getListenerState();
+        if (listenerState == null) {
+            return true;
+        }
+        LoadEventReceivers receivers = this.loadEventReceivers;
+        if (receivers == null || receivers.listenerState() != listenerState) {
+            receivers = new LoadEventReceivers(listenerState, new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+            this.loadEventReceivers = receivers;
+        }
+        Map<Class<?>, Boolean> answers = preLoad ? receivers.preLoad() : receivers.postLoad();
+        Class<?> entityClass = entity.getClass();
+        Boolean received = answers.get(entityClass);
+        if (received == null) {
+            received = hasLoadEventListener(publisher, preLoad, entity, persister);
+            answers.put(entityClass, received);
+        }
+        return received;
+    }
+
+    private boolean hasLoadEventListener(
+            ListenerAwareEventPublisher publisher, boolean preLoad, Object entity, EntityPersister persister) {
+        PersistentEntity persistentEntity = resolvePersistentEntity(Hibernate.getClass(entity));
+        AbstractPersistenceEvent probe = preLoad ?
+                new org.grails.datastore.mapping.engine.event.PreLoadEvent(
+                        this.datastore, persistentEntity, (EntityAccess) null) :
+                new org.grails.datastore.mapping.engine.event.PostLoadEvent(
+                        this.datastore, persistentEntity, (EntityAccess) null);
+        SessionFactoryImplementor factory = persister != null ? persister.getFactory() : null;
+        return publisher.hasListener(probe, listener ->
+                !(listener instanceof HibernateEventListener hibernateListener) ||
+                        hibernateListener.isInterestedInLoadEvent(probe, entity, factory));
     }
 
     /**

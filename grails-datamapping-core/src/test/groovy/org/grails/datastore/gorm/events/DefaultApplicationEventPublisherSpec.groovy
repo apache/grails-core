@@ -186,4 +186,51 @@ class DefaultApplicationEventPublisherSpec extends Specification {
             super(source)
         }
     }
+
+    void "hasListener only considers the listeners that would receive the event"() {
+        given:
+        def event = new PayloadApplicationEvent<>(this, 'payload')
+        SmartApplicationListener wrongType = Mock(SmartApplicationListener) {
+            supportsEventType(_) >> false
+        }
+        SmartApplicationListener wrongSource = Mock(SmartApplicationListener) {
+            supportsEventType(_) >> true
+            supportsSourceType(_) >> false
+        }
+
+        when:
+        publisher.addApplicationListener(wrongType)
+        publisher.addApplicationListener(wrongSource)
+
+        then:
+        !publisher.hasListener(event, { true })
+
+        when:
+        ApplicationListener plain = Mock(ApplicationListener)
+        publisher.addApplicationListener(plain)
+
+        then:
+        publisher.hasListener(event, { it.is(plain) })
+        !publisher.hasListener(event, { false })
+    }
+
+    void "the listener state changes when a listener is added"() {
+        given:
+        def state = publisher.listenerState
+
+        expect:
+        state != null
+        publisher.listenerState.is(state)
+
+        when:
+        publisher.addApplicationListener(Mock(ApplicationListener))
+
+        then:
+        !publisher.listenerState.is(state)
+    }
+
+    void "the listeners of a subclass are unknown, as it may do more with an event"() {
+        expect:
+        new DefaultApplicationEventPublisher() {}.listenerState == null
+    }
 }
