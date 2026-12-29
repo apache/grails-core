@@ -21,8 +21,11 @@ package org.grails.gradle.plugin.commands
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
+import org.gradle.api.Project
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.TaskOutcome
+import spock.lang.TempDir
 
 /**
  * The record the build writes for the tools that run as a process of their own, without Gradle:
@@ -35,6 +38,9 @@ class StandaloneToolsRecordSpec extends CommandProjectSpecification {
 
     private static final String CATALOG = '.grails/cache/tool-catalog.json'
     private static final String FILE = '.grails/cache/standalone-tools.json'
+
+    @TempDir
+    File projectsDir
 
     def "the record lists the standalone tools of src/standalone and of the -cli-standalone companions, with the class path of src/standalone alone"() {
         given:
@@ -332,6 +338,112 @@ class StandaloneToolsRecordSpec extends CommandProjectSpecification {
                 'its own and the class path of the tools that run without Gradle is not written down. Give the task another name.')
         result.output.contains('THE TASK OF THE BUILD')
         !new File(projectDir, "companion/${FILE}").exists()
+    }
+
+    def "the record says that the build runs the tools whose class path has the output of #outputs"() {
+        given:
+        GrailsStandaloneToolsTask task = standaloneTools()
+        task.projectOutputs.set(projects)
+
+        when:
+        task.write()
+        Map file = recorded(task)
+
+        then:
+        file.tools == ['copy', 'local']
+        file.classpath == []
+        file.sources == []
+        file.throughGradle == "their class path has the output of ${said}, which only the build keeps current"
+
+        where:
+        projects                         || said
+        [':a']                           || 'another project of the build (:a)'
+        [':a', ':b']                     || 'other projects of the build (:a, :b)'
+        [':a', ':b', ':c']               || 'other projects of the build (:a, :b, :c)'
+        [':a', ':b', ':c', ':included']  || 'other projects of the build (:a, :b, :c, ...)'
+
+        outputs = projects.size() == 1 ? 'another project' : "${projects.size()} other projects"
+    }
+
+    def "the record names every class path of the tools that cannot be resolved completely"() {
+        given:
+        GrailsStandaloneToolsTask task = standaloneTools()
+        task.unresolved.put('standaloneRuntimeClasspath', ['Could not find org.example:missing:1.0.'])
+        task.unresolved.put('grailsCliStandaloneClasspath', ['Could not find org.example:gone:1.0.'])
+        task.unresolved.put('standaloneCompileClasspath', [])
+
+        when:
+        task.write()
+
+        then:
+        recorded(task).throughGradle == 'standaloneRuntimeClasspath and grailsCliStandaloneClasspath cannot be resolved completely, so their class path is not known'
+    }
+
+    def "a standalone tool of a jar that is no module is in the record, and a directory of classes that is not there is not on the class path"() {
+        given: 'a jar the build does not know the origin of, and an output of src/standalone that no compiler wrote to'
+        GrailsStandaloneToolsTask task = standaloneTools()
+
+        when:
+        task.write()
+        Map file = recorded(task)
+
+        then:
+        file.tools == ['copy', 'local']
+        file.classpath == [new File(projectDir, 'build/resources/standalone').absolutePath, new File(projectDir, 'libs/copy.jar').absolutePath]
+        file.sources == [new File(projectDir, 'src/standalone/groovy').absolutePath]
+        file.throughGradle == null
+    }
+
+    def "the record is out of date when a build file of the root of the build is newer than it, also for a task without the directory of its project"() {
+        given: 'a record written after the build files and the sources'
+        GrailsStandaloneToolsTask task = standaloneTools()
+        task.projectDirectory.set((File) null)
+        File settings = projectFile('settings.gradle', "rootProject.name = 'record'\n")
+        projectFile('src/standalone/groovy/example/LocalTool.groovy', 'package example\nclass LocalTool {}\n')
+        task.write()
+        File written = task.standaloneToolsFile.get().asFile
+        GrailsStandaloneToolsTask.NotOlderThanWhatItIsMadeFrom current = new GrailsStandaloneToolsTask.NotOlderThanWhatItIsMadeFrom()
+        [settings, settings.parentFile, new File(projectDir, 'src/standalone/groovy/example/LocalTool.groovy'),
+         new File(projectDir, 'src/standalone/groovy/example'), new File(projectDir, 'src/standalone/groovy')].each { File each ->
+            each.lastModified = written.lastModified() - 60_000
+        }
+
+        expect:
+        current.isSatisfiedBy(task)
+
+        when:
+        settings.lastModified = written.lastModified() + 60_000
+
+        then:
+        !current.isSatisfiedBy(task)
+    }
+
+    // The task of a project with the standalone tool local of its own, beside a directory of classes that is not there,
+    // and a jar of no module with the standalone tool copy on the class path of src/standalone
+    private GrailsStandaloneToolsTask standaloneTools() {
+        projectDir = new File(projectsDir, 'record')
+        Project project = ProjectBuilder.builder().withProjectDir(projectDir).build()
+        projectFile("build/resources/standalone/${CLI_FACTORIES}", registrations('example.LocalTool'))
+        projectFile("build/resources/standalone/${descriptorPath('example.LocalTool')}", described('example.LocalTool', 'local', 'standalone'))
+        File jar = new File(projectDir, 'libs/copy.jar')
+        jar.parentFile.mkdirs()
+        writeJar(jar, [
+                (CLI_FACTORIES): registrations('com.example.CopyTool'),
+                (descriptorPath('com.example.CopyTool')): described('com.example.CopyTool', 'copy', 'standalone'),
+        ])
+        project.tasks.register('record', GrailsStandaloneToolsTask) { GrailsStandaloneToolsTask task ->
+            task.standaloneClasspath.from(new File(projectDir, 'build/classes/groovy/standalone'), new File(projectDir, 'build/resources/standalone'))
+            task.dependencyClasspath.from(jar)
+            task.sourceDirectories.set([new File(projectDir, 'src/standalone/groovy').absolutePath])
+            task.javaVersion.set(17)
+            task.projectDirectory.set(projectDir)
+            task.buildRoot.set(projectDir)
+            task.standaloneToolsFile.set(new File(projectDir, FILE))
+        }.get()
+    }
+
+    private static Map recorded(GrailsStandaloneToolsTask task) {
+        (Map) new JsonSlurper().parse(task.standaloneToolsFile.get().asFile)
     }
 
     // an application with a standalone tool in src/standalone, a -cli-standalone companion with a standalone tool,

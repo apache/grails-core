@@ -21,8 +21,11 @@ package org.grails.gradle.plugin.commands
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
+import org.gradle.api.Project
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.TaskOutcome
+import spock.lang.TempDir
 
 /**
  * The catalog of the tools of a project, written by {@code grailsToolCatalog} from registrations and
@@ -30,6 +33,9 @@ import org.gradle.testkit.runner.TaskOutcome
  * was written without loading one.
  */
 class ToolCatalogSpec extends CommandProjectSpecification {
+
+    @TempDir
+    File projectsDir
 
     private static final String LEGACY_KEY = 'grails.dev.commands.ApplicationCommand'
     private static final String CATALOG = '.grails/cache/tool-catalog.json'
@@ -434,6 +440,52 @@ class ToolCatalogSpec extends CommandProjectSpecification {
         // one the compiler does not describe: both files are in the resources
         projectFile("src/main/resources/${CLI_FACTORIES}", registrations('example.LocalCommand'))
         projectFile("src/main/resources/${descriptorPath('example.LocalCommand')}", descriptor('example.LocalCommand', 'local', 'A command of the application'))
+    }
+
+    def "a tool of a jar the task is given without its origin is listed by the name of the file"() {
+        given:
+        GrailsToolCatalogTask task = catalogTask()
+        File jar = new File(projectDir, 'libs/reports.jar')
+        jar.parentFile.mkdirs()
+        writeJar(jar, [(CLI_FACTORIES): registrations('com.example.ReportCommand'),
+                       (descriptorPath('com.example.ReportCommand')): descriptor('com.example.ReportCommand', 'report', 'Reports')])
+        task.commandClasspath.from(jar)
+
+        when:
+        task.write()
+
+        then:
+        catalog().tools == [command('report', 'Reports', 'file:reports.jar')]
+    }
+
+    def "a catalog that is not there, or of a task that has no directory of its project, is left to Gradle to decide"() {
+        given:
+        GrailsToolCatalogTask task = catalogTask()
+        GrailsToolCatalogTask.NotOlderThanItsSources current = new GrailsToolCatalogTask.NotOlderThanItsSources()
+
+        expect: 'without a catalog'
+        current.isSatisfiedBy(task)
+
+        when: 'without the directory of the project, which the sources are compared in'
+        task.write()
+        projectFile('src/cli/groovy/example/ReportTool.groovy', 'package example\nclass ReportTool {}\n').lastModified = System.currentTimeMillis() + 60_000
+        task.projectDirectory.set((File) null)
+
+        then:
+        current.isSatisfiedBy(task)
+    }
+
+    // the task of a project of the test JVM that compiled nothing, as the plugin registers it, with nothing on the class path of the tools
+    private GrailsToolCatalogTask catalogTask() {
+        projectDir = new File(projectsDir, 'catalog')
+        Project project = ProjectBuilder.builder().withProjectDir(projectDir).build()
+        project.tasks.register('catalog', GrailsToolCatalogTask) { GrailsToolCatalogTask task ->
+            task.applicationOutput.from(new File(projectDir, 'build/classes/groovy/main'))
+            task.testPhases.set([:])
+            task.catalogFile.set(new File(projectDir, CATALOG))
+            task.ignoreFile.set(new File(projectDir, '.grails/.gitignore'))
+            task.projectDirectory.set(projectDir)
+        }.get()
     }
 
     private static String described(String className, String name, String target, boolean startsApplication = true) {

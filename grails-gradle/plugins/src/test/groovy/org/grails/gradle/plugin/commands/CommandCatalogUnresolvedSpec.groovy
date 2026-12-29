@@ -21,6 +21,7 @@ package org.grails.gradle.plugin.commands
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
+import org.gradle.api.artifacts.ArtifactCollection
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.TaskOutcome
 
@@ -163,6 +164,73 @@ class CommandCatalogUnresolvedSpec extends CommandProjectSpecification {
         result.task(':grailsToolCatalog').outcome == TaskOutcome.SUCCESS
         catalog().complete == true
         catalog().diagnostics == []
+    }
+
+    def "what the catalog says of a failure is the first line of each message of it and its causes, each a sentence once: #failure"() {
+        expect:
+        GrailsToolCatalogTask.firstLines(thrown) == said
+
+        where:
+        failure                               | thrown                                                                                                || said
+        'a message with lines after it'       | new RuntimeException('Could not find com.example:missing:1.0.\nSearched in the following locations:\n  - x') || 'Could not find com.example:missing:1.0.'
+        'a line that leads to others'         | new RuntimeException('Could not resolve com.example:lib:1.0:\n  - first')                              || 'Could not resolve com.example:lib:1.0.'
+        'causes'                              | new RuntimeException('Outer', new IllegalStateException('  \nInner one\nmore'))                         || 'Outer. Inner one.'
+        'a cause that says the same'          | new RuntimeException('Same.', new IllegalStateException('Same'))                                        || 'Same.'
+        'a cause without a message'           | new RuntimeException('Outer', new IllegalStateException())                                              || 'Outer.'
+        'no message at all'                   | new IllegalStateException(null, new IllegalArgumentException(''))                                      || 'IllegalStateException'
+        'a message that cannot be given'      | new Unspeakable(new IllegalStateException('Inner'))                                                     || 'Inner.'
+        'causes that lead back to the failure' | looping()                                                                                             || 'First. Second.'
+    }
+
+    def "the failures of a class path that have one cause are one line, the line of the first of them"() {
+        given:
+        Throwable conflict = new IllegalStateException('Component is the target of multiple version constraints')
+        Throwable silent = new IllegalStateException()
+        List<Throwable> failures = [
+                new RuntimeException('Could not resolve org.example:driver:1.0.', conflict),
+                new RuntimeException('Could not resolve org.example:database-plugin:1.0.', conflict),
+                new RuntimeException('Could not find org.example:missing:1.0.'),
+                new RuntimeException('Could not resolve org.example:quiet:1.0.', silent),
+                new RuntimeException('Could not resolve org.example:quieter:1.0.', new IllegalStateException()),
+                looping(),
+        ]
+        ArtifactCollection artifacts = [getFailures: { failures }] as ArtifactCollection
+
+        expect:
+        new GrailsToolCatalogTask.UnresolvedLines(artifacts).call() == [
+                'Could not resolve org.example:driver:1.0. Component is the target of multiple version constraints.',
+                'Could not find org.example:missing:1.0.',
+                'Could not resolve org.example:quiet:1.0.',
+                'First. Second.',
+        ]
+    }
+
+    def "the message of a failure that cannot give one is none"() {
+        expect:
+        GrailsToolCatalogTask.messageOf(new IllegalStateException('Said')) == 'Said'
+        GrailsToolCatalogTask.messageOf(new IllegalStateException()) == null
+        GrailsToolCatalogTask.messageOf(new Unspeakable(null)) == null
+    }
+
+    // a failure whose message fails to be made, as one that formats what it holds can
+    static class Unspeakable extends RuntimeException {
+
+        Unspeakable(Throwable cause) {
+            super(null, cause)
+        }
+
+        @Override
+        String getMessage() {
+            throw new IllegalStateException('the message cannot be made')
+        }
+    }
+
+    // a failure whose cause has the failure for its cause
+    private static Throwable looping() {
+        Throwable first = new RuntimeException('First')
+        Throwable second = new RuntimeException('Second', first)
+        first.initCause(second)
+        first
     }
 
     private void publishModules() {
