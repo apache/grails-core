@@ -655,16 +655,26 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         dataSource = new MultiTenantDataSource(dataSource, schemaName) {
             @Override
             public Connection getConnection() throws SQLException {
-                Connection connection = super.getConnection();
-                schemaHandler.useSchema(connection, schemaName);
-                return new MultiTenantConnection(connection, schemaHandler);
+                return selectSchema(super.getConnection());
             }
 
             @Override
             public Connection getConnection(String username, String password) throws SQLException {
-                Connection connection = super.getConnection(username, password);
-                schemaHandler.useSchema(connection, schemaName);
-                return new MultiTenantConnection(connection, schemaHandler);
+                return selectSchema(super.getConnection(username, password));
+            }
+
+            private Connection selectSchema(Connection connection) throws SQLException {
+                try {
+                    schemaHandler.useSchema(connection, schemaName);
+                    return new MultiTenantConnection(connection, schemaHandler);
+                } catch (Throwable failure) {
+                    try {
+                        connection.close();
+                    } catch (Throwable closeFailure) {
+                        failure.addSuppressed(closeFailure);
+                    }
+                    throw failure;
+                }
             }
         };
         DefaultConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource = new DefaultConnectionSource<>(schemaName, dataSource, tenantSettings.getDataSource());

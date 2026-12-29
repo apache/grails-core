@@ -204,6 +204,11 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                     }
                 }
                 try {
+                    // Restoration may disconnect a session sharing the target. Keep the holder bound
+                    // so its proxy releases a reference rather than closing another session's connection.
+                    strategy.restore();
+                }
+                finally {
                     if (releaseSchemaTarget) {
                         ConnectionHolder targetHolder = unbindConnectionHolder(schemaTarget);
                         // Once unbound, a transaction-aware proxy still using the target will
@@ -212,9 +217,6 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                             releaseConnection(targetHolder, schemaTarget);
                         }
                     }
-                }
-                finally {
-                    strategy.restore();
                 }
             }
         }

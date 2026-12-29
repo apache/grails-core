@@ -23,6 +23,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
 import org.hibernate.engine.spi.SessionImplementor
+import org.springframework.jdbc.CannotGetJdbcConnectionException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -107,12 +108,52 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
     }
 
     @RestoreSystemProperties
-    void 'a SCHEMA request transaction can #completion after withNewSession releases its JDBC bindings'() {
+    void 'failed SCHEMA selection returns its target reference with outerQuery=#outerQuery'() {
         given:
-        def tenant = openSchemaTenant("sharedTarget${completion}", [
-                'dataSource.properties.maxActive': '1',
-                'hibernate.connection.handling_mode': 'DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION',
-        ])
+        def tenant = openSchemaTenant("missingSchema${outerQuery}", ['dataSource.properties.maxActive': '1'])
+        def target = datastore.dataSource.targetDataSource
+        def jdbc = new JdbcTemplate(target)
+        jdbc.execute('drop schema ownedschema cascade')
+
+        when:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            if (outerQuery) {
+                jdbc.queryForObject('select 1', Integer)
+            }
+            ConnectionHolder outer = TransactionSynchronizationManager.getResource(target) as ConnectionHolder
+            try {
+                tenant.withNewSession {
+                    new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer)
+                }
+            } finally {
+                assert !TransactionSynchronizationManager.hasResource(tenant.dataSource)
+                assert TransactionSynchronizationManager.getResource(target) == outer
+                assert !outer?.open
+            }
+        }
+
+        then:
+        def failure = thrown(CannotGetJdbcConnectionException)
+        failure.rootCause.message.toUpperCase(Locale.ROOT).contains('OWNEDSCHEMA')
+        unwrap(target).pool.active == 0
+        jdbc.queryForObject('select 1', Integer) == 1
+
+        cleanup:
+        ConnectionHolder leaked = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(target)
+        leaked?.connectionHandle?.connection?.close()
+
+        where:
+        outerQuery << [false, true]
+    }
+
+    @RestoreSystemProperties
+    void 'a SCHEMA request transaction can #completion after withNewSession releases its JDBC bindings (nested=#nested)'() {
+        given:
+        def settings = ['dataSource.properties.maxActive': '1']
+        if (!nested) {
+            settings['hibernate.connection.handling_mode'] = 'DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION'
+        }
+        def tenant = openSchemaTenant("sharedTarget${completion}${nested}", settings)
         def target = datastore.dataSource.targetDataSource
         def pool = unwrap(target)
         def jdbc = new JdbcTemplate(target)
@@ -123,10 +164,21 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
 
         when:
         OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
-            tenant.withNewSession {
+            def write = { intermediate ->
                 assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
+                if (intermediate != null) {
+                    assert intermediate.createNativeQuery('select 1').uniqueResult() == 1
+                }
                 requestSession.beginTransaction()
                 requestSession.createNativeQuery('insert into public.request_write values (1)').executeUpdate()
+            }
+            tenant.withNewSession { session ->
+                if (nested) {
+                    session.disconnect()
+                    tenant.withNewSession { write(session) }
+                } else {
+                    write(null)
+                }
             }
         }
         assert pool.pool.active == 1
@@ -135,6 +187,10 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
             requestSession.transaction.commit()
         } else {
             requestSession.transaction.rollback()
+        }
+        if (nested) {
+            requestSession.close()
+            requestSession = null
         }
 
         then:
@@ -150,9 +206,11 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
         leaked?.connectionHandle?.connection?.close()
 
         where:
-        completion | expectedRows
-        'commit'   | 1
-        'rollback' | 0
+        completion | nested || expectedRows
+        'commit'   | false  || 1
+        'rollback' | false  || 0
+        'commit'   | true   || 1
+        'rollback' | true   || 0
     }
 
     @RestoreSystemProperties
