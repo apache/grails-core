@@ -18,13 +18,19 @@
  */
 package grails.gorm.tests
 
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.Types
+
 import jakarta.persistence.criteria.JoinType
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
 import org.hibernate.metamodel.spi.ValueAccess
+import org.hibernate.type.descriptor.WrapperOptions
 import org.hibernate.usertype.CompositeUserType
+import org.hibernate.usertype.UserType
 import spock.lang.Issue
 
 @Issue('https://github.com/apache/grails-core/issues/14343')
@@ -40,7 +46,7 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
         manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
-        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip, FjHotel, FjParcel, FjRegisteredParcel)
+        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip, FjHotel, FjParcel, FjRegisteredParcel, FjCrate)
     }
 
     private long statements() {
@@ -84,6 +90,26 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
                  ['a dynamic finder', { Class type -> type.findAllByLabel('p') }]],
                 [FjParcel, FjRegisteredParcel]
         ].combinations().collect { [it[0][0], it[0][1], it[1]] }
+    }
+
+    void "a domain typed property that a user type stores in a column is returned by #form beside a joined association"() {
+        given:
+        def owner = new FjLocation(city: 'o').save(failOnError: true)
+        new FjCrate(label: 'c', code: new FjLocation(city: 'x'), owner: owner).save(flush: true, failOnError: true)
+        session.clear()
+
+        when:
+        List<FjCrate> crates = query()
+
+        then:
+        crates*.code*.city == ['x']
+        Hibernate.isInitialized(crates[0].owner)
+
+        where:
+        form                   | query
+        'list'                 | { FjCrate.list() }
+        'findAll'              | { FjCrate.findAll() }
+        'the criteria builder' | { FjCrate.createCriteria().list { } }
     }
 
     void "list and the criteria builder honour the mapping too"() {
@@ -434,5 +460,56 @@ class FjLocationType implements CompositeUserType<FjLocation> {
     @Override
     FjLocation replace(FjLocation detached, FjLocation managed, Object owner) {
         detached
+    }
+}
+
+@Entity
+class FjCrate {
+    String label
+    FjLocation code
+    FjLocation owner
+
+    static mapping = {
+        code type: FjCityCodeType, fetch: 'join'
+        owner fetch: 'join'
+    }
+}
+
+class FjCityCodeType implements UserType<Object> {
+
+    @Override
+    int getSqlType() {
+        Types.VARCHAR
+    }
+
+    @Override
+    Class<Object> returnedClass() {
+        Object
+    }
+
+    @Override
+    Object nullSafeGet(ResultSet rs, int position, WrapperOptions options) {
+        String city = rs.getString(position)
+        city == null ? null : new FjLocation(city: city)
+    }
+
+    @Override
+    void nullSafeSet(PreparedStatement st, Object value, int index, WrapperOptions options) {
+        if (value == null) {
+            st.setNull(index, Types.VARCHAR)
+        }
+        else {
+            st.setString(index, ((FjLocation) value).city)
+        }
+    }
+
+    @Override
+    Object deepCopy(Object value) {
+        value
+    }
+
+    @Override
+    boolean isMutable() {
+        false
     }
 }
