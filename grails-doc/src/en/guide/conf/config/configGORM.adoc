@@ -43,7 +43,7 @@ grails:
             - com.companyname.someotherpackage
 ----
 
-* `grails.gorm.joinedHierarchyBelowAbstractRoot` - GORM for Hibernate 5 only. Whether an abstract base class that does not declare `tablePerHierarchy` is stored in joined tables when a direct subclass sets `tablePerHierarchy false`, so that no `class` column is created. It is `false` by default in Grails 8.1, which keeps the single table that the mapping of the base class selects. The setting applies to every datasource of the application. Grails 9 changes the default to `true` and Grails 10 removes the setting; an explicit `false` logs a warning at startup.
+* `grails.gorm.joinedHierarchyBelowAbstractRoot` - GORM for Hibernate 5 only. Whether an abstract base class that does not declare `tablePerHierarchy` is stored in joined tables when a direct subclass sets `tablePerHierarchy false`, so that no `class` column is created. It is `false` by default in Grails 9.1, which keeps the single table that the mapping of the base class selects. The setting applies to every datasource of the application. A base class with a composite identifier keeps its single table with either value. Grails 10 changes the default to `true` and Grails 11 removes the setting with GORM for Hibernate 5; an explicit `false` logs a warning at startup.
 
 [source,yaml]
 ----

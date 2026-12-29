@@ -441,7 +441,7 @@ public class GrailsDomainBinder implements MetadataContributor {
         if (collection.isOneToMany()) {
 
             Mapping m = getRootMapping(referenced);
-            boolean tablePerSubclass = m != null && !isTablePerHierarchy(referenced.getJavaClass(), m);
+            boolean tablePerSubclass = (m != null && !m.getTablePerHierarchy()) || isInferredJoined(referenced.getJavaClass());
 
             if (referenced != null && !referenced.isRoot() && !tablePerSubclass) {
                 Mapping rootMapping = getRootMapping(referenced);
@@ -704,8 +704,14 @@ public class GrailsDomainBinder implements MetadataContributor {
 
     protected Mapping getRootMapping(PersistentEntity referenced) {
         if (referenced == null) return null;
-        // the root entity of the mapping model: a plain class above the first domain class is not part of the hierarchy
-        return getMapping(referenced.getRootEntity());
+        Class<?> current = referenced.getJavaClass();
+        while (true) {
+            Class<?> superClass = current.getSuperclass();
+            if (Object.class.equals(superClass)) break;
+            current = superClass;
+        }
+
+        return getMapping(current);
     }
 
     protected boolean isBidirectionalOneToManyMap(Association property) {
@@ -1527,10 +1533,12 @@ public class GrailsDomainBinder implements MetadataContributor {
         Mapping m = getMapping(entity);
         if (hibernateMappingContext.isJoinedHierarchyBelowAbstractRoot() &&
                 m != null && entity.isAbstract() && m.getTablePerHierarchy() && !m.isTablePerHierarchyDeclared() &&
+                !(m.getIdentity() instanceof CompositeIdentity) &&
                 hasTablePerSubclassChild(children)) {
             // an abstract base class that does not declare its strategy follows a subclass that sets
             // tablePerHierarchy false: the hierarchy is joined on this datasource, as the subclass would be unable to be
-            // joined to a base class that keeps a discriminator column
+            // joined to a base class that keeps a discriminator column. A composite id is left alone: the key of a
+            // joined table cannot be bound from one
             inferredJoinedRoots.add(entity.getJavaClass());
         }
 
@@ -1556,15 +1564,16 @@ public class GrailsDomainBinder implements MetadataContributor {
      * says so, and the hierarchy it belongs to has not been inferred as joined.
      */
     private boolean isTablePerHierarchy(Class<?> entityClass, Mapping mapping) {
-        if (!mapping.getTablePerHierarchy()) {
-            return false;
-        }
+        return mapping.getTablePerHierarchy() && !isInferredJoined(entityClass);
+    }
+
+    private boolean isInferredJoined(Class<?> entityClass) {
         for (Class<?> inferredRoot : inferredJoinedRoots) {
             if (inferredRoot.isAssignableFrom(entityClass)) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private boolean hasTablePerSubclassChild(java.util.Collection<PersistentEntity> children) {

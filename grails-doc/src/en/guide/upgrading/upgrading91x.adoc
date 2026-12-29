@@ -32,7 +32,7 @@ This release carries the changes of every Grails 9.0 release up to <<grails-9-0-
 
 With GORM for Hibernate 5, `grails.gorm.joinedHierarchyBelowAbstractRoot` lets an abstract base class that does not declare `tablePerHierarchy` follow a direct subclass that sets `tablePerHierarchy false`, so the whole hierarchy is joined. Without it the base class keeps a single table with a `class` discriminator column, and a subclass below the joined one cannot be loaded through an association.
 
-The setting is `false` by default in Grails 9.1, so a hierarchy keeps its layout and no change is required. Grails 10 changes its default to `true`, and Grails 11 removes the setting with GORM for Hibernate 5. An application that sets it to `false` explicitly logs a warning at startup. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+The setting is `false` by default in Grails 9.1, so a hierarchy keeps its layout and no change is required. A base class with a composite identifier keeps its single table with either value. Grails 10 changes its default to `true`, and Grails 11 removes the setting with GORM for Hibernate 5. An application that sets it to `false` explicitly logs a warning at startup. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
 
 To lay out these hierarchies as joined tables now, set the setting to `true`:
 
