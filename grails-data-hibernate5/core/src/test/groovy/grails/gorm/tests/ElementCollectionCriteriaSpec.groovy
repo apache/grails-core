@@ -18,6 +18,7 @@
  */
 package grails.gorm.tests
 
+import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
@@ -28,7 +29,7 @@ import spock.lang.Unroll
 class ElementCollectionCriteriaSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([EcContact, EcPerson])
+        manager.domainClasses.addAll([EcContact, EcPerson, EcAlloy, EcWanted, EcShelf, EcLabelledShelf, EcRack])
     }
 
     void setup() {
@@ -116,6 +117,94 @@ class ElementCollectionCriteriaSpec extends GrailsDataTckSpec<GrailsDataHibernat
         }.isEmpty()
     }
 
+    @Unroll
+    void 'a block restricts its elements with a subquery: #name'() {
+        given:
+        new EcAlloy(name: 'x', elements: ['iron']).save(flush: true)
+        new EcAlloy(name: 'y', elements: ['copper']).save(flush: true)
+        new EcWanted(metal: 'iron').save(flush: true, failOnError: true)
+        manager.session.clear()
+        def wanted = new DetachedCriteria(EcWanted).build { projections { property('metal') } }
+
+        expect:
+        EcAlloy.createCriteria().list { elements { "$method"('elements', wanted) } }*.name == expected
+
+        where:
+        name     | method   || expected
+        'in'     | 'in'     || ['x']
+        'inList' | 'inList' || ['x']
+        'notIn'  | 'notIn'  || ['y']
+    }
+
+    void "a block restricts its elements with a subquery written as a closure"() {
+        given:
+        new EcAlloy(name: 'x', elements: ['iron']).save(flush: true)
+        new EcAlloy(name: 'iron', elements: ['copper']).save(flush: true)
+        manager.session.clear()
+
+        expect: 'the names of the owners are the subquery, as for any subquery closure'
+        EcAlloy.createCriteria().list { elements { inList('elements') { projections { property('name') } } } }*.name == ['x']
+    }
+
+    @Unroll
+    void 'a collection that is itself named elements: #name'() {
+        given:
+        new EcAlloy(name: 'x', elements: ['iron']).save(flush: true)
+        new EcAlloy(name: 'y', elements: ['copper']).save(flush: true)
+        new EcAlloy(name: 'z', elements: ['tin']).save(flush: true)
+        manager.session.clear()
+
+        expect:
+        EcAlloy.createCriteria().list(criteria)*.name.sort() == ['x', 'y']
+
+        where:
+        name                                 | criteria
+        'eq in the block'                    | { elements { or { eq('elements', 'iron'); eq('elements', 'copper') } } }
+        'in a list in the block'             | { elements { 'in'('elements', ['iron', 'copper']) } }
+        'inList a list in the block'         | { elements { inList('elements', ['iron', 'copper']) } }
+        'in an array in the block'           | { elements { 'in'('elements', ['iron', 'copper'] as Object[]) } }
+        'inList an array in the block'       | { elements { inList('elements', ['iron', 'copper'] as Object[]) } }
+        'inList on the owner, with no block' | { inList('elements', ['iron', 'copper']) }
+    }
+
+    @Unroll
+    void 'every kind of collection, own, inherited and through an association: #collection'() {
+        given:
+        def shelves = [EcShelf, EcLabelledShelf].collectMany { type ->
+            [['a', 'iron', 1], ['z', 'tin', 2]].collect { name, metal, number ->
+                type.newInstance(name: name, plain: [metal], listed: [metal], sorted: new TreeSet([metal]),
+                        collected: [metal], numbers: [number], keyed: [key: metal]).save(flush: true, failOnError: true)
+            }
+        }
+        new EcRack(name: 'r', shelf: shelves.first()).save(flush: true)
+        new EcWanted(metal: 'iron', number: 1).save(flush: true)
+        manager.session.clear()
+        def wanted = new DetachedCriteria(EcWanted).build { projections { property(wantedProperty) } }
+        List<Closure> matching = [
+                { eq('elements', value) },
+                { inList('elements', [value]) },
+                { 'in'('elements', [value] as Object[]) },
+                { inList('elements', wanted) }
+        ]
+
+        expect:
+        matching.every { restriction ->
+            EcShelf.createCriteria().list { "$collection"(restriction) }*.name.sort() == ['a', 'a'] &&
+            EcLabelledShelf.createCriteria().list { "$collection"(restriction) }*.name == ['a'] &&
+            EcRack.createCriteria().list { shelf { "$collection"(restriction) } }*.name == ['r']
+        }
+        EcLabelledShelf.createCriteria().list { "$collection" { notIn('elements', wanted) } }*.name == ['z']
+
+        where:
+        collection  | value  | wantedProperty
+        'plain'     | 'iron' | 'metal'
+        'listed'    | 'iron' | 'metal'
+        'sorted'    | 'iron' | 'metal'
+        'collected' | 'iron' | 'metal'
+        'keyed'     | 'iron' | 'metal'
+        'numbers'   | 1      | 'number'
+    }
+
     void "a property other than elements is rejected"() {
         when:
         EcContact.createCriteria().list { kinds { eq('id', EcKind.Email) } }
@@ -139,4 +228,40 @@ enum EcRole { Email, Phone }
 class EcPerson {
     String name
     static hasMany = [kinds: EcRole]
+}
+
+@Entity
+class EcAlloy {
+    String name
+    static hasMany = [elements: String]
+}
+
+@Entity
+class EcWanted {
+    String metal
+    Integer number
+
+    static constraints = {
+        number nullable: true
+    }
+}
+
+@Entity
+class EcShelf {
+    String name
+    List<String> listed
+    SortedSet<String> sorted
+    Collection<String> collected
+    Map<String, String> keyed
+    static hasMany = [plain: String, listed: String, sorted: String, collected: String, numbers: Integer]
+}
+
+@Entity
+class EcLabelledShelf extends EcShelf {
+}
+
+@Entity
+class EcRack {
+    String name
+    EcShelf shelf
 }

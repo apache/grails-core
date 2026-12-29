@@ -149,6 +149,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected boolean count;
     protected ProjectionList projectionList = Projections.projectionList();
     protected List<String> aliasStack = new ArrayList<>();
+    // true inside a block over a collection of basic values, where 'elements' names the value and not a property of the owner
+    private boolean basicCollectionBlock;
     protected List<Criteria> aliasInstanceStack = new ArrayList<>();
     protected Map<String, String> aliasMap = new HashMap<>();
     /**
@@ -504,6 +506,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
 
         return propertyName;
+    }
+
+    private String subqueryPropertyName(String propertyName) {
+        return basicCollectionBlock ? calculatePropertyName(propertyName) : propertyName;
     }
 
     private String getLastAlias() {
@@ -1012,7 +1018,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria inList(String propertyName, QueryableCriteria<?> subquery) {
-        addToCriteria(Property.forName(propertyName).in(convertToHibernateCriteria(subquery)));
+        addToCriteria(Property.forName(subqueryPropertyName(propertyName)).in(convertToHibernateCriteria(subquery)));
         return this;
     }
 
@@ -1028,7 +1034,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria notIn(String propertyName, QueryableCriteria<?> subquery) {
-        addToCriteria(Property.forName(propertyName).notIn(convertToHibernateCriteria(subquery)));
+        addToCriteria(Property.forName(subqueryPropertyName(propertyName)).notIn(convertToHibernateCriteria(subquery)));
         return this;
     }
 
@@ -2292,7 +2298,12 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     final String associationPath = getAssociationPath();
                     createAliasIfNeccessary(name, associationPath, joinType);
                     logicalExpressionStack.add(new LogicalExpression(AND));
-                    invokeClosureNode(callable);
+                    basicCollectionBlock = true;
+                    try {
+                        invokeClosureNode(callable);
+                    } finally {
+                        basicCollectionBlock = false;
+                    }
                     aliasStack.remove(aliasStack.size() - 1);
                     if (!aliasInstanceStack.isEmpty()) {
                         aliasInstanceStack.remove(aliasInstanceStack.size() - 1);
@@ -2464,6 +2475,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * a separate join table and require special handling for 'in' queries.
      */
     private boolean isBasicCollectionProperty(String propertyName) {
+        if (basicCollectionBlock) {
+            return false;
+        }
         if (datastore == null) {
             return false;
         }
