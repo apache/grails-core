@@ -26,6 +26,7 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertyResolver
 import org.springframework.core.env.PropertySource
 import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import spock.lang.Specification
@@ -70,6 +71,118 @@ class DatastoreUtilsSpec extends Specification {
         resolver.getProperty('grails.foo', String) == 'high'
         resolver.getProperty('grails.onlyHigh', String) == 'yes'
         resolver.getProperty('grails.onlyLow', String) == 'yes'
+    }
+
+    void "test prepare property source preserves higher-priority non-enumerable overrides in a CompositePropertySource"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        CompositePropertySource composite = new CompositePropertySource('composite')
+        composite.addPropertySource(new PropertySource<Map<String, Object>>('preferredNonEnumerable', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:preferred',
+                'dataSources.dataSource.transactionAware': false,
+                'grails.foo': 'preferred'
+        ]) {
+            @Override
+            Object getProperty(String name) {
+                getSource().get(name)
+            }
+        })
+        composite.addPropertySource(new MapPropertySource('fallbackEnumerable', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:fallback',
+                'dataSources.dataSource.transactionAware': true,
+                'grails.foo': 'fallback'
+        ]))
+        env.propertySources.addFirst(composite)
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSources.dataSource.url', String) == 'jdbc:h2:mem:preferred'
+        resolver.getProperty('dataSources.dataSource.transactionAware', Boolean) == false
+        resolver.getProperty('grails.foo', String) == 'preferred'
+    }
+
+    void "test prepare property source preserves higher-priority SystemEnvironmentPropertySource overrides for JDBC settings"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:yamlQualified',
+                'dataSources.dataSource.transactionAware': true,
+                'dataSources.books.url': 'jdbc:h2:mem:yamlBooks'
+        ]))
+        env.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false',
+                'DATASOURCES_BOOKS_TRANSACTIONAWARE': 'false'
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSources.dataSource.url', String) == 'jdbc:h2:mem:yamlQualified'
+        resolver.getProperty('dataSources.dataSource.transactionAware', Boolean) == false
+        resolver.getProperty('dataSources.books.url', String) == 'jdbc:h2:mem:yamlBooks'
+        resolver.getProperty('dataSources.books.transactionAware', Boolean) == false
+    }
+
+    void "test prepare property source resolves SystemEnvironmentPropertySource override over map-valued qualified default"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('application', [
+                'dataSources.dataSource': [url: 'jdbc:h2:mem:mapQualified', transactionAware: true]
+        ]))
+        env.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false'
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSources.dataSource.url', String) == 'jdbc:h2:mem:mapQualified'
+        resolver.getProperty('dataSources.dataSource.transactionAware', Boolean) == false
+    }
+
+    void "test prepare property source discovers named data sources from nested dataSources map for non-enumerable overrides"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('nestedMap', [
+                'dataSources': [books: [url: 'jdbc:h2:mem:nestedBooks', transactionAware: true]]
+        ]))
+        env.propertySources.addFirst(new PropertySource<Map<String, Object>>('nonEnumerableOverride', [
+                'dataSources.books.transactionAware': false
+        ]) {
+            @Override
+            Object getProperty(String name) {
+                getSource().get(name)
+            }
+        })
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSources.books.url', String) == 'jdbc:h2:mem:nestedBooks'
+        resolver.getProperty('dataSources.books.transactionAware', Boolean) == false
+    }
+
+    void "test prepare property source respects requested dataSources prefix without copying unqualified dataSource keys"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('application', [
+                'dataSource.url': 'jdbc:h2:mem:unqualifiedSecret',
+                'dataSource.password': 'top-secret',
+                'dataSources.books.url': 'jdbc:h2:mem:booksOnly'
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSources')
+
+        then:
+        resolver.getProperty('dataSources.books.url', String) == 'jdbc:h2:mem:booksOnly'
+        resolver.getProperty('dataSource.url', String) == null
+        resolver.getProperty('dataSource.password', String) == null
     }
 
     void "deferred close lifecycle is isolated on a virtual thread"() {

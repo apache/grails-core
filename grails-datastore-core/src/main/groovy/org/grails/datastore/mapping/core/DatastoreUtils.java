@@ -17,11 +17,11 @@ package org.grails.datastore.mapping.core;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -43,6 +43,7 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -465,6 +466,29 @@ public abstract class DatastoreUtils {
         return preparePropertyResolver(propertyResolver, "grails");
     }
 
+    private static final String DATA_SOURCE_PREFIX = "dataSource";
+    private static final String DATA_SOURCES_PREFIX = "dataSources";
+    private static final String DATA_SOURCES_DOT_PREFIX = DATA_SOURCES_PREFIX + '.';
+    private static final String QUALIFIED_DEFAULT_PREFIX = DATA_SOURCES_DOT_PREFIX + DATA_SOURCE_PREFIX;
+    private static final String[] DATA_SOURCE_SETTING_KEYS = {
+        "url",
+        "driverClassName",
+        "username",
+        "password",
+        "jndiName",
+        "pooled",
+        "lazy",
+        "transactionAware",
+        "readOnly",
+        "dialect",
+        "schemaHandler",
+        "logSql",
+        "formatSql",
+        "dbCreate",
+        "properties",
+        "type"
+    };
+
     /**
      * Prepares a property resolver and ensures it is suitable for GORM configuration
      *
@@ -484,8 +508,7 @@ public abstract class DatastoreUtils {
             for (PropertySource<?> propertySource : env.getPropertySources()) {
                 collectEnumerablePropertySources(propertySource, enumerableSources);
             }
-            Collections.reverse(enumerableSources);
-            Map<String, Object> configuration = new LinkedHashMap<>();
+            Set<String> discoveredKeys = new LinkedHashSet<>();
             for (EnumerablePropertySource<?> eps : enumerableSources) {
                 String[] propertyNames;
                 try {
@@ -494,18 +517,197 @@ public abstract class DatastoreUtils {
                     continue;
                 }
                 for (String propertyName : propertyNames) {
-                    for (String keyPrefix : keyPrefixes) {
-                        if (propertyName.startsWith(keyPrefix)) {
-                            configuration.put(propertyName, eps.getProperty(propertyName));
-                            break;
-                        }
+                    if (propertyName != null && matchesAnyPrefix(propertyName, keyPrefixes)) {
+                        discoveredKeys.add(propertyName);
                     }
                 }
             }
+            if (matchesAnyPrefix(DATA_SOURCE_PREFIX, keyPrefixes) ||
+                    matchesAnyPrefix(DATA_SOURCES_PREFIX, keyPrefixes)) {
+                discoverEffectiveDataSourceKeys(env, enumerableSources, discoveredKeys, keyPrefixes);
+            }
+            Map<String, Object> configuration = new LinkedHashMap<>();
+            for (String propertyName : discoveredKeys) {
+                Object effectiveValue = readEffectiveProperty(env, propertyName);
+                if (effectiveValue != null) {
+                    configuration.put(propertyName, effectiveValue);
+                }
+            }
+            flattenCollidingMaps(env, configuration);
             return createPropertyResolver(configuration);
         }
         else {
             return propertyResolver;
+        }
+    }
+
+    private static boolean matchesAnyPrefix(String propertyName, String... keyPrefixes) {
+        for (String keyPrefix : keyPrefixes) {
+            if (propertyName.startsWith(keyPrefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void discoverEffectiveDataSourceKeys(
+            ConfigurableEnvironment env,
+            List<EnumerablePropertySource<?>> enumerableSources,
+            Set<String> discoveredKeys,
+            String... keyPrefixes) {
+        Set<String> dataSourcePrefixes = new LinkedHashSet<>();
+        dataSourcePrefixes.add(DATA_SOURCE_PREFIX);
+        dataSourcePrefixes.add(QUALIFIED_DEFAULT_PREFIX);
+        for (String key : discoveredKeys) {
+            if (key.startsWith(DATA_SOURCES_DOT_PREFIX) && key.length() > DATA_SOURCES_DOT_PREFIX.length()) {
+                int nextDot = key.indexOf('.', DATA_SOURCES_DOT_PREFIX.length());
+                String name = nextDot > 0 ?
+                        key.substring(DATA_SOURCES_DOT_PREFIX.length(), nextDot) :
+                        key.substring(DATA_SOURCES_DOT_PREFIX.length());
+                if (!name.isEmpty()) {
+                    dataSourcePrefixes.add(DATA_SOURCES_DOT_PREFIX + name);
+                }
+            }
+        }
+        if (matchesAnyPrefix(DATA_SOURCES_PREFIX, keyPrefixes)) {
+            Object rawDataSources = readEffectiveProperty(env, DATA_SOURCES_PREFIX);
+            if (rawDataSources instanceof Map<?, ?> dataSourcesMap) {
+                for (Object key : dataSourcesMap.keySet()) {
+                    if (key != null) {
+                        String name = key.toString();
+                        if (!name.isEmpty()) {
+                            dataSourcePrefixes.add(DATA_SOURCES_DOT_PREFIX + name);
+                        }
+                    }
+                }
+            }
+        }
+        for (EnumerablePropertySource<?> eps : enumerableSources) {
+            if (eps instanceof SystemEnvironmentPropertySource) {
+                collectSystemEnvNamedDataSourcePrefixes(eps, dataSourcePrefixes);
+            }
+        }
+        for (String dsPrefix : dataSourcePrefixes) {
+            for (String settingKey : DATA_SOURCE_SETTING_KEYS) {
+                String candidateKey = dsPrefix + '.' + settingKey;
+                if (matchesAnyPrefix(candidateKey, keyPrefixes) &&
+                        !discoveredKeys.contains(candidateKey) &&
+                        readEffectiveProperty(env, candidateKey) != null) {
+                    discoveredKeys.add(candidateKey);
+                }
+            }
+        }
+    }
+
+    private static void collectSystemEnvNamedDataSourcePrefixes(
+            EnumerablePropertySource<?> eps,
+            Set<String> dataSourcePrefixes) {
+        String[] propertyNames;
+        try {
+            propertyNames = eps.getPropertyNames();
+        } catch (UnsupportedOperationException | IllegalStateException ignored) {
+            return;
+        }
+        for (String propertyName : propertyNames) {
+            if (propertyName == null) {
+                continue;
+            }
+            String lower = propertyName.toLowerCase(Locale.ROOT);
+            String remainder = null;
+            if (lower.startsWith("datasources_")) {
+                remainder = lower.substring("datasources_".length());
+            }
+            else if (lower.startsWith("datasources.")) {
+                remainder = lower.substring("datasources.".length());
+            }
+            if (remainder == null || remainder.isEmpty()) {
+                continue;
+            }
+            for (String settingKey : DATA_SOURCE_SETTING_KEYS) {
+                String suffixLower = settingKey.toLowerCase(Locale.ROOT);
+                String rawName = null;
+                if (remainder.endsWith("_" + suffixLower)) {
+                    rawName = remainder.substring(0, remainder.length() - suffixLower.length() - 1);
+                }
+                else if (remainder.endsWith("." + suffixLower)) {
+                    rawName = remainder.substring(0, remainder.length() - suffixLower.length() - 1);
+                }
+                if (rawName != null && !rawName.isEmpty() && rawName.indexOf('_') < 0 && rawName.indexOf('.') < 0) {
+                    String candidatePrefix = DATA_SOURCES_DOT_PREFIX + rawName;
+                    if (!containsIgnoreCase(dataSourcePrefixes, candidatePrefix)) {
+                        dataSourcePrefixes.add(candidatePrefix);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean containsIgnoreCase(Set<String> values, String candidate) {
+        for (String existing : values) {
+            if (existing.equalsIgnoreCase(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Object readEffectiveProperty(ConfigurableEnvironment env, String name) {
+        for (PropertySource<?> propertySource : env.getPropertySources()) {
+            Object value = propertySource.getProperty(name);
+            if (value != null) {
+                if (value instanceof String) {
+                    try {
+                        String resolved = env.getProperty(name);
+                        return resolved != null ? resolved : value;
+                    } catch (IllegalArgumentException ignored) {
+                        return value;
+                    }
+                }
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static void flattenCollidingMaps(ConfigurableEnvironment env, Map<String, Object> configuration) {
+        List<String> collidingParents = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : configuration.entrySet()) {
+            if (entry.getValue() instanceof Map) {
+                String childPrefix = entry.getKey() + '.';
+                for (String key : configuration.keySet()) {
+                    if (key.startsWith(childPrefix)) {
+                        collidingParents.add(entry.getKey());
+                        break;
+                    }
+                }
+            }
+        }
+        for (String parent : collidingParents) {
+            Object raw = configuration.remove(parent);
+            if (raw instanceof Map<?, ?> map) {
+                flattenMapEntries(env, parent, map, configuration);
+            }
+        }
+    }
+
+    private static void flattenMapEntries(
+            ConfigurableEnvironment env,
+            String prefix,
+            Map<?, ?> map,
+            Map<String, Object> configuration) {
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            String fullKey = prefix + '.' + entry.getKey();
+            if (entry.getValue() instanceof Map<?, ?> nested) {
+                flattenMapEntries(env, fullKey, nested, configuration);
+            }
+            else if (!configuration.containsKey(fullKey)) {
+                Object effectiveValue = readEffectiveProperty(env, fullKey);
+                configuration.put(fullKey, effectiveValue != null ? effectiveValue : entry.getValue());
+            }
         }
     }
 
