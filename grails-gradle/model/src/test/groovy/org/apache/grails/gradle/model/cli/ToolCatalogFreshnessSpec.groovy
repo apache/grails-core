@@ -21,8 +21,10 @@ package org.apache.grails.gradle.model.cli
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.TimeUnit
 
 import spock.lang.IgnoreIf
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -207,6 +209,78 @@ class ToolCatalogFreshnessSpec extends Specification {
 
         expect:
         ToolCatalogFreshness.changedSince(project, [classes], at(WRITTEN)) == 'grails-app/commands'
+    }
+
+    @Unroll
+    def "a directory at the deepest level that is looked at counts with its own time, and nothing below it is looked at: #what"() {
+        given: 'a directory 24 levels below src/cli, with a source in it'
+        String deepest = 'src/cli/' + (1..ToolCatalogFreshness.MAX_WALK_DEPTH).collect { "d${it}" }.join('/')
+        file(deepest + '/Deep.groovy', WRITTEN + (long) sourceChanged)
+        for (File each = new File(project, deepest); each != project; each = each.parentFile) {
+            each.setLastModified(WRITTEN - 1000)
+        }
+        new File(project, deepest).setLastModified(WRITTEN + (long) directoryChanged)
+
+        expect:
+        ToolCatalogFreshness.changedSince(project, [classes], at(WRITTEN)) == named
+
+        where:
+        what                                                      | directoryChanged | sourceChanged || named
+        'the directory, which was changed after the catalog'      | 1000             | -1000         || 'src/cli'
+        'a source in it, which was changed after the catalog'     | -1000            | 1000          || null
+    }
+
+    @Requires({ !os.windows && System.getProperty('user.name') != 'root' })
+    def "a directory below the sources that cannot be read is passed over, and the rest is looked at"() {
+        given: 'a directory that cannot be read, with a source in it that was changed after the catalog'
+        File locked = new File(project, 'src/cli/groovy/locked')
+        file('src/cli/groovy/locked/Newer.groovy', WRITTEN + 1000)
+        locked.setLastModified(WRITTEN - 1000)
+        new File(project, 'src/cli/groovy').setLastModified(WRITTEN - 1000)
+        assert locked.setReadable(false, false)
+        assert locked.list() == null
+
+        expect:
+        ToolCatalogFreshness.changedSince(project, [classes], at(WRITTEN)) == null
+
+        when: 'a source that can be read is written again'
+        file('src/cli/groovy/example/ReportTool.groovy', WRITTEN + 1000)
+
+        then:
+        ToolCatalogFreshness.changedSince(project, [classes], at(WRITTEN)) == 'src/cli'
+
+        cleanup:
+        locked.setReadable(true, false)
+    }
+
+    @IgnoreIf({ os.windows })
+    def "a link with the ending of a source that leads to a directory counts for nothing, as new as it and the directory are"() {
+        given: 'a directory that was changed after the catalog, and a link to it that is made now'
+        File target = new File(elsewhere, 'sources')
+        target.mkdirs()
+        new File(target, 'Newer.groovy').text = ''
+        target.setLastModified(WRITTEN + 1000)
+        File link = new File(project, 'src/cli/groovy/example/Linked.groovy')
+        Files.createSymbolicLink(link.toPath(), target.toPath())
+        link.parentFile.setLastModified(WRITTEN - 1000)
+
+        expect:
+        Files.getLastModifiedTime(link.toPath(), LinkOption.NOFOLLOW_LINKS).toMillis() > WRITTEN
+        ToolCatalogFreshness.changedSince(project, [classes], at(WRITTEN)) == null
+    }
+
+    @IgnoreIf({ os.windows })
+    def "a pipe with the ending of a source is no source, as new as it is"() {
+        given: 'a named pipe made now, in a directory that was changed before the catalog'
+        File pipe = new File(project, 'src/cli/groovy/example/Piped.groovy')
+        Process mkfifo = new ProcessBuilder('mkfifo', pipe.path).redirectErrorStream(true).start()
+        assert mkfifo.waitFor(30, TimeUnit.SECONDS) && mkfifo.exitValue() == 0
+        pipe.parentFile.setLastModified(WRITTEN - 1000)
+
+        expect:
+        !Files.isRegularFile(pipe.toPath())
+        Files.getLastModifiedTime(pipe.toPath(), LinkOption.NOFOLLOW_LINKS).toMillis() > WRITTEN
+        ToolCatalogFreshness.changedSince(project, [classes], at(WRITTEN)) == null
     }
 
     @IgnoreIf({ os.windows })
