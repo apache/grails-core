@@ -21,11 +21,13 @@ package org.grails.web.errors;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.context.MessageSource;
 import org.springframework.context.NoSuchMessageException;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 
@@ -79,12 +81,34 @@ public final class ValidationErrorEntries {
         if (messageSource == null) {
             return error.getDefaultMessage();
         }
+        Locale locale = LocaleContextHolder.getLocale();
         try {
-            // Resolves the error's codes, and substitutes the arguments into whichever message
-            // wins -- including the default message, which is a template until this runs.
-            return messageSource.getMessage(error, LocaleContextHolder.getLocale());
+            if (error.getDefaultMessage() != null) {
+                // Let Spring decide whether the default is a literal or a format string.
+                return messageSource.getMessage(error, locale);
+            }
+            String[] codes = error.getCodes();
+            if (codes == null) {
+                return null;
+            }
+            Object[] arguments = error.getArguments();
+            for (String code : codes) {
+                String message = messageSource.getMessage(code, arguments, null, locale);
+                if (message == null) {
+                    continue;
+                }
+                // With useCodeAsDefaultMessage a miss can look like a match. Only the
+                // resolvable overload tries all codes before falling back to the first.
+                if (codes.length > 1 && message.equals(code)) {
+                    return messageSource.getMessage(
+                            new DefaultMessageSourceResolvable(codes, arguments, codes[0]), locale);
+                }
+                return message;
+            }
+            return null;
         }
         catch (NoSuchMessageException ignored) {
+            // A nested MessageSourceResolvable argument can still fail independently.
             return error.getDefaultMessage();
         }
     }

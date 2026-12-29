@@ -18,13 +18,55 @@
  */
 package org.grails.web.taglib
 
+import org.springframework.context.MessageSource
+
 import grails.testing.web.taglib.TagLibUnitTest
+import org.grails.plugins.web.DefaultGrailsTagDateHelper
 import org.grails.plugins.web.taglib.FormatTagLib
 import spock.lang.IgnoreIf
-import spock.lang.Requires
 import spock.lang.Specification
 
 class FormatTagLibSpec extends Specification implements TagLibUnitTest<FormatTagLib> {
+
+    void 'default formats use only nullable lookups when both message keys are missing'() {
+        given:
+        MessageSource messages = Mock()
+        def tags = new FormatTagLib(messageSource: messages, grailsTagDateHelper: new DefaultGrailsTagDateHelper())
+
+        when:
+        def yes = tags.formatBoolean(boolean: true, locale: Locale.US)
+        def no = tags.formatBoolean(boolean: 'false', locale: Locale.US)
+        def date = tags.formatDate(date: new Date(0), timeZone: 'UTC', locale: Locale.US)
+        def number = tags.formatNumber(number: 12.3, locale: Locale.US)
+
+        then:
+        1 * messages.getMessage('boolean.true', null, null, Locale.US) >> null
+        1 * messages.getMessage('default.boolean.true', null, null, Locale.US) >> null
+        1 * messages.getMessage('boolean.false', null, null, Locale.US) >> null
+        1 * messages.getMessage('default.boolean.false', null, null, Locale.US) >> null
+        1 * messages.getMessage('date.format', null, null, Locale.US) >> null
+        1 * messages.getMessage('default.date.format', null, null, Locale.US) >> null
+        1 * messages.getMessage('number.format', null, null, Locale.US) >> null
+        1 * messages.getMessage('default.number.format', null, null, Locale.US) >> null
+        0 * messages._
+        [yes, no, date, number] == ['True', 'False', '1970-01-01 00:00:00 UTC', '12']
+    }
+
+    void 'an empty translation and explicit labels do not trigger fallback lookups'() {
+        given:
+        MessageSource messages = Mock()
+        def tags = new FormatTagLib(messageSource: messages)
+
+        when:
+        def translated = tags.formatBoolean(boolean: true, locale: 'fr_FR')
+        def explicit = tags.formatBoolean(boolean: false, false: '')
+
+        then:
+        1 * messages.getMessage('boolean.true', null, null, Locale.FRANCE) >> ''
+        0 * messages._
+        translated == ''
+        explicit == ''
+    }
 
     void testFormatCurrency() {
         given:

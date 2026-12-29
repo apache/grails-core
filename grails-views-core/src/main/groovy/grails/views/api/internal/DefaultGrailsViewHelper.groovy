@@ -23,6 +23,7 @@ import groovy.transform.CompileStatic
 
 import org.springframework.context.MessageSourceResolvable
 import org.springframework.context.NoSuchMessageException
+import org.springframework.context.support.DefaultMessageSourceResolvable
 
 import grails.views.api.GrailsView
 import grails.views.api.GrailsViewHelper
@@ -79,20 +80,28 @@ class DefaultGrailsViewHelper implements GrailsViewHelper {
     String message(Map arguments) {
         Object error = arguments.error ?: arguments.message
         if (error) {
-            try {
-                if (error instanceof MessageSourceResolvable) {
-                    return view.messageSource.getMessage(error, view.locale)
-                } else {
-                    return view.messageSource.getMessage(error.toString(), null, view.locale)
-                }
+            if (!(error instanceof MessageSourceResolvable)) {
+                String key = error.toString()
+                String text = view.messageSource.getMessage(key, null, null, view.locale)
+                return text != null ? text : key
             }
-            catch (NoSuchMessageException e) {
-                if (error instanceof MessageSourceResolvable) {
-                    return ((MessageSourceResolvable) error).codes[0]
+
+            MessageSourceResolvable resolvable = (MessageSourceResolvable) error
+            String[] codes = resolvable.codes
+            String fallback = codes ? codes[0] : null
+            if (resolvable.defaultMessage == null) {
+                if (!codes) {
+                    return null
                 }
-                else {
-                    return error?.toString()
-                }
+                // Spring tries every code before returning the first code verbatim.
+                resolvable = new DefaultMessageSourceResolvable(codes, resolvable.arguments, fallback)
+            }
+            try {
+                return view.messageSource.getMessage(resolvable, view.locale)
+            }
+            catch (NoSuchMessageException ignored) {
+                // A nested MessageSourceResolvable argument can still fail independently.
+                return fallback
             }
         }
         def args = arguments.args
