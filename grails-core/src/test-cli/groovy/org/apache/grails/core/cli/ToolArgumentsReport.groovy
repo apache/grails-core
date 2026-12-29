@@ -44,6 +44,18 @@ class ToolArgumentsReport {
      * @return {@code true}
      */
     static boolean report(Object tool, ExecutionContext executionContext) {
+        def commandLine = executionContext.commandLine
+        Map options = commandLine instanceof DefaultCommandLine ? ((DefaultCommandLine) commandLine).undeclaredOptions : [:]
+        println "BOUND=${JsonOutput.toJson([bound: bound(tool), remaining: commandLine.remainingArgs, options: options])}"
+        true
+    }
+
+    /**
+     * @param tool a tool
+     * @return what the fields of its declarations hold, by the first long name of an option or the label of a
+     * parameter, without those that hold {@code null}; an enum by the name of its constant
+     */
+    static Map<String, Object> bound(Object tool) {
         Map<String, Object> bound = new LinkedHashMap<>()
         List<Class<?>> hierarchy = []
         for (Class<?> type = tool.getClass(); type != Object; type = type.superclass) {
@@ -63,10 +75,7 @@ class ToolArgumentsReport {
                 }
             }
         }
-        def commandLine = executionContext.commandLine
-        Map options = commandLine instanceof DefaultCommandLine ? ((DefaultCommandLine) commandLine).undeclaredOptions : [:]
-        println "BOUND=${JsonOutput.toJson([bound: bound, remaining: commandLine.remainingArgs, options: options])}"
-        true
+        bound
     }
 
     /**
@@ -80,7 +89,13 @@ class ToolArgumentsReport {
     static Map<String, Object> run(File directory, File classes, List<String> arguments) {
         List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path,
                                 '-cp', classes.path + File.pathSeparator + System.getProperty('java.class.path'),
-                                "-Dbase.dir=${directory.path}".toString(), StandaloneToolRunner.name]
+                                "-Dbase.dir=${directory.path}".toString()]
+        // the JVM that is started is counted as tested: the build says how (the grails-jacoco convention plugin)
+        String coverage = System.getProperty('grails.test.fork.jacoco')
+        if (coverage) {
+            command.add(coverage.replace('@fork@', UUID.randomUUID().toString()))
+        }
+        command.add(StandaloneToolRunner.name)
         command.addAll(arguments)
         File out = new File(directory, 'out.txt')
         File err = new File(directory, 'err.txt')
