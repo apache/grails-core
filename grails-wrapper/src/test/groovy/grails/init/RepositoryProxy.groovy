@@ -51,12 +51,18 @@ class RepositoryProxy implements Closeable {
     // once a connection is set up, TLS takes any five bytes as the header of a record, and a stream that ends before
     // the length that header gives is read as the end of the connection
     private static final byte[] FORGED_RECORD = ([0x17, 0x03, 0x03, 0x00, 0x20] + [0] * 32) as byte[]
+    // how long the rest of a file that is sent slowly is held back: longer than the wrapper lets pass between two
+    // reports of the progress of a download
+    private static final long SLOW_PAUSE_MILLIS = 1500
 
     private final ServerSocket socket = new ServerSocket(0, 50, InetAddress.loopbackAddress)
     private final Map<String, File> served = new ConcurrentHashMap<>()
     private final Map<String, Integer> statuses = new ConcurrentHashMap<>()
+    private final Map<String, String> refusals = new ConcurrentHashMap<>()
     private final Set<String> cutOff = ConcurrentHashMap.newKeySet()
     private final Set<String> brokenTls = ConcurrentHashMap.newKeySet()
+    private final Set<String> withoutLength = ConcurrentHashMap.newKeySet()
+    private final Set<String> slow = ConcurrentHashMap.newKeySet()
     private final List<String> requestedHosts = new CopyOnWriteArrayList<>()
     private final List<String> requests = new CopyOnWriteArrayList<>()
     private final File trustStore
@@ -128,6 +134,37 @@ class RepositoryProxy implements Closeable {
     }
 
     /**
+     * Answers the request for a file of a repository without its length: the end of the connection is the end of
+     * the file.
+     *
+     * @param path the path of the file in the repository
+     */
+    RepositoryProxy withoutLength(String host, String path) {
+        withoutLength.add(key(host, path))
+        this
+    }
+
+    /**
+     * Answers the request for a file of a repository with half of its bytes at once and the rest after a pause, as a
+     * slow network gives a file.
+     *
+     * @param path the path of the file in the repository
+     */
+    RepositoryProxy slow(String host, String path) {
+        slow.add(key(host, path))
+        this
+    }
+
+    /**
+     * Refuses the CONNECT for a host with the status 403 and a reason phrase of its own, which a client shows as the
+     * proxy gave it. A host that is not served is otherwise refused with 404 Not Found.
+     */
+    RepositoryProxy refuse(String host, String reason) {
+        refusals.put(host, reason)
+        this
+    }
+
+    /**
      * @return the hosts that were asked for, in the order of the requests
      */
     List<String> getRequestedHosts() {
@@ -188,7 +225,8 @@ class RepositoryProxy implements Closeable {
         requestedHosts.add(host)
         OutputStream out = connection.outputStream
         if (!served.containsKey(host)) {
-            write(out, 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n', null)
+            String status = refusals.containsKey(host) ? "403 ${refusals[host]}" : '404 Not Found'
+            write(out, "HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", null)
             return
         }
         write(out, 'HTTP/1.1 200 Connection established\r\n\r\n', null)
@@ -206,8 +244,9 @@ class RepositoryProxy implements Closeable {
         String prefix = PATHS[host]
         String requested = requestLine.split(' ')[1]
         String path = requested.startsWith(prefix) ? requested.substring(prefix.length()) : requested
-        requests.add(key(host, path))
-        Integer status = statuses[key(host, path)]
+        String entry = key(host, path)
+        requests.add(entry)
+        Integer status = statuses[entry]
         File file = new File(served[host], path)
         if (status != null) {
             write(tls.outputStream, "HTTP/1.1 ${status} Answered\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", null)
@@ -215,10 +254,15 @@ class RepositoryProxy implements Closeable {
             write(tls.outputStream, 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n', null)
         } else {
             byte[] content = file.bytes
-            boolean half = cutOff.contains(key(host, path)) || brokenTls.contains(key(host, path))
+            boolean half = cutOff.contains(entry) || brokenTls.contains(entry) || slow.contains(entry)
             byte[] sent = half ? Arrays.copyOf(content, content.length.intdiv(2) as int) : content
-            write(tls.outputStream, "HTTP/1.1 200 OK\r\nContent-Length: ${content.length}\r\nConnection: close\r\n\r\n", sent)
-            if (brokenTls.contains(key(host, path))) {
+            String length = withoutLength.contains(entry) ? '' : "Content-Length: ${content.length}\r\n"
+            write(tls.outputStream, "HTTP/1.1 200 OK\r\n${length}Connection: close\r\n\r\n", sent)
+            if (slow.contains(entry)) {
+                Thread.sleep(SLOW_PAUSE_MILLIS)
+                write(tls.outputStream, '', Arrays.copyOfRange(content, sent.length, content.length))
+            }
+            if (brokenTls.contains(entry)) {
                 write(connection.outputStream, '', FORGED_RECORD)
             }
         }

@@ -176,8 +176,56 @@ class GrailsUpdaterRemoteRepositoriesSpec extends Specification {
         where:
         situation               | served | status || line
         'does not have it'      | true   | null   || null
+        'says it is gone'       | true   | 410    || null
         'cannot be reached'     | false  | null   || "The Grails CLI could not be taken from the repository [${CENTRAL}]: the download failed: IOException: Unable to tunnel through proxy. Proxy returns \"HTTP/1.1 404 Not Found\"".toString()
         'answers with an error' | true   | 503    || "The Grails CLI could not be taken from the repository [${CENTRAL}]: the download failed: IOException: HTTP 503 for ${CENTRAL}/9.0.0/grails-cli-9.0.0-all.jar".toString()
+    }
+
+    def "a checksum file that Maven Central answers with an error for ends the wrapper with status 1, and the ASF repository is not asked"() {
+        given: 'Maven Central gives the jar, and an error for its strongest checksum file'
+        CliJars.writeChecksums(jar(central, RELEASE_JAR, 'the jar of Maven Central'), ['sha512'])
+        jar(asf, RELEASE_JAR, 'the jar of the ASF repository')
+        proxy.serve(RepositoryProxy.CENTRAL, central).serve(RepositoryProxy.ASF, asf).answer(RepositoryProxy.CENTRAL, "${RELEASE_JAR}.sha512", 503)
+
+        when:
+        Map result = runWrapper([PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'])
+
+        then: 'a download that cannot be checked is not installed: the message names Maven Central and the checksum file'
+        result.status == 1
+        result.err.contains("Unable to execute Grails Wrapper: The Grails CLI that the repository [${CENTRAL}] gave is not installed: " +
+                "its .sha512 checksum file could not be read: IOException: HTTP 503 for ${CENTRAL}/9.0.0/grails-cli-9.0.0-all.jar.sha512. ${NOT_WHOLE}")
+        result.out.empty
+        !result.err.contains('\tat ')
+
+        and: 'nothing is installed, and nothing was asked of the ASF repository'
+        new File(home, 'wrapper').list().length == 0
+        proxy.requests == ['', '.sha512'].collect { String suffix -> "${RepositoryProxy.CENTRAL} ${RELEASE_JAR}${suffix}".toString() }
+        proxy.requestedHosts.every { String host -> host == RepositoryProxy.CENTRAL }
+    }
+
+    def "what the proxy answered for Maven Central is named cut short and without its control characters, and the ASF repository is asked"() {
+        given: 'a proxy that refuses Maven Central with a long reason that would move the cursor of a terminal and colour it'
+        String reason = "\u001b[2J\u001b[31mForbidden by the policy of the network ${'of this company ' * 30}"
+        CliJars.writeChecksums(jar(asf, RELEASE_JAR, 'the jar of the ASF repository'), ['sha1'])
+        proxy.serve(RepositoryProxy.ASF, asf).refuse(RepositoryProxy.CENTRAL, reason)
+
+        when:
+        Map result = runWrapper([PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'])
+
+        then:
+        result.status == 0
+        result.out.readLines() == ["${CliJars.STARTED}help".toString()]
+        CliJars.marker(new File(home, 'wrapper/9.0.0/grails-cli-9.0.0-all.jar')) == 'the jar of the ASF repository'
+
+        and: 'the one line that names Maven Central has the start of the reason, with a ? for each control character, and ends where it is cut'
+        List<String> named = result.err.readLines().findAll { String said -> said.contains(CENTRAL) }
+        named.size() == 1
+        named[0].startsWith("The Grails CLI could not be taken from the repository [${CENTRAL}]: the download failed: IOException: " +
+                'Unable to tunnel through proxy. Proxy returns "HTTP/1.1 403 ?[2J?[31mForbidden by the policy of the network of this company')
+        named[0].endsWith('...')
+        named[0].length() < reason.length()
+        !named[0].any { String character -> Character.isISOControl(character as char) }
+        !result.err.contains('\u001b')
     }
 
     private static File jar(File repository, String path, String marker) {

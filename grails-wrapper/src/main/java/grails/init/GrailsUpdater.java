@@ -377,39 +377,44 @@ public class GrailsUpdater {
             long lastMillis = System.currentTimeMillis();
             long lastBytes = 0;
 
-            while ((bytesRead = read(inputStream, buffer, totalBytesRead, expectedSize)) != -1) {
-                try {
-                    fos.write(buffer, 0, bytesRead);
-                } catch (IOException e) {
-                    // a full disk is not a fault of the repository, and the next one would fill it again
-                    throw unwritableHome(downloadJarLocation.getParent().toFile(), e);
-                }
-                totalBytesRead += bytesRead;
-
-                if (expectedSize > 0) {
-                    // can determine the max size, so show a progress bar with % and speed
-                    long currentMillis = System.currentTimeMillis();
-                    if (currentMillis - lastMillis >= 500) {
-                        long elapsedMillis = currentMillis - lastMillis;
-                        long bytesThisRound = totalBytesRead - lastBytes;
-                        double bytesPerSecond = bytesThisRound / (elapsedMillis / 1000.0);
-
-                        int progressPercent = (int) (totalBytesRead * 100 / expectedSize);
-                        if (progressPercent != lastProgressPercent) {
-                            String transferSpeed = readableSize((long) bytesPerSecond, true);
-                            System.err.printf("\r... %3d%% (%s)", progressPercent, transferSpeed);
-                            lastProgressPercent = progressPercent;
-                        }
-
-                        lastMillis = currentMillis;
-                        lastBytes = totalBytesRead;
+            try {
+                while ((bytesRead = read(inputStream, buffer, totalBytesRead, expectedSize)) != -1) {
+                    try {
+                        fos.write(buffer, 0, bytesRead);
+                    } catch (IOException e) {
+                        // a full disk is not a fault of the repository, and the next one would fill it again
+                        throw unwritableHome(downloadJarLocation.getParent().toFile(), e);
                     }
-                } else {
-                    // cannot determine the size
-                    System.err.printf("\r... %s", readableSize(totalBytesRead, false));
+                    totalBytesRead += bytesRead;
+
+                    if (expectedSize > 0) {
+                        // can determine the max size, so show a progress bar with % and speed
+                        long currentMillis = System.currentTimeMillis();
+                        if (currentMillis - lastMillis >= 500) {
+                            long elapsedMillis = currentMillis - lastMillis;
+                            long bytesThisRound = totalBytesRead - lastBytes;
+                            double bytesPerSecond = bytesThisRound / (elapsedMillis / 1000.0);
+
+                            int progressPercent = (int) (totalBytesRead * 100 / expectedSize);
+                            if (progressPercent != lastProgressPercent) {
+                                String transferSpeed = readableSize((long) bytesPerSecond, true);
+                                System.err.printf("\r... %3d%% (%s)", progressPercent, transferSpeed);
+                                lastProgressPercent = progressPercent;
+                            }
+
+                            lastMillis = currentMillis;
+                            lastBytes = totalBytesRead;
+                        }
+                    } else {
+                        // cannot determine the size
+                        System.err.printf("\r... %s", readableSize(totalBytesRead, false));
+                    }
                 }
+            } finally {
+                // the line of the progress ends however the download ends: what is said next, such as that the
+                // download broke off and the next repository is asked, is a line of its own
+                System.err.print("\n");
             }
-            System.err.print("\n");
 
             if (expectedSize >= 0 && totalBytesRead != expectedSize) {
                 throw cutOff(totalBytesRead, expectedSize, null);

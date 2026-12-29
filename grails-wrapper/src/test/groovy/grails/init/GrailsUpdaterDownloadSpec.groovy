@@ -171,6 +171,64 @@ class GrailsUpdaterDownloadSpec extends Specification {
         proxy.requestedHosts.empty
     }
 
+    def "a download that takes a while says how far it got and how fast, on standard error"() {
+        given: 'Maven Central sends half of the jar at once and the rest after a pause'
+        publish(central, 'the jar of Maven Central', padding())
+        proxy.slow(RepositoryProxy.CENTRAL, JAR)
+
+        when:
+        Map result = runWrapper()
+
+        then: 'standard output has what the command line writes, and nothing else'
+        result.status == 0
+        result.out.readLines() == [STARTED]
+        CliJars.marker(installedJar()) == 'the jar of Maven Central'
+
+        and: 'the progress is the share of the jar that arrived and the speed, on a line that each report writes over'
+        (result.err =~ /\r\.\.\. +\d{1,3}% \(\d+[.,]\d\d (KiB|MiB)\/s\)/).find()
+    }
+
+    def "a download whose length the repository does not say ends with the connection, and the progress is the size that arrived"() {
+        given: 'Maven Central sends the jar without its length'
+        long length = publish(central, 'the jar of Maven Central', padding()).length()
+        proxy.withoutLength(RepositoryProxy.CENTRAL, JAR)
+
+        when:
+        Map result = runWrapper()
+
+        then:
+        result.status == 0
+        result.out.readLines() == [STARTED]
+        CliJars.marker(installedJar()) == 'the jar of Maven Central'
+        versionDirectory().list() == [installedJar().name]
+
+        and: 'the last report is the size of the whole jar, since no share of it can be told'
+        result.err.contains("\r... ${String.format('%.2f KiB', (length / 1024) as double)}\n")
+        proxy.requestedHosts.every { String host -> host == RepositoryProxy.CENTRAL }
+    }
+
+    def "a download whose length the repository does not say and that breaks off is passed over, and the next repository is asked"() {
+        given: 'Maven Central sends half of the jar without its length and then breaks its TLS, and the ASF repository has the jar'
+        publish(central, 'the jar of Maven Central', padding())
+        proxy.withoutLength(RepositoryProxy.CENTRAL, JAR).breakTls(RepositoryProxy.CENTRAL, JAR)
+        CliJars.writeChecksums(publish(asf, 'the jar of the ASF repository'), ['sha1'])
+
+        when:
+        Map result = runWrapper()
+
+        then: 'the jar of the next repository is installed, and nothing is left of the download that broke off'
+        result.status == 0
+        result.out.readLines() == [STARTED]
+        CliJars.marker(installedJar()) == 'the jar of the ASF repository'
+        versionDirectory().list() == [installedJar().name]
+
+        and: 'the repository whose download broke off is named in a line of its own, after the progress, with what broke and without a stack trace'
+        List<String> named = result.err.readLines().findAll { String said -> said.contains(CENTRAL) }
+        named.size() == 1
+        named[0].startsWith("The Grails CLI could not be taken from the repository [${CENTRAL}]: the download failed: SSLException: ")
+        !result.err.contains('\tat ')
+    }
+
     /**
      * What is said of a download that ended early, whichever layer found the end: the wrapper, which compares the
      * size it received with the announced one, the HTTP stream of the JDK, or TLS.
@@ -187,11 +245,18 @@ class GrailsUpdaterDownloadSpec extends Specification {
         }
     }
 
-    private static File publish(File repository, String marker) {
+    private static File publish(File repository, String marker, byte[] padding = null) {
         File jar = new File(repository, JAR)
         jar.parentFile.mkdirs()
-        jar.bytes = CliJars.jar(marker)
+        jar.bytes = CliJars.jar(marker, padding)
         jar
+    }
+
+    // bytes that make a jar some KiB large, so that what is said of its download is said in KiB
+    private static byte[] padding() {
+        byte[] padding = new byte[64 * 1024]
+        new Random(16348).nextBytes(padding)
+        padding
     }
 
     private File versionDirectory() {
