@@ -75,12 +75,16 @@ class DynamicFinderSpec extends Specification {
         invocation.arguments == [queryOptions] as Object[]
     }
 
-    void "a registered expression can override the required argument count"() {
+    void "a custom expression can override the required argument count"() {
         given:
-        DynamicFinder.registerNewMethodExpression(Outside)
         def mappingContext = new KeyValueMappingContext('test')
         mappingContext.addPersistentEntity(Person)
-        def finder = new FindAllByFinder(mappingContext)
+        def finder = new FindAllByFinder(mappingContext) {
+            @Override
+            protected MethodExpression findMethodExpression(Class clazz, String expression) {
+                expression == 'AgeOutside' ? new Outside(clazz, 'age') : super.findMethodExpression(clazz, expression)
+            }
+        }
         def queryOptions = [sort: 'name']
 
         when:
@@ -98,7 +102,7 @@ class DynamicFinderSpec extends Specification {
         String name
     }
 
-    static class Outside extends MethodExpression {
+    private static class Outside extends MethodExpression {
 
         Outside(Class<?> targetClass, String propertyName) {
             super(targetClass, propertyName)

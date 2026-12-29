@@ -225,10 +225,18 @@ class DynamicFinderTextAfterOperatorSpec extends GrailsDataTckSpec {
 
         expect: 'the range has the same inclusive bounds as Between and applies sorting'
         TestEntity.findAllByAgeInRange(18..30, [sort: 'name'])*.name == ['Ada', 'Bob']
+        TestEntity.findAllByAgeInRange(18..30, [sort: 'name', max: 1])*.name == ['Ada']
         TestEntity.findAllByAgeBetween(18, 30, [sort: 'name'])*.name == ['Ada', 'Bob']
 
         and: 'a compound finder continues to separate its trailing query options'
         TestEntity.findAllByAgeInRangeAndName(18..30, 'Bob', [sort: 'name'])*.name == ['Bob']
+
+        when: 'a positional argument precedes the options map'
+        TestEntity.findAllByAgeInRange(18..30, 99, [max: 1])
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains('exactly 1 argument')
     }
 }
 

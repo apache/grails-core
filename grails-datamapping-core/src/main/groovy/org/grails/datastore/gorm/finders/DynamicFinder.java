@@ -16,6 +16,7 @@ package org.grails.datastore.gorm.finders;
 
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -365,10 +366,10 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 throw new MissingMethodException(methodName, clazz, arguments);
             }
 
-            final int consumedArguments = solo.getArgumentsConsumed(arguments);
-            totalRequiredArguments += consumedArguments;
-            Object[] soloArgs = new Object[consumedArguments];
-            System.arraycopy(arguments, 0, soloArgs, 0, consumedArguments);
+            // A required operand can itself be a map. Only a map after the operands is query options.
+            boolean hasOptions = arguments.length > requiredArguments && arguments[arguments.length - 1] instanceof Map;
+            Object[] soloArgs = hasOptions ? Arrays.copyOf(arguments, arguments.length - 1) : arguments;
+            totalRequiredArguments += soloArgs.length;
             solo = getInitializedExpression(solo, soloArgs);
             PersistentEntity persistentEntity = mappingContext.getPersistentEntity(clazz.getName());
             try {
@@ -698,11 +699,6 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 @Override
                 public int getArgumentsRequired() {
                     return finalMe.getArgumentsRequired();
-                }
-
-                @Override
-                public int getArgumentsConsumed(Object[] arguments) {
-                    return finalMe.getArgumentsConsumed(arguments);
                 }
 
                 @Override

@@ -64,10 +64,6 @@ public abstract class MethodExpression {
         return argumentsRequired;
     }
 
-    public int getArgumentsConsumed(Object[] arguments) {
-        return getArgumentsRequired();
-    }
-
     public void convertArguments(PersistentEntity persistentEntity) {
         ConversionService conversionService = persistentEntity
                 .getMappingContext().getConversionService();
