@@ -63,7 +63,12 @@ sourceSets {
 // Java source set preserves normal JMH annotation processing.
 dependencies {
     implementation platform(project(':grails-bom'))
+    implementation platform(project(':grails-hibernate7-bom'))
 
+    implementation project(':grails-data-hibernate7-core')
+    implementation 'com.h2database:h2'
+    implementation project(':grails-converters')
+    implementation project(':grails-sitemesh3')
     implementation project(':grails-web-url-mappings')
     implementation project(':grails-databinding-core')
     implementation project(':grails-gsp-core')
@@ -192,6 +197,7 @@ def mergeJmhClasspathMetadata = tasks.register('mergeJmhClasspathMetadata') {
         def lineMetadataPrefixes = ['META-INF/services/', 'META-INF/groovy/']
         def extensionModuleSuffix = 'org.codehaus.groovy.runtime.ExtensionModule'
         def propertiesMetadataPaths = [
+                'META-INF/grails.factories',
                 'META-INF/spring.factories',
                 'META-INF/spring.handlers',
                 'META-INF/spring.schemas'
@@ -307,6 +313,7 @@ tasks.named('jmhJar') {
     def mergedMetadataPath = mergedMetadataDirectory.get().asFile.absolutePath + File.separator
     def lineMetadataPrefixes = ['META-INF/services/', 'META-INF/groovy/']
     def propertiesMetadataPaths = [
+            'META-INF/grails.factories',
             'META-INF/spring.factories',
             'META-INF/spring.handlers',
             'META-INF/spring.schemas'
