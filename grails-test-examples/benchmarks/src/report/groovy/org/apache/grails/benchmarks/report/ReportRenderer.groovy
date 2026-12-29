@@ -59,15 +59,14 @@ class ReportRenderer {
     }
 
     static String allocation(ComparisonRow row) {
-        if (row.allocationDelta == null || row.allocationPercent == null) {
+        if (row.allocationDelta == null) {
             return DASH
         }
         if (Math.abs(row.allocationDelta) < 1D) {
             return '~0 B/op'
         }
-        return String.format(Locale.ROOT, '%+,.0f B/op (%+.1f%%)%s',
-                row.allocationDelta,
-                row.allocationPercent * 100D,
+        String percent = row.allocationPercent == null ? '' : String.format(Locale.ROOT, ' (%+.1f%%)', row.allocationPercent * 100D)
+        return String.format(Locale.ROOT, '%+,.0f B/op%s%s', row.allocationDelta, percent,
                 row.allocationCandidate ? ' **candidate**' : '')
     }
 
