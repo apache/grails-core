@@ -144,6 +144,8 @@ public class HqlListQueryBuilder {
         for (PersistentProperty<?> property : entity.getPersistentProperties()) {
             if (property instanceof ToOne && !(property instanceof Embedded) && !explicitFetches.contains(property.getName()) &&
                     property instanceof HibernatePersistentProperty hibernateProperty &&
+                    // a user type stores the value in columns of the owner, so there is no association to join
+                    hibernateProperty.getCompositeUserType() == null && !hibernateProperty.isUserButNotCollectionType() &&
                     hibernateProperty.getHibernateMappedForm() != null &&
                     hibernateProperty.getHibernateMappedForm().getFetchMode() == FetchMode.JOIN) {
                 hql.append(" left join fetch e.").append(property.getName());

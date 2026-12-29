@@ -249,6 +249,8 @@ public class JpaCriteriaQueryCreator<T> {
                     !detachedCriteria.getJoinTypes().containsKey(property.getName()) &&
                     detachedCriteria.getFetchStrategies().get(property.getName()) != FetchType.LAZY &&
                     property instanceof HibernatePersistentProperty hibernateProperty &&
+                    // a user type stores the value in columns of the owner, so there is no association to join
+                    hibernateProperty.getCompositeUserType() == null && !hibernateProperty.isUserButNotCollectionType() &&
                     hibernateProperty.getHibernateMappedForm() != null &&
                     hibernateProperty.getHibernateMappedForm().getFetchMode() == FetchMode.JOIN) {
                 root.fetch(property.getName(), JoinType.LEFT);

@@ -23,6 +23,8 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import org.hibernate.FetchMode
 import org.hibernate.Hibernate
+import org.hibernate.metamodel.spi.ValueAccess
+import org.hibernate.usertype.CompositeUserType
 import spock.lang.Issue
 
 @Issue('https://github.com/apache/grails-core/issues/14343')
@@ -38,7 +40,7 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
         manager.grailsConfig.grails.gorm.leftJoinAssociationSort = leftJoinSort
-        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip, FjHotel)
+        manager.registerDomainClasses(FjFlight, FjLocation, FjTrip, FjHotel, FjParcel, FjRegisteredParcel)
     }
 
     private long statements() {
@@ -63,6 +65,25 @@ class FetchJoinToOneSpec extends HibernateGormDatastoreSpec {
         then:
         cities.sort() == ['c1', 'c2', 'c3']
         statements() - before <= 2
+    }
+
+    void "a domain typed property that a composite user type stores in columns is not fetch joined by #form of #parcel.simpleName"() {
+        given:
+        parcel.newInstance(label: 'p', stored: new FjLocation(city: 'x')).save(flush: true, failOnError: true)
+        session.clear()
+
+        expect:
+        query(parcel)*.stored*.city == ['x']
+
+        where:
+        [form, query, parcel] << [
+                [['list', { Class type -> type.list() }],
+                 ['findAll', { Class type -> type.findAll() }],
+                 ['the criteria builder', { Class type -> type.createCriteria().list { } }],
+                 ['a where query', { Class type -> type.where { label == 'p' }.list() }],
+                 ['a dynamic finder', { Class type -> type.findAllByLabel('p') }]],
+                [FjParcel, FjRegisteredParcel]
+        ].combinations().collect { [it[0][0], it[0][1], it[1]] }
     }
 
     void "list and the criteria builder honour the mapping too"() {
@@ -330,4 +351,88 @@ class FjHotel {
 
 class FjAddress {
     String city
+}
+
+@Entity
+class FjParcel {
+    String label
+    FjLocation stored
+
+    static mapping = {
+        stored type: FjLocationType, fetch: 'join'
+    }
+}
+
+@Entity
+class FjRegisteredParcel {
+    String label
+    FjLocation stored
+
+    static mapping = {
+        'user-type'(type: FjLocationType, class: FjLocation)
+        stored fetch: 'join'
+    }
+}
+
+class FjLocationColumns {
+    String town
+}
+
+class FjLocationType implements CompositeUserType<FjLocation> {
+
+    @Override
+    Object getPropertyValue(FjLocation component, int property) {
+        component.city
+    }
+
+    @Override
+    FjLocation instantiate(ValueAccess values) {
+        String city = values.getValue(0, String)
+        city == null ? null : new FjLocation(city: city)
+    }
+
+    @Override
+    Class<?> embeddable() {
+        FjLocationColumns
+    }
+
+    @Override
+    Class<FjLocation> returnedClass() {
+        FjLocation
+    }
+
+    @Override
+    boolean equals(FjLocation x, FjLocation y) {
+        x?.city == y?.city
+    }
+
+    @Override
+    int hashCode(FjLocation x) {
+        x?.city?.hashCode() ?: 0
+    }
+
+    @Override
+    FjLocation deepCopy(FjLocation value) {
+        value
+    }
+
+    @Override
+    boolean isMutable() {
+        false
+    }
+
+    @Override
+    Serializable disassemble(FjLocation value) {
+        value?.city
+    }
+
+    @Override
+    FjLocation assemble(Serializable cached, Object owner) {
+        cached == null ? null : new FjLocation(city: (String) cached)
+    }
+
+    @Override
+    FjLocation replace(FjLocation detached, FjLocation managed, Object owner) {
+        detached
+    }
 }
