@@ -17,12 +17,14 @@ package org.grails.datastore.gorm.transactions.transform
 import java.lang.reflect.Modifier
 
 import groovy.transform.CompileStatic
+import groovyjarjarasm.asm.Opcodes
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.AttributeExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
@@ -36,6 +38,7 @@ import org.codehaus.groovy.ast.stmt.Statement
 import org.codehaus.groovy.control.CompilePhase
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.GroovyASTTransformation
+import org.codehaus.groovy.transform.trait.Traits
 
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionStatus
@@ -50,7 +53,6 @@ import grails.gorm.transactions.Rollback
 import grails.gorm.transactions.Transactional
 import org.apache.grails.common.compiler.GroovyTransformOrder
 import org.grails.datastore.gorm.GormRegistry
-import org.grails.datastore.gorm.multitenancy.transform.TenantTransform
 import org.grails.datastore.gorm.transform.AbstractDatastoreMethodDecoratingTransformation
 import org.grails.datastore.mapping.transactions.CustomizableRollbackTransactionAttribute
 import org.grails.datastore.mapping.transactions.TransactionCapableDatastore
@@ -66,9 +68,11 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.classX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ctorX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.declS
+import static org.codehaus.groovy.ast.tools.GeneralUtils.fieldX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ifElseS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ifS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.notNullX
+import static org.codehaus.groovy.ast.tools.GeneralUtils.nullX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.param
 import static org.codehaus.groovy.ast.tools.GeneralUtils.params
 import static org.codehaus.groovy.ast.tools.GeneralUtils.propX
@@ -79,12 +83,14 @@ import static org.grails.datastore.mapping.reflect.AstUtils.ZERO_ARGUMENTS
 import static org.grails.datastore.mapping.reflect.AstUtils.copyParameters
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
 import static org.grails.datastore.mapping.reflect.AstUtils.implementsInterface
+import static org.grails.datastore.mapping.reflect.AstUtils.isSpockTest
 import static org.grails.datastore.mapping.reflect.AstUtils.nonGeneric
+import static org.grails.datastore.mapping.reflect.AstUtils.processVariableScopes
 import static org.grails.datastore.mapping.reflect.AstUtils.varThis
 
 /**
  * <p>This AST transform reads the {@link Transactional} annotation and transforms method calls by
- * wrapping the body of the method in an execution of {@link GrailsTransactionTemplate}.</p>
+ * wrapping the body of the method in a transaction run by {@link GrailsTransactionTemplate}.</p>
  *
  * <p>In other words given the following class:</p>
  *
@@ -105,8 +111,10 @@ import static org.grails.datastore.mapping.reflect.AstUtils.varThis
  *      {@code @Autowired}
  *      PlatformTransactionManager transactionManager
  *
+ *      private static final CustomizableRollbackTransactionAttribute $transactionAttribute$0 = ...
+ *
  *      void saveBook(String title) {
- *           transactionManager.execute { TransactionStatus status ->
+ *           GrailsTransactionTemplate.execute(getTransactionManager(), $transactionAttribute$0, null) { TransactionStatus status ->
  *                new Book(title:title).save()
  *           }
  *      }
@@ -334,22 +342,11 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
 
     MethodCallExpression buildDelegatingMethodCall(SourceUnit sourceUnit, AnnotationNode annotationNode, ClassNode classNode, MethodNode methodNode, MethodCallExpression originalMethodCall, BlockStatement newMethodBody) {
         String executeMethodName = isTestSetupOrCleanup(classNode, methodNode) ? METHOD_EXECUTE : getTransactionTemplateMethodName()
-        // CustomizableRollbackTransactionAttribute $transactionAttribute = new CustomizableRollbackTransactionAttribute()
-        final ClassNode transactionAttributeClassNode = make(CustomizableRollbackTransactionAttribute)
-        final VariableExpression transactionAttributeVar = varX('$transactionAttribute', transactionAttributeClassNode)
-        newMethodBody.addStatement(
-            declS(transactionAttributeVar, ctorX(transactionAttributeClassNode, ZERO_ARGUMENTS))
-        )
 
-        // apply @Transaction attributes to properties of $transactionAttribute
-        applyTransactionalAttributeSettings(annotationNode, transactionAttributeVar, newMethodBody, classNode, methodNode)
-
-        boolean isMultiTenant = TenantTransform.hasTenantAnnotation(classNode) || TenantTransform.hasTenantAnnotation(methodNode)
         Expression connectionName = annotationNode.getMember('connection')
         if (connectionName == null) {
             connectionName = annotationNode.getMember('value')
         }
-        final boolean hasDataSourceProperty = connectionName != null
 
         // resolved TM expression
         Expression transactionManagerExpression
@@ -357,44 +354,80 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
             // Use the class-level transaction manager (which supports overrides)
             transactionManagerExpression = callX(varThis(), GET_TRANSACTION_MANAGER_METHOD)
         }
-        else if (hasDataSourceProperty) {
-            Expression registryExpr = new MethodCallExpression(classX(make(org.grails.datastore.gorm.GormRegistry)), 'getInstance', new org.codehaus.groovy.ast.expr.ArgumentListExpression())
+        else {
+            Expression registryExpr = callX(classX(make(GormRegistry)), 'getInstance')
             transactionManagerExpression = castX(make(PlatformTransactionManager), callX(registryExpr, 'findSingleTransactionManager', connectionName))
         }
-        else {
-            transactionManagerExpression = callX(varThis(), GET_TRANSACTION_MANAGER_METHOD)
-        }
 
-        // PlatformTransactionManager $transactionManager = ... resolved TM ...
-        final ClassNode transactionManagerClassNode = make(PlatformTransactionManager)
-        final VariableExpression transactionManagerVar = varX('$transactionManager', transactionManagerClassNode)
-        newMethodBody.addStatement(
-            declS(transactionManagerVar, transactionManagerExpression)
-        )
-
-        // GrailsTransactionTemplate $transactionTemplate
-        //           = new GrailsTransactionTemplate($transactionManager, $transactionAttribute[, connection])
-        // Given the connection, the template routes the calls made on its domain classes inside the method to it.
-        final ClassNode transactionTemplateClassNode = make(GrailsTransactionTemplate)
-        final VariableExpression transactionTemplateVar = varX('$transactionTemplate', transactionTemplateClassNode)
-        Expression transactionTemplateArgs = hasDataSourceProperty ?
-                args(transactionManagerVar, transactionAttributeVar, castX(make(String), connectionName)) :
-                args(transactionManagerVar, transactionAttributeVar)
-
-        newMethodBody.addStatement(
-            declS(
-                transactionTemplateVar,
-                ctorX(transactionTemplateClassNode, transactionTemplateArgs)
-            )
-        )
+        Expression transactionAttributeExpression = weaveTransactionAttribute(sourceUnit, annotationNode, classNode, methodNode, newMethodBody)
 
         // Wrap original method in closure that executes within the context of a transaction
-        // return $transactionTemplate.execute { TransactionStatus transactionStatus ->
+        // return GrailsTransactionTemplate.execute($transactionManager, $transactionAttribute, connection) { TransactionStatus transactionStatus ->
         //       return $tt_myMethod(transactionStatus)
         // }
+        // Given the connection, the calls made on its domain classes inside the method are routed to it.
         Parameter transactionStatusParam = param(make(TransactionStatus), 'transactionStatus')
         Parameter[] parameters = params(transactionStatusParam)
-        return makeDelegatingClosureCall(transactionTemplateVar, executeMethodName, parameters, originalMethodCall, methodNode.getVariableScope())
+        ArgumentListExpression executeArguments = args(
+                transactionManagerExpression,
+                transactionAttributeExpression,
+                connectionName != null ? castX(make(String), connectionName) : nullX()
+        )
+        return makeDelegatingClosureCall(classX(make(GrailsTransactionTemplate)), executeMethodName, executeArguments, parameters, originalMethodCall, methodNode.getVariableScope())
+    }
+
+    /**
+     * The transaction attribute of a woven method depends only on its annotation and on the names of the class and
+     * the method, so it is built once, when the class is initialized, and held in a {@code private static final}
+     * field. A trait cannot declare such a field, so its methods build the attribute on each call.
+     *
+     * @return the expression that reads the attribute
+     */
+    private Expression weaveTransactionAttribute(SourceUnit sourceUnit, AnnotationNode annotationNode, ClassNode classNode, MethodNode methodNode, BlockStatement newMethodBody) {
+        final ClassNode transactionAttributeClassNode = make(CustomizableRollbackTransactionAttribute)
+        final VariableExpression transactionAttributeVar = varX('$transactionAttribute', transactionAttributeClassNode)
+        final boolean shareable = !classNode.isInterface() && !Traits.isTrait(classNode)
+        final BlockStatement attributeBody = shareable ? new BlockStatement() : newMethodBody
+
+        // CustomizableRollbackTransactionAttribute $transactionAttribute = new CustomizableRollbackTransactionAttribute()
+        attributeBody.addStatement(
+                declS(transactionAttributeVar, ctorX(transactionAttributeClassNode, ZERO_ARGUMENTS))
+        )
+        // apply @Transaction attributes to properties of $transactionAttribute
+        applyTransactionalAttributeSettings(annotationNode, transactionAttributeVar, attributeBody, classNode, methodNode)
+        if (!shareable) {
+            return transactionAttributeVar
+        }
+        // getRollbackRules() creates an absent list on first use, which has to happen before the attribute is shared
+        attributeBody.addStatement(stmt(callX(transactionAttributeVar, 'getRollbackRules')))
+        attributeBody.addStatement(returnS(transactionAttributeVar))
+
+        int index = 0
+        while (classNode.getDeclaredField('$transactionAttribute$' + index) != null) {
+            index++
+        }
+        MethodNode factory = classNode.addMethod('$createTransactionAttribute$' + index,
+                Modifier.PRIVATE | Modifier.STATIC,
+                transactionAttributeClassNode,
+                Parameter.EMPTY_ARRAY, ClassNode.EMPTY_ARRAY,
+                attributeBody)
+        markAsGenerated(classNode, factory)
+        processVariableScopes(sourceUnit, classNode, factory)
+        if (!isSpockTest(classNode)) {
+            compileMethodStatically(sourceUnit, factory)
+        }
+
+        MethodCallExpression initialValue = callX(classX(classNode), factory.name)
+        initialValue.setMethodTarget(factory)
+        FieldNode field = new FieldNode('$transactionAttribute$' + index,
+                Modifier.PRIVATE | Modifier.STATIC | Modifier.FINAL | Opcodes.ACC_SYNTHETIC,
+                transactionAttributeClassNode,
+                classNode,
+                initialValue)
+        // first, so that it is assigned before any other static initialization of the class can call the method
+        classNode.addFieldFirst(field)
+        markAsGenerated(classNode, field)
+        return fieldX(field)
     }
 
     protected String getTransactionTemplateMethodName() {
@@ -458,7 +491,7 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
                         stmt(callX(propX(transactionAttributeVar, attributeName), 'add', ctorX(ruleNode, args(expr))))
                     )
                 }
-            } else if (name != 'connection' && name != 'value') {
+            } else if (name != 'connection' && name != 'value' && name != 'datastore') {
                 methodBody.addStatement(
                         assignS(propX(transactionAttributeVar, name), expr)
                 )

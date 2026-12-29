@@ -18,6 +18,8 @@
  */
 package grails.gorm.transactions
 
+import java.lang.reflect.UndeclaredThrowableException
+
 import groovy.transform.CompileStatic
 import groovy.transform.stc.ClosureParams
 import groovy.transform.stc.SimpleType
@@ -28,8 +30,11 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionException
 import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.interceptor.TransactionAttribute
+import org.springframework.transaction.support.CallbackPreferringPlatformTransactionManager
 import org.springframework.transaction.support.TransactionCallback
+import org.springframework.util.Assert
 
 import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.mapping.transactions.CustomizableRollbackTransactionAttribute
@@ -92,35 +97,21 @@ class GrailsTransactionTemplate {
         this.connectionName = connectionName
     }
 
-    private <T> T inConnectionScope(Closure<T> callable) {
-        return connectionName == null ? callable.call() : GormRegistry.withConnectionScope(connectionName, callable)
-    }
-
     <T> T executeAndRollback(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> action) throws TransactionException {
-        return inConnectionScope { doExecuteAndRollback(action) }
+        if (connectionName == null) {
+            return doExecuteAndRollback(action)
+        }
+        return GormRegistry.withConnectionScope(connectionName) { doExecuteAndRollback(action) }
     }
 
     private <T> T doExecuteAndRollback(Closure<T> action) throws TransactionException {
         try {
             Object result = transactionTemplate.execute(new TransactionCallback() {
                 Object doInTransaction(TransactionStatus status) {
-                    try {
-                        return action.call(status)
-                    }
-                    catch (Throwable e) {
-                        log.debug('Rolling back after the action threw', e)
-                        return new ThrowableHolder(e)
-                    } finally {
-                        status.setRollbackOnly()
-                    }
+                    return invokeAndRollback(status, action)
                 }
             })
-
-            if (result instanceof ThrowableHolder) {
-                throw result.getThrowable()
-            } else {
-                return result
-            }
+            return (T) unwrapResult(result)
         }
         catch (ThrowableHolderException e) {
             throw e.getCause()
@@ -128,46 +119,173 @@ class GrailsTransactionTemplate {
     }
 
     <T> T execute(@ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> action) throws TransactionException {
-        return inConnectionScope { doExecute(action) }
+        if (connectionName == null) {
+            return doExecute(action)
+        }
+        return GormRegistry.withConnectionScope(connectionName) { doExecute(action) }
     }
 
     private <T> T doExecute(Closure<T> action) throws TransactionException {
         try {
             Object result = transactionTemplate.execute(new TransactionCallback() {
                 Object doInTransaction(TransactionStatus status) {
-                    try {
-                        return action.call(status)
-                    }
-                    catch (Throwable e) {
-                        if (transactionAttribute.rollbackOn(e)) {
-                            if (e instanceof RuntimeException) {
-                                throw e
-                            } else {
-                                throw new ThrowableHolderException(e)
-                            }
-                        } else {
-                            return new ThrowableHolder(e)
-                        }
-                    } finally {
-                        boolean inheritRollbackOnly = true
-                        if (transactionAttribute instanceof CustomizableRollbackTransactionAttribute) {
-                            inheritRollbackOnly = transactionAttribute.isInheritRollbackOnly()
-                        }
-                        if (inheritRollbackOnly && status.isRollbackOnly()) {
-                            status.setRollbackOnly()
-                        }
-                    }
+                    return invokeWithRollbackRules(status, transactionAttribute, action)
                 }
             })
-
-            if (result instanceof ThrowableHolder) {
-                throw result.getThrowable()
-            } else {
-                return (T) result
-            }
+            return (T) unwrapResult(result)
         }
         catch (ThrowableHolderException e) {
             throw e.getCause()
+        }
+    }
+
+    /**
+     * Runs the action in a transaction as {@link #execute(Closure)} does, without creating a template. The methods
+     * that {@code @Transactional} and {@code @ReadOnly} annotate call this with one attribute shared by every call,
+     * so the attribute must not be modified once it has been passed here. It is the attribute itself that the
+     * transaction manager receives as the transaction definition.
+     *
+     * @param transactionManager The transaction manager
+     * @param transactionAttribute The transaction attribute
+     * @param connectionName The connection the transaction manager belongs to, or {@code null} for none; see
+     * {@link #getConnectionName()}
+     * @param action The action to run in the transaction
+     * @return The result of the action
+     * @since 10.0
+     */
+    static <T> T execute(PlatformTransactionManager transactionManager,
+                         CustomizableRollbackTransactionAttribute transactionAttribute,
+                         String connectionName,
+                         @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> action) throws TransactionException {
+        if (connectionName == null) {
+            return (T) executeDirectly(transactionManager, transactionAttribute, action, false)
+        }
+        return (T) GormRegistry.withConnectionScope(connectionName) {
+            executeDirectly(transactionManager, transactionAttribute, action, false)
+        }
+    }
+
+    /**
+     * Runs the action in a transaction that is always rolled back, as {@link #executeAndRollback(Closure)} does,
+     * without creating a template. The methods that {@code @Rollback} annotates call this.
+     *
+     * @param transactionManager The transaction manager
+     * @param transactionAttribute The transaction attribute, which must not be modified once passed here
+     * @param connectionName The connection the transaction manager belongs to, or {@code null} for none; see
+     * {@link #getConnectionName()}
+     * @param action The action to run in the transaction
+     * @return The result of the action
+     * @since 10.0
+     */
+    static <T> T executeAndRollback(PlatformTransactionManager transactionManager,
+                                    CustomizableRollbackTransactionAttribute transactionAttribute,
+                                    String connectionName,
+                                    @ClosureParams(value = SimpleType, options = 'org.springframework.transaction.TransactionStatus') Closure<T> action) throws TransactionException {
+        if (connectionName == null) {
+            return (T) executeDirectly(transactionManager, transactionAttribute, action, true)
+        }
+        return (T) GormRegistry.withConnectionScope(connectionName) {
+            executeDirectly(transactionManager, transactionAttribute, action, true)
+        }
+    }
+
+    /**
+     * Demarcates the transaction against the transaction manager with the semantics of Spring's
+     * {@code TransactionTemplate.execute}.
+     */
+    private static Object executeDirectly(PlatformTransactionManager transactionManager,
+                                          CustomizableRollbackTransactionAttribute transactionAttribute,
+                                          Closure<?> action,
+                                          boolean alwaysRollback) throws TransactionException {
+        Assert.state(transactionManager != null, 'No PlatformTransactionManager set')
+        try {
+            if (transactionManager instanceof CallbackPreferringPlatformTransactionManager) {
+                Object result = ((CallbackPreferringPlatformTransactionManager) transactionManager).execute(transactionAttribute, new TransactionCallback<Object>() {
+                    Object doInTransaction(TransactionStatus status) {
+                        return alwaysRollback ? invokeAndRollback(status, action) : invokeWithRollbackRules(status, transactionAttribute, action)
+                    }
+                })
+                return unwrapResult(result)
+            }
+
+            TransactionStatus status = transactionManager.getTransaction(transactionAttribute)
+            Object result
+            try {
+                result = alwaysRollback ? invokeAndRollback(status, action) : invokeWithRollbackRules(status, transactionAttribute, action)
+            }
+            catch (RuntimeException | Error e) {
+                rollbackOnException(transactionManager, status, e)
+                throw e
+            }
+            catch (Throwable e) {
+                rollbackOnException(transactionManager, status, e)
+                throw new UndeclaredThrowableException(e, 'TransactionCallback threw undeclared checked exception')
+            }
+            transactionManager.commit(status)
+            return unwrapResult(result)
+        }
+        catch (ThrowableHolderException e) {
+            throw e.getCause()
+        }
+    }
+
+    private static Object invokeAndRollback(TransactionStatus status, Closure<?> action) {
+        try {
+            return action.call(status)
+        }
+        catch (Throwable e) {
+            log.debug('Rolling back after the action threw', e)
+            return new ThrowableHolder(e)
+        } finally {
+            status.setRollbackOnly()
+        }
+    }
+
+    private static Object invokeWithRollbackRules(TransactionStatus status, TransactionAttribute transactionAttribute, Closure<?> action) {
+        try {
+            return action.call(status)
+        }
+        catch (Throwable e) {
+            if (transactionAttribute.rollbackOn(e)) {
+                if (e instanceof RuntimeException) {
+                    throw e
+                } else {
+                    throw new ThrowableHolderException(e)
+                }
+            } else {
+                return new ThrowableHolder(e)
+            }
+        } finally {
+            boolean inheritRollbackOnly = true
+            if (transactionAttribute instanceof CustomizableRollbackTransactionAttribute) {
+                inheritRollbackOnly = ((CustomizableRollbackTransactionAttribute) transactionAttribute).isInheritRollbackOnly()
+            }
+            if (inheritRollbackOnly && status.isRollbackOnly()) {
+                status.setRollbackOnly()
+            }
+        }
+    }
+
+    private static Object unwrapResult(Object result) {
+        if (result instanceof ThrowableHolder) {
+            throw ((ThrowableHolder) result).getThrowable()
+        }
+        return result
+    }
+
+    private static void rollbackOnException(PlatformTransactionManager transactionManager, TransactionStatus status, Throwable ex) {
+        log.debug('Initiating transaction rollback on application exception', ex)
+        try {
+            transactionManager.rollback(status)
+        }
+        catch (TransactionSystemException e) {
+            log.error('Application exception overridden by rollback exception', ex)
+            e.initApplicationException(ex)
+            throw e
+        }
+        catch (RuntimeException | Error e) {
+            log.error('Application exception overridden by rollback exception', ex)
+            throw e
         }
     }
 

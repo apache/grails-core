@@ -18,25 +18,44 @@
  */
 package org.grails.web.plugins.support
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
+
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.NoSuchBeanDefinitionException
+import org.springframework.validation.Errors
 import org.springframework.validation.FieldError
+import org.springframework.validation.ObjectError
 
+import grails.gorm.validation.ConstrainedProperty
+import grails.util.Environment
 import grails.util.Holders
 import grails.validation.Constrained
 import grails.validation.ConstrainedDelegate
 import grails.validation.ValidationErrors
 import org.grails.datastore.gorm.support.BeforeValidateHelper
+import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
 
+@CompileStatic
 class ValidationSupport {
 
     static final BeforeValidateHelper beforeValidateHelper = new BeforeValidateHelper()
 
-    static boolean validateInstance(object, List fieldsToValidate = null) {
+    /**
+     * The constraints evaluated by the most recently used {@link ConstraintsEvaluator} bean.
+     * <p>
+     * One entry on purpose: an application has one evaluator, while a map keyed by evaluator would retain the
+     * application context of every evaluator ever seen. A different evaluator, as after the context is replaced,
+     * replaces the entry. Volatile so that a thread seeing an entry sees it fully constructed; a race merely
+     * evaluates some constraints twice.
+     */
+    private static volatile EvaluatedConstraints evaluatedConstraints
+
+    static boolean validateInstance(Object object, List fieldsToValidate = null) {
         beforeValidateHelper.invokeBeforeValidate(object, fieldsToValidate)
 
         if (!object.hasProperty('constraints')) {
@@ -45,57 +64,141 @@ class ValidationSupport {
 
         Map<String, Constrained> constraints = getObjectConstraints(object)
         if (constraints) {
-            def localErrors = new ValidationErrors(object, object.class.name)
-            def originalErrors = object.errors
-            for (originalError in originalErrors.allErrors) {
+            ValidationErrors localErrors = new ValidationErrors(object, object.getClass().name)
+            Errors originalErrors = getObjectErrors(object)
+            for (ObjectError originalError in originalErrors.allErrors) {
                 if (originalError instanceof FieldError) {
-                    if (originalErrors.getFieldError(originalError.field)?.bindingFailure) {
+                    if (originalErrors.getFieldError(((FieldError) originalError).field)?.bindingFailure) {
                         localErrors.addError(originalError)
                     }
                 } else {
                     localErrors.addError(originalError)
                 }
             }
-            for (prop in constraints.values()) {
-                if (fieldsToValidate == null || fieldsToValidate.contains(prop.propertyName)) {
-                    def fieldError = originalErrors.getFieldError(prop.propertyName)
+            for (Object constraint in constraints.values()) {
+                String propertyName = getPropertyName(constraint)
+                if (fieldsToValidate == null || fieldsToValidate.contains(propertyName)) {
+                    FieldError fieldError = originalErrors.getFieldError(propertyName)
                     if (fieldError == null || !fieldError.bindingFailure) {
-                        prop.validate(object, object.getProperty(prop.propertyName), localErrors)
+                        validateProperty(constraint, object, getPropertyValue(object, propertyName), localErrors)
                     }
                 }
             }
-            object.errors = localErrors
+            setObjectErrors(object, localErrors)
         }
 
-        return !object.errors.hasErrors()
+        return !getObjectErrors(object).hasErrors()
+    }
+
+    /**
+     * The constraints of a class. Those evaluated by the application's {@link ConstraintsEvaluator} bean are
+     * evaluated once for each class and evaluator, unless class reloading is enabled.
+     *
+     * @return a new map, which the caller may add to; the constrained properties in it are shared between callers
+     */
+    static Map<String, Constrained> getConstrainedPropertiesForClass(Class<?> clazz, boolean defaultNullable = false) {
+        ConstraintsEvaluator evaluator = findConstraintsEvaluator()
+        if (evaluator == null) {
+            // there is no evaluator to cache for, only one made for this call
+            evaluatedConstraints = null
+            return evaluateConstraints(new DefaultConstraintEvaluator(), clazz, defaultNullable)
+        }
+
+        EvaluatedConstraints evaluated = evaluatedConstraints
+        if (evaluated == null || !evaluated.evaluator.is(evaluator)) {
+            evaluated = new EvaluatedConstraints(evaluator, !Environment.current.isReloadEnabled())
+            evaluatedConstraints = evaluated
+        }
+        if (!evaluated.cacheable) {
+            return evaluateConstraints(evaluator, clazz, defaultNullable)
+        }
+
+        ConcurrentMap<Class<?>, Map<String, Constrained>> constraintsByClass =
+                defaultNullable ? evaluated.defaultNullable : evaluated.defaultRequired
+        Map<String, Constrained> constraints = constraintsByClass.get(clazz)
+        if (constraints == null) {
+            // not computeIfAbsent, as a constraints block may ask for the constraints of another class
+            constraints = evaluateConstraints(evaluator, clazz, defaultNullable)
+            constraintsByClass.putIfAbsent(clazz, constraints)
+        }
+        return new LinkedHashMap<String, Constrained>(constraints)
+    }
+
+    private static ConstraintsEvaluator findConstraintsEvaluator() {
+        BeanFactory ctx = Holders.findApplicationContext()
+        if (ctx == null) {
+            return null
+        }
+        try {
+            return ctx.getBean(ConstraintsEvaluator)
+        } catch (NoSuchBeanDefinitionException e) {
+            return null
+        }
+    }
+
+    private static Map<String, Constrained> evaluateConstraints(ConstraintsEvaluator evaluator, Class<?> clazz, boolean defaultNullable) {
+        Map<String, ConstrainedProperty> constrainedProperties = evaluator.evaluate(clazz, defaultNullable)
+        Map<String, Constrained> constraints = new LinkedHashMap<>()
+        for (Map.Entry<String, ConstrainedProperty> entry in constrainedProperties.entrySet()) {
+            constraints.put(entry.key, new ConstrainedDelegate(entry.value))
+        }
+        return constraints
+    }
+
+    private static String getPropertyName(Object constraint) {
+        constraint instanceof ConstrainedProperty ?
+                ((ConstrainedProperty) constraint).propertyName :
+                getPropertyNameDynamically(constraint)
+    }
+
+    private static void validateProperty(Object constraint, Object target, Object value, Errors errors) {
+        if (constraint instanceof ConstrainedProperty) {
+            ((ConstrainedProperty) constraint).validate(target, value, errors)
+        } else {
+            validatePropertyDynamically(constraint, target, value, errors)
+        }
     }
 
     @CompileDynamic
-    private static Map<String, Constrained> getObjectConstraints(object) {
+    private static String getPropertyNameDynamically(Object constraint) {
+        constraint.propertyName
+    }
+
+    @CompileDynamic
+    private static void validatePropertyDynamically(Object constraint, Object target, Object value, Errors errors) {
+        constraint.validate(target, value, errors)
+    }
+
+    @CompileDynamic
+    private static Map<String, Constrained> getObjectConstraints(Object object) {
         object.constraints
     }
 
-    @CompileStatic
-    static Map<String, Constrained> getConstrainedPropertiesForClass(Class<?> clazz, boolean defaultNullable = false) {
-        BeanFactory ctx = Holders.findApplicationContext()
+    @CompileDynamic
+    private static Errors getObjectErrors(Object object) {
+        object.errors
+    }
 
-        org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator evaluator
-        if (ctx != null) {
-            try {
-                evaluator = ctx.getBean(org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator)
-            } catch (NoSuchBeanDefinitionException e) {
-                evaluator = new DefaultConstraintEvaluator()
-            }
-        }
-        else {
-            evaluator = new DefaultConstraintEvaluator()
-        }
+    @CompileDynamic
+    private static void setObjectErrors(Object object, Errors errors) {
+        object.errors = errors
+    }
 
-        Map<String, grails.gorm.validation.ConstrainedProperty> evaluatedConstraints = evaluator.evaluate(clazz, defaultNullable)
-        Map<String, Constrained> finalConstraints = [:]
-        for (entry in evaluatedConstraints) {
-            finalConstraints.put(entry.key, new ConstrainedDelegate(entry.value))
+    @CompileDynamic
+    private static Object getPropertyValue(Object object, String propertyName) {
+        object.getProperty(propertyName)
+    }
+
+    private static final class EvaluatedConstraints {
+
+        final ConstraintsEvaluator evaluator
+        final boolean cacheable
+        final ConcurrentMap<Class<?>, Map<String, Constrained>> defaultRequired = new ConcurrentHashMap<>()
+        final ConcurrentMap<Class<?>, Map<String, Constrained>> defaultNullable = new ConcurrentHashMap<>()
+
+        EvaluatedConstraints(ConstraintsEvaluator evaluator, boolean cacheable) {
+            this.evaluator = evaluator
+            this.cacheable = cacheable
         }
-        return finalConstraints
     }
 }
