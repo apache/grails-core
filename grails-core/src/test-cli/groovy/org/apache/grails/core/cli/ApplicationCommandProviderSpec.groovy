@@ -413,6 +413,22 @@ class ApplicationCommandProviderSpec extends Specification {
         }
     }
 
+    def "a plugin of Grails 7 whose location is no URI, as a URL of a path with a space that is not escaped, is named by the URL of its factories"() {
+        given: 'a directory whose URL is made as File.toURL() made one, with the space as it is'
+        File plugin = new File(tempDir.toFile(), 'old plugin')
+        new File(plugin, 'META-INF').mkdirs()
+        new File(plugin, 'META-INF/grails.factories').text = 'grails.dev.commands.ApplicationCommand=missing.SpacedLegacyCommand'
+        useFactoryResources([new URL("file:${plugin.absolutePath}/")])
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then:
+        registry.missingCommandHint == "file:${plugin.absolutePath}/META-INF/grails.factories has commands of Grails 7, which Grails 10 does not run: " +
+                'use a version of the plugin for Grails 10'
+        !((TrackingFactoryClassLoader) factoryClassLoader).legacyCommandClassLoaded
+    }
+
     def "does not report legacy command diagnostics when a provider handles the factory key"() {
         given:
         URL plugin = createFactoryJar(
@@ -475,6 +491,137 @@ class ApplicationCommandProviderSpec extends Specification {
         'class-given'                                                          || RunsAsClassGivenCommand    | "class-given is listed for ${ClassGivenCommand.name}, and ${RunsAsClassGivenCommand.name} gives itself that name: ${RunsAsClassGivenCommand.name} runs"
         'runs-as-class-given'                                                  || RunsAsClassGivenCommand    | null
         'no-such-command'                                                      || null                       | null
+    }
+
+    def "a class registered as a tool that is no tool is not made, and is passed over with a warning that names it and its jar"() {
+        given:
+        NotATool.constructorCalls = 0
+        URL plugin = createFactoryJar(
+                'not-a-tool.jar',
+                'example.OtherFactory=example.OtherImplementation',
+                "${ToolDescriptor.FACTORIES_KEY_TOOL}=${NotATool.name},${ModernTestCommand.name}")
+        useFactoryResources([plugin])
+        logCapture = new LogCapture(ApplicationContextCommandRegistry)
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then: 'the other tool of the jar is there'
+        registry.findCommand('modern-test') instanceof ModernTestCommand
+        NotATool.constructorCalls == 0
+
+        and:
+        List<ILoggingEvent> warnings = logCapture.events.findAll { it.level == Level.WARN && it.formattedMessage.contains(NotATool.name) }
+        warnings.size() == 1
+        warnings[0].formattedMessage.startsWith("Failed to load application command '${NotATool.name}' declared in 'jar:")
+        warnings[0].formattedMessage.contains('not-a-tool.jar!/META-INF/grails-cli.factories')
+        warnings[0].throwableProxy.className == IllegalArgumentException.name
+        warnings[0].throwableProxy.message == "Class [${NotATool.name}] is not assignable to [${GrailsTool.name}]"
+    }
+
+    def "a class loader whose registrations cannot be listed is passed over with a warning, and the tools of the class loader of the registry are found"() {
+        given: 'a context class loader that has a jar of a tool, and cannot list what is registered'
+        URL plugin = createFactoryJar(
+                'unlisted.jar',
+                'example.OtherFactory=example.OtherImplementation',
+                "${ToolDescriptor.FACTORIES_KEY_TOOL}=${ModernTestCommand.name}")
+        originalContextClassLoader = Thread.currentThread().contextClassLoader
+        factoryClassLoader = new UnlistableCliFactoriesClassLoader([plugin] as URL[], getClass().classLoader)
+        Thread.currentThread().contextClassLoader = factoryClassLoader
+        logCapture = new LogCapture(ApplicationContextCommandRegistry)
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then: 'the tool of grails-core is found, and the tool of the jar is not'
+        registry.findCommand('config-report') instanceof ConfigReportTool
+        registry.findCommand('modern-test') == null
+
+        and: 'what was not listed is said, of the tools and of the providers'
+        logCapture.events.findAll { it.level == Level.WARN }*.formattedMessage.findAll { it.contains(factoryClassLoader.toString()) } == [
+                "Unable to enumerate application command factories; skipping classloader ${factoryClassLoader}.".toString(),
+                "Unable to enumerate application command provider factories; skipping classloader ${factoryClassLoader}.".toString(),
+        ]
+    }
+
+    @Unroll
+    def "a tool whose descriptor #what is listed #listed, and is found by the name it gives itself"() {
+        given: 'a tool of a directory of the class path, which gives itself a name of its own'
+        Path classes = tempDir.resolve('classes')
+        if (descriptor != null) {
+            Files.createDirectories(classes.resolve(ToolDescriptor.DIRECTORY))
+            Files.write(classes.resolve(ToolDescriptor.location(className)), descriptor)
+        }
+        Class<?> tool = useToolsOf(classes, [(className): 'given-by-itself'])[0]
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then:
+        registry.findCommand('given-by-itself')?.getClass() == tool
+        registry.findCommand(ToolDescriptor.conventionName(className))?.getClass() == (byItsClass ? tool : null)
+
+        where:
+        what                                                        | className                 | descriptor                                   || byItsClass
+        'is not there'                                              | 'example.CatalogedTool'   | null                                         || true
+        'is no JSON'                                                | 'example.CatalogedTool'   | 'no descriptor'.getBytes('UTF-8')            || false
+        'has more bytes than one can'                               | 'example.CatalogedTool'   | ('{' * (ToolDescriptor.MAX_BYTES + 1)).bytes || false
+        'cannot be looked for, since the name of its class is not ASCII' | 'example.KatalogÜberTool' | null                         || true
+
+        listed = byItsClass ? 'by the name its class gives' : 'by no name'
+    }
+
+    @Unroll
+    def "a name the classes of two tools give is listed for neither, and runs #runs"() {
+        given: 'two tools of other packages whose classes give one name, report, and that give themselves names of their own'
+        Map<String, String> tools = ['example.one.ReportTool': 'first-report', 'example.two.ReportTool': 'second-report']
+        if (named) {
+            tools['example.three.Reporter'] = 'report'
+        }
+        List<Class<?>> made = useToolsOf(tempDir.resolve('classes'), tools)
+
+        when:
+        ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
+
+        then:
+        registry.findCommand('report')?.getClass()?.name == (named ? 'example.three.Reporter' : null)
+        registry.conflictOf('report') == null
+
+        and: 'each of the two is found by the name it gives itself'
+        registry.findCommand('first-report').getClass() == made[0]
+        registry.findCommand('second-report').getClass() == made[1]
+
+        where:
+        named << [false, true]
+
+        runs = named ? 'the tool that gives itself that name' : 'none'
+    }
+
+    // Standalone tools, by their classes and the names they give themselves, compiled into a class loader that has the
+    // directory of the class path given, which registers them under the key of the tool contract; the class loader is the
+    // context class loader of the thread
+    private List<Class<?>> useToolsOf(Path classes, Map<String, String> tools) {
+        Files.createDirectories(classes.resolve('META-INF'))
+        // a factories file is read as ISO 8859-1, so a name that is not ASCII is written escaped, as a build writes it
+        String registered = tools.keySet().collect { String className ->
+            className.collect { String character -> character < ' ' || character > '~' ? String.format('\\u%04x', (int) character.charAt(0)) : character }.join('')
+        }.join(',')
+        Files.writeString(classes.resolve('META-INF/grails-cli.factories'), "${ToolDescriptor.FACTORIES_KEY_TOOL}=${registered}\n")
+        originalContextClassLoader = Thread.currentThread().contextClassLoader
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        factoryClassLoader = loader
+        loader.addURL(classes.toUri().toURL())
+        List<Class<?>> made = tools.collect { String className, String name ->
+            int dot = className.lastIndexOf('.')
+            loader.parseClass("""package ${className.substring(0, dot)}
+                class ${className.substring(dot + 1)} implements org.apache.grails.core.cli.StandaloneTool {
+                    String getName() { '${name}' }
+                    boolean handle(org.apache.grails.core.cli.ExecutionContext executionContext) { true }
+                }
+            """)
+        }
+        Thread.currentThread().contextClassLoader = loader
+        made
     }
 
     private URL createFactoryJar(String name, String legacyFactories, String cliFactories = null) {
@@ -876,5 +1023,37 @@ class FixedFactoryResourceUrlStreamHandler extends URLStreamHandler {
                         'grails.dev.commands.ApplicationCommand=missing.LegacyCommand'.getBytes('UTF-8'))
             }
         }
+    }
+}
+
+// registered as a tool, which it is not
+class NotATool {
+
+    static int constructorCalls
+
+    NotATool() {
+        constructorCalls++
+    }
+}
+
+// a class loader that cannot list the registrations of the command line, as one whose jar cannot be read
+@CompileStatic
+class UnlistableCliFactoriesClassLoader extends URLClassLoader {
+
+    UnlistableCliFactoriesClassLoader(URL[] urls, ClassLoader parent) {
+        super(urls, parent)
+    }
+
+    @Override
+    Enumeration<URL> getResources(String name) throws IOException {
+        if (name == GrailsFactoriesLoader.CLI_FACTORIES_RESOURCE_LOCATION) {
+            throw new IOException('the registrations cannot be listed')
+        }
+        super.getResources(name)
+    }
+
+    @Override
+    String toString() {
+        'UnlistableCliFactoriesClassLoader'
     }
 }
