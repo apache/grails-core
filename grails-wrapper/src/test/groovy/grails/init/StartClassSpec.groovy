@@ -33,6 +33,7 @@ import javax.tools.JavaCompiler
 import javax.tools.ToolProvider
 
 import com.sun.nio.file.ExtendedOpenOption
+import spock.lang.IgnoreIf
 import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -177,6 +178,30 @@ class StartClassSpec extends Specification {
         StartClass.defect(jar) == 'it does not open as a jar: ZipException'
         StartClass.defect(new File(dir, 'missing.jar')) == 'it is not a file'
         StartClass.defect(dir) == 'it is not a file'
+    }
+
+    @IgnoreIf({ os.windows || System.getProperty('user.name') == 'root' })
+    def "a jar that cannot be read cannot be started, which is said at once where no other wrapper can hold the file"() {
+        given: 'a whole jar that the user may not read'
+        File jar = cliJar('grails-cli-all.jar', null, [START_CLASS])
+        assert jar.setReadable(false, false)
+
+        when:
+        long started = System.nanoTime()
+        String defect = StartClass.defect(jar)
+        StartClass.load(jar)
+
+        then: 'an installed jar that is so is downloaded again, and one that is started is said to be one that cannot be read'
+        defect == 'it does not open as a jar: FileNotFoundException'
+        IOException e = thrown()
+        e.message.startsWith("The Grails command line at [${jar.absolutePath}] cannot be read (java.io.FileNotFoundException: ")
+        e.cause instanceof FileNotFoundException
+
+        and: 'nothing waits for the file to open, as on Windows the move of another wrapper is waited for'
+        TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) < 30
+
+        cleanup:
+        jar?.setReadable(true, false)
     }
 
     // While a wrapper moves its download into the place of the jar, Windows holds the file in a way that an open
