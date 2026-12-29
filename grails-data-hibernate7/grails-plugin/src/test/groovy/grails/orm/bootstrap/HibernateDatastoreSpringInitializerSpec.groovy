@@ -36,6 +36,7 @@ import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.ResourceTransactionManager
@@ -197,6 +198,46 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
         consumer.sessionFactoryImplementor.is(datastore.getDatastoreForConnection('books').sessionFactory)
         consumer.defaultDataSource.is(context.getBean('dataSource', DataSource))
     }
+
+    void "flattened dataSources.dataSource settings agree between Hibernate and optional proxy consumers"() {
+        given: 'a StandardEnvironment with flattened dataSources.dataSource.transactionAware=false'
+        def environment = new org.springframework.core.env.StandardEnvironment()
+        environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource('application.yml', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:flattenedInitializerDefault;LOCK_TIMEOUT=10000',
+                'dataSources.dataSource.transactionAware': false,
+                'dataSources.books.url': 'jdbc:h2:mem:flattenedInitializerBooks;LOCK_TIMEOUT=10000'
+        ]))
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(environment, Person, Book, Author)
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment = environment
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        context.registerBeanDefinition('optionalProxyConsumer', new RootBeanDefinition(OptionalDefaultProxyConsumer))
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+
+        when: 'the context is refreshed'
+        context.refresh()
+        applicationContext = context
+        OptionalDefaultProxyConsumer consumer = context.getBean('optionalProxyConsumer', OptionalDefaultProxyConsumer)
+        HibernateDatastore datastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'the optional TransactionAwareDataSourceProxy remains null and the cached lazy proxy is injected'
+        consumer.transactionAwareDataSource == null
+        consumer.lazyDataSource != null
+        consumer.lazyDataSource.is(datastore.dataSource)
+        consumer.lazyDataSource.is(context.getBean('dataSource', DataSource))
+        consumer.lazyDataSource.connection.withCloseable { it.metaData.URL } == 'jdbc:h2:mem:flattenedInitializerDefault'
+    }
+}
+
+class OptionalDefaultProxyConsumer {
+
+    @Autowired(required = false)
+    @Qualifier('dataSource')
+    TransactionAwareDataSourceProxy transactionAwareDataSource
+
+    @Autowired(required = false)
+    @Qualifier('dataSource')
+    LazyConnectionDataSourceProxy lazyDataSource
 }
 
 class EagerQualifiedSubtypeConsumer {
