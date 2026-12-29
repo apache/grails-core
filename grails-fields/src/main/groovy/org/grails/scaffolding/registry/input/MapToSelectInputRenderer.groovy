@@ -61,7 +61,8 @@ trait MapToSelectInputRenderer<T> implements DomainInputRenderer {
 
     /** @see DomainInputRenderer#renderInput() **/
     Closure renderInput(Map defaultAttributes, DomainProperty property) {
-        String selected = getOptionKey(defaultOption)
+        T defaultOption = getDefaultOption()
+        String selected = defaultOption == null ? null : getOptionKey(defaultOption)
 
         return { ->
             select(defaultAttributes) {

@@ -1047,6 +1047,10 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## Currency fields when the default locale has no currency
+
+- If the application runs with a JVM default locale such as `en` that has no associated currency, a scaffolded currency field now renders without marking any option as selected instead of failing. A locale with a currency still preselects it.
+
 ## A sort direction that is not asc or desc is refused
 
 A sort direction is `asc` or `desc`, in any case. GORM sorted ascending for anything else; with Hibernate 5, and for `list`, `findWhere`, `findAllWhere`, finders, where queries, detached criteria and criteria builders on other datastores, it now throws `IllegalArgumentException`. `createCriteria` `order(property, 'DESC')` now sorts descending instead of ascending. A `sort` set in a domain class's `mapping` block is read as before.

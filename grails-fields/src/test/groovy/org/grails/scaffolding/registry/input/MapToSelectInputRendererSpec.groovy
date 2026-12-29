@@ -57,6 +57,19 @@ class MapToSelectInputRendererSpec extends ClosureCaptureSpecification {
         closureCapture.calls[0][2].args[1] == ["value": "cat", "selected": ""]
     }
 
+    void "test render without a default option"() {
+        given:
+        renderer = new RendererWithoutDefault()
+
+        when:
+        ClosureCapture closureCapture = getClosureCapture(renderer.renderInput([:], Mock(DomainProperty)))
+
+        then:
+        closureCapture.calls[0].findAll { it.name == "option" }.every {
+            !it.args[1].containsKey("selected")
+        }
+    }
+
 
     class Renderer implements MapToSelectInputRenderer<String> {
         @Override
@@ -82,6 +95,13 @@ class MapToSelectInputRendererSpec extends ClosureCaptureSpecification {
         @Override
         boolean supports(DomainProperty property) {
             false
+        }
+    }
+
+    class RendererWithoutDefault extends Renderer {
+        @Override
+        String getDefaultOption() {
+            null
         }
     }
 
