@@ -47,6 +47,9 @@ class CompilePlugin implements Plugin<Project> {
     /** Root project names of the builds whose code runs inside Gradle; see {@link #configureCallSiteModule}. */
     private static final Set<String> GRADLE_SIDE_BUILDS = ['build-logic-root', 'grails-gradle'].toSet()
 
+    /** The extra property naming the source sets a project leaves out; see {@link #configureCallSiteModule}. */
+    static final String SOURCE_SETS_WITHOUT_CALL_SITE_MODULE = 'sourceSetsWithoutGroovyCallSite'
+
     static final String AUTO_CONFIGURATION_IMPORTS_PATH =
             'src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports'
     private static final String AUTO_CONFIGURATION_IMPORTS_INPUT_REGISTERED =
@@ -79,9 +82,9 @@ class CompilePlugin implements Plugin<Project> {
     }
 
     /**
-     * Declares {@code org.apache.groovy:groovy-callsite} on every source set when the build runs with
-     * {@code -PgrailsIndy=false}, the CI lane that compiles the Grails plugin modules and example apps
-     * with classic call sites.
+     * Declares {@code org.apache.groovy:groovy-callsite} on every source set a project does not leave out
+     * when the build runs with {@code -PgrailsIndy=false}, the CI lane that compiles the Grails plugin
+     * modules and example apps with classic call sites.
      *
      * <p>Grails does not carry the module: an application that opts out of invokedynamic declares it
      * itself. The lane stands in for such an application across the whole build, so every project needs
@@ -89,6 +92,11 @@ class CompilePlugin implements Plugin<Project> {
      * a classic-compiled class from them, as a test compiling against a plugin module's test fixtures
      * does. The version is named outright, read from the map in {@code dependencies.gradle}, because the
      * ast source set the Grails plugin gives a plugin project has no platform on its configurations.</p>
+     *
+     * <p>A project leaves out a source set that has no Groovy on its classpath by naming it in its own
+     * {@code sourceSetsWithoutGroovyCallSite} extra property. The main source set of a jar that runs on
+     * its own and is published without dependencies is left out, so the lane does not change what it
+     * publishes.</p>
      *
      * <p>Not in the build-logic and grails-gradle builds, whether invoked or included: the property reaches
      * every included build, but their code runs inside Gradle on its own Groovy, where the Groovy 6
@@ -104,7 +112,11 @@ class CompilePlugin implements Plugin<Project> {
             // A provider, so the version is read once the build scripts have run and the root's map exists.
             Provider<String> module = project.provider { callSiteModule(project) }
             project.extensions.getByType(SourceSetContainer).configureEach { SourceSet sourceSet ->
-                project.dependencies.addProvider(sourceSet.implementationConfigurationName, module)
+                String sourceSetName = sourceSet.name
+                // A source set the build script leaves out maps to no value, which adds no dependency.
+                project.dependencies.addProvider(sourceSet.implementationConfigurationName, module.map { String notation ->
+                    sourceSetName in GradleUtils.extStrings(project, SOURCE_SETS_WITHOUT_CALL_SITE_MODULE) ? null : notation
+                })
             }
         }
     }
