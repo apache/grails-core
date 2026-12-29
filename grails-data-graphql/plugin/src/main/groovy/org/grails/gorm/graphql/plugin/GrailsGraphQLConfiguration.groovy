@@ -43,6 +43,11 @@ class GrailsGraphQLConfiguration {
 
     Boolean browser
 
+    /**
+     * @since 10.0
+     */
+    DocumentCache documentCache = new DocumentCache()
+
     @PostConstruct
     void init() {
         if (dateFormats == null) {
@@ -54,5 +59,23 @@ class GrailsGraphQLConfiguration {
         if (browser == null) {
             browser = false
         }
+    }
+
+    /**
+     * How the documents of GraphQL requests are kept, so that one sent again is not parsed and validated again
+     *
+     * @since 10.0
+     */
+    static class DocumentCache {
+
+        /**
+         * Whether documents are kept
+         */
+        boolean enabled = true
+
+        /**
+         * The number of documents to keep; none is kept with zero or less
+         */
+        int maxSize = DefaultGraphQLPreparsedDocumentProvider.DEFAULT_MAX_SIZE
     }
 }

@@ -18,9 +18,16 @@
  */
 package org.grails.gorm.graphql.plugin
 
+import java.util.concurrent.CompletableFuture
+import java.util.function.Supplier
+
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.boot.context.properties.ConfigurationPropertiesBindingPostProcessor
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.context.support.StaticMessageSource
+import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 
@@ -31,6 +38,7 @@ import org.springframework.web.context.request.ServletRequestAttributes
 import graphql.ExecutionResult
 import graphql.GraphQL
 import graphql.Scalars
+import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.DataFetcher
 import graphql.schema.FieldCoordinates
 import graphql.schema.GraphQLCodeRegistry
@@ -43,6 +51,7 @@ import org.apache.grails.datastore.core.querytail.QueryTailSettings
 import org.grails.gorm.graphql.types.DefaultGraphQLTypeManager
 
 import spock.lang.Specification
+import spock.lang.Unroll
 
 class GormGraphqlGrailsPluginSpec extends Specification {
 
@@ -58,7 +67,8 @@ class GormGraphqlGrailsPluginSpec extends Specification {
          'graphQLErrorsResponseHandler', 'graphQLEntityNamingConvention', 'graphQLDomainPropertyManager',
          'graphQLPaginationResponseHandler', 'graphQLTypeManager', 'graphQLDataBinderManager',
          'graphQLDeleteResponseHandler', 'graphQLDataFetcherManager', 'graphQLInterceptorManager',
-         'graphQLServiceManager', 'graphQLSchemaGenerator', 'graphQLSchema', 'graphQLBuilder', 'graphQL']
+         'graphQLServiceManager', 'graphQLSchemaGenerator', 'graphQLSchema', 'graphQLPreparsedDocumentProvider',
+         'graphQLBuilder', 'graphQL']
                 .every { String beanName -> beanFactory.containsBeanDefinition(beanName) }
     }
 
@@ -117,6 +127,84 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         'absent'   | [:]                                              || null
     }
 
+    @Unroll
+    void "the GraphQL the plugin builds parses three documents, each sent twice, #parses times with #settings"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        GenericApplicationContext context = applicationContext(settings) { GenericApplicationContext application ->
+            application.beanFactory.addBeanPostProcessor(new BeanPostProcessor() {
+                @Override
+                Object postProcessAfterInitialization(Object bean, String beanName) {
+                    bean instanceof GraphQL.Builder ? bean.instrumentation(parsed) : bean
+                }
+            })
+        }
+        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+
+        when: 'each is sent again after the others'
+        List<ExecutionResult> results = ['A', 'B', 'C', 'A', 'B', 'C'].collect { graphQL.execute("query ${it} { page }".toString()) }
+
+        then:
+        results.every { it.errors.empty && it.dataPresent }
+        parsed.count == parses
+
+        cleanup:
+        context.close()
+
+        where:
+        settings                                                                                               | parses
+        [:]                                                                                                    | 3
+        ['grails.gorm.graphql.documentCache.maxSize': '3']                                                     | 3
+        ['grails.gorm.graphql.document-cache.max-size': '2']                                                   | 6
+        ['grails.gorm.graphql.documentCache.maxSize': '0']                                                     | 6
+        ['grails.gorm.graphql.documentCache.maxSize': '-1']                                                    | 6
+        ['grails.gorm.graphql.documentCache.enabled': 'false']                                                 | 6
+        ['grails.gorm.graphql.documentCache.enabled': 'false', 'grails.gorm.graphql.documentCache.maxSize': 3] | 6
+        [(QueryTailSettings.SETTING_ENABLED): 'true']                                                          | 3
+    }
+
+    void "the documents come from the provider an application registers in place of the one of the plugin"() {
+        given:
+        List<String> asked = []
+        GenericApplicationContext context = applicationContext([:]) { GenericApplicationContext application ->
+            application.removeBeanDefinition('graphQLPreparsedDocumentProvider')
+            application.registerBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider, {
+                { input, parseAndValidate ->
+                    asked << input.query
+                    CompletableFuture.completedFuture(parseAndValidate.apply(input))
+                } as PreparsedDocumentProvider
+            } as Supplier<PreparsedDocumentProvider>)
+        }
+
+        when:
+        ExecutionResult result = context.getBean('graphQL', GraphQL).execute('{ page }')
+
+        then:
+        result.errors.empty
+        asked == ['{ page }']
+
+        cleanup:
+        context.close()
+    }
+
+    /**
+     * @return an application context with the beans of the plugin, its configuration bound to the settings, and a
+     * schema of one field
+     */
+    private static GenericApplicationContext applicationContext(Map<String, Object> settings, Closure customizer = null) {
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment.propertySources.addFirst(new MapPropertySource('test', settings))
+        ConfigurationPropertiesBindingPostProcessor.register(context)
+        applyRegistrar(context.defaultListableBeanFactory, context.environment)
+        // only the schema is not generated from entities, and what generates it is not needed
+        context.beanDefinitionNames.findAll { it.startsWith('graphQL') && !(it in ['graphQLPreparsedDocumentProvider', 'graphQLBuilder', 'graphQL']) }
+                .each { context.removeBeanDefinition(it) }
+        context.registerBean('graphQLSchema', GraphQLSchema, { pageSchema() } as Supplier<GraphQLSchema>)
+        customizer?.call(context)
+        context.refresh()
+        context
+    }
+
     /**
      * @return a schema whose field {@code page} answers with the page of a statement run where its fetcher runs
      */
@@ -129,7 +217,7 @@ class GormGraphqlGrailsPluginSpec extends Specification {
                 .build()
     }
 
-    private static void applyRegistrar(DefaultListableBeanFactory beanFactory, StandardEnvironment environment) {
+    private static void applyRegistrar(DefaultListableBeanFactory beanFactory, ConfigurableEnvironment environment) {
         def registrar = new GormGraphqlGrailsPlugin().beanRegistrar()
         new BeanRegistryAdapter(beanFactory, environment, registrar.getClass()).register(registrar)
     }

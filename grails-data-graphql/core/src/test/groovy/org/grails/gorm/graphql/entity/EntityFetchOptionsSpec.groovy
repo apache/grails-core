@@ -19,6 +19,11 @@
 
 package org.grails.gorm.graphql.entity
 
+import graphql.execution.MergedField
+import graphql.language.Field
+import graphql.language.OperationDefinition
+import graphql.parser.Parser
+import graphql.schema.DataFetchingEnvironment
 import org.grails.datastore.mapping.model.types.Association
 import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.gorm.graphql.HibernateSpec
@@ -27,10 +32,15 @@ import org.grails.gorm.graphql.domain.general.toone.CircularOne
 import org.grails.gorm.graphql.domain.general.toone.HasOne
 import org.grails.gorm.graphql.domain.general.toone.One
 import org.grails.gorm.graphql.domain.general.toone.ToOne
+import org.grails.gorm.graphql.domain.general.debug.DebugBar
+import org.grails.gorm.graphql.domain.general.debug.DebugCircular
+import org.grails.gorm.graphql.domain.general.debug.DebugFoo
+import org.grails.gorm.graphql.domain.general.debug.DebugFooItem
+import spock.lang.Unroll
 
 class EntityFetchOptionsSpec extends HibernateSpec {
 
-    List<Class> getDomainClasses() { [One, ToOne, CircularOne, HasOne, BelongsToHasOne] }
+    List<Class> getDomainClasses() { [One, ToOne, CircularOne, HasOne, BelongsToHasOne, DebugFoo, DebugBar, DebugFooItem, DebugCircular] }
 
     void "test constructing with a null entity throws"() {
         when:
@@ -74,6 +84,37 @@ class EntityFetchOptionsSpec extends HibernateSpec {
         options.getFetchArgument(['one', 'circularOne'] as Set<String>) == [
                 fetch: [one: 'join', circularOne: 'join']
         ]
+    }
+
+    @Unroll
+    void "test getJoinProperties of #query is #joined, and #joinedWithoutCollections without collections"() {
+        given:
+        EntityFetchOptions options = new EntityFetchOptions(mappingContext.getPersistentEntity(DebugFoo.name))
+        OperationDefinition operation = Parser.parse(query).definitions.first() as OperationDefinition
+        MergedField mergedField = MergedField.newMergedField(operation.selectionSet.selections as List<Field>).build()
+        DataFetchingEnvironment environment = Stub(DataFetchingEnvironment) {
+            getMergedField() >> mergedField
+        }
+
+        expect:
+        options.getJoinProperties(environment) == joined as Set
+        options.getJoinProperties(environment, true) == joinedWithoutCollections as Set
+
+        where:
+        query                                                                  | joined                                                 | joinedWithoutCollections
+        '{ foo }'                                                              | []                                                     | []
+        '{ foo { id version } }'                                               | []                                                     | []
+        '{ foo { bar { id } } }'                                               | []                                                     | []
+        '{ foo { bar { id version } } }'                                       | ['bar']                                                | ['bar']
+        '{ foo { bar { circular { id } } } }'                                  | ['bar']                                                | ['bar']
+        '{ foo { bar { circular { version } } } }'                             | ['bar', 'bar.circular']                                | ['bar', 'bar.circular']
+        '{ foo { bar { circular { otherCircular { version } } } } }'           | ['bar', 'bar.circular', 'bar.circular.otherCircular']  | ['bar', 'bar.circular', 'bar.circular.otherCircular']
+        '{ foo { items { id } } }'                                             | ['items']                                              | []
+        '{ foo { items { id } bar { version } } }'                             | ['items', 'bar']                                       | ['bar']
+        '{ foo { items { foo { bar { version } } } } }'                        | ['items', 'bar']                                       | []
+        '{ foo { bar { version } } foo { items { id } } }'                     | ['items', 'bar']                                       | ['bar']
+        '{ foo { ... on DebugFoo { bar { version } } } }'                      | []                                                     | []
+        '{ foo { bar { ... on DebugBar { circular { version } } } } }'         | ['bar']                                                | ['bar']
     }
 
     void "test isForeignKeyInChild is true for a ToMany association"() {

@@ -29,6 +29,8 @@ import org.springframework.core.env.Environment
 import grails.plugins.Plugin
 import grails.web.mime.MimeType
 import graphql.GraphQL
+import graphql.execution.preparsed.NoOpPreparsedDocumentProvider
+import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.GraphQLCodeRegistry
 import graphql.schema.GraphQLSchema
 import org.apache.grails.data.graphql.core.querytail.QueryTailInstrumentation
@@ -150,9 +152,18 @@ class GormGraphqlGrailsPlugin extends Plugin {
                     it.bean('graphQLSchemaGenerator', Schema).generate()
                 }
             }
+            registry.registerBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider) {
+                it.supplier {
+                    GrailsGraphQLConfiguration.DocumentCache documentCache =
+                            it.bean('grailsGraphQLConfiguration', GrailsGraphQLConfiguration).documentCache
+                    documentCache.enabled ? new DefaultGraphQLPreparsedDocumentProvider(documentCache.maxSize) :
+                            NoOpPreparsedDocumentProvider.INSTANCE
+                }
+            }
             registry.registerBean('graphQLBuilder', GraphQL.Builder) {
                 it.supplier {
                     GraphQL.newGraphQL(it.bean('graphQLSchema', GraphQLSchema))
+                            .preparsedDocumentProvider(it.bean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider))
                 }
             }
             registry.registerBean('graphQL', GraphQL) {
