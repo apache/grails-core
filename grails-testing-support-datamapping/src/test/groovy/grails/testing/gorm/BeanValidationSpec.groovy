@@ -44,7 +44,7 @@ import grails.gorm.validation.ConstrainedEntity
 class BeanValidationSpec extends Specification implements DataTest {
 
     Class[] getDomainClassesToMock() {
-        [BeanValidationRecord, BeanValidationParent, BeanValidationChild, BeanValidationGroupedRecord, BeanValidationShelf, BeanValidationShelfBook, BeanValidationInjectedRecord]
+        [BeanValidationRecord, BeanValidationParent, BeanValidationChild, BeanValidationGroupedRecord, BeanValidationShelf, BeanValidationShelfBook, BeanValidationInjectedRecord, BeanValidationRange]
     }
 
     Closure doWithSpring() {
@@ -84,6 +84,31 @@ class BeanValidationSpec extends Specification implements DataTest {
         record.errors.errorCount == 1
         record.errors.getFieldError('code').code == 'AcceptedTestCode'
         record.save() == null
+    }
+
+    void 'an instance that violated a class level constraint is valid once corrected'() {
+        given:
+        def range = new BeanValidationRange(low: 5, high: 1)
+
+        expect:
+        !range.validate()
+        range.errors.errorCount == 1
+        range.errors.globalErrors[0].code == 'OrderedRange'
+        range.save() == null
+
+        when: 'the range still violates the constraint and is validated again'
+        range.validate()
+
+        then: 'the violation is reported once'
+        range.errors.errorCount == 1
+
+        when: 'the range is corrected'
+        range.high = 9
+
+        then: 'the violation of the earlier validation is gone'
+        range.validate()
+        !range.hasErrors()
+        range.save()
     }
 
     void 'the annotations and the constraints block are validated, each violation once'() {
@@ -193,5 +218,30 @@ class BeanValidationCodeService {
 
     boolean accepts(String value) {
         value == 'OK'
+    }
+}
+
+@OrderedRange
+@Entity
+class BeanValidationRange {
+
+    Integer low
+    Integer high
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target([ElementType.TYPE])
+@Constraint(validatedBy = [OrderedRangeValidator])
+@interface OrderedRange {
+    String message() default 'The low bound must not exceed the high bound'
+    Class<?>[] groups() default []
+    Class<? extends Payload>[] payload() default []
+}
+
+class OrderedRangeValidator implements ConstraintValidator<OrderedRange, BeanValidationRange> {
+
+    @Override
+    boolean isValid(BeanValidationRange range, ConstraintValidatorContext context) {
+        range.low == null || range.high == null || range.low <= range.high
     }
 }

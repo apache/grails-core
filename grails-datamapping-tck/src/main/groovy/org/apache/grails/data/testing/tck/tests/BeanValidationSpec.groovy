@@ -250,6 +250,20 @@ class BeanValidationSpec extends GrailsDataTckSpec {
         !pair.validate()
         pair.errors.errorCount == 1
         pair.errors.globalErrors[0].code == 'DistinctLabels'
+
+        when: 'the pair still violates the constraint and is validated again'
+        pair.validate()
+
+        then: 'the violation is reported once'
+        pair.errors.errorCount == 1
+        pair.errors.globalErrors[0].code == 'DistinctLabels'
+
+        when: 'the pair is corrected'
+        pair.second = 'other'
+
+        then: 'the violation of the earlier validation is gone'
+        pair.validate()
+        !pair.hasErrors()
     }
 
     void 'a class level constraint of an associated domain class is reported on the association'() {

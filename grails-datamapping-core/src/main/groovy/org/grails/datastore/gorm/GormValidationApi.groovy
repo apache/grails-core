@@ -22,6 +22,7 @@ import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import jakarta.persistence.FlushModeType
+import jakarta.validation.ConstraintViolation
 
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.transaction.PlatformTransactionManager
@@ -184,12 +185,15 @@ class GormValidationApi<D> extends AbstractGormApi<D> {
 
             Errors errors = getErrors(instance)
 
+            // binding failures and the global errors the application rejected are carried over; a global error
+            // reported for a Bean Validation violation, such as one of a class level constraint, is not: the
+            // validation below reports it again if the instance still violates the constraint
             for (error in errors.allErrors) {
                 if (error instanceof FieldError) {
                     if (((FieldError) error).bindingFailure) {
                         localErrors.addError(error)
                     }
-                } else {
+                } else if (!error.contains(ConstraintViolation)) {
                     localErrors.addError(error)
                 }
             }
