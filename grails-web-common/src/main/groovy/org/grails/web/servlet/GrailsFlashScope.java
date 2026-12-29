@@ -20,9 +20,11 @@ package org.grails.web.servlet;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -46,8 +48,9 @@ import org.grails.web.util.GrailsApplicationAttributes;
 public class GrailsFlashScope implements FlashScope {
 
     private static final long serialVersionUID = 1457772347769500476L;
-    private Map current = new ConcurrentHashMap();
-    private Map next = new ConcurrentHashMap();
+    // Keep the serialized field names and types. A null map represents an unused scope.
+    private volatile Map current;
+    private volatile Map next;
     public static final String ERRORS_PREFIX = "org.codehaus.groovy.grails.ERRORS_";
     private static final String ERRORS_PROPERTY = "errors";
 
@@ -61,15 +64,34 @@ public class GrailsFlashScope implements FlashScope {
         this.registerWithSession = registerWithSession;
     }
 
-    public void next() {
-        current.clear();
-        current = new ConcurrentHashMap(next);
-        next.clear();
-        reassociateObjectsWithErrors(current);
+    public synchronized void next() {
+        if (current != null) {
+            current.clear();
+            current = null;
+        }
+        if (next != null && !next.isEmpty()) {
+            current = new ConcurrentHashMap(next);
+            next.clear();
+            reassociateObjectsWithErrors(current);
+        }
     }
 
-    public Map getNow() {
+    public synchronized Map getNow() {
+        // flash.now exposes the writable map itself, including to callers that keep a reference.
+        if (current == null) {
+            current = new ConcurrentHashMap();
+        }
         return current;
+    }
+
+    private Map currentOrEmpty() {
+        Map map = current;
+        return map != null ? map : Collections.emptyMap();
+    }
+
+    private Map nextOrEmpty() {
+        Map map = next;
+        return map != null ? map : Collections.emptyMap();
     }
 
     private void reassociateObjectsWithErrors(Map scope) {
@@ -102,12 +124,12 @@ public class GrailsFlashScope implements FlashScope {
     }
 
     public int size() {
-        return current.size() + next.size();
+        return currentOrEmpty().size() + nextOrEmpty().size();
     }
 
-    public void clear() {
-        current.clear();
-        next.clear();
+    public synchronized void clear() {
+        currentOrEmpty().clear();
+        nextOrEmpty().clear();
     }
 
     public boolean isEmpty() {
@@ -115,17 +137,22 @@ public class GrailsFlashScope implements FlashScope {
     }
 
     public boolean containsKey(Object key) {
-        return (current.containsKey(key) || next.containsKey(key));
+        Objects.requireNonNull(key);
+        return currentOrEmpty().containsKey(key) || nextOrEmpty().containsKey(key);
     }
 
     public boolean containsValue(Object value) {
-        return (current.containsValue(value) || next.containsValue(value));
+        Objects.requireNonNull(value);
+        return currentOrEmpty().containsValue(value) || nextOrEmpty().containsValue(value);
     }
 
     public Collection<Object> values() {
+        if (isEmpty()) {
+            return Collections.emptyList();
+        }
         Collection c = new ArrayList();
-        c.addAll(current.values());
-        c.addAll(next.values());
+        c.addAll(currentOrEmpty().values());
+        c.addAll(nextOrEmpty().values());
         return c;
     }
 
@@ -136,51 +163,57 @@ public class GrailsFlashScope implements FlashScope {
     }
 
     public Set<Map.Entry<String, Object>> entrySet() {
+        if (isEmpty()) {
+            return Collections.emptySet();
+        }
         Set entrySet = new HashSet();
-        entrySet.addAll(current.entrySet());
-        entrySet.addAll(next.entrySet());
+        entrySet.addAll(currentOrEmpty().entrySet());
+        entrySet.addAll(nextOrEmpty().entrySet());
         return entrySet;
     }
 
     public Set<String> keySet() {
+        if (isEmpty()) {
+            return Collections.emptySet();
+        }
         Set keySet = new HashSet();
-        keySet.addAll(current.keySet());
-        keySet.addAll(next.keySet());
+        keySet.addAll(currentOrEmpty().keySet());
+        keySet.addAll(nextOrEmpty().keySet());
         return keySet;
     }
 
     public Object get(Object key) {
-        if (next.containsKey(key)) {
-            return next.get(key);
+        Objects.requireNonNull(key);
+        Object value = nextOrEmpty().get(key);
+        if (value != null) {
+            return value;
         }
         if ("now".equals(key)) {
             return getNow();
         }
-        return current.get(key);
+        return currentOrEmpty().get(key);
     }
 
-    public Object remove(Object key) {
-        if (current.containsKey(key)) {
-            return current.remove(key);
-        }
-
-        return next.remove(key);
+    public synchronized Object remove(Object key) {
+        Objects.requireNonNull(key);
+        Object removed = currentOrEmpty().remove(key);
+        return removed != null ? removed : nextOrEmpty().remove(key);
     }
 
     public Object put(String key, Object value) {
-        // create the session if it doesn't exist
         registerWithSessionIfNecessary();
-
-        if (current.containsKey(key)) {
-            current.remove(key);
+        Objects.requireNonNull(key);
+        synchronized (this) {
+            currentOrEmpty().remove(key);
+            if (value == null) {
+                return nextOrEmpty().remove(key);
+            }
+            if (next == null) {
+                next = new ConcurrentHashMap();
+            }
+            storeErrorsIfPossible(next, value);
+            return next.put(key, value);
         }
-        storeErrorsIfPossible(next, value);
-
-        if (value == null) {
-            return next.remove(key);
-        }
-
-        return next.put(key, value);
     }
 
     private void storeErrorsIfPossible(Map scope, Object value) {

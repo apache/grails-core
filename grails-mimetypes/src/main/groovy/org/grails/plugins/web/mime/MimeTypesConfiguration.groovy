@@ -146,8 +146,8 @@ class MimeTypesConfiguration {
      * {@code grails.mime.types} declares, or the defaults where it declares none or
      * {@code grails.mime.mergeDefaults} adds them, which Spring MVC's content negotiation manager
      * needs as it is created, and not those a {@code MimeTypeProvider} adds. The strategy it builds resolves formats,
-     * with {@code grails.mime.negotiation.spring}, with Spring MVC's content negotiation manager, which is asked for
-     * once a request is negotiated, since it is created after the configurer.
+     * with {@code grails.mime.negotiation.spring}, with Spring MVC's content negotiation manager, which the strategy
+     * looks up lazily and keeps once available, since it is created after the configurer.
      */
     @Bean
     static GrailsMimeTypesWebMvcConfigurer grailsMimeTypesWebMvcConfigurer(
@@ -158,10 +158,9 @@ class MimeTypesConfiguration {
         // request, which builds the strategy once it is first asked for
         GrailsContentNegotiationStrategy.disabledUserAgentPatterns(grailsApplication.config)
         // The MIME types request.format and response.format resolve against as well
-        Supplier<ContentNegotiationManager> manager = () -> contentNegotiationManager.getIfAvailable()
         Supplier<GrailsContentNegotiationStrategy> strategy = () ->
                 new GrailsContentNegotiationStrategy(mimeUtility.getObject().knownMimeTypes as MimeType[],
-                        grailsApplication.config, manager)
+                        grailsApplication.config, contentNegotiationManager::getIfAvailable)
         Supplier<MimeType[]> formats = () ->
                 configuredMimeTypes(grailsApplication.config, declaredMimeTypes(grailsApplication.config))
         return new GrailsMimeTypesWebMvcConfigurer(strategy, formats)

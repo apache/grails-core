@@ -32,7 +32,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Supplier;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletRequest;
@@ -600,10 +599,16 @@ public class WebUtils extends org.springframework.web.util.WebUtils {
      *
      * @param request The request
      * @return The parameter map, or an empty map when the parameters are unreadable
-     * @see #readTolerantly(HttpServletRequest, Supplier, Object)
+     * @see #handleParameterReadFailure(HttpServletRequest, RuntimeException)
      */
     public static Map<String, String[]> readParameterMap(HttpServletRequest request) {
-        return readTolerantly(request, request::getParameterMap, Collections.emptyMap());
+        try {
+            return request.getParameterMap();
+        }
+        catch (RuntimeException e) {
+            handleParameterReadFailure(request, e);
+            return Collections.emptyMap();
+        }
     }
 
     /**
@@ -612,10 +617,16 @@ public class WebUtils extends org.springframework.web.util.WebUtils {
      * @param request The request
      * @param name The parameter name
      * @return The parameter value, or {@code null} when it is absent or unreadable
-     * @see #readTolerantly(HttpServletRequest, Supplier, Object)
+     * @see #handleParameterReadFailure(HttpServletRequest, RuntimeException)
      */
     public static String readParameter(HttpServletRequest request, String name) {
-        return readTolerantly(request, () -> request.getParameter(name), null);
+        try {
+            return request.getParameter(name);
+        }
+        catch (RuntimeException e) {
+            handleParameterReadFailure(request, e);
+            return null;
+        }
     }
 
     /**
@@ -623,47 +634,44 @@ public class WebUtils extends org.springframework.web.util.WebUtils {
      *
      * @param request The request
      * @return The parameter names, or an empty enumeration when they are unreadable
-     * @see #readTolerantly(HttpServletRequest, Supplier, Object)
+     * @see #handleParameterReadFailure(HttpServletRequest, RuntimeException)
      */
     public static Enumeration<String> readParameterNames(HttpServletRequest request) {
-        return readTolerantly(request, request::getParameterNames, Collections.emptyEnumeration());
+        try {
+            return request.getParameterNames();
+        }
+        catch (RuntimeException e) {
+            handleParameterReadFailure(request, e);
+            return Collections.emptyEnumeration();
+        }
     }
 
     /**
-     * Perform a request parameter read that must not fail the request when the container cannot parse a
-     * multipart body.
+     * Tolerate failed parameter reads when the container cannot parse a multipart body.
      * <p>
      * A {@code multipart/form-data} request breaching the upload limits fails the container's part parsing,
      * and every parameter read on it fails from then on. Grails reads parameters before, alongside and after
      * the handler, so throwing from any of them would replace the failure the application should see with a
-     * secondary one raised where it cannot be handled. The read yields {@code fallback} instead; the request
+     * secondary one raised where it cannot be handled. The caller uses its fallback value instead; the request
      * still cannot reach a controller, because {@code DispatcherServlet.checkMultipart} raises the multipart
      * failure during dispatch. An unreadable parameter on a non-multipart request still propagates.
      *
      * @param request The request
-     * @param read The read to perform
-     * @param fallback The value to use when the parameters are unreadable
-     * @return The read value, or {@code fallback} when the parameters are unreadable
+     * @param e The failure from the servlet request
      */
-    private static <T> T readTolerantly(HttpServletRequest request, Supplier<T> read, T fallback) {
-        try {
-            return read.get();
+    private static void handleParameterReadFailure(HttpServletRequest request, RuntimeException e) {
+        if (!isMultipartContentType(request)) {
+            throw e;
         }
-        catch (RuntimeException e) {
-            if (!isMultipartContentType(request)) {
-                throw e;
-            }
-            // A rejected body is the expected case and is left to multipart resolution to report. Anything
-            // else on a multipart request is tolerated for the same reason - the read must not fail the
-            // request here - but is not expected, so it is logged where it will be seen rather than at debug.
-            if (e instanceof MultipartException) {
-                LOG.debug("Multipart request parameters could not be parsed; deferring to multipart resolution", e);
-            }
-            else {
-                LOG.warn("Reading parameters of a multipart request failed for an unexpected reason; " +
-                        "continuing without them. The request is expected to fail during multipart resolution.", e);
-            }
-            return fallback;
+        // A rejected body is the expected case and is left to multipart resolution to report. Anything
+        // else on a multipart request is tolerated for the same reason - the read must not fail the
+        // request here - but is not expected, so it is logged where it will be seen rather than at debug.
+        if (e instanceof MultipartException) {
+            LOG.debug("Multipart request parameters could not be parsed; deferring to multipart resolution", e);
+        }
+        else {
+            LOG.warn("Reading parameters of a multipart request failed for an unexpected reason; " +
+                    "continuing without them. The request is expected to fail during multipart resolution.", e);
         }
     }
 

@@ -31,6 +31,8 @@ import org.springframework.http.MediaType
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.FixedContentNegotiationStrategy
+import org.springframework.web.accept.MappingMediaTypeFileExtensionResolver
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer
@@ -49,6 +51,52 @@ class GrailsContentNegotiationStrategySpec extends Specification {
             new MimeType('application/xml', 'xml'),
             MimeType.ALL
     ] as MimeType[]
+
+    void 'a missing manager falls back to the header only until MVC becomes available'() {
+        given:
+        def manager = new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        manager.addFileExtensionResolvers(new MappingMediaTypeFileExtensionResolver([books: APPLICATION_ALIAS]))
+        int lookups = 0
+        def negotiation = new GrailsContentNegotiationStrategy(MIME_TYPES, config(['grails.mime.negotiation.spring': true]),
+                { ++lookups == 1 ? null : manager })
+        def request = new MockHttpServletRequest()
+        request.addHeader('Accept', 'application/json')
+
+        expect:
+        negotiation.resolveAcceptedMimeTypes(request)*.extension == ['json']
+        negotiation.springMediaTypesOf('BOOKS') == [APPLICATION_ALIAS]
+        negotiation.configuredMediaTypes.contains(APPLICATION_ALIAS)
+        negotiation.resolveAcceptedMimeTypes(request)*.extension == ['xml']
+        lookups == 2
+    }
+
+    void 'version selection and wildcard deduplication retain only the first parameters for each match'() {
+        given:
+        def types = [new MimeType('application/json', 'first', [v: '1']),
+                     new MimeType('application/json', 'second', [v: '2'])] as MimeType[]
+        def negotiation = new GrailsContentNegotiationStrategy(types, config(['grails.mime.negotiation.spring': true]))
+        def request = new MockHttpServletRequest()
+        request.addHeader('Accept', 'application/json;v=2;q=0.9, application/json;v=2;q=0.8, application/json;v=3;q=0.7, application/*;q=0.6, application/*;q=0.5')
+
+        when:
+        def result = negotiation.resolveAcceptedMimeTypes(request)
+
+        then:
+        result*.extension == ['second', 'first', 'all']
+        result*.quality == ['0.9', '0.7', '0.6']
+        result*.version == ['2', '3', null]
+        result.last().name == 'application/*'
+
+        when: 'a later request must not inherit parameters from the previous result'
+        result.first().parameters.v = 'changed'
+        def next = new MockHttpServletRequest()
+        next.addHeader('Accept', 'application/json;v=2')
+
+        then:
+        negotiation.resolveAcceptedMimeTypes(next)*.extension == ['second']
+        negotiation.resolveAcceptedMimeTypes(next)*.quality == ['1.0']
+        types*.version == ['1', '2']
+    }
 
     void "the Web MVC configurer contributes format aliases and leaves Spring's strategies alone"() {
         given:

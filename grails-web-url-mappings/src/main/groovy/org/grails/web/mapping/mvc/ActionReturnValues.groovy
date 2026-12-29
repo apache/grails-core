@@ -36,7 +36,6 @@ import org.springframework.http.HttpEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.ProblemDetail
-import org.springframework.util.ConcurrentReferenceHashMap
 import org.springframework.util.ReflectionUtils
 import org.springframework.util.StringUtils
 import org.springframework.web.ErrorResponse
@@ -85,7 +84,13 @@ class ActionReturnValues {
     private static final String ASYNC_ACTION = ActionReturnValues.name + '.ASYNC_ACTION'
 
     /** The method of each action of each controller class, by its name. */
-    private static final Map<Class<?>, Map<String, ActionMethod>> ACTIONS = new ConcurrentReferenceHashMap<>()
+    private static final ClassValue<Map<String, ActionMethod>> ACTIONS = new ClassValue<Map<String, ActionMethod>>() {
+
+        @Override
+        protected Map<String, ActionMethod> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<String, ActionMethod>()
+        }
+    }
 
     private final ApplicationContext applicationContext
 
@@ -131,10 +136,13 @@ class ActionReturnValues {
                 WebAsyncUtils.getAsyncManager(webRequest.currentRequest).concurrentHandlingStarted) {
             return false
         }
+        boolean bodyType = value instanceof HttpEntity || value instanceof HttpHeaders || value instanceof ProblemDetail ||
+                value instanceof ErrorResponse || value instanceof StreamingResponseBody || value instanceof ResponseBodyEmitter
+        if (!responseBody && !bodyType) {
+            return false
+        }
         ActionMethod action = actionMethod(controller, methodName)
-        return action?.method != null && ((responseBody && action.responseBody) || value instanceof HttpEntity ||
-                value instanceof HttpHeaders || value instanceof ProblemDetail || value instanceof ErrorResponse ||
-                value instanceof StreamingResponseBody || value instanceof ResponseBodyEmitter) && adapter() != null
+        return action?.method != null && (bodyType || action.responseBody) && adapter() != null
     }
 
     /**
@@ -283,8 +291,13 @@ class ActionReturnValues {
         if (controller == null || !methodName) {
             return null
         }
+        Map<String, ActionMethod> methods = ACTIONS.get(controller.getClass())
+        ActionMethod cached = methods.get(methodName)
+        if (cached != null) {
+            return cached
+        }
+        // Groovy boxes the captured class in a Reference, so capture it only on a cache miss.
         Class<?> type = controller.getClass()
-        Map<String, ActionMethod> methods = ACTIONS.computeIfAbsent(type, (Class<?> key) -> new ConcurrentHashMap<String, ActionMethod>())
         return methods.computeIfAbsent(methodName, (String name) -> new ActionMethod(type, ReflectionUtils.findMethod(type, name)))
     }
 

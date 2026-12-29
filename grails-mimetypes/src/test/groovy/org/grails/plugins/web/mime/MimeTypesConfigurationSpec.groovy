@@ -27,8 +27,10 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
+import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.FixedContentNegotiationStrategy
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext
 import org.springframework.web.context.support.GenericWebApplicationContext
 import org.springframework.web.servlet.LocaleResolver
@@ -127,6 +129,33 @@ class MimeTypesConfigurationSpec extends Specification {
         expect:
         MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(mimeUtility, new DefaultGrailsApplication(), Stub(ObjectProvider))
                 .contentNegotiationStrategy.configuredMimeTypes as List == custom as List
+    }
+
+    void 'each configurer looks up its own MVC manager lazily and keeps it across requests'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def utility = Stub(ObjectProvider) { getObject() >> new DefaultMimeUtility(MimeType.createDefaults()) }
+        def json = Mock(ObjectProvider)
+        def xml = Mock(ObjectProvider)
+
+        when:
+        def first = MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, json).contentNegotiationStrategy
+        def second = MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, xml).contentNegotiationStrategy
+
+        then:
+        0 * json._
+        0 * xml._
+
+        when:
+        def results = [first, second, first, second].collect {
+            it.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension
+        }
+
+        then:
+        1 * json.getIfAvailable() >> new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON))
+        1 * xml.getIfAvailable() >> new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        results == [['json'], ['xml'], ['json'], ['xml']]
     }
 
     void 'a MIME type provider that needs #infrastructure does not close a startup cycle'() {

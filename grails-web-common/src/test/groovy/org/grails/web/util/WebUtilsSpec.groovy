@@ -18,6 +18,7 @@
  */
 package org.grails.web.util
 
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 
 import org.grails.web.servlet.mvc.GrailsWebRequest
@@ -27,6 +28,7 @@ import org.springframework.mock.web.MockMultipartFile
 import org.springframework.mock.web.MockMultipartHttpServletRequest
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.ServletRequestAttributes
+import org.springframework.web.multipart.MultipartException
 import org.springframework.web.servlet.View
 import org.springframework.web.servlet.ViewResolver
 
@@ -339,6 +341,41 @@ class WebUtilsSpec extends Specification {
         'multipart/mixed'                        || true
         'application/x-www-form-urlencoded'      || false
         null                                     || false
+    }
+
+    void 'readParameterMap returns the servlet map and multi-value arrays directly, without probing the content type'() {
+        given:
+        def values = ['one', 'two'] as String[]
+        def parameters = Collections.unmodifiableMap([tag: values])
+        def request = Mock(HttpServletRequest)
+
+        when:
+        def result = WebUtils.readParameterMap(request)
+
+        then:
+        1 * request.getParameterMap() >> parameters
+        0 * request._
+        result.is(parameters)
+        result.tag.is(values)
+    }
+
+    void 'a multipart exception falls back only on multipart requests'() {
+        given:
+        def failure = new MultipartException('rejected')
+        def request = Stub(HttpServletRequest) {
+            getParameterMap() >> { throw failure }
+            getContentType() >>> ['MULTIPART/form-data', 'text/plain']
+        }
+
+        expect:
+        WebUtils.readParameterMap(request).isEmpty()
+
+        when:
+        WebUtils.readParameterMap(request)
+
+        then:
+        def propagated = thrown(MultipartException)
+        propagated.is(failure)
     }
 
     void 'the parameter reads yield their fallback when a multipart body cannot be parsed'() {
