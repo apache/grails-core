@@ -163,6 +163,58 @@ class RenderSitemeshTagLibSpec extends Specification {
         RequestContextHolder.resetRequestAttributes()
     }
 
+    void 'dynamic nested layouts keep their own models and forward generated metadata for #inner'() {
+        given:
+        def request = bindRequest()
+        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor())
+        def capture = new Sitemesh3LayoutTagLib()
+        tags.decoratorSelector = { page, context ->
+            ['/layouts/' + request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)] as String[]
+        } as DecoratorSelector
+        tags.viewResolver = { String path, Locale locale ->
+            return { model, req, response ->
+                def stack = OutputEncodingStack.currentStack()
+                stack.push(response.writer)
+                try {
+                    if (path == '/layouts/' + inner) {
+                        capture.captureHead([:], tagBody {
+                            tags.out << '<meta name="author" content="' << model.label << '">'
+                        })
+                        capture.captureBody([class: inner], tagBody { tags.layoutBody([:], null) })
+                    } else {
+                        capture.captureBody([:], tagBody {
+                            tags.out << model.label << '/'
+                            tags.pageProperty([name: 'meta.author'])
+                            tags.out << '/'
+                            tags.pageProperty([name: 'body.class'])
+                            tags.out << '/'
+                            tags.layoutBody([:], null)
+                        })
+                    }
+                } finally {
+                    stack.pop()
+                }
+            } as View
+        } as ViewResolver
+
+        when:
+        tags.applyLayout([name: 'outer', model: [label: 'Book']], tagBody {
+            tags.applyLayout([name: inner, model: [label: 'Ada']], tagBody {
+                capture.captureBody([:]) { 'text' }
+            })
+        })
+        tags.out.flush()
+
+        then:
+        GrailsWebRequest.lookup().out.toString() == "<body>Book/Ada/${inner}/text</body>"
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        inner << ['compact', 'full']
+    }
+
     void 'outer applyLayout reads #property from #source in the inner layout'() {
         given:
         def request = bindRequest()
