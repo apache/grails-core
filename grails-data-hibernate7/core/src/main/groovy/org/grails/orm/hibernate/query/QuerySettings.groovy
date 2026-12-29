@@ -21,6 +21,9 @@ package org.grails.orm.hibernate.query
 import java.util.stream.Collectors
 
 import groovy.transform.CompileStatic
+import groovy.transform.options.Visibility
+import groovy.transform.VisibilityOptions
+import groovy.transform.MapConstructor
 import groovy.transform.RecordOptions
 import org.hibernate.jpa.AvailableHints
 
@@ -33,6 +36,8 @@ import org.hibernate.jpa.AvailableHints
 @SuppressWarnings('Indentation')
 @CompileStatic
 @RecordOptions(getAt = false, toList = false, toMap = false, size = false)
+@VisibilityOptions(id = 'mapConstructor', constructor = Visibility.PRIVATE)
+@MapConstructor(visibilityId = 'mapConstructor')
 record QuerySettings(Map<String, Object> querySettings, Map<String, Object> hints) {
 
     QuerySettings(Map<String, Object> querySettings, Map<String, Object> hints) {

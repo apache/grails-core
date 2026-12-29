@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.query
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import org.hibernate.type.BasicTypeReference
 import org.hibernate.type.Type
 
@@ -128,6 +129,7 @@ class SqlProjection extends Query.Projection {
      * Returns the Java type of a projected value given as an {@code org.hibernate.type.StandardBasicTypes} constant,
      * an {@code org.hibernate.type.Type} or a Java class.
      */
+    @PackageScope
     static Class<?> javaType(Object type) {
         if (type == null) {
             return Object

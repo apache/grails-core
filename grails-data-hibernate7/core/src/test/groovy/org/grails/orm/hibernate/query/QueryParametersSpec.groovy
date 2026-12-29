@@ -158,4 +158,70 @@ class QueryParametersSpec extends Specification {
         new CharSequence[]{new StringBuilder("x"), "y"} | ["x", "y"] as String[]
         [1, 2, 3] as int[]                  | [1, 2, 3] as int[]
     }
+
+    void "the constructor turns null parameters into empty collections"() {
+        when:
+        def params = new QueryParameters(null, null)
+
+        then:
+        params.named() == [:]
+        params.positional() == []
+        params.isEmpty()
+    }
+
+    void "the constructor copies its collections and makes them unmodifiable"() {
+        given:
+        Map<String, Object> named = [a: 1]
+        List<Object> positional = [2]
+        def params = new QueryParameters(named, positional)
+
+        when:
+        named.b = 3
+        positional << 4
+
+        then:
+        params.named() == [a: 1]
+        params.positional() == [2]
+
+        when:
+        params.named().put('c', 5)
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        when:
+        params.positional().add(6)
+
+        then:
+        thrown(UnsupportedOperationException)
+    }
+
+    void "of converts character sequences in nested lists and arrays"() {
+        when:
+        def params = QueryParameters.of(
+                [nested: [[new StringBuilder('a')]], array: [new CharSequence[] { new StringBuilder('b') }]], null)
+
+        then:
+        params.named().nested[0][0].getClass() == String
+        params.named().array[0].getClass() == String[]
+        params.named().array[0] == ['b'] as String[]
+    }
+
+    void "a StringBuilder interpolated into the query is bound as a String"() {
+        given:
+        def title = new StringBuilder('The Hobbit')
+
+        when:
+        def expanded = QueryParameters.expand("from Book where title = ${title}", null, null, false)
+
+        then:
+        expanded.query() == 'from Book where title = :p0'
+        expanded.parameters().named().p0.getClass() == String
+    }
+
+    void "property arithmetic with operands of different scale is not equal"() {
+        expect:
+        new PropertyArithmetic('price', PropertyArithmetic.Operator.values()[0], new BigDecimal('1.0')) !=
+                new PropertyArithmetic('price', PropertyArithmetic.Operator.values()[0], new BigDecimal('1.00'))
+    }
 }

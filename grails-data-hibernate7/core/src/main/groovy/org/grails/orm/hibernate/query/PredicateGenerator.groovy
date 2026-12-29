@@ -364,6 +364,7 @@ class PredicateGenerator {
      * that is equal, greater or less than {@code null} is rejected, and a subquery without a projection selects the
      * property that it is compared with.
      */
+    @PackageScope
     void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement
     }

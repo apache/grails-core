@@ -16,6 +16,7 @@
 package org.grails.orm.hibernate.query
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import jakarta.persistence.criteria.Expression
 
 /**
@@ -49,6 +50,7 @@ class AliasRegistry {
     /**
      * Whether this query declares the alias, independently of any enclosing query.
      */
+    @PackageScope
     boolean isOwnDefined(String alias) {
         return definitions.containsKey(alias)
     }
@@ -56,6 +58,7 @@ class AliasRegistry {
     /**
      * Whether this query realized the alias, independently of any enclosing query.
      */
+    @PackageScope
     boolean isOwnRealized(String alias) {
         return realizedExpressions.containsKey(alias)
     }
@@ -64,6 +67,7 @@ class AliasRegistry {
      * The first declared alias of an association path shares the path join. Further aliases
      * have independent joins. Only declarations in this query participate.
      */
+    @PackageScope
     HibernateAlias getAssociationAlias(String path) {
         for (HibernateAlias definition : definitions.values()) {
             if (definition != null && definition.explicit() && path == definition.path()) {

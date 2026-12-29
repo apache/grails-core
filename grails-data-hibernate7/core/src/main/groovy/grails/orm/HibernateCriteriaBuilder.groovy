@@ -21,6 +21,7 @@ package grails.orm
 import java.util.function.Supplier
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import jakarta.persistence.FetchType
 import jakarta.persistence.criteria.CriteriaQuery
@@ -1529,6 +1530,7 @@ class HibernateCriteriaBuilder extends GroovyObjectSupport implements BuildableC
      * what the builder holds when it starts. The query is replaced and not cleared because a paged
      * result list keeps the query it was built from, to count its total later.
      */
+    @PackageScope
     void resetQueryState() {
         hibernateQuery = new HibernateQuery(
                 (HibernateSession) hibernateQuery.getSession(), hibernateQuery.getEntity())

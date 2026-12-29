@@ -45,6 +45,7 @@ final class IdentifierGeneratorSupport {
     /**
      * Uses the configured creator when available, otherwise checks explicit annotation or mapping intent.
      */
+    @PackageScope
     static boolean hasGenerationIntent(SimpleValue simpleValue) {
         def creator = simpleValue.getCustomIdGeneratorCreator()
         if (creator != null) {
@@ -56,6 +57,7 @@ final class IdentifierGeneratorSupport {
                 memberDetails.hasDirectAnnotationUsage(org.hibernate.annotations.NativeGenerator)
     }
 
+    @PackageScope
     static SequenceKey sequenceKey(QualifiedName name) {
         return new SequenceKey(canonicalName(name.getCatalogName()), canonicalName(name.getSchemaName()),
                 canonicalName(name.getObjectName()))
@@ -77,6 +79,7 @@ final class IdentifierGeneratorSupport {
      *
      * @return the delegate, or {@code null} if it cannot be resolved
      */
+    @PackageScope
     static Generator nativeDelegate(NativeGenerator nativeGen) {
         try {
             def field = NativeGenerator.getDeclaredField('dialectNativeGenerator')
@@ -89,6 +92,7 @@ final class IdentifierGeneratorSupport {
         }
     }
 
+    @PackageScope
     static GeneratorSettings createGeneratorSettings(SimpleValue simpleValue) {
         def buildingContext = simpleValue.getBuildingContext()
         return new GeneratorSettings() {

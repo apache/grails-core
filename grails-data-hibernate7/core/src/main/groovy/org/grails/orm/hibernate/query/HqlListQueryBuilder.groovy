@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.query
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 import org.grails.datastore.gorm.finders.DynamicFinder
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -292,6 +293,7 @@ class HqlListQueryBuilder {
      * @param propertyName the name of a property of the associated entity
      * @return whether a path through the association to the property is read from the foreign key column
      */
+    @PackageScope
     static boolean isForeignKey(Association<?> association, String propertyName) {
         if (!(association instanceof HibernatePersistentProperty &&
                 ((HibernatePersistentProperty) association).isValidHibernateManyToOne())) {

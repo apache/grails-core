@@ -36,6 +36,7 @@ final class TextElementColumn {
     }
 
     /** Leaves the column unbounded for a mapped type of {@code text}, and does nothing for any other type. */
+    @PackageScope
     static void bind(Column column, String typeName) {
         if ('text'.equalsIgnoreCase(typeName)) {
             column.length = Length.LONG32

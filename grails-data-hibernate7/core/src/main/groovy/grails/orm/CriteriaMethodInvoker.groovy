@@ -21,6 +21,7 @@ package grails.orm
 import java.beans.PropertyDescriptor
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import jakarta.persistence.FetchType
 import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.metamodel.Attribute
@@ -131,6 +132,7 @@ class CriteriaMethodInvoker {
      * Forgets the joins of the query that has run, also when the builder ran it without a closure, so that they
      * do not reach the next query of the builder.
      */
+    @PackageScope
     void resetQueryState() {
         typedJoins.clear()
         defaultBlockPaths.clear()
@@ -491,6 +493,7 @@ class CriteriaMethodInvoker {
      * place of the join type that an earlier block inside a junction gave the association, so it is not the join
      * type of that block any more, which a criterion on a dotted property would have replaced with an inner join.
      */
+    @PackageScope
     void joinRequestedInJunction(DetachedCriteria<?> criteria, String association) {
         typedBlockJoinsInJunctions.removeIf { BlockJoin join -> join.container().is(criteria) && join.association() == association }
     }
@@ -543,6 +546,7 @@ class CriteriaMethodInvoker {
      * recorded as one that a fetch mode replaced, which the join that the criteria make keeps, unless the query
      * fetches the association.
      */
+    @PackageScope
     static void joinWithoutFetch(DetachedCriteria<?> criteria, String name, JoinType joinType) {
         boolean fetched = criteria.getFetchStrategies().get(name) == FetchType.EAGER
         criteria.join(name, joinType)
@@ -589,6 +593,7 @@ class CriteriaMethodInvoker {
     /**
      * Records that an alias of an association of the queried class is given a join type.
      */
+    @PackageScope
     void typedJoin(String path) {
         typedJoins.add(path)
     }
@@ -601,6 +606,7 @@ class CriteriaMethodInvoker {
      * the query requests for its association, or for its path when it is inside another block, also over a join type
      * of its own, see joinBlocksInJunctions.
      */
+    @PackageScope
     Closure<?> evaluatedByBuilder(@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure<?> callable) {
         CriteriaMethodInvoker invoker = this
         return new Closure<Object>(builder) {
@@ -625,6 +631,7 @@ class CriteriaMethodInvoker {
     /**
      * Whether the builder is evaluating the closure of {@code and}, {@code or} or {@code not}, see evaluatedByBuilder.
      */
+    @PackageScope
     boolean isInJunction() {
         return junctionDepth > 0
     }

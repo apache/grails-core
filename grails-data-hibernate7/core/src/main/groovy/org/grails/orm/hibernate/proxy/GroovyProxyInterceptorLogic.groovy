@@ -22,6 +22,7 @@ import java.lang.reflect.Field
 import java.util.function.Supplier
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.RecordOptions
 import groovy.transform.TupleConstructor
 import org.codehaus.groovy.runtime.HandleMetaClass
@@ -66,6 +67,7 @@ class GroovyProxyInterceptorLogic {
      * @param entity loads the entity behind the proxy, when a change is made through its {@code metaClass} property
      * @return the metaclass, or {@link #INVOKE_IMPLEMENTATION} when the call does not read it
      */
+    @PackageScope
     static Object handleMetaClass(Class<?> persistentClass, Supplier<Object> entity, String methodName,
             Object... args) {
         int argumentCount = args == null ? 0 : args.length
@@ -81,6 +83,7 @@ class GroovyProxyInterceptorLogic {
     /**
      * Whether the call is {@code getMetaClass()}.
      */
+    @PackageScope
     static boolean isGetMetaClass(String methodName, Object... args) {
         return (args == null || args.length == 0) && GET_META_CLASS == methodName
     }
@@ -97,6 +100,7 @@ class GroovyProxyInterceptorLogic {
      * @return {@code previous} while the entity and its metaclass are the same, so that Groovy's call sites keep
      * what they selected for the proxy, or else a new metaclass
      */
+    @PackageScope
     static MetaClass entityMetaClass(GroovyObject proxy, Object entity, MetaClass previous) {
         MetaClass metaClass = InvokerHelper.getMetaClass(entity)
         if (previous instanceof EntityMetaClass) {
@@ -112,6 +116,7 @@ class GroovyProxyInterceptorLogic {
      * Whether the call reads the identifier through the {@code id} property or {@code ident()}. Hibernate loads the
      * entity to answer it when {@code hibernate.jpa.compliance.proxy} is enabled, as for the identifier getter.
      */
+    @PackageScope
     static boolean isIdentifierRequest(String methodName, Object... args) {
         int argumentCount = args == null ? 0 : args.length
         return argumentCount == 0 && IDENT_METHOD == methodName ||
@@ -214,6 +219,7 @@ class GroovyProxyInterceptorLogic {
         private final Supplier<Object> entity
         private boolean entityMetaClassGiven
 
+        @PackageScope
         ProxyMetaClassHandle(MetaClass persistentClassMetaClass, Supplier<Object> entity) {
             super(persistentClassMetaClass)
             this.entity = entity
@@ -245,6 +251,7 @@ class GroovyProxyInterceptorLogic {
         private final GroovyObject proxy
         private final Object entity
 
+        @PackageScope
         EntityMetaClass(MetaClass entityMetaClass, GroovyObject proxy, Object entity) {
             super(entityMetaClass)
             this.proxy = proxy

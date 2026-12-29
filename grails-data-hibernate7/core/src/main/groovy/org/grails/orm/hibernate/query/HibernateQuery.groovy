@@ -24,6 +24,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import jakarta.persistence.AttributeNode
 import jakarta.persistence.CacheRetrieveMode
 import jakarta.persistence.CacheStoreMode
@@ -157,6 +158,7 @@ class HibernateQuery extends Query {
      * it read the block. The query applies a join that such a block requests, and leaves alone one that a block of a
      * detached criteria or a where query requests, as Hibernate 5 does.
      */
+    @PackageScope
     boolean isCriteriaQueryBlock(DetachedCriteria<?> block) {
         return criteriaQueryBlocks.contains(block)
     }
@@ -498,6 +500,7 @@ class HibernateQuery extends Query {
      * Whether this copy counts the page of a list that selects properties. Such a list fetches nothing, so its count
      * does not join what the query asks to fetch.
      */
+    @PackageScope
     boolean isListSelectingProperties() {
         return listSelectsProperties
     }
@@ -507,6 +510,7 @@ class HibernateQuery extends Query {
      * with Hibernate 5, where the alias that an order joins stays when the order is cleared: the joins of a sort
      * decide which rows a list pages through, so the total of a page counts the rows that the list returns.
      */
+    @PackageScope
     List<Order> getClearedOrders() {
         return clearedOrders
     }
@@ -535,6 +539,7 @@ class HibernateQuery extends Query {
     /**
      * The paths that the {@code fetch} argument of a criteria list fetches.
      */
+    @PackageScope
     Set<String> getFetchArgumentPaths() {
         return Collections.unmodifiableSet(fetchArgumentPaths)
     }
@@ -579,6 +584,7 @@ class HibernateQuery extends Query {
     /**
      * The paths that {@code join} requests an inner join for inside {@code and}, {@code or} or {@code not}.
      */
+    @PackageScope
     Set<String> getJunctionInnerJoins() {
         return Collections.unmodifiableSet(junctionInnerJoins)
     }
@@ -586,6 +592,7 @@ class HibernateQuery extends Query {
     /**
      * The paths whose requested join type a later alias with a join type of its own replaced.
      */
+    @PackageScope
     Set<String> getJoinTypesReplacedByAlias() {
         return Collections.unmodifiableSet(joinTypesReplacedByAlias)
     }
@@ -660,6 +667,7 @@ class HibernateQuery extends Query {
         this.sortedByUpperCase = sortedByUpperCase
     }
 
+    @PackageScope
     boolean isSortedByUpperCase() {
         return sortedByUpperCase
     }
@@ -676,6 +684,7 @@ class HibernateQuery extends Query {
         this.comparedAsStatement = comparedAsStatement
     }
 
+    @PackageScope
     boolean isComparedAsStatement() {
         return comparedAsStatement
     }
@@ -684,6 +693,7 @@ class HibernateQuery extends Query {
      * Whether the query is a criteria query, which lists an instance once for each element of a collection that it
      * sorts by, see {@link #setRowForEachElement(boolean)}.
      */
+    @PackageScope
     boolean isRowForEachElement() {
         return rowForEachElement
     }
@@ -770,6 +780,7 @@ class HibernateQuery extends Query {
      * graph hints; each attribute is read from the entity of its graph or subgraph, so that a subgraph of a subclass
      * finds the collections of the subclass, and a collection that is mapped to a column of its owner is none.
      */
+    @PackageScope
     void collectEntityGraphCollections(Set<String> collections, Set<String> bags) {
         Object applied = null
         for (Map.Entry<String, Object> named : hints.entrySet()) {
@@ -851,6 +862,7 @@ class HibernateQuery extends Query {
      * {@code Collection}, and a {@code List} without an index column, as a {@code List} that the JPA annotations map
      * with {@code @Bag} is.
      */
+    @PackageScope
     boolean isBag(PersistentEntity owner, Association<?> association) {
         if (association.type == Collection) {
             return true

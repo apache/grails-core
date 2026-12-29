@@ -16,6 +16,7 @@
 package org.grails.orm.hibernate.query
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.Expression
 import jakarta.persistence.criteria.From
@@ -197,6 +198,7 @@ class JpaProjectionTranslator {
         return jpaExpression
     }
 
+    @PackageScope
     static boolean hasRightJoin(From<?, ?> from) {
         from.joins.any { join -> join.joinType == JoinType.RIGHT || hasRightJoin(join) }
     }

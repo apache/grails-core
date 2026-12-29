@@ -66,6 +66,7 @@ final class JoinPlan {
      * Replaces the join type declared for a path, as {@link #override(String, JoinType)} does, without deciding
      * anything for the paths above it.
      */
+    @PackageScope
     void overrideOnly(String path, JoinType joinType) {
         declared.put(path, joinType)
     }
@@ -86,6 +87,7 @@ final class JoinPlan {
     /**
      * Whether an alias, an association block or a dotted property names exactly this path.
      */
+    @PackageScope
     boolean names(String path) {
         return declared.containsKey(path) || mentioned.contains(path)
     }

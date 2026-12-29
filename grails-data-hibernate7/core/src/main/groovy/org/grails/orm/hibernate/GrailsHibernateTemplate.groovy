@@ -561,7 +561,8 @@ class GrailsHibernateTemplate implements IHibernateTemplate {
      *
      * @param query the Query object to prepare
      */
-    protected void prepareQuery(org.hibernate.query.Query<?> query) {
+    @PackageScope
+    void prepareQuery(org.hibernate.query.Query<?> query) {
         internalQuery(query)
     }
 
@@ -583,7 +584,8 @@ class GrailsHibernateTemplate implements IHibernateTemplate {
      *
      * @param jpaQuery the Query object to prepare
      */
-    protected <T> void prepareCriteria(Query<T> jpaQuery) {
+    @PackageScope
+    <T> void prepareCriteria(Query<T> jpaQuery) {
         internalQuery(jpaQuery)
     }
 

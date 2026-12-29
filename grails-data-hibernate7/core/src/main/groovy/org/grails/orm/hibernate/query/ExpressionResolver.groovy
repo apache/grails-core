@@ -158,6 +158,7 @@ class ExpressionResolver {
      * @param joinCollections whether a collection that only the sort uses is joined, with an inner join
      * @return the expression to sort by, or {@code null} if the path cannot be resolved
      */
+    @PackageScope
     Expression<?> resolveSort(String path, boolean endsWithForeignKey, boolean joinCollections) {
         String cleanPath = path != null && path.startsWith('root.') ? path.substring(5) : path
         if (cleanPath == null || cleanPath.indexOf('.') < 0 || cleanPath.startsWith('{alias}') ||

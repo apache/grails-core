@@ -21,6 +21,9 @@ package org.grails.orm.hibernate.query
 import java.lang.reflect.Array
 
 import groovy.transform.CompileStatic
+import groovy.transform.options.Visibility
+import groovy.transform.VisibilityOptions
+import groovy.transform.MapConstructor
 import groovy.transform.PackageScope
 import groovy.transform.RecordOptions
 import jakarta.annotation.Nullable
@@ -34,13 +37,22 @@ import jakarta.annotation.Nullable
 @SuppressWarnings('Indentation')
 @CompileStatic
 @RecordOptions(getAt = false, toList = false, toMap = false, size = false)
+@VisibilityOptions(id = 'mapConstructor', constructor = Visibility.PRIVATE)
+@MapConstructor(visibilityId = 'mapConstructor')
 record QueryParameters(Map<String, Object> namedParams, List<Object> positionalParams) {
 
     /** The query text after expansion together with the parameters it was expanded into. */
     @SuppressWarnings('Indentation')
     @CompileStatic
     @RecordOptions(getAt = false, toList = false, toMap = false, size = false)
+    @VisibilityOptions(id = 'mapConstructor', constructor = Visibility.PRIVATE)
+    @MapConstructor(visibilityId = 'mapConstructor')
     record Expanded(String query, QueryParameters parameters) {
+
+        Expanded(String query, QueryParameters parameters) {
+            this.query = query
+            this.parameters = parameters
+        }
     }
 
     QueryParameters(Map<String, Object> namedParams, List<Object> positionalParams) {

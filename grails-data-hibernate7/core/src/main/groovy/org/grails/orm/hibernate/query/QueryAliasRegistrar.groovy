@@ -57,6 +57,7 @@ final class QueryAliasRegistrar {
      * @param detachedCriteria the criteria whose aliases and join types are registered
      * @param hibernateQuery the query that holds aliases created through {@code createAlias}, or {@code null}
      */
+    @PackageScope
     QueryAliasRegistrar(DetachedCriteria<?> detachedCriteria, HibernateQuery hibernateQuery) {
         this.detachedCriteria = detachedCriteria
         this.hibernateQuery = hibernateQuery

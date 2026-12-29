@@ -39,6 +39,7 @@ final class HibernateAttachSupport {
     private HibernateAttachSupport() {
     }
 
+    @PackageScope
     static void attach(Object entity, Session session) {
         if (session.contains(entity)) {
             return

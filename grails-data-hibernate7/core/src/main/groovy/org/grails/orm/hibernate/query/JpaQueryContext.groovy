@@ -236,6 +236,7 @@ class JpaQueryContext implements Cloneable, QueryPathContext {
      * @param joinCollections whether a collection that only the sort uses is joined, as a count needs it
      * @return the expression to sort by
      */
+    @PackageScope
     Expression<?> getSortExpression(String path, boolean endsWithForeignKey, boolean joinCollections) {
         if (parent != null && path != null && path.startsWith('{alias}')) {
             return getFullyQualifiedExpression(path)
@@ -250,6 +251,7 @@ class JpaQueryContext implements Cloneable, QueryPathContext {
      * @param expression the expression
      * @return whether the expression is a column of the root
      */
+    @PackageScope
     boolean isColumnOfRoot(Expression<?> expression) {
         if (!(expression instanceof Path)) {
             return false

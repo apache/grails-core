@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate
 
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 import jakarta.persistence.criteria.JoinType
@@ -34,6 +35,10 @@ import org.grails.orm.hibernate.cfg.domainbinding.collectionType.CollectionHolde
 import org.grails.orm.hibernate.cfg.domainbinding.util.BackticksRemover
 import org.grails.orm.hibernate.cfg.domainbinding.util.NamingStrategyProvider
 import org.grails.orm.hibernate.query.HibernateAlias
+import org.grails.orm.hibernate.query.HibernateQuery
+import org.grails.orm.hibernate.query.HqlQueryContext
+import org.grails.orm.hibernate.query.QueryParameters
+import org.grails.orm.hibernate.query.QuerySettings
 import org.grails.orm.hibernate.support.ClosureEventTriggeringInterceptor
 import org.grails.orm.hibernate.support.hibernate7.HibernateCallback
 import org.grails.orm.hibernate.support.hibernate7.HibernateOperations
@@ -133,5 +138,40 @@ class JavaFacingApiSpec extends Specification {
         HibernateOperations | 'execute'        | [HibernateCallback]
         HibernateOperations | 'get'            | [Class, Serializable]
         HibernateOperations | 'get'            | [String, Serializable]
+    }
+
+    void '#type.simpleName has only the public constructors it had in Java'() {
+        expect:
+        type.constructors.collect { it.parameterTypes as List }.toSet() == signatures.toSet()
+
+        where:
+        type                     | signatures
+        QueryParameters          | [[Map, List]]
+        QueryParameters.Expanded | [[String, QueryParameters]]
+        QuerySettings            | [[Map, Map]]
+        HqlQueryContext          | [[String, Class, QueryParameters, QuerySettings, boolean, boolean],
+                                    [String, Class, Map, List, Map, Map, boolean, boolean]]
+    }
+
+    void '#method of #type.simpleName stays package private'() {
+        when:
+        List<Method> methods = type.declaredMethods.findAll { it.name == method && !it.synthetic }
+
+        then:
+        !methods.isEmpty()
+        methods.every {
+            !Modifier.isPublic(it.modifiers) && !Modifier.isProtected(it.modifiers) && !Modifier.isPrivate(it.modifiers)
+        }
+
+        where:
+        type                    | method
+        HibernateQuery          | 'isBag'
+        HibernateQuery          | 'isComparedAsStatement'
+        HibernateQuery          | 'isCriteriaQueryBlock'
+        HibernateQuery          | 'getClearedOrders'
+        HibernateQuery          | 'collectEntityGraphCollections'
+        HibernateCriteriaBuilder | 'resetQueryState'
+        GrailsHibernateTemplate | 'prepareQuery'
+        GrailsHibernateTemplate | 'prepareCriteria'
     }
 }

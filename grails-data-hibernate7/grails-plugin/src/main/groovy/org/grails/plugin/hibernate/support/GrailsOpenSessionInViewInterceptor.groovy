@@ -600,6 +600,7 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
          * @return whether the action runs when the asynchronous request of the given web request completes, including
          * after a timeout or an error
          */
+        @PackageScope
         static boolean onComplete(WebRequest request, Runnable action) {
             if (!(request instanceof NativeWebRequest)) {
                 return false

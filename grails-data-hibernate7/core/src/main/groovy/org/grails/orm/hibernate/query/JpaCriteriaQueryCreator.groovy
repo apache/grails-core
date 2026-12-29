@@ -18,6 +18,7 @@ package org.grails.orm.hibernate.query
 import java.util.function.BiFunction
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import jakarta.persistence.FetchType
 import jakarta.persistence.criteria.AbstractQuery
 import jakarta.persistence.criteria.CriteriaBuilder
@@ -156,6 +157,7 @@ class JpaCriteriaQueryCreator<T> {
      *
      * @param scrolled whether the query is read with a cursor
      */
+    @PackageScope
     void setScrolled(boolean scrolled) {
         this.scrolled = scrolled
     }
@@ -169,6 +171,7 @@ class JpaCriteriaQueryCreator<T> {
      *
      * @param singleInstance whether the query reads a single instance that it is limited to
      */
+    @PackageScope
     void setSingleInstance(boolean singleInstance) {
         this.singleInstance = singleInstance
     }
@@ -179,6 +182,7 @@ class JpaCriteriaQueryCreator<T> {
      *
      * @param comparedAsStatement whether the criteria compare as the statement of an update or a delete
      */
+    @PackageScope
     void setComparedAsStatement(boolean comparedAsStatement) {
         this.comparedAsStatement = comparedAsStatement
     }
@@ -836,10 +840,12 @@ class JpaCriteriaQueryCreator<T> {
      * because it sorts by an association of the elements, so its pages are those of a query that fetches the
      * collection, and its total counts the instances.
      */
+    @PackageScope
     boolean isPagedByInstance() {
         return pagedByInstance
     }
 
+    @PackageScope
     Set<String> getDeferredCollectionFetches() {
         return Collections.unmodifiableSet(deferredCollectionFetches)
     }

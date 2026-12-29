@@ -19,6 +19,9 @@
 package org.grails.orm.hibernate.query
 
 import groovy.transform.CompileStatic
+import groovy.transform.options.Visibility
+import groovy.transform.VisibilityOptions
+import groovy.transform.MapConstructor
 import groovy.transform.PackageScope
 import groovy.transform.RecordOptions
 import jakarta.annotation.Nullable
@@ -39,6 +42,8 @@ import org.grails.datastore.mapping.model.PersistentEntity
 @SuppressWarnings('Indentation')
 @CompileStatic
 @RecordOptions(getAt = false, toList = false, toMap = false, size = false)
+@VisibilityOptions(id = 'mapConstructor', constructor = Visibility.PRIVATE)
+@MapConstructor(visibilityId = 'mapConstructor')
 record HqlQueryContext(
         String hql,
         Class<?> targetClass,
@@ -46,6 +51,15 @@ record HqlQueryContext(
         QuerySettings settings,
         boolean isUpdate,
         boolean isNative) {
+
+    HqlQueryContext(String hql, Class<?> targetClass, QueryParameters parameters, QuerySettings settings, boolean isUpdate, boolean isNative) {
+        this.hql = hql
+        this.targetClass = targetClass
+        this.parameters = parameters
+        this.settings = settings
+        this.isUpdate = isUpdate
+        this.isNative = isNative
+    }
 
     /**
      * Constructs a context from raw map/list parameters and settings.
