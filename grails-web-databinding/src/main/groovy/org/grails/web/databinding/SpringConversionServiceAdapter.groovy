@@ -18,6 +18,8 @@
  */
 package org.grails.web.databinding
 
+import groovy.transform.CompileStatic
+
 import org.springframework.core.convert.ConversionService as SpringConversionService
 import org.springframework.core.convert.support.DefaultConversionService
 
@@ -25,20 +27,23 @@ import org.grails.databinding.converters.ConversionService
 
 /**
  * This class implements org.grails.databinding.converters.ConversionService
- * and delegates to a org.springfraemwork core.convert.support.DefaultConversionService.
+ * and delegates to Spring's DefaultConversionService.
  *
  * @see org.grails.databinding.converters.ConversionService
  * @see org.springframework.core.convert.support.DefaultConversionService
  */
+@CompileStatic
 class SpringConversionServiceAdapter implements ConversionService {
 
-    private SpringConversionService springConversionService = new DefaultConversionService()
+    // Standalone binds create a binder on demand. Register the standard converters
+    // once, keeping them separate from each binder's custom converters.
+    private static final SpringConversionService DEFAULT_CONVERSION_SERVICE = new DefaultConversionService()
 
     boolean canConvert(Class<?> source, Class<?> target) {
-        springConversionService.canConvert(source, target)
+        DEFAULT_CONVERSION_SERVICE.canConvert(source, target)
     }
 
     def convert(Object object, Class<?> targetType) {
-        springConversionService.convert(object, targetType)
+        DEFAULT_CONVERSION_SERVICE.convert(object, targetType)
     }
 }

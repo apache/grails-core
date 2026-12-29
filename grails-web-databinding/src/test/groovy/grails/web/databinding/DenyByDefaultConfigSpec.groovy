@@ -20,6 +20,7 @@ package grails.web.databinding
 
 import grails.config.Config
 import grails.config.Settings
+import grails.core.DefaultGrailsApplication
 import grails.databinding.SimpleMapDataBindingSource
 import grails.util.Holders
 import org.grails.config.PropertySourcesConfig
@@ -45,6 +46,70 @@ class DenyByDefaultConfigSpec extends Specification {
         GrailsWebDataBinder.resetWarnedBindingShapes()
         Holders.setConfig(originalConfig)
         Holders.grailsApplication = originalApplication
+    }
+
+    void 'standalone binds read an absent setting without invoking map navigation'() {
+        given:
+        Holders.setConfig(new PropertySourcesConfig() {
+            @Override
+            Object get(Object key) {
+                throw new AssertionError("Map navigation for $key")
+            }
+        })
+
+        expect:
+        bindCompatibilityProperty() == 'bound'
+        bindCompatibilityProperty() == 'bound'
+    }
+
+    void 'binding follows in-place config updates, application replacement and a Holders reset'() {
+        given:
+        def originalServletContext = Holders.servletContext
+        def originalPluginManager = Holders.pluginManager
+        def config = new PropertySourcesConfig()
+        def application = new DefaultGrailsApplication()
+        application.setConfig(config)
+        Holders.setGrailsApplication(application)
+
+        expect:
+        bindCompatibilityProperty() == 'bound'
+
+        when:
+        config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, 'true')
+
+        then:
+        bindCompatibilityProperty() == null
+
+        when:
+        config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, ' false ')
+
+        then:
+        bindCompatibilityProperty() == 'bound'
+
+        when:
+        def replacement = new DefaultGrailsApplication()
+        replacement.setConfig(new PropertySourcesConfig([grails: [databinding: [denyByDefault: true]]]))
+        Holders.setGrailsApplication(replacement)
+        Holders.setConfig(config)
+
+        then: 'the application config takes precedence over the standalone config'
+        bindCompatibilityProperty() == null
+
+        when:
+        Holders.reset()
+
+        then:
+        bindCompatibilityProperty() == 'bound'
+
+        cleanup:
+        Holders.setServletContext(originalServletContext)
+        Holders.setPluginManager(originalPluginManager)
+    }
+
+    private static String bindCompatibilityProperty() {
+        def target = new DenyByDefaultTarget()
+        new GrailsWebDataBinder(null).bind(target, new SimpleMapDataBindingSource(compatibilityProperty: 'bound'))
+        target.compatibilityProperty
     }
 
     @Unroll

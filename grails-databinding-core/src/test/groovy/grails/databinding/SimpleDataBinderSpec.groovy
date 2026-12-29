@@ -34,6 +34,70 @@ import java.time.format.DateTimeFormatter
 
 class SimpleDataBinderSpec extends Specification {
 
+    void 'inherited binding closures use the current object on repeated binds'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def first = new NamedChild(prefix: 'first')
+        def second = new NamedChild(prefix: 'second')
+        def source = new SimpleMapDataBindingSource(name: 'value')
+
+        when:
+        binder.bind(first, source)
+        binder.bind(second, source)
+
+        then:
+        first.name == 'first-value'
+        second.name == 'second-value'
+    }
+
+    void 'flat binding honors converters registered after binding the same property'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def target = new Numbers()
+        def source = new SimpleMapDataBindingSource(['item.integerValue': '42', 'item.longValue': '9001',
+                'item.unknown': 'ignore', 'stringValue': 'outside filter'])
+
+        when:
+        binder.bind(target, source, 'item', null, null)
+
+        then:
+        target.integerValue == 42
+        target.longValue == 9001L
+        target.stringValue == null
+
+        when:
+        binder.registerConverter(Stub(ValueConverter) {
+            getTargetType() >> Integer
+            canConvert('42') >> true
+            convert('42') >> 7
+        })
+        binder.bind(target, source, 'item', null, null)
+
+        then:
+        target.integerValue == 7
+    }
+
+    void 'invalid integer and long text produces binding errors and leaves existing values intact'() {
+        given:
+        def target = new Numbers(integerValue: 1, longValue: 2L)
+        List<BindingError> failures = []
+        def listener = new DataBindingListenerAdapter() {
+            void bindingError(BindingError error, errors) {
+                failures.add(error)
+            }
+        }
+
+        when:
+        new SimpleDataBinder().bind(target, new SimpleMapDataBindingSource(
+                integerValue: '2147483648', longValue: 'invalid'), listener)
+
+        then:
+        failures*.propertyName == ['integerValue', 'longValue']
+        failures.every { it.cause instanceof NumberFormatException }
+        target.integerValue == 1
+        target.longValue == 2L
+    }
+
     void 'Test binding to dynamically typed properties'() {
         given:
         def binder = new SimpleDataBinder()
@@ -596,12 +660,15 @@ class SimpleDataBinderSpec extends Specification {
         def obj = new ClassWithInheritedTypedCollection()
 
         when:
-        binder.bind obj, [list: ['1', '2', '3'], 'map[one]': '1', 'map[two]': '2' ] as SimpleMapDataBindingSource
+        binder.bind obj, [list: ['1', '2', '3'], 'map[one]': '1', 'map[two]': '2',
+                "map[ 'three' ]": '3', 'map["four"]': '4'] as SimpleMapDataBindingSource
 
         then:
         obj.list == [1, 2, 3]
         obj.map.one == 1
         obj.map.two == 2
+        obj.map.three == 3
+        obj.map.four == 4
     }
 
     void 'Test binding an indexed typed map with a Map-constructor-only value type'() {
@@ -963,6 +1030,14 @@ class SimpleDataBinderSpec extends Specification {
         '1e-1000' | 0
     }
 }
+
+class NamedParent {
+    String prefix
+    @BindUsing({ target, source -> target.prefix + '-' + source['name'] })
+    String name
+}
+
+class NamedChild extends NamedParent {}
 
 class Numbers {
     BigDecimal bigDecimalValue

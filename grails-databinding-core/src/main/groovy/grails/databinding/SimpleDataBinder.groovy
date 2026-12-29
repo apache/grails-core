@@ -24,6 +24,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import java.security.ProtectionDomain
+import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
 import groovy.transform.TypeCheckingMode
@@ -111,6 +112,22 @@ class SimpleDataBinder implements DataBinder {
     private static final int MAX_NUMBER_TEXT_LENGTH = 1000
 
     static final INDEXED_PROPERTY_REGEX = /(.*)\[\s*([^\s]*)\s*\]\s*$/
+    private static final Pattern INDEXED_PROPERTY_PATTERN = Pattern.compile((String) INDEXED_PROPERTY_REGEX)
+
+    // ClassValue releases the fields with their declaring class. Never cache a converter
+    // here: a binding closure captures the particular target and formats can be locale specific.
+    private static final ClassValue<Map<String, Field>> FIELDS = new ClassValue<Map<String, Field>>() {
+        @Override
+        protected Map<String, Field> computeValue(Class<?> type) {
+            Map<String, Field> fields = new HashMap<>()
+            for (Class<?> current = type; current != null && current != Object; current = current.superclass) {
+                for (Field field : current.declaredFields) {
+                    fields.putIfAbsent(field.name, field)
+                }
+            }
+            fields
+        }
+    }
 
     /**
      * The lists, arrays and maps found to hold no {@code BigDecimal} with a scale beyond
@@ -248,9 +265,6 @@ class SimpleDataBinder implements DataBinder {
 
     protected void doBind(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
         boolean outermost = SCALE_CHECKED_CONTAINERS.get() == null
-        if (outermost) {
-            SCALE_CHECKED_CONTAINERS.set(Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()))
-        }
         try {
             bindProperties(obj, source, filter, whiteList, blackList, listener, errors)
         } finally {
@@ -260,21 +274,33 @@ class SimpleDataBinder implements DataBinder {
         }
     }
 
+    private static NumberFormatException checkScale(Object value) {
+        // Only containers can be visited again when binding a nested object.
+        if (value instanceof Collection || value instanceof Map || value instanceof Object[]) {
+            Set<Object> checked = SCALE_CHECKED_CONTAINERS.get()
+            if (checked == null) {
+                checked = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
+                SCALE_CHECKED_CONTAINERS.set(checked)
+            }
+            return BigDecimalScaleCheck.check(value, checked)
+        }
+        BigDecimalScaleCheck.check(value, null)
+    }
+
     private void bindProperties(obj, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener, errors) {
 
+        String prefix = filter ? filter + '.' : null
         def keys = source.getPropertyNames()
         for (String key in keys) {
-            if (!filter || key.startsWith(filter + '.')) {
-                String propName = key
-                if (filter) {
-                    propName = key[(1 + filter.size())..-1]
-                }
-                def metaProperty = obj.metaClass.getMetaProperty(propName)
+            if (prefix == null || key.startsWith(prefix)) {
+                String propName = prefix == null ? key : key.substring(prefix.length())
+                def metaClass = InvokerHelper.getMetaClass(obj)
+                def metaProperty = metaClass.getMetaProperty(propName)
 
-                if (metaProperty) { // normal property
+                if (metaProperty != null) { // normal property
                     if (isOkToBind(metaProperty, whiteList, blackList)) {
                         def val = source[key]
-                        def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
+                        def scaleError = checkScale(val)
                         if (scaleError != null) {
                             addBindingError(obj, propName, val, scaleError, listener, errors)
                             continue
@@ -293,10 +319,10 @@ class SimpleDataBinder implements DataBinder {
                 } else {
                     def descriptor = getIndexedPropertyReferenceDescriptor(propName)
                     if (descriptor) { // indexed property
-                        metaProperty = obj.metaClass.getMetaProperty(descriptor.propertyName)
+                        metaProperty = metaClass.getMetaProperty(descriptor.propertyName)
                         if (metaProperty && isOkToBind(metaProperty, whiteList, blackList)) {
                             def val = source.getPropertyValue(key)
-                            def scaleError = BigDecimalScaleCheck.check(val, SCALE_CHECKED_CONTAINERS.get())
+                            def scaleError = checkScale(val)
                             if (scaleError != null) {
                                 addBindingError(obj, propName, val, scaleError, listener, errors)
                             } else {
@@ -304,9 +330,9 @@ class SimpleDataBinder implements DataBinder {
                             }
                         }
                     } else if (propName.startsWith('_') && propName.length() > 1) { // boolean special handling
-                        def restOfPropertyName = propName[1..-1]
+                        String restOfPropertyName = propName.substring(1)
                         if (!source.containsProperty(restOfPropertyName)) {
-                            metaProperty = obj.metaClass.getMetaProperty(restOfPropertyName)
+                            metaProperty = metaClass.getMetaProperty(restOfPropertyName)
                             if (metaProperty && isOkToBind(metaProperty, whiteList, blackList)) {
                                 if ((Boolean == metaProperty.type || Boolean.TYPE == metaProperty.type)) {
                                     bindProperty(obj, source, metaProperty, false, listener, errors)
@@ -324,9 +350,20 @@ class SimpleDataBinder implements DataBinder {
         // properties (id, version, dateCreated, lastUpdated, errors) may still bind when
         // explicitly allowlisted (e.g. bindable: true); intrinsic runtime properties remain
         // hard-denied while Grails-managed properties follow the explicit binding allowlist.
-        !FrameworkPropertyNames.INTRINSIC_RUNTIME_PROPERTIES.contains(propName) && !blackList?.contains(propName) &&
-                (whiteList == null || isBindAllBindingIncludeList(whiteList) || whiteList.contains(propName) ||
-                        whiteList.any { item -> item?.toString()?.startsWith(propName + '.') })
+        if (FrameworkPropertyNames.INTRINSIC_RUNTIME_PROPERTIES.contains(propName) ||
+                (blackList != null && blackList.contains(propName))) {
+            return false
+        }
+        if (whiteList == null || isBindAllBindingIncludeList(whiteList) || whiteList.contains(propName)) {
+            return true
+        }
+        String prefix = propName + '.'
+        for (Object item : whiteList) {
+            if (item != null && item.toString().startsWith(prefix)) {
+                return true
+            }
+        }
+        false
     }
 
     /**
@@ -353,12 +390,16 @@ class SimpleDataBinder implements DataBinder {
 
     protected IndexedPropertyReferenceDescriptor getIndexedPropertyReferenceDescriptor(propName) {
         IndexedPropertyReferenceDescriptor descriptor
-        def matcher = propName =~ INDEXED_PROPERTY_REGEX
-        if (matcher) {
+        String name = propName.toString()
+        if (!name.contains('[')) {
+            return null
+        }
+        def matcher = INDEXED_PROPERTY_PATTERN.matcher(name)
+        if (matcher.find()) {
             def indexedPropertyName = matcher.group(1)
             def index = matcher.group(2)
             if (index.size() > 2 && ((index.startsWith("'") && index.endsWith("'")) || (index.startsWith('"') && index.endsWith('"')))) {
-                index = index[1..-2]
+                index = index.substring(1, index.length() - 1)
             }
             descriptor = new IndexedPropertyReferenceDescriptor(propertyName: indexedPropertyName, index: index)
         }
@@ -627,25 +668,16 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected Field getField(Class clazz, String fieldName) {
-        Field field = null
-        try {
-            field = clazz.getDeclaredField(fieldName)
-        } catch (NoSuchFieldException ignored) {
-            def superClass = clazz.getSuperclass()
-            if (superClass != Object) {
-                field = getField(superClass, fieldName)
-            }
-        }
-        return field
+        FIELDS.get(clazz).get(fieldName)
     }
 
     protected ValueConverter getValueConverterForField(obj, String propName) {
         ValueConverter converter
         try {
             def field = getField(obj.getClass(), propName)
-            if (field) {
+            if (field != null) {
                 def annotation = field.getAnnotation(BindUsing)
-                if (annotation) {
+                if (annotation != null) {
                     def valueClass = getValueOfBindUsing(annotation)
                     if (Closure.isAssignableFrom(valueClass)) {
                         Closure closure = (Closure) valueClass.newInstance(null, null)
@@ -653,7 +685,7 @@ class SimpleDataBinder implements DataBinder {
                     }
                 } else {
                     annotation = field.getAnnotation(BindingFormat)
-                    if (annotation) {
+                    if (annotation != null) {
                         converter = getFormattedConverter(field, getFormatString(annotation))
                     }
                 }
@@ -686,17 +718,20 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected ValueConverter getValueConverterForClass(obj, String propName) {
-        ValueConverter converter
-        def objClass = obj.getClass()
-        def annotation = objClass.getAnnotation(BindUsing)
-        if (annotation) {
+        def annotation = obj.getClass().getAnnotation(BindUsing)
+        if (annotation != null) {
             def valueClass = getValueOfBindUsing(annotation)
             if (BindingHelper.isAssignableFrom(valueClass)) {
                 BindingHelper dataConverter = (BindingHelper) valueClass.getDeclaredConstructor().newInstance()
-                converter = new ClosureValueConverter(converterClosure: { DataBindingSource it -> dataConverter.getPropertyValue(obj, propName, it) })
+                return converterForHelper(dataConverter, obj, propName)
             }
         }
-        converter
+        null
+    }
+
+    // Keep Groovy's closure capture of the target and name off the unannotated path.
+    private static ValueConverter converterForHelper(BindingHelper helper, Object target, String name) {
+        new ClosureValueConverter(converterClosure: { DataBindingSource source -> helper.getPropertyValue(target, name, source) })
     }
 
     protected ValueConverter getValueConverter(obj, String propName) {
@@ -737,23 +772,23 @@ class SimpleDataBinder implements DataBinder {
 
     protected setPropertyValue(obj, DataBindingSource source, MetaProperty metaProperty, propertyValue, DataBindingListener listener, boolean convertCollectionElements) {
         def propName = metaProperty.name
-        def propertyType
-        def propertyGetter
+        Class propertyType
+        MetaMethod propertyGetter
         if (metaProperty instanceof MetaBeanProperty) {
             def mbp = (MetaBeanProperty) metaProperty
-            propertyType = mbp.getter?.returnType ?: mbp.field?.type
-            if (propertyType && (propertyType.interface || Modifier.isAbstract(propertyType.modifiers))) {
+            propertyGetter = mbp.getter
+            propertyType = propertyGetter == null ? mbp.field?.type : propertyGetter.returnType
+            if (propertyType != null && (propertyType.interface || Modifier.isAbstract(propertyType.modifiers))) {
                 propertyType = mbp.field?.type
             }
-            propertyGetter = mbp.getter
         }
-        if (propertyType == null || propertyType == Object) {
+        if (propertyType == null || propertyType === Object) {
             propertyType = metaProperty.type
-            if (propertyType == null || propertyType == Object) {
+            if (propertyType == null || propertyType === Object) {
                 propertyType = getField(obj.getClass(), propName)?.type ?: Object
             }
         }
-        if (propertyValue == null || propertyType == Object || propertyType.isAssignableFrom(propertyValue.getClass())) {
+        if (propertyValue == null || propertyType === Object || propertyType.isInstance(propertyValue)) {
             if (convertCollectionElements && ((!(propertyValue instanceof Range) && propertyValue instanceof Collection && Collection.isAssignableFrom(propertyType) && propertyGetter))) {
                 addElementsToCollection(obj, propName, propertyValue, true)
             } else {
@@ -941,6 +976,13 @@ class SimpleDataBinder implements DataBinder {
             return obj
         } else if (Enum.isAssignableFrom(typeToConvertTo) && value instanceof String) {
             return convertStringToEnum((Class<? extends Enum>) typeToConvertTo, value)
+        } else if (value instanceof String) {
+            if (typeToConvertTo == Integer) {
+                return Integer.valueOf(value)
+            }
+            if (typeToConvertTo == Long) {
+                return Long.valueOf(value)
+            }
         }
         typeToConvertTo.newInstance(value)
     }
@@ -987,7 +1029,11 @@ class SimpleDataBinder implements DataBinder {
     }
 
     protected ValueConverter getConverter(Class typeToConvertTo, value) {
-        def converters = conversionHelpers.get(typeToConvertTo)
-        converters?.find { ValueConverter c -> c.canConvert(value) }
+        for (ValueConverter converter : conversionHelpers.get(typeToConvertTo)) {
+            if (converter.canConvert(value)) {
+                return converter
+            }
+        }
+        null
     }
 }

@@ -61,6 +61,19 @@ class ValidateableTraitAdHocSpec extends Specification {
         ''        | -1       | false         | 'blank'       | 'min.notmet'
     }
 
+    void 'standalone validation keeps ad-hoc constraints and errors local to each call'() {
+        given:
+        def first = new PersonAdHocValidateable(name: 'Kirk', age: 32)
+        def second = new PersonAdHocValidateable(name: 'Kirk', age: 32)
+
+        expect:
+        !first.validate { age max: 18 }
+        second.validate()
+        first.errors['age'].code == 'max.exceeded'
+        first.validate()
+        !first.hasErrors()
+    }
+
     void 'Test that ad-hoc constraints can be used'() {
         given:
         def person = new PersonAdHocValidateable(name: nameValue, age: ageValue)

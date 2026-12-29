@@ -60,6 +60,16 @@ class BindUsingSpec extends Specification {
         obj.doubleIt == 18
         obj.tripleIt == 60
         obj.leaveIt == 30
+
+        when: 'a second target is bound by the same binder'
+        def other = new ClassWithBindUsing()
+        binder.bind(other, new SimpleMapDataBindingSource(doubleIt: 4, tripleIt: 5))
+
+        then:
+        other.doubleIt == 8
+        other.tripleIt == 15
+        obj.doubleIt == 18
+        obj.tripleIt == 60
     }
 
 }

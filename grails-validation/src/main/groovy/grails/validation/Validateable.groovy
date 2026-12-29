@@ -21,6 +21,7 @@ package grails.validation
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.transform.Generated
+import groovy.transform.PackageScope
 import groovy.transform.Virtual
 
 import org.springframework.context.ApplicationContext
@@ -249,9 +250,14 @@ trait Validateable {
             ApplicationContext ctx = Holders.applicationContext
             return ctx.getBean(org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator)
         } catch (Throwable ignored) {
-            MessageSource messageSource = Holders.findApplicationContext() ?: new StaticMessageSource()
-            Map<String, Object> defaultConstraints = Holders.findApplication() ?
-                    ConstraintEvalUtils.getDefaultConstraints(Holders.grailsApplication.config) : Collections.<String, Object>emptyMap()
+            ApplicationContext context = Holders.findApplicationContext()
+            def application = Holders.findApplication()
+            if (context == null && application == null) {
+                return StandaloneValidation.EVALUATOR
+            }
+            MessageSource messageSource = context ?: new StaticMessageSource()
+            Map<String, Object> defaultConstraints = application != null ?
+                    ConstraintEvalUtils.getDefaultConstraints(application.config) : Collections.<String, Object>emptyMap()
             return new DefaultConstraintEvaluator(
                     new DefaultConstraintRegistry(messageSource),
                     new KeyValueMappingContext(''),
@@ -284,5 +290,20 @@ trait Validateable {
     @Virtual
     static boolean defaultNullable() {
         false
+    }
+}
+
+// Without an application the registry and mapping context have no application configuration.
+// Share the evaluator as a running application does. Each evaluation still builds fresh constraints.
+@PackageScope
+@CompileStatic
+final class StandaloneValidation {
+
+    static final DefaultConstraintEvaluator EVALUATOR = new DefaultConstraintEvaluator(
+            new DefaultConstraintRegistry(new StaticMessageSource()),
+            new KeyValueMappingContext(''),
+            Collections.<String, Object>emptyMap())
+
+    private StandaloneValidation() {
     }
 }

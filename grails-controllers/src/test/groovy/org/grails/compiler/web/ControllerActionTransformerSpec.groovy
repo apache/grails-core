@@ -20,8 +20,11 @@
 package org.grails.compiler.web
 
 import grails.compiler.ast.ClassInjector
+import grails.core.DefaultGrailsApplication
+import grails.core.GrailsApplication
 import grails.util.BuildSettings
 import grails.util.GrailsWebMockUtil
+import grails.util.Holders
 import grails.web.Action
 import grails.web.servlet.context.GrailsWebApplicationContext
 import groovy.transform.Generated
@@ -33,8 +36,13 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 import org.grails.compiler.injection.GrailsAwareClassLoader
+import org.grails.web.util.GrailsApplicationAttributes
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.WebApplicationContext
 import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.support.StaticWebApplicationContext
 
 import spock.lang.Specification
 
@@ -227,6 +235,56 @@ class ControllerActionTransformerSpec extends Specification {
         valid
     }
 
+
+    void 'repeated command actions bind fresh arguments and preserve conversion errors during validation'() {
+        given:
+        def previousConfig = Holders.config
+        def servletContext = new MockServletContext()
+        def context = new StaticWebApplicationContext(servletContext: servletContext)
+        context.refresh()
+        def application = new DefaultGrailsApplication()
+        application.setApplicationContext(context)
+        context.beanFactory.registerSingleton(GrailsApplication.APPLICATION_ID, application)
+        servletContext.setAttribute(GrailsApplicationAttributes.APPLICATION_CONTEXT, context)
+        servletContext.setAttribute(WebApplicationContext.ROOT_WEB_APPLICATION_CONTEXT_ATTRIBUTE, context)
+        def request = new MockHttpServletRequest(servletContext)
+        request.setParameter('title', '  Grails  ')
+        request.setParameter('pages', '912')
+        GrailsWebMockUtil.bindMockWebRequest(context, request, new MockHttpServletResponse())
+        def controller = gcl.parseClass('''
+            @grails.artefact.Artefact('Controller')
+            class BookCommandController {
+                def save(BookCommand command) { command }
+            }
+
+            class BookCommand {
+                String title
+                Integer pages
+            }
+        ''').getDeclaredConstructor().newInstance()
+
+        when:
+        def first = controller.save()
+
+        then:
+        first.title == 'Grails'
+        first.pages == 912
+        !first.hasErrors()
+
+        when:
+        controller.params.pages = 'invalid'
+        def second = controller.save()
+
+        then:
+        !first.is(second)
+        second.pages == null
+        second.errors.getFieldError('pages').bindingFailure
+        !first.hasErrors()
+
+        cleanup:
+        context?.close()
+        Holders.setConfig(previousConfig)
+    }
 
     void "Test command object gets Validateable injected"() {
 

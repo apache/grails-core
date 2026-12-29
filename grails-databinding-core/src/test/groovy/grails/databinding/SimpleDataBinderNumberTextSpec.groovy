@@ -45,6 +45,13 @@ class SimpleDataBinderNumberTextSpec extends Specification {
         bindingErrors[0].rejectedValue == value
         bindingErrors[0].cause instanceof NumberFormatException
 
+        when: 'the same property receives a valid number on a subsequent bind'
+        binder.bind(texts, new SimpleMapDataBindingSource([(property): property == 'numberValue' ? 42 : '42']), listener)
+
+        then:
+        texts[property] == 42
+        bindingErrors.size() == 1
+
         where:
         property          | value
         'bigDecimalValue' | '1' * 1001
