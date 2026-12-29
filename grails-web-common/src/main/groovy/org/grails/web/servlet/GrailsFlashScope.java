@@ -18,6 +18,9 @@
  */
 package org.grails.web.servlet;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -47,6 +50,7 @@ import org.grails.web.util.GrailsApplicationAttributes;
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class GrailsFlashScope implements FlashScope {
 
+    @Serial
     private static final long serialVersionUID = 1457772347769500476L;
     // Keep the serialized field names and types. A null map represents an unused scope.
     private volatile Map current;
@@ -62,6 +66,16 @@ public class GrailsFlashScope implements FlashScope {
 
     public GrailsFlashScope(boolean registerWithSession) {
         this.registerWithSession = registerWithSession;
+    }
+
+    @Serial
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        // Older nodes call clear() on both maps unconditionally when advancing the flash.
+        ObjectOutputStream.PutField fields = out.putFields();
+        fields.put("registerWithSession", registerWithSession);
+        fields.put("current", Objects.requireNonNullElseGet(current, ConcurrentHashMap::new));
+        fields.put("next", Objects.requireNonNullElseGet(next, ConcurrentHashMap::new));
+        out.writeFields();
     }
 
     public synchronized void next() {

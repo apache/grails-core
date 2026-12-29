@@ -18,7 +18,6 @@
  */
 package org.grails.web.servlet
 
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
@@ -34,7 +33,7 @@ import spock.lang.Specification
 
 class GrailsFlashScopeSpec extends Specification {
 
-    void 'reading and advancing an unused flash leaves no concurrent maps in its serialized state'() {
+    void 'reading and advancing an unused flash leaves its maps unallocated'() {
         given:
         def flash = new GrailsFlashScope(false)
         int hash = flash.hashCode()
@@ -56,7 +55,8 @@ class GrailsFlashScopeSpec extends Specification {
         flash.values().isEmpty()
         flash.equals(flash)
         flash.hashCode() == hash
-        !new String(serialize(flash), StandardCharsets.ISO_8859_1).contains('java.util.concurrent.ConcurrentHashMap')
+        flash.@current == null
+        flash.@next == null
 
         when:
         def restored = deserialize(serialize(flash))
