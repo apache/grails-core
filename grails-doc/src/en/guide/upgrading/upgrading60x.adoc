@@ -1646,7 +1646,25 @@ When the application runs in an embedded server, the Spring Security plugin now 
 * A load balancer or Kubernetes check that only tests whether the port is open passes while the plugin still answers with `503`. Point readiness checks at Spring Boot's `/actuator/health/readiness` instead, and give that URL a rule that allows anonymous access.
 * To turn this off, set `grails.plugin.springsecurity.rejectRequestsDuringStartup` to `false`. The requests received before the plugin has built the filter chains are then served without any security applied, as before, so only do this when nothing the application serves during startup needs to be secured.
 
+[[grails-7-0-19]]
 === Grails 7.0.19
+
+==== Saving a detached MongoDB instance with an assigned identifier
+
+With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:
+
+* An instance whose row was changed since it was read throws an `OptimisticLockingException`. GORM manages the `version`: setting it in application code is not supported.
+* A multi-tenant entity with `DISCRIMINATOR` multi-tenancy is inserted, as before, because its tenants share a collection.
+* Saving a detached instance inside `withDatabase` or `withCollection`, or after `useDatabase` or `useCollection`, inserts it, as before. Under another tenant with a database per tenant, it updates the row with its identifier and version there, and inserts it where there is none.
+* An entity with `version false` or an unacknowledged write concern is inserted, as before.
+
+An insert that is rejected or vetoed now leaves the `version` as it was, instead of `0`.
+
+With a `version` and `id generator: 'assigned'`, an instance that the session holds also behaves differently after a failed write:
+
+* An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
+* An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
+* When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
 
 ==== In-memory datastore: a block on an association that is mapped under another key
 
@@ -1669,6 +1687,17 @@ Owner.createCriteria().list { holder { eq('name', 'h1') } }*.label
 * Inside a block, `eq` and `ne` on another entity, such as `holder { ne('town', townA) }`, do not compare correctly: `eq` matches nothing and `ne` matches owners it should exclude. An association without a `key` already did this. Through an association with a `key`, `ne` returned no owners before and now returns them.
 * A block that holds another association block behaves as before. Do not rely on its result through an association with a `key` in its mapping.
 * There is no setting to restore the earlier results.
+
+==== GORM for Hibernate 5: setting for an association block inside `or`
+
+An association block written inside `or { }`, such as `or { child { eq('name', 'kid') }; eq('name', 'orphan') }`, joins the association with an inner join, so it leaves out an entity without the association before the other branch can match it (issue https://github.com/apache/grails-core/issues/16924[#16924]). A where query with `||` over an association, such as `Parent.where { child.name == 'kid' || name == 'orphan' }`, does the same. That is unchanged by default. 7.0.19 adds the `grails.gorm.leftJoinAssociationInOr` setting, default `false`. Grails 8.2.0 is planned to turn it on by default, and Grails 9 removes it; see link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+With `grails.gorm.leftJoinAssociationInOr: true`:
+
+* A block on an association to one entity is a left join, as the criteria guide describes the `or`, and the entities without the association are found by the other branches. A block on a collection stays an inner join, with or without the setting. A criteria query, a detached criteria, a where query, `count` and the `totalCount` of a paged list can return more rows. Search for association blocks inside `or`, and for where queries with `||` over an association.
+* A block still requires an associated entity that matches it: a null test in the block does not match an entity without the association. A block outside an `or` requires the association as before, also when it follows a block inside one, and so does a block without criteria. In a criteria query, a block on an association of the entity's own class, which is left-joined by default, keeps its results.
+* A block in a `not` requires the association too, also when the `not` is a branch of an `or`: the entities without the association are found by the other branches, not by the negation. An `or` inside a `not`, as in `not { or { ... } }`, keeps the entities without the association.
+* The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for. A block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
 
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 
@@ -1748,6 +1777,16 @@ belongs to is. Previously it was the number of rows before grouping, so a page o
 Code that paged through such a result by `totalCount` now stops after the last group, and code that worked around the
 larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that 7.0.x gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
 
+==== Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
+
+These calls on Hibernate 5 failed. Each now does what it asks:
+
+* Sorting a domain class with a composite id by one of the properties of the id threw a `NullPointerException`; it sorts now (issue https://github.com/apache/grails-core/issues/14451[#14451]).
+* A default `sort` of a `hasMany` that names a property the associated entity does not have failed with a `NullPointerException` at startup; the error now names the association and the sort.
+* A sort by a property of an association, in a string or a map, on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `IllegalArgumentException: Unexpected: class is not a domain class`. It now looks up the datastore of the class when a sort needs the mapping, and gives what the criteria builder of the class gives for the same call: the `grails.gorm.leftJoinAssociationSort` setting and the join type of the `fetch` argument apply, and a fetched collection comes back with its elements once. A class that GORM does not know, and the session factory of a tenant with `SCHEMA` multi-tenancy, still throw.
+
+To keep the earlier result of these calls there is nothing to keep: they threw or failed.
+
 ==== Bulk deleteAll and updateAll reject max and offset
 
 With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a `where` query or a `DetachedCriteria` run one `delete` or `update` statement. The statement has no row limit, so a query that carries `max` or an `offset` other than 0 used to write to every matching row: `Person.where { age > 18 }.max(2).deleteAll()` deleted all of them (issue https://github.com/apache/grails-core/issues/16832[#16832]). `deleteAll()` and `updateAll(Map)` now throw an `InvalidDataAccessResourceUsageException` that names the `max` or `offset` value, and write nothing. An `offset(0)` skips no rows, so a query that has only that still writes its matching rows, as before.
@@ -1825,6 +1864,12 @@ Grails 7.0.19 imports the platforms of the Grails BOM before `spring-boot-depend
 
 * A right join that `select`, `join` or `fetchMode` replaces, as in `join('club', JoinType.RIGHT)` followed by `select('club')`, is now also the join of the `order` of a criteria query, and of the sort of a where query or a detached criteria, by a property of the association, with or without the `grails.gorm.leftJoinAssociationSort` setting. `Team.createCriteria().list { join('club', JoinType.RIGHT); select('club'); order('club.name') }` and `new DetachedCriteria(Team).join('club', JoinType.RIGHT).select('club').list(sort: 'club.name')` therefore list a `null` row for each club without a team and leave out the teams without a club, and the `totalCount` of a paged list counts those rows. In Grails 7.0.18, the `order` joined the club with an inner join without the setting, so it listed neither the `null` rows nor the teams without a club, and with the setting the `order` and the sort used the left join of the sort, which lists the teams without a club and no `null` row. Without the setting, the sort already used the right join. With the setting, the associations before the right join on the path of the `order` or the sort, as the members in `order('members.contract.name')` after `join('members.contract', JoinType.RIGHT)` and `select('members.contract')`, are joined with an inner join, also when a left join is requested for them, so a collection among them is not fetched through that join: it is left to be read and holds all of its elements, also when the query fetches it, as with `join('members')`, or requests a left join for it or for a path through it, as with `join('members', JoinType.LEFT)` or `join('members.badge', JoinType.LEFT)`. In Grails 7.0.18, with the setting, such a query fetched the collection, with all of its elements, through the left join of the sort, which did not use the right join. A criteria query joins as in Grails 7.0.18, without the right join, for the `sort` argument of `list`, and for an `order` whose path has a collection before the right join that the query already joins with a left join and asks to fetch, as after `createAlias('members', 'm', CriteriaSpecification.LEFT_JOIN)` and `join('members')`, or after `list(sort: 'members.name')` with `join('members', JoinType.LEFT)`, since the right join would leave elements out of the collection. When a left join is requested for the first association of the `sort` argument, or for a path through it, the `sort` argument joins its associations before the orders do, and an `order` through the same associations uses those joins, as in Grails 7.0.18: `order('team.club.name')` with `list(sort: 'team.club.id')` and `join('team', JoinType.LEFT)` lists no `null` row.
 * An `order` by the identifier of an association whose foreign key the queried class holds, as `order('club.id')`, reads the foreign key of the team and makes no join, so it does not use the right join, while the sort of a where query or a detached criteria by it, as `sort: 'club.id'`, does. For the identifier of an association further along the path, whose foreign key the association before it holds, it is the other way round without the setting: after `join('members.contract', JoinType.RIGHT)` and `select('members.contract')`, `order('members.contract.id')` uses the right join, while `sort: 'members.contract.id'` reads the foreign key of the member, makes no join of `contract` and lists no `null` row. With the setting, both use the right join. An association whose foreign key the associated class holds, as one declared with `hasOne`, is joined for an `order` or a sort by its identifier as for any other of its properties, so both use the right join, with or without the setting. A collection, whose right join returns the instances of an inner join, is joined for an order or a sort as when no join type is requested for it.
+
+==== A where query with a subquery that uses the enclosing alias inside `||` or `&&` compiles
+
+As of Grails 7.0.19, a `where` query such as `name == 'x' || exists(Club.where { id == t.club }.property('name'))`, where `t` is an alias of the enclosing query declared with `def t = Team`, compiles (issue https://github.com/apache/grails-core/issues/17177[#17177]). It failed to compile with a `NullPointerException` from the Groovy class generator, with `||` and `&&` alike and in a method or a static property. An explicit `or { }` or `and { }` block was not affected.
+
+In a class, a `where` query that uses a variable or parameter with the name of a call that the query is rewritten into also runs now, such as `def eq = 'a'; Book.where { title == eq }`. It threw a `MissingMethodException`. A query that holds such a variable together with a variable named `getDelegate` is a compile error that names the line.
 
 ==== A remember-me login is redirected only for a GET page request
 
