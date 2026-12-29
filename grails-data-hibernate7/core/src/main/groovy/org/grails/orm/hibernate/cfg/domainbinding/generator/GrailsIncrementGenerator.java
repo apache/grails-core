@@ -59,9 +59,8 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
             GrailsHibernatePersistentEntity domainClass,
             PersistentEntityNamingStrategy namingStrategy) {
 
-        TableResolution tableResolution = resolveTables(context, domainClass, namingStrategy);
-        configure(context, buildParams(context, mappedId, domainClass, tableResolution.tableNames()));
-        initialize(buildSqlContext(context, tableResolution.qualifiedTables()));
+        configure(context, buildParams(context, mappedId, domainClass, namingStrategy));
+        initialize(buildSqlContext(context));
     }
 
     protected Properties buildParams(
@@ -69,19 +68,11 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
             HibernateSimpleIdentity mappedId,
             GrailsHibernatePersistentEntity domainClass,
             PersistentEntityNamingStrategy namingStrategy) {
-        return buildParams(context, mappedId, domainClass, resolveTableNames(context, domainClass, namingStrategy));
-    }
-
-    private Properties buildParams(
-            GeneratorCreationContext context,
-            HibernateSimpleIdentity mappedId,
-            GrailsHibernatePersistentEntity domainClass,
-            String tableNames) {
 
         Properties params = new Properties();
         Optional.ofNullable(mappedId).map(HibernateSimpleIdentity::getProperties).ifPresent(params::putAll);
 
-        params.put(TABLES, tableNames);
+        params.put(TABLES, resolveTableNames(context, domainClass, namingStrategy));
         params.put(COLUMN, resolveColumnName(context, mappedId));
 
         Optional.ofNullable(domainClass.getHibernateMappedForm())
@@ -98,15 +89,21 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
             GeneratorCreationContext context,
             GrailsHibernatePersistentEntity domainClass,
             PersistentEntityNamingStrategy namingStrategy) {
-        return resolveTables(context, domainClass, namingStrategy).tableNames();
+        if (context.getRootClass() == null) {
+            return domainClass.getTableName(namingStrategy);
+        }
+        var qualifiedTables = qualifiedTables(context);
+        if (!qualifiedTables.isEmpty()) {
+            return String.join(", ", qualifiedTables.keySet());
+        }
+        var dialect = context.getDatabase().getJdbcEnvironment().getDialect();
+        return context.getRootClass().getIdentityTables().stream()
+                .map(table -> table.getQuotedName(dialect))
+                .collect(Collectors.joining(", "));
     }
 
-    private TableResolution resolveTables(
-            GeneratorCreationContext context,
-            GrailsHibernatePersistentEntity domainClass,
-            PersistentEntityNamingStrategy namingStrategy) {
+    private Map<String, QualifiedTableName> qualifiedTables(GeneratorCreationContext context) {
         if (context.getRootClass() != null) {
-            var dialect = context.getDatabase().getJdbcEnvironment().getDialect();
             var identityTables = context.getRootClass().getIdentityTables();
             boolean heterogeneousNamespaces = identityTables.stream()
                     .map(table -> new TableNamespace(table.getCatalogIdentifier(), table.getSchemaIdentifier()))
@@ -118,15 +115,10 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
                 for (var table : identityTables) {
                     qualifiedTables.put(TABLE_TOKEN_PREFIX + tableIndex++, table.getQualifiedTableName());
                 }
-                return new TableResolution(String.join(", ", qualifiedTables.keySet()), qualifiedTables);
+                return qualifiedTables;
             }
-            return new TableResolution(
-                    identityTables.stream()
-                            .map(table -> table.getQuotedName(dialect))
-                            .collect(Collectors.joining(", ")),
-                    Map.of());
         }
-        return new TableResolution(domainClass.getTableName(namingStrategy), Map.of());
+        return Map.of();
     }
 
     protected String resolveColumnName(GeneratorCreationContext context, HibernateSimpleIdentity mappedId) {
@@ -145,12 +137,6 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
     }
 
     protected SqlStringGenerationContext buildSqlContext(GeneratorCreationContext context) {
-        return buildSqlContext(context, Map.of());
-    }
-
-    private SqlStringGenerationContext buildSqlContext(
-            GeneratorCreationContext context,
-            Map<String, QualifiedTableName> qualifiedTables) {
         var database = context.getDatabase();
         var physicalName = database.getDefaultNamespace().getPhysicalName();
 
@@ -165,6 +151,7 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
                         .orElse(null));
         SqlStringGenerationContext effectiveContext =
                 Optional.ofNullable(context.getSqlStringGenerationContext()).orElse(sqlContext);
+        var qualifiedTables = qualifiedTables(context);
         if (qualifiedTables.isEmpty()) {
             return effectiveContext;
         }
@@ -172,9 +159,6 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
     }
 
     private record TableNamespace(Identifier catalog, Identifier schema) {
-    }
-
-    private record TableResolution(String tableNames, Map<String, QualifiedTableName> qualifiedTables) {
     }
 
     private record QualifiedTableSqlContext(

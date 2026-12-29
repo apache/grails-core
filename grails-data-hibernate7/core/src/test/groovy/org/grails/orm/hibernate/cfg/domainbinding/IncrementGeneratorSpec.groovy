@@ -28,6 +28,8 @@ import org.grails.orm.hibernate.cfg.PersistentEntityNamingStrategy
 import org.grails.orm.hibernate.cfg.Table
 import org.grails.orm.hibernate.cfg.domainbinding.generator.GrailsIncrementGenerator
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity
+import org.hibernate.boot.model.relational.QualifiedTableName
+import org.hibernate.boot.model.relational.SqlStringGenerationContext
 import org.hibernate.generator.GeneratorCreationContext
 import org.hibernate.id.IncrementGenerator
 import org.hibernate.mapping.Column
@@ -69,6 +71,27 @@ class IncrementGeneratorSpec extends HibernateGormDatastoreSpec {
         then:
         spaceship.id == 41L
         IncrementSpaceship.get(41L).name == 'Heart of Gold'
+    }
+
+    @Rollback
+    void 'an increment generator subclass can select and format its own seed table'() {
+        given:
+        def entity = getPersistentEntity(EntityWithIncrement)
+        def root = entity.persistentClass.rootClass
+        def context = Mock(GeneratorCreationContext) {
+            getDatabase() >> datastore.metadata.database
+            getRootClass() >> root
+            getType() >> root.identifier.type
+        }
+        sessionFactory.currentSession.createNativeMutationQuery('''
+            insert into increment_rover (vehicle_pk, version, name) values (80, 0, 'seed')
+        ''').executeUpdate()
+
+        when:
+        def generator = new SeedTableIncrementGenerator(context, entity)
+
+        then:
+        generator.generate(sessionFactory.currentSession, new EntityWithIncrement()) == 81L
     }
 
     /**
@@ -165,6 +188,41 @@ class EntityWithIncrement {
     String name
     static mapping = {
         id generator: 'increment'
+    }
+}
+
+class SeedTableIncrementGenerator extends GrailsIncrementGenerator {
+
+    SeedTableIncrementGenerator(GeneratorCreationContext context, GrailsHibernatePersistentEntity entity) {
+        super(context, null, entity, null)
+    }
+
+    @Override
+    protected Properties buildParams(GeneratorCreationContext context, HibernateSimpleIdentity mappedId,
+                                     GrailsHibernatePersistentEntity entity, PersistentEntityNamingStrategy namingStrategy) {
+        def params = super.buildParams(context, mappedId, entity, namingStrategy)
+        params.setProperty(TABLES, 'rover')
+        params.setProperty(COLUMN, 'vehicle_pk')
+        params
+    }
+
+    @Override
+    protected SqlStringGenerationContext buildSqlContext(GeneratorCreationContext context) {
+        new SeedTableSqlContext(super.buildSqlContext(context))
+    }
+
+    private static class SeedTableSqlContext implements SqlStringGenerationContext {
+        @Delegate SqlStringGenerationContext delegate
+
+        SeedTableSqlContext(SqlStringGenerationContext delegate) {
+            this.delegate = delegate
+        }
+
+        @Override
+        String format(QualifiedTableName name) {
+            delegate.format(new QualifiedTableName(name.catalogName, name.schemaName,
+                    delegate.toIdentifier('increment_' + name.tableName.text)))
+        }
     }
 }
 
