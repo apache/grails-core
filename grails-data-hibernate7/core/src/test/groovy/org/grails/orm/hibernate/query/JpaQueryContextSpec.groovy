@@ -227,6 +227,31 @@ class JpaQueryContextSpec extends Specification {
         cloned.getRoot() == root
     }
 
+    def "test a clone records parameters and selection aliases in the maps of its context"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+        def cloned = context.clone()
+        def parameter = Mock(ParameterExpression)
+        def selection = Mock(Expression)
+
+        when:
+        cloned.bindParameter(parameter, 'a')
+        cloned.registerSelectionAlias('total', selection)
+
+        then:
+        context.getParameterValues() == [(parameter): 'a']
+        context.getSelectionAlias('total').is(selection)
+    }
+
+    def "test a context without parameters or selection aliases has none"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+
+        expect:
+        context.getParameterValues().isEmpty()
+        context.getSelectionAlias('total') == null
+    }
+
     def "test parameter values are recorded in order"() {
         given:
         def context = new JpaQueryContext(Mock(From))

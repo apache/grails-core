@@ -20,7 +20,6 @@ package org.grails.orm.hibernate.query;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.Parameter;
@@ -82,20 +81,40 @@ public record HibernateQueryExecutor(
     @SuppressWarnings("unchecked")
     private Query configureQuery(Session session, JpaCriteriaQuery jpaCq, Map<ParameterExpression<?>, Object> parameterValues) {
         var query = session.createQuery(jpaCq);
-        parameterValues.forEach((parameter, value) -> query.setParameter((Parameter<Object>) parameter, value));
+        if (!parameterValues.isEmpty()) {
+            parameterValues.forEach((parameter, value) -> query.setParameter((Parameter<Object>) parameter, value));
+        }
         if (jakarta.persistence.Tuple.class.equals(jpaCq.getResultType())) {
             query.setTupleTransformer((payload, aliases) -> payload);
         }
-        Optional.ofNullable(offset).filter(v -> v > 0).ifPresent(query::setFirstResult);
-        Optional.ofNullable(queryCache).ifPresent(qc -> query.setHint("org.hibernate.cacheable", qc));
-        Optional.ofNullable(maxResults).filter(v -> v > 0).ifPresent(query::setMaxResults);
-        Optional.ofNullable(lockResult).ifPresent(query::setLockMode);
-        Optional.ofNullable(fetchSize).filter(v -> v > 0).ifPresent(query::setFetchSize);
-        Optional.ofNullable(timeout).filter(v -> v > 0).ifPresent(query::setTimeout);
-        Optional.ofNullable(flushMode).ifPresent(query::setQueryFlushMode);
-        Optional.ofNullable(readOnly).ifPresent(query::setReadOnly);
+        if (offset != null && offset > 0) {
+            query.setFirstResult(offset);
+        }
+        if (queryCache != null) {
+            query.setHint("org.hibernate.cacheable", queryCache);
+        }
+        if (maxResults != null && maxResults > 0) {
+            query.setMaxResults(maxResults);
+        }
+        if (lockResult != null) {
+            query.setLockMode(lockResult);
+        }
+        if (fetchSize != null && fetchSize > 0) {
+            query.setFetchSize(fetchSize);
+        }
+        if (timeout != null && timeout > 0) {
+            query.setTimeout(timeout);
+        }
+        if (flushMode != null) {
+            query.setQueryFlushMode(flushMode);
+        }
+        if (readOnly != null) {
+            query.setReadOnly(readOnly);
+        }
         // the hints that the query has no setting for, such as an entity graph, last, as the HQL query sets them
-        hints.forEach(query::setHint);
+        if (!hints.isEmpty()) {
+            hints.forEach(query::setHint);
+        }
         return query;
     }
 }

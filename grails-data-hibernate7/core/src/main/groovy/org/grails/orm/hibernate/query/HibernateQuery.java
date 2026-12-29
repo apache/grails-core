@@ -120,7 +120,7 @@ public class HibernateQuery extends Query {
     // the orders that clearOrders removed: a count keeps their joins, which decide the rows that a list pages through
     private final List<Order> clearedOrders = new ArrayList<>();
     // the association blocks of a criteria query, which the builder makes the criteria of this query to read them
-    private final Set<DetachedCriteria<?>> criteriaQueryBlocks = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Set<DetachedCriteria<?>> criteriaQueryBlocks = Collections.emptySet();
     protected String alias;
     protected int aliasCount;
     protected Deque<GrailsHibernatePersistentEntity> entityStack = new LinkedList<>();
@@ -131,7 +131,7 @@ public class HibernateQuery extends Query {
     private boolean comparedAsStatement;
     private Integer fetchSize;
     private Integer timeout;
-    private final Map<String, Object> hints = new LinkedHashMap<>();
+    private Map<String, Object> hints = Collections.emptyMap();
     private QueryFlushMode flushMode;
     private Boolean readOnly;
 
@@ -153,8 +153,16 @@ public class HibernateQuery extends Query {
     public void setDetachedCriteria(DetachedCriteria<?> detachedCriteria) {
         this.detachedCriteria = detachedCriteria;
         if (detachedCriteria instanceof DetachedAssociationCriteria<?>) {
-            criteriaQueryBlocks.add(detachedCriteria);
+            criteriaQueryBlocks().add(detachedCriteria);
         }
+    }
+
+    // the set is created with the first block, as a query without blocks needs none
+    private Set<DetachedCriteria<?>> criteriaQueryBlocks() {
+        if (criteriaQueryBlocks.isEmpty()) {
+            criteriaQueryBlocks = Collections.newSetFromMap(new IdentityHashMap<>());
+        }
+        return criteriaQueryBlocks;
     }
 
     /**
@@ -164,6 +172,10 @@ public class HibernateQuery extends Query {
      */
     boolean isCriteriaQueryBlock(DetachedCriteria<?> block) {
         return criteriaQueryBlocks.contains(block);
+    }
+
+    boolean hasCriteriaQueryBlocks() {
+        return !criteriaQueryBlocks.isEmpty();
     }
 
     public List<HibernateAlias> getAliases() {
@@ -765,7 +777,14 @@ public class HibernateQuery extends Query {
      * static method does. A count does not take it.
      */
     public void setHint(String name, Object value) {
+        if (hints.isEmpty()) {
+            hints = new LinkedHashMap<>();
+        }
         hints.put(name, value);
+    }
+
+    boolean hasHints() {
+        return !hints.isEmpty();
     }
 
     private static final Set<String> ENTITY_GRAPH_HINTS = Set.of(
@@ -1434,7 +1453,9 @@ public class HibernateQuery extends Query {
                     }
                     hibernateQuery.setDetachedCriteria(this.detachedCriteria.clone());
                     hibernateQuery.aliases.addAll(this.aliases);
-                    hibernateQuery.criteriaQueryBlocks.addAll(this.criteriaQueryBlocks);
+                    if (!this.criteriaQueryBlocks.isEmpty()) {
+                        hibernateQuery.criteriaQueryBlocks().addAll(this.criteriaQueryBlocks);
+                    }
                     hibernateQuery.joinTypesReplacedByAlias.addAll(this.joinTypesReplacedByAlias);
                     hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);
                     hibernateQuery.rowForEachElement = this.rowForEachElement;

@@ -42,8 +42,9 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
     private final AliasRegistry aliasRegistry;
     private final JoinTracker joinTracker;
     private final ExpressionResolver resolver;
-    private final Map<ParameterExpression<?>, Object> parameterValues = new LinkedHashMap<>();
-    private final Map<String, Expression<?>> selectionAliases = new HashMap<>();
+    // created with the first entry, as most queries have no parameter and no selection alias
+    private Map<ParameterExpression<?>, Object> parameterValues;
+    private Map<String, Expression<?>> selectionAliases;
     private JpaQueryContext parent;
 
     public JpaQueryContext() {
@@ -177,7 +178,7 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
      * @param selection the selection
      */
     public void registerSelectionAlias(String alias, Expression<?> selection) {
-        selectionAliases.put(alias, selection);
+        selectionAliases().put(alias, selection);
     }
 
     /**
@@ -189,7 +190,7 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
      */
     @Override
     public Expression<?> getSelectionAlias(String alias) {
-        return selectionAliases.get(alias);
+        return selectionAliases == null ? null : selectionAliases.get(alias);
     }
 
     public void registerAliasFromPath(String path) {
@@ -291,7 +292,7 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
         if (parent != null) {
             parent.bindParameter(parameter, value);
         } else {
-            parameterValues.put(parameter, value);
+            parameterValues().put(parameter, value);
         }
     }
 
@@ -301,11 +302,31 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
      * @return the value of each parameter
      */
     public Map<ParameterExpression<?>, Object> getParameterValues() {
-        return parent != null ? parent.getParameterValues() : Collections.unmodifiableMap(parameterValues);
+        if (parent != null) {
+            return parent.getParameterValues();
+        }
+        return parameterValues == null ? Collections.emptyMap() : Collections.unmodifiableMap(parameterValues);
+    }
+
+    private Map<ParameterExpression<?>, Object> parameterValues() {
+        if (parameterValues == null) {
+            parameterValues = new LinkedHashMap<>();
+        }
+        return parameterValues;
+    }
+
+    private Map<String, Expression<?>> selectionAliases() {
+        if (selectionAliases == null) {
+            selectionAliases = new HashMap<>();
+        }
+        return selectionAliases;
     }
 
     @Override
     public JpaQueryContext clone() {
+        // a clone records in the same maps as this context
+        parameterValues();
+        selectionAliases();
         try {
             return (JpaQueryContext) super.clone();
         } catch (CloneNotSupportedException e) {

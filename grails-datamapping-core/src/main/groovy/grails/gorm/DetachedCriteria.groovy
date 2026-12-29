@@ -116,8 +116,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      * @return A single entity
      */
     T get(Map args = Collections.emptyMap(), @DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (T) withPopulatedQuery(args, (Closure) additionalCriteria) { Query query ->
-            query.singleResult()
+        (T) resolveStaticApi().withDatastoreSession { Session session ->
+            createPopulatedQuery(session, args, (Closure) additionalCriteria).singleResult()
         }
     }
 
@@ -136,7 +136,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      * @return A list of matching instances
      */
     List<T> list(Map args = Collections.emptyMap(), @DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (List)withPopulatedQuery(args, (Closure) additionalCriteria) { Query query ->
+        (List) resolveStaticApi().withDatastoreSession { Session session ->
+            Query query = createPopulatedQuery(session, args, (Closure) additionalCriteria)
             if (args?.max) {
                 return new PagedResultList<T>(query)
             }
@@ -514,8 +515,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      * @return The count
      */
     Number count(Map args = Collections.emptyMap(), @DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (Number) withPopulatedQuery(args, (Closure) additionalCriteria) { Query query ->
-            query.countResults()
+        (Number) resolveStaticApi().withDatastoreSession { Session session ->
+            createPopulatedQuery(session, args, (Closure) additionalCriteria).countResults()
         }
     }
 
@@ -544,7 +545,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      */
 
     boolean asBoolean(@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (Boolean) withPopulatedQuery(Collections.emptyMap(), (Closure) additionalCriteria) { Query query ->
+        (Boolean) resolveStaticApi().withDatastoreSession { Session session ->
+            Query query = createPopulatedQuery(session, Collections.emptyMap(), (Closure) additionalCriteria)
             query.projections().count()
             ((Number)query.singleResult()) > 0
         }
@@ -735,43 +737,43 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         return new DetachedCriteria(targetClass).build((Closure) queryClosure)
     }
 
-    private withPopulatedQuery(Map args, Closure additionalCriteria, Closure callable)  {
+    private GormStaticApi resolveStaticApi() {
+        GormRegistry.instance.findStaticApi(targetClass, connectionName)
+    }
 
-        GormStaticApi staticApi = GormRegistry.instance.findStaticApi(targetClass, connectionName)
-        staticApi.withDatastoreSession { Session session ->
-            applyLazyCriteria()
-            Query query
-            // the alias of the queried class, where the query is given one, so that a sort key can start with it
-            String rootAlias = null
-            if (alias && (session instanceof QueryAliasAwareSession)) {
-                query = session.createQuery(targetClass, alias)
-                rootAlias = alias
-            }
-            else {
-                query = session.createQuery(targetClass)
-            }
-
-            if (defaultMax != null) {
-                query.max(defaultMax)
-            }
-            if (defaultOffset != null) {
-                query.offset(defaultOffset)
-            }
-            DynamicFinder.applyDetachedCriteria(query, this)
-
-            if (query instanceof QueryArgumentsAware) {
-                ((QueryArgumentsAware) query).arguments = args
-            }
-
-            if (additionalCriteria != null) {
-                def additionalDetached = new DetachedCriteria(targetClass).build((Closure) additionalCriteria)
-                DynamicFinder.applyDetachedCriteria(query, additionalDetached)
-            }
-
-            DynamicFinder.populateArgumentsForCriteria(targetClass, query, args, rootAlias)
-
-            return callable.call(query)
+    private Query createPopulatedQuery(Session session, Map args, Closure additionalCriteria) {
+        applyLazyCriteria()
+        Query query
+        // the alias of the queried class, where the query is given one, so that a sort key can start with it
+        String rootAlias = null
+        if (alias && (session instanceof QueryAliasAwareSession)) {
+            query = session.createQuery(targetClass, alias)
+            rootAlias = alias
         }
+        else {
+            query = session.createQuery(targetClass)
+        }
+
+        if (defaultMax != null) {
+            query.max(defaultMax)
+        }
+        if (defaultOffset != null) {
+            query.offset(defaultOffset)
+        }
+        DynamicFinder.applyDetachedCriteria(query, this)
+
+        if (query instanceof QueryArgumentsAware) {
+            ((QueryArgumentsAware) query).arguments = args
+        }
+
+        if (additionalCriteria != null) {
+            def additionalDetached = new DetachedCriteria(targetClass).build((Closure) additionalCriteria)
+            DynamicFinder.applyDetachedCriteria(query, additionalDetached)
+        }
+
+        DynamicFinder.populateArgumentsForCriteria(targetClass, query, args, rootAlias)
+
+        return query
     }
 
     protected void applyLazyCriteria() {
