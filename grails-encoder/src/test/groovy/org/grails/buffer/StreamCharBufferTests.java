@@ -166,6 +166,24 @@ public class StreamCharBufferTests {
     }
 
     @Test
+    public void appendableSnapshotsSelfAppendForOptedInBuffer() throws IOException {
+        StreamCharBuffer buffer = new StreamCharBuffer();
+        buffer.getWriter().write("x");
+        buffer.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        Appendable out = new GrailsPrintWriter(buffer.getWriter());
+        out.append(buffer);
+        assertEquals("xx", buffer.toString());
+
+        StreamCharBuffer encodedBuffer = new StreamCharBuffer();
+        HTMLEncoder html = new HTMLEncoder();
+        encodedBuffer.getWriterForEncoder(html, null).write("<a>");
+        encodedBuffer.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        Appendable encodedOut = new GrailsPrintWriter(encodedBuffer.getWriterForEncoder(html, null));
+        encodedOut.append(encodedBuffer);
+        assertEquals("&lt;a&gt;&lt;a&gt;", encodedBuffer.toString());
+    }
+
+    @Test
     public void testSubStreamCharBuffer() throws IOException {
         StreamCharBuffer charBuffer = new StreamCharBuffer();
         Writer writer=charBuffer.getWriter();
