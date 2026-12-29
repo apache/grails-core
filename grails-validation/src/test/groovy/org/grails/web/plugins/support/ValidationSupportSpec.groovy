@@ -24,12 +24,14 @@ import org.springframework.validation.Errors
 import spock.lang.Specification
 
 import grails.core.GrailsApplication
+import grails.gorm.validation.DefaultConstrainedProperty
 import grails.util.Holders
 import grails.validation.Constrained
 import grails.validation.ValidationErrors
 import org.grails.core.support.GrailsApplicationDiscoveryStrategy
 import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
+import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
 
 class ValidationSupportSpec extends Specification {
 
@@ -57,7 +59,7 @@ class ValidationSupportSpec extends Specification {
         EvaluationCounter.count == 1
         first.name.maxSize == 5
         second.name.maxSize == 5
-        second.name.is(first.name)
+        !second.name.is(first.name)
     }
 
     void 'each caller gets a map of its own, which it can add to'() {
@@ -74,6 +76,103 @@ class ValidationSupportSpec extends Specification {
         !second.is(first)
         second.containsKey('name')
         !second.containsKey('added')
+    }
+
+    void 'a constraint one caller applies does not reach other callers or validation'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def first = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+        def before = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+
+        when:
+        first.name.applyConstraint('maxSize', 1)
+        def second = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+
+        then:
+        first.name.maxSize == 1
+        before.name.maxSize == 5
+        second.name.maxSize == 5
+        EvaluationCounter.count == 1
+
+        and: 'validation enforces the declared limit, not the one the caller applied'
+        ValidationSupport.validateInstance(new CountedThing(name: '12345'))
+        !ValidationSupport.validateInstance(new CountedThing(name: '123456'))
+        EvaluationCounter.count == 1
+
+        when: 'the caller validates with its own constraint'
+        def thing = new CountedThing(name: '12345')
+        first.name.validate(thing, thing.name, thing.errors)
+
+        then:
+        thing.errors.getFieldError('name')
+    }
+
+    void 'a caller cannot change the constraints of others through #description'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def first = ValidationSupport.getConstrainedPropertiesForClass(MutableValuesCommand)
+
+        when:
+        change.call(first.name)
+        def second = ValidationSupport.getConstrainedPropertiesForClass(MutableValuesCommand)
+
+        then: 'the caller sees its change'
+        read.call(first.name) == changed
+
+        and: 'nobody else does'
+        read.call(second.name) == declared
+
+        where:
+        description                | change                                                | read                                              || changed    | declared
+        'a simple constraint'      | { it.applyConstraint('format', 'x') }                 | { it.format }                                     || 'x'        | 'declared'
+        'removing a constraint'    | { it.applyConstraint('maxSize', null) }               | { it.maxSize }                                    || null       | 5
+        'the applied constraints'  | { it.appliedConstraints.clear() }                     | { it.hasAppliedConstraint('maxSize') }            || false      | true
+        'the delegated property'   | { it.property.order = 9 }                             | { it.order }                                      || 9          | 3
+        'the attributes'           | { it.property.attributes = [a: 1] }                   | { it.property.attributes }                        || [a: 1]     | [:]
+        'the meta constraints'     | { it.property.addMetaConstraint('bindable', true) }   | { it.property.getMetaConstraintValue('bindable') } || true       | false
+        'the inList values'        | { it.inList << 'c' }                                  | { it.inList }                                     || ['a', 'b', 'c'] | ['a', 'b']
+        'the inList constraint'    | { it.getAppliedConstraint('inList').list << 'c' }     | { it.inList }                                     || ['a', 'b', 'c'] | ['a', 'b']
+    }
+
+    void 'reading and validating uses the cached property without copying it'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def first = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+        def second = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+        def thing = new CountedThing(name: '123456')
+
+        when:
+        first.name.maxSize
+        first.name.nullable
+        first.name.inList
+        first.name.hasAppliedConstraint('maxSize')
+        first.name.validate(thing, thing.name, thing.errors)
+
+        then:
+        thing.errors.getFieldError('name')
+        first.name.@property.is(second.name.@property)
+
+        when:
+        first.name.applyConstraint('maxSize', 1)
+
+        then:
+        !first.name.@property.is(second.name.@property)
+    }
+
+    void 'constrained properties that cannot be copied are evaluated on every call'() {
+        given:
+        ConstraintsEvaluator evaluator = Mock()
+        useApplicationContext(evaluator)
+
+        when:
+        def first = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+        first.name.applyConstraint('order', 9)
+        def second = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+
+        then:
+        2 * evaluator.evaluate(CountedCommand, false) >> { [name: new CustomConstrainedProperty()] }
+        first.name.order == 9
+        second.name.order == 0
     }
 
     void 'the constraints are evaluated separately for each default of nullable'() {
@@ -233,6 +332,39 @@ class CountedCommand {
     static constraints = {
         EvaluationCounter.count++
         name maxSize: 5
+    }
+}
+
+class CountedThing {
+
+    String name
+    Errors errors
+
+    Errors getErrors() {
+        if (errors == null) {
+            errors = new ValidationErrors(this)
+        }
+        errors
+    }
+
+    Map<String, Constrained> getConstraints() {
+        ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+    }
+}
+
+class MutableValuesCommand {
+
+    String name
+
+    static constraints = {
+        name maxSize: 5, format: 'declared', order: 3, inList: ['a', 'b'], bindable: false
+    }
+}
+
+class CustomConstrainedProperty extends DefaultConstrainedProperty {
+
+    CustomConstrainedProperty() {
+        super(CountedCommand, 'name', String, [findConstraintFactories: { String name -> [] }] as ConstraintRegistry)
     }
 }
 

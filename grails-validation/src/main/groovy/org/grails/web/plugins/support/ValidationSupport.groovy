@@ -31,6 +31,7 @@ import org.springframework.validation.FieldError
 import org.springframework.validation.ObjectError
 
 import grails.gorm.validation.ConstrainedProperty
+import grails.gorm.validation.DefaultConstrainedProperty
 import grails.util.Environment
 import grails.util.Holders
 import grails.validation.Constrained
@@ -94,14 +95,15 @@ class ValidationSupport {
      * The constraints of a class. Those evaluated by the application's {@link ConstraintsEvaluator} bean are
      * evaluated once for each class and evaluator, unless class reloading is enabled.
      *
-     * @return a new map, which the caller may add to; the constrained properties in it are shared between callers
+     * @return a new map, which the caller may change, as well as the constrained properties in it, without affecting
+     * other callers
      */
     static Map<String, Constrained> getConstrainedPropertiesForClass(Class<?> clazz, boolean defaultNullable = false) {
         ConstraintsEvaluator evaluator = findConstraintsEvaluator()
         if (evaluator == null) {
             // there is no evaluator to cache for, only one made for this call
             evaluatedConstraints = null
-            return evaluateConstraints(new DefaultConstraintEvaluator(), clazz, defaultNullable)
+            return delegateTo(new DefaultConstraintEvaluator().evaluate(clazz, defaultNullable))
         }
 
         EvaluatedConstraints evaluated = evaluatedConstraints
@@ -110,18 +112,26 @@ class ValidationSupport {
             evaluatedConstraints = evaluated
         }
         if (!evaluated.cacheable) {
-            return evaluateConstraints(evaluator, clazz, defaultNullable)
+            return delegateTo(evaluator.evaluate(clazz, defaultNullable))
         }
 
-        ConcurrentMap<Class<?>, Map<String, Constrained>> constraintsByClass =
+        ConcurrentMap<Class<?>, Map<String, DefaultConstrainedProperty>> constraintsByClass =
                 defaultNullable ? evaluated.defaultNullable : evaluated.defaultRequired
-        Map<String, Constrained> constraints = constraintsByClass.get(clazz)
-        if (constraints == null) {
+        Map<String, DefaultConstrainedProperty> cached = constraintsByClass.get(clazz)
+        if (cached == null) {
             // not computeIfAbsent, as a constraints block may ask for the constraints of another class
-            constraints = evaluateConstraints(evaluator, clazz, defaultNullable)
-            constraintsByClass.putIfAbsent(clazz, constraints)
+            Map<String, ConstrainedProperty> constrainedProperties = evaluator.evaluate(clazz, defaultNullable)
+            cached = asCopyable(constrainedProperties)
+            if (cached == null) {
+                return delegateTo(constrainedProperties)
+            }
+            constraintsByClass.putIfAbsent(clazz, cached)
         }
-        return new LinkedHashMap<String, Constrained>(constraints)
+        Map<String, Constrained> constraints = new LinkedHashMap<>()
+        for (Map.Entry<String, DefaultConstrainedProperty> entry in cached.entrySet()) {
+            constraints.put(entry.key, ConstrainedDelegate.copyOnWrite(entry.value))
+        }
+        return constraints
     }
 
     private static ConstraintsEvaluator findConstraintsEvaluator() {
@@ -136,8 +146,23 @@ class ValidationSupport {
         }
     }
 
-    private static Map<String, Constrained> evaluateConstraints(ConstraintsEvaluator evaluator, Class<?> clazz, boolean defaultNullable) {
-        Map<String, ConstrainedProperty> constrainedProperties = evaluator.evaluate(clazz, defaultNullable)
+    /**
+     * @return the constrained properties, or null if a custom evaluator made one of a type that cannot be copied, and
+     * so cannot be shared without one caller's changes reaching the others
+     */
+    private static Map<String, DefaultConstrainedProperty> asCopyable(Map<String, ConstrainedProperty> constrainedProperties) {
+        Map<String, DefaultConstrainedProperty> copyable = new LinkedHashMap<>()
+        for (Map.Entry<String, ConstrainedProperty> entry in constrainedProperties.entrySet()) {
+            // the exact class, as the copy of a subclass would lose what the subclass adds
+            if (entry.value?.getClass() != DefaultConstrainedProperty) {
+                return null
+            }
+            copyable.put(entry.key, (DefaultConstrainedProperty) entry.value)
+        }
+        return copyable
+    }
+
+    private static Map<String, Constrained> delegateTo(Map<String, ConstrainedProperty> constrainedProperties) {
         Map<String, Constrained> constraints = new LinkedHashMap<>()
         for (Map.Entry<String, ConstrainedProperty> entry in constrainedProperties.entrySet()) {
             constraints.put(entry.key, new ConstrainedDelegate(entry.value))
@@ -193,8 +218,8 @@ class ValidationSupport {
 
         final ConstraintsEvaluator evaluator
         final boolean cacheable
-        final ConcurrentMap<Class<?>, Map<String, Constrained>> defaultRequired = new ConcurrentHashMap<>()
-        final ConcurrentMap<Class<?>, Map<String, Constrained>> defaultNullable = new ConcurrentHashMap<>()
+        final ConcurrentMap<Class<?>, Map<String, DefaultConstrainedProperty>> defaultRequired = new ConcurrentHashMap<>()
+        final ConcurrentMap<Class<?>, Map<String, DefaultConstrainedProperty>> defaultNullable = new ConcurrentHashMap<>()
 
         EvaluatedConstraints(ConstraintsEvaluator evaluator, boolean cacheable) {
             this.evaluator = evaluator

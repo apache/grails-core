@@ -113,6 +113,37 @@ class DefaultConstrainedProperty implements ConstrainedProperty {
 
     }
 
+    private DefaultConstrainedProperty(DefaultConstrainedProperty source) {
+        this(source.owningClass, source.propertyName, source.propertyType, source.@constraintRegistry)
+        this.@appliedConstraints.putAll(source.@appliedConstraints)
+        this.displayType = source.@displayType
+        this.editable = source.@editable
+        this.order = source.@order
+        this.format = source.@format
+        this.widget = source.@widget
+        this.password = source.@password
+        this.attributes = source.@attributes ? new LinkedHashMap(source.@attributes) : source.@attributes
+        this.@metaConstraints.putAll(source.@metaConstraints)
+
+        List inList = getInList()
+        if (inList != null) {
+            // the one built-in constraint that hands out a mutable value
+            applyConstraint(IN_LIST_CONSTRAINT, new ArrayList(inList))
+        }
+    }
+
+    /**
+     * Copies this constrained property, so that changing the constraints, the attributes or the meta constraints of
+     * the copy leaves this one as it is, and the other way around. The {@link Constraint} instances are immutable and
+     * shared with the copy, except for the {@code inList} constraint, which gets a list of its own.
+     *
+     * @return The copy, which is a {@code DefaultConstrainedProperty} even when this is an instance of a subclass
+     * @since 10.0
+     */
+    DefaultConstrainedProperty copy() {
+        return new DefaultConstrainedProperty(this)
+    }
+
     /**
      * @return Returns the appliedConstraints.
      */
