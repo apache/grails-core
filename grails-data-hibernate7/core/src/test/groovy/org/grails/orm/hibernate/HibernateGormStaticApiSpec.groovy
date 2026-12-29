@@ -86,7 +86,14 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         session.clear()
 
         when:
-        def instance = HibernateGormStaticApiEntity.read(entityId)
+        def instance = HibernateGormStaticApiEntity.read(entityId.toString())
+
+        then:
+        manager.hibernateSession.isReadOnly(instance)
+        !manager.hibernateSession.defaultReadOnly
+        HibernateGormStaticApiEntity.get(entityId).is(instance)
+
+        when:
         instance.name = "modified"
         session.flush()
 
@@ -95,8 +102,24 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         def reloadedInstance = HibernateGormStaticApiEntity.get(entityId)
 
         then:
-        "the change was not persisted"
         reloadedInstance.name == "test"
+        !manager.hibernateSession.isReadOnly(reloadedInstance)
+    }
+
+    void 'read unwraps an existing proxy and ignores an unconvertible id'() {
+        given:
+        def id = new Club(name: 'Arsenal').save(flush: true, failOnError: true).id
+        session.clear()
+        def proxy = Club.load(id)
+
+        when:
+        def club = Club.read(id)
+
+        then:
+        Hibernate.isInitialized(proxy)
+        club.is(Hibernate.unproxy(proxy))
+        club.name == 'Arsenal'
+        Club.read('invalid') == null
     }
 
     void "Test that load returns"() {
@@ -674,6 +697,31 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         'count'         | [1L]      | { HibernateGormStaticApiEntity.count() }
         'list'          | []        | { HibernateGormStaticApiEntity.list(offset: 1) }
         'executeUpdate' | [1]       | { HibernateGormStaticApiEntity.executeUpdate("update HibernateGormStaticApiEntity set name = 'test2'") }
+    }
+
+    void "Test read(id) publishes one PreQueryEvent and one PostQueryEvent with the same query"() {
+        given:
+        def saved = new HibernateGormStaticApiEntity(name: 'read-events').save(flush: true, failOnError: true)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when:
+        def loaded = HibernateGormStaticApiEntity.read(saved.id)
+
+        then:
+        loaded.is(saved)
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(events[1].query)
+        events[0].query.entity.javaClass == HibernateGormStaticApiEntity
+        ((PostQueryEvent) events[1]).results == [saved]
+
+        cleanup:
+        listening = false
     }
 
     void "executeQuery applies a PreQueryEvent listener's limit unless the caller supplies max"() {

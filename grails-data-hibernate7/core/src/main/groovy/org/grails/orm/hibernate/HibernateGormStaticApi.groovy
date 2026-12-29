@@ -116,6 +116,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     protected ClassLoader classLoader
     protected String qualifier
     private HibernateGormInstanceApi<D> instanceApi
+    private final String readByIdHql
 
     HibernateGormStaticApi(Class<D> persistentClass, HibernateDatastore datastore, List<FinderMethod> finders,
                            ClassLoader classLoader, PlatformTransactionManager transactionManager, String qualifier = null) {
@@ -130,6 +131,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         this.classLoader = classLoader
         this.sessionFactory = datastore.getSessionFactory()
         this.identityType = persistentEntity.identity?.type
+        this.readByIdHql = "from ${persistentEntity.name} where ${persistentEntity.identity?.name} = :id"
         this.instanceApi = new HibernateGormInstanceApi<>(persistentClass, datastore, classLoader)
         this.qualifier = qualifier
     }
@@ -333,9 +335,18 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             return null
         }
 
-        String hql = "from ${persistentEntity.name} where ${persistentEntity.identity.name} = :id"
-        Map<String, Object> args = [(AvailableHints.HINT_READ_ONLY): (Object) true]
-        proxyHandler.unwrap(doSingleInternal(hql, [id: id], [], args, false)) as D
+        // Keep a query so tenant and application filters apply, even for an id already in the session.
+        // Only the id varies. Bind it directly and let Hibernate inherit the transaction's flush mode.
+        HibernateQuery eventQuery = new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
+        firePreQueryEvent(eventQuery)
+        GrailsHibernateTemplate.HibernateCallback<D> readById = (Session session) ->
+                session.createQuery(readByIdHql, persistentClass)
+                        .setParameter('id', id)
+                        .setReadOnly(true)
+                        .uniqueResult()
+        D result = hibernateTemplate.execute(readById)
+        firePostQueryEvent(eventQuery, result)
+        return (D) proxyHandler.unwrap(result)
     }
 
     @Override
