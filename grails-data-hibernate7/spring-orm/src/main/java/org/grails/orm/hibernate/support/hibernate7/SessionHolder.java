@@ -52,6 +52,12 @@ public class SessionHolder extends EntityManagerHolder {
         return (Session) getEntityManager();
     }
 
+    /** Finish acquisition and return the session to close, or null if it was never needed. */
+    @Nullable
+    public Session getSessionForClose() {
+        return getSession();
+    }
+
     public void setTransaction(@Nullable Transaction transaction) {
         this.transaction = transaction;
         setTransactionActive(transaction != null);

@@ -35,6 +35,7 @@ import org.springframework.context.event.SimpleApplicationEventMulticaster
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.web.context.request.WebRequest
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -202,9 +203,10 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
         registry.close()
     }
 
-    void "Test the OSIV interceptor is registered when the registry is a web application"() {
+    void 'web applications open #expectedSessions sessions on an unused request with #settings'() {
         given: "a registry that signals it belongs to a web application"
-        def datastoreInitializer = new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:osivEnabled;LOCK_TIMEOUT=10000'], Person)
+        def config = ['dataSource.url': 'jdbc:h2:mem:osivEnabled;LOCK_TIMEOUT=10000'] + settings
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(config, Person)
         def registry = new GenericApplicationContext()
         registry.registerBeanDefinition('grailsControllerHelper', new RootBeanDefinition(Object))
 
@@ -215,6 +217,27 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
 
         then:
         registry.containsBean('openSessionInViewInterceptor')
+
+        when:
+        def statistics = registry.getBean('sessionFactory', SessionFactory).statistics
+        statistics.statisticsEnabled = true
+        statistics.clear()
+        def interceptor = registry.getBean('openSessionInViewInterceptor')
+        WebRequest request = Mock(WebRequest)
+        interceptor.preHandle(request)
+        interceptor.postHandle(request, null)
+        interceptor.afterCompletion(request, null)
+
+        then:
+        statistics.sessionOpenCount == expectedSessions
+        statistics.sessionCloseCount == expectedSessions
+        statistics.connectCount == 0
+
+        where:
+        settings                       | expectedSessions
+        [:]                            | 1
+        ['hibernate.osiv.lazy': false] | 1
+        ['hibernate.osiv.lazy': true]  | 0
     }
 
     void "Test the OSIV interceptor is not registered for a non-web application registry"() {

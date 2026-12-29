@@ -236,8 +236,10 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
 
                 if (isWebApplication && osivEnabled && ClassUtils.isPresent('org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor')) {
                     ClassLoader cl = ClassUtils.getClassLoader()
+                    boolean lazyOsiv = config.getProperty('hibernate.osiv.lazy', Boolean, false)
                     openSessionInViewInterceptor(cl.loadClass('org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor')) {
                         hibernateDatastore = ref('hibernateDatastore')
+                        lazy = lazyOsiv
                     }
                 }
             }

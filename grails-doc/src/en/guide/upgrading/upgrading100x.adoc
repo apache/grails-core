@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 is in development. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
+Grails 10 is in development. Each change that an application has to act on is added to this guide and to the `grails-upgrade` agent skill with the pull request that makes it.
 
 [TIP]
 ====
@@ -80,7 +80,26 @@ Grails 9 added settings that keep the Grails 8 behavior by default, and its upgr
 
 The Grails 9 guide also announces that the web starter and `grails-web-boot` stop bringing `org.apache.grails:grails-xml` in Grails 10, and that `@Resource` then defaults to JSON only. An application that serves or reads XML declares the module itself.
 
-==== 3. HikariCP Is the Default Connection Pool
+==== 3. Open Hibernate Sessions on Demand (Optional)
+
+With Hibernate 7, Open Session in View (OSIV) still opens a session for each datasource at the start of request handling by default.
+If many requests use only some datasources or serve cached responses, you can defer opening each session until the request first needs it.
+
+[source,yaml]
+.application.yml
+----
+hibernate:
+    osiv:
+        lazy: true
+----
+
+An action and its view still share the same session for each datasource they use.
+Starting a transaction can open a session even if the transaction executes no SQL.
+With lazy opening, session setup and any errors it raises occur on first access.
+Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
+The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 4. HikariCP Is the Default Connection Pool
 
 An application that does not set `dataSource.type` now gets https://github.com/brettwooldridge/HikariCP[HikariCP] whenever it is on the classpath, as Spring Boot does.
 In Grails 9, Tomcat JDBC Pool was selected ahead of HikariCP when both were on the classpath.
@@ -105,7 +124,7 @@ To move to HikariCP instead, remove `org.apache.tomcat:tomcat-jdbc` and review t
 * `dataSource.jmxExport` only applies to Tomcat JDBC Pool. Use `properties.registerMbeans = true` with HikariCP.
 * Code that casts the data source to a Tomcat JDBC Pool class fails with a `ClassCastException`.
 
-==== 4. Load Events Are Published Only When Something Receives Them
+==== 5. Load Events Are Published Only When Something Receives Them
 
 With Hibernate 7, GORM publishes `PreLoadEvent` and `PostLoadEvent` for an entity only when its domain class has the matching load callback (`beforeLoad`, `onLoad` or `afterLoad`) or a listener in the application would receive the event.
 Listeners added at any time, including `@EventListener` methods, `ApplicationListener` beans and listeners added to the application context while it runs, receive the events of the entities loaded after they were added.
