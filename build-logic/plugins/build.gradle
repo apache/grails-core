@@ -43,6 +43,7 @@ dependencies {
     implementation "gradle.plugin.org.gradle.crypto:checksum:${gradleProperties.gradleChecksumPluginVersion}"
     implementation "org.cyclonedx:cyclonedx-gradle-plugin:${gradleProperties.gradleCycloneDxPluginVersion}"
     implementation "com.github.spotbugs.snom:spotbugs-gradle-plugin:${gradleProperties.spotbugsPluginVersion}"
+    implementation "info.solidsoft.gradle.pitest:gradle-pitest-plugin:${gradleProperties.pitestPluginVersion}"
     implementation "org.yaml:snakeyaml:${gradleProperties.snakeyamlVersion}"
     // GenerateAutoConfigurationImportsTask reads @AutoConfiguration out of class files rather than
     // loading them, so a class it cannot resolve can never be silently dropped from the imports file
@@ -77,6 +78,8 @@ tasks.named('test') {
     systemProperty 'grails.test.checkstyleVersion', gradleProperties.checkstyleVersion
     systemProperty 'grails.test.pmdVersion', gradleProperties.pmdVersion
     systemProperty 'grails.test.codenarcVersion', gradleProperties.codenarcVersion
+    systemProperty 'grails.test.pitestVersion', gradleProperties.pitestVersion
+    systemProperty 'grails.test.pitestJunit5PluginVersion', gradleProperties.pitestJunit5PluginVersion
     // ConfigurationMetadataPluginSpec compiles its fixtures against the versions the framework ships with
     systemProperty('fixture.groovy.version', bomDependencyVersions['groovy.version'])
     systemProperty('fixture.spring-boot.version', gradleBomDependencyVersions['spring-boot.version'])
@@ -112,6 +115,10 @@ gradlePlugin {
         register('grailsCodeStyle') {
             id = 'org.apache.grails.gradle.grails-code-style'
             implementationClass = 'org.apache.grails.buildsrc.GrailsCodeStylePlugin'
+        }
+        register('grailsPitest') {
+            id = 'org.apache.grails.gradle.grails-pitest'
+            implementationClass = 'org.apache.grails.buildsrc.GrailsPitestPlugin'
         }
         register('grailsCodeAnalysis') {
             id = 'org.apache.grails.gradle.grails-code-analysis'
