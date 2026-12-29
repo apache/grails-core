@@ -53,6 +53,14 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     }
 
     /**
+     * @param projectDirectory the directory of a candidate project
+     * @return {@code true} if the project has recorded its {@code compileStatic} options
+     */
+    static boolean hasRecordedOptions(File projectDirectory) {
+        recordedOptions(projectDirectory) != null
+    }
+
+    /**
      * Whether an opt-in applies to a class compiled with the given configuration: as its project recorded it, else as
      * the system property of that name says, which is how the build passes it to the compiler.
      */

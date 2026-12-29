@@ -20,6 +20,7 @@
 package grails.boot
 
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 import groovy.transform.CompileStatic
@@ -76,9 +77,13 @@ class GrailsApp extends SpringApplication {
      * runs are unaffected.
      */
     private static final String CLI_PID_FILE_PROPERTY = 'grails.cli.pid.file'
+    private static final List<String> PROJECT_SOURCE_ROOTS = ['grails-app', 'src/main/groovy', 'src/main/java'].asImmutable()
 
     private static boolean developmentModeActive = false
     private static DirectoryWatcher directoryWatcher
+
+    private final Set<Path> watchedProjectDirectories = ConcurrentHashMap.newKeySet()
+    private final ThreadLocal<Path> activeReloadLocation = new ThreadLocal<>()
 
     boolean enableBeanCreationProfiler = false
     ConfigurableEnvironment configuredEnvironment
@@ -296,7 +301,9 @@ class GrailsApp extends SpringApplication {
                 }
             }
 
+            watchedProjectDirectories.clear()
             for (dir in watchBaseDirectories) {
+                registerWatchedProjectDirectory(dir)
                 configureDirectoryWatcher(directoryWatcher, dir.absolutePath)
             }
 
@@ -405,46 +412,144 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
-        File appDir = findProjectDirectory(changedFile)
-        def baseFileLocation = appDir?.absolutePath ?: location
-        compilerConfig.setTargetDirectory(new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH))
-        println("File $changedFile changed, recompiling...")
-        if (changedFile.name.endsWith('.java')) {
-            if (JavaCompiler.isAvailable()) {
-                JavaCompiler.recompile(compilerConfig, changedFile)
-            } else {
-                log.error('Cannot recompile [{}], the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).', changedFile.name)
-            }
+        Path previousLocation = activeReloadLocation.get()
+        if (location) {
+            activeReloadLocation.set(normalizePath(new File(location)))
         } else {
-            compileGroovyFile(compilerConfig, changedFile)
+            activeReloadLocation.remove()
+        }
+        try {
+            File appDir = findProjectDirectory(changedFile)
+            def baseFileLocation = appDir?.absolutePath ?: location
+            compilerConfig.setTargetDirectory(new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH))
+            println("File $changedFile changed, recompiling...")
+            if (changedFile.name.endsWith('.java')) {
+                if (JavaCompiler.isAvailable()) {
+                    JavaCompiler.recompile(compilerConfig, changedFile)
+                } else {
+                    log.error('Cannot recompile [{}], the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).', changedFile.name)
+                }
+            } else {
+                compileGroovyFile(compilerConfig, changedFile)
+            }
+        } finally {
+            if (previousLocation == null) {
+                activeReloadLocation.remove()
+            } else {
+                activeReloadLocation.set(previousLocation)
+            }
+        }
+    }
+
+    private void registerWatchedProjectDirectory(File projectDirectory) {
+        if (projectDirectory != null) {
+            watchedProjectDirectories.add(normalizePath(projectDirectory))
         }
     }
 
     /**
      * The directory of the project, the application or an exploded plugin, a source file belongs to, or null.
-     * Walks up ancestor directories to find the nearest complete {@code grails-app} or {@code src/main/groovy}
-     * source root so parent directories with matching prefixes (such as {@code grails-apps}) are not matched.
+     * Prefers known watched project source roots so nested package directories matching source-root names
+     * (such as {@code package demo.src.main.groovy} under {@code grails-app/services}) do not shadow the
+     * owning project, and otherwise walks ancestor directories matching complete {@code grails-app} or
+     * {@code src/main/groovy} segments.
      */
-    private static File findProjectDirectory(File sourceFile) {
+    private File findProjectDirectory(File sourceFile) {
         if (sourceFile == null) {
             return null
         }
-        Path dir = sourceFile.toPath().toAbsolutePath().normalize().parent
+        Path normalizedFile = normalizePath(sourceFile)
+        File knownProject = findKnownProjectDirectory(normalizedFile)
+        if (knownProject != null) {
+            return knownProject
+        }
+
+        List<SourceRootCandidate> candidates = findSourceRootCandidates(normalizedFile)
+        if (candidates.isEmpty()) {
+            return null
+        }
+        if (candidates.size() == 1) {
+            return candidates.get(0).projectDir.toFile()
+        }
+
+        SourceRootCandidate corroborated = candidates.find { SourceRootCandidate candidate ->
+            isCorroboratedProjectDirectory(candidate)
+        }
+        if (corroborated != null) {
+            return corroborated.projectDir.toFile()
+        }
+
+        SourceRootCandidate nearestGrailsApp = candidates.find { SourceRootCandidate candidate ->
+            candidate.grailsAppRoot
+        }
+        if (nearestGrailsApp != null) {
+            return nearestGrailsApp.projectDir.toFile()
+        }
+
+        candidates.get(candidates.size() - 1).projectDir.toFile()
+    }
+
+    private File findKnownProjectDirectory(Path normalizedFile) {
+        Path bestProjectDir = null
+        int bestSourceRootDepth = -1
+
+        List<Path> knownProjects = new ArrayList<>(watchedProjectDirectories)
+        Path reloadLocation = activeReloadLocation.get()
+        if (reloadLocation != null) {
+            knownProjects.add(reloadLocation)
+        }
+
+        for (Path projectDir in knownProjects) {
+            for (String relativeRoot in PROJECT_SOURCE_ROOTS) {
+                Path sourceRoot = projectDir.resolve(relativeRoot).normalize()
+                if (normalizedFile.startsWith(sourceRoot) && normalizedFile != sourceRoot) {
+                    int depth = sourceRoot.nameCount
+                    if (depth > bestSourceRootDepth) {
+                        bestSourceRootDepth = depth
+                        bestProjectDir = projectDir
+                    }
+                }
+            }
+        }
+        bestProjectDir?.toFile()
+    }
+
+    private static List<SourceRootCandidate> findSourceRootCandidates(Path normalizedFile) {
+        List<SourceRootCandidate> candidates = []
+        Path dir = normalizedFile.parent
         while (dir != null) {
             String name = dir.fileName?.toString()
-            if (name == 'grails-app') {
-                return dir.parent?.toFile()
-            }
-            if (name == 'groovy') {
+            if (name == 'grails-app' && dir.parent != null) {
+                candidates.add(new SourceRootCandidate(dir.parent, true))
+            } else if (name == 'groovy') {
                 Path mainDir = dir.parent
                 Path srcDir = mainDir?.parent
-                if (mainDir?.fileName?.toString() == 'main' && srcDir?.fileName?.toString() == 'src') {
-                    return srcDir.parent?.toFile()
+                if (mainDir?.fileName?.toString() == 'main' && srcDir?.fileName?.toString() == 'src' && srcDir.parent != null) {
+                    candidates.add(new SourceRootCandidate(srcDir.parent, false))
                 }
             }
             dir = dir.parent
         }
-        null
+        candidates
+    }
+
+    private static boolean isCorroboratedProjectDirectory(SourceRootCandidate candidate) {
+        File dir = candidate.projectDir.toFile()
+        if (ProjectCompilerConfiguration.hasRecordedOptions(dir)) {
+            return true
+        }
+        if (new File(dir, 'build.gradle').file || new File(dir, 'build.gradle.kts').file) {
+            return true
+        }
+        !candidate.grailsAppRoot && new File(dir, 'grails-app').directory
+    }
+
+    private static Path normalizePath(File file) {
+        try {
+            return file.canonicalFile.toPath()
+        } catch (IOException ignored) {
+            return file.toPath().toAbsolutePath().normalize()
+        }
     }
 
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
@@ -487,6 +592,9 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void configureDirectoryWatcher(DirectoryWatcher directoryWatcher, String location) {
+        if (location) {
+            registerWatchedProjectDirectory(new File(location))
+        }
         directoryWatcher.addWatchDirectory(new File(location, 'grails-app'), ['groovy', 'java'])
         directoryWatcher.addWatchDirectory(new File(location, 'src/main/groovy'), ['groovy', 'java'])
         directoryWatcher.addWatchDirectory(new File(location, 'src/main/java'), ['groovy', 'java'])
@@ -529,5 +637,17 @@ class GrailsApp extends SpringApplication {
      */
     static ConfigurableApplicationContext run(Class<?>[] sources, String[] args) {
         new GrailsApp(sources).run(args)
+    }
+
+    @CompileStatic
+    private static final class SourceRootCandidate {
+
+        final Path projectDir
+        final boolean grailsAppRoot
+
+        SourceRootCandidate(Path projectDir, boolean grailsAppRoot) {
+            this.projectDir = projectDir
+            this.grailsAppRoot = grailsAppRoot
+        }
     }
 }

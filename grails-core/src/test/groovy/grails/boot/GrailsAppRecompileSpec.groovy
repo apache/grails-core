@@ -30,6 +30,7 @@ import spock.util.environment.RestoreSystemProperties
 import grails.util.BuildSettings
 import org.grails.compiler.injection.CompileStaticArtefactInjector
 import org.grails.compiler.injection.TraitInjectionUtils
+import org.grails.io.watch.DirectoryWatcher
 
 /**
  * Verifies how {@link GrailsApp} locates the owning project directory when recompiling changed
@@ -243,6 +244,214 @@ class GrailsAppRecompileSpec extends Specification {
         config.targetDirectory.canonicalFile == fallback.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
         Files.isRegularFile(fallback.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/Escaped.class'))
         !Files.exists(project.resolve(BuildSettings.BUILD_CLASSES_PATH))
+    }
+
+    void 'recompiling a service in package demo.src.main.groovy under #parentPath uses the project output directory and services opt-in'() {
+        given: 'a project with services = true and a service whose package path contains src/main/groovy'
+        recordServicesOptIn(tempDir.resolve('build'), tempDir, 'false')
+        Path project = Files.createDirectories(tempDir.resolve(parentPath))
+        recordServicesOptIn(project.resolve('build'), project, 'true')
+        Path fallback = Files.createDirectories(tempDir.resolve('fallback'))
+
+        Path validSource = writeSource(project.resolve('grails-app/services/demo/src/main/groovy/BookService.groovy'), '''
+            package demo.src.main.groovy
+
+            class BookService {
+                String title() {
+                    'ok'
+                }
+            }
+        ''')
+        Path brokenSource = writeSource(project.resolve('grails-app/services/demo/src/main/groovy/BrokenBookService.groovy'), '''
+            package demo.src.main.groovy
+
+            class BrokenBookService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        CompilerConfiguration validConfig = new CompilerConfiguration()
+
+        when: 'the valid service is recompiled'
+        new GrailsApp(Object).recompile(validSource.toFile(), validConfig, fallback.toString())
+
+        then: 'classes are written under the project build directory, not under the source tree'
+        validConfig.targetDirectory.canonicalFile == project.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(project.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/src/main/groovy/BookService.class'))
+        !Files.exists(project.resolve('grails-app/services/demo/build'))
+        !Files.exists(tempDir.resolve(BuildSettings.BUILD_CLASSES_PATH))
+        !Files.exists(fallback.resolve(BuildSettings.BUILD_CLASSES_PATH))
+
+        when: 'a service with a type error in the same package is recompiled'
+        new GrailsApp(Object).recompile(brokenSource.toFile(), new CompilerConfiguration(), fallback.toString())
+
+        then: 'the project recorded services = true opt-in is enforced'
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+
+        where:
+        parentPath << [
+                'shop',
+                'grails-apps/shop',
+                'grails-app/shop'
+        ]
+    }
+
+    void 'recompiling a service in package demo.src.main.groovy without recorded options still writes under the project root'() {
+        given: 'a project with no build directory or build.gradle yet'
+        Path project = Files.createDirectories(tempDir.resolve('shop'))
+        Path fallback = Files.createDirectories(tempDir.resolve('fallback'))
+        Path validSource = writeSource(project.resolve('grails-app/services/demo/src/main/groovy/BookService.groovy'), '''
+            package demo.src.main.groovy
+
+            class BookService {
+                String title() {
+                    'ok'
+                }
+            }
+        ''')
+        CompilerConfiguration config = new CompilerConfiguration()
+
+        when:
+        new GrailsApp(Object).recompile(validSource.toFile(), config, fallback.toString())
+
+        then:
+        config.targetDirectory.canonicalFile == project.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(project.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/src/main/groovy/BookService.class'))
+        !Files.exists(project.resolve('grails-app/services/demo/build'))
+    }
+
+    void 'recompiling a source in package demo.src.main.groovy under src/main/groovy targets the enclosing project'() {
+        given:
+        Path project = Files.createDirectories(tempDir.resolve('grails-apps/shop'))
+        recordServicesOptIn(project.resolve('build'), project, 'true')
+        Path fallback = Files.createDirectories(tempDir.resolve('fallback'))
+        Path validSource = writeSource(project.resolve('src/main/groovy/demo/src/main/groovy/BookHelper.groovy'), '''
+            package demo.src.main.groovy
+
+            class BookHelper {
+                String ok() {
+                    'ok'
+                }
+            }
+        ''')
+        Path brokenSource = writeSource(project.resolve('src/main/groovy/demo/src/main/groovy/BrokenBookHelperService.groovy'), '''
+            package demo.src.main.groovy
+
+            import grails.artefact.Artefact
+
+            @Artefact('Service')
+            class BrokenBookHelperService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        CompilerConfiguration validConfig = new CompilerConfiguration()
+
+        when:
+        new GrailsApp(Object).recompile(validSource.toFile(), validConfig, fallback.toString())
+
+        then:
+        validConfig.targetDirectory.canonicalFile == project.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(project.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/src/main/groovy/BookHelper.class'))
+        !Files.exists(project.resolve('src/main/groovy/demo/build'))
+
+        when:
+        new GrailsApp(Object).recompile(brokenSource.toFile(), new CompilerConfiguration(), fallback.toString())
+
+        then:
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+    }
+
+    void 'known watched project source roots disambiguate nested source-root names across app and exploded plugins'() {
+        given: 'an application and an exploded plugin registered with the directory watcher'
+        Path appProject = Files.createDirectories(tempDir.resolve('grails-apps/app'))
+        Path pluginProject = Files.createDirectories(tempDir.resolve('grails-apps/plugin'))
+        recordServicesOptIn(appProject.resolve('build'), appProject, 'false')
+        recordServicesOptIn(pluginProject.resolve('build'), pluginProject, 'true')
+
+        GrailsApp app = new GrailsApp(Object)
+        DirectoryWatcher watcher = new DirectoryWatcher()
+        app.configureDirectoryWatcher(watcher, appProject.toString())
+        app.configureDirectoryWatcher(watcher, pluginProject.toString())
+
+        Path pluginValid = writeSource(pluginProject.resolve('grails-app/services/demo/src/main/groovy/BookService.groovy'), '''
+            package demo.src.main.groovy
+
+            class BookService {
+                String ok() {
+                    'ok'
+                }
+            }
+        ''')
+        Path pluginBroken = writeSource(pluginProject.resolve('grails-app/services/demo/src/main/groovy/BrokenBookService.groovy'), '''
+            package demo.src.main.groovy
+
+            class BrokenBookService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        Path appMirrorSource = writeSource(appProject.resolve('src/main/groovy/demo/grails-app/BookHelper.groovy'), '''
+            class BookHelper {
+                String ok() {
+                    'ok'
+                }
+            }
+        ''')
+
+        CompilerConfiguration pluginConfig = new CompilerConfiguration()
+        CompilerConfiguration appConfig = new CompilerConfiguration()
+
+        when: 'a plugin service in package demo.src.main.groovy is recompiled with the app reload location'
+        app.recompile(pluginValid.toFile(), pluginConfig, appProject.toString())
+
+        then: 'the watched plugin root wins over the nested src/main/groovy package path'
+        pluginConfig.targetDirectory.canonicalFile == pluginProject.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(pluginProject.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/src/main/groovy/BookService.class'))
+        !Files.exists(pluginProject.resolve('grails-app/services/demo/build'))
+
+        when: 'a broken service in that plugin package is recompiled'
+        app.recompile(pluginBroken.toFile(), new CompilerConfiguration(), appProject.toString())
+
+        then: 'the plugin recorded services = true opt-in is applied'
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+
+        when: 'a source inside app/src/main/groovy has a nested directory named grails-app'
+        app.recompile(appMirrorSource.toFile(), appConfig, appProject.toString())
+
+        then: 'the watched app src/main/groovy source root owns it'
+        appConfig.targetDirectory.canonicalFile == appProject.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(appProject.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('BookHelper.class'))
+        !Files.exists(appProject.resolve('src/main/groovy/demo/build'))
+
+        when: 'a nested watched project is also registered under an outer watched project'
+        Path nestedPlugin = Files.createDirectories(appProject.resolve('grails-app/nested-plugin'))
+        recordServicesOptIn(nestedPlugin.resolve('build'), nestedPlugin, 'true')
+        app.configureDirectoryWatcher(watcher, nestedPlugin.toString())
+        Path nestedHelper = writeSource(nestedPlugin.resolve('src/main/groovy/demo/NestedPluginHelper.groovy'), '''
+            package demo
+
+            class NestedPluginHelper {
+                String ok() {
+                    'ok'
+                }
+            }
+        ''')
+        CompilerConfiguration nestedConfig = new CompilerConfiguration()
+        app.recompile(nestedHelper.toFile(), nestedConfig, appProject.toString())
+
+        then: 'the deeper watched source root selects the nested plugin project'
+        nestedConfig.targetDirectory.canonicalFile == nestedPlugin.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(nestedPlugin.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/NestedPluginHelper.class'))
     }
 
     private static Path writeSource(Path path, String source) {
