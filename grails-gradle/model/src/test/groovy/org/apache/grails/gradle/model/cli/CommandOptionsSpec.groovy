@@ -85,6 +85,9 @@ class CommandOptionsSpec extends Specification {
         title                                    | changed                                       | why
         'is for another command'                 | [command: 'test-app']                         | 'is for the command test-app, which takes no declared options in this version of Grails (run-app does)'
         'names no command'                       | [command: 'Run App; rm -rf']                  | 'names no command that takes declared options (run-app)'
+        'has no command'                         | [command: null]                               | 'names no command that takes declared options (run-app)'
+        'has a number for a command'             | [command: 7]                                  | 'names no command that takes declared options (run-app)'
+        'has a number for a name'                | [name: 7]                                     | NAME
         'has its hyphens in its name'            | [name: '--query-tail']                        | NAME
         'has a name of one letter'               | [name: 'q']                                   | NAME
         'has an upper-case name'                 | [name: 'queryTail']                           | NAME
@@ -99,6 +102,8 @@ class CommandOptionsSpec extends Specification {
         'has a format in its description'        | [description: 'This is 100%n of the line']    | DESCRIPTION
         'has a description that is too long'     | [description: 'a' * 201]                      | DESCRIPTION
         'has a type there is none of'            | [type: 'integer-number']                      | 'has a type that is none of boolean, string'
+        'has no property'                        | [property: null]                              | PROPERTY
+        'has a list for a property'              | [property: ['demo.a', 'demo.b']]              | PROPERTY
         'has a property of one part'             | [property: 'debug']                           | PROPERTY
         'has a property with a space'            | [property: 'demo.enabled -Xmx99g']            | PROPERTY
         'has a property with an assignment'      | [property: 'demo.enabled=true']               | PROPERTY
@@ -153,6 +158,89 @@ class CommandOptionsSpec extends Specification {
         'have no format'          | '{"options":[]}'.bytes                                                      | 'are not of format 1, the one this version of Grails reads'
         'have no options'         | '{"format":1,"options":{}}'.bytes                                           | 'have no array of options'
         'are too large'           | ('{"format":1,"options":[]}' + ' ' * CommandOptions.MAX_BYTES).bytes        | 'have more than 32768 bytes or cannot be read'
+    }
+
+    def "an option that is not a JSON object is left out and named by its place, and the others are listed"() {
+        given:
+        File element = new File(dir, 'hostile')
+        File file = new File(element, WHERE)
+        file.parentFile.mkdirs()
+        file.text = '{"format":1,"options":[["run-app","query-tail"],' + StrictJson.write(TAIL) + ',"--trace"]}'
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.hostile:options:1.0', element)
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.commandOptions*.name == ['query-tail']
+        catalog.diagnostics == ["Option 1 that org.hostile:options:1.0 declares for a command (${WHERE}) is not used: it is not a JSON object.".toString(),
+                                "Option 3 that org.hostile:options:1.0 declares for a command (${WHERE}) is not used: it is not a JSON object.".toString()]
+    }
+
+    def "declarations of more bytes than a resource has are refused as a whole, also when they are read without the catalog"() {
+        when:
+        CommandOptions.read(('{"format":1,"options":[]}' + ' ' * CommandOptions.MAX_BYTES).getBytes('UTF-8'))
+
+        then:
+        CommandOptions.Refused refused = thrown()
+        refused.message == 'have more than 32768 bytes'
+
+        expect: 'as many bytes as a resource has are read'
+        CommandOptions.read(('{"format":1,"options":[]}' + ' ' * (CommandOptions.MAX_BYTES - 25)).getBytes('UTF-8')).options == []
+    }
+
+    def "nothing is the name, the property, the value or the description of an option"() {
+        expect:
+        !CommandOptions.isOptionName(null)
+        !CommandOptions.isProperty(null)
+        !CommandOptions.isValue(null)
+        !CommandOptions.isDescription(null)
+    }
+
+    @Unroll
+    def "two declarations say the same of an option only when every member is the same: #title"() {
+        given:
+        Map<String, String> one = [command: 'run-app', name: 'query-tail', description: 'Capture every statement.', type: 'boolean',
+                                   property: 'grails.gorm.queryTail.enabled', value: 'true']
+        Map<String, String> other = one + changed
+
+        expect:
+        declared(one).sameAs(declared(other)) == same
+        declared(other).sameAs(declared(one)) == same
+
+        where:
+        title                     | changed                                       || same
+        'all the same'            | [:]                                           || true
+        'another command'         | [command: 'test-app']                         || false
+        'another name'            | [name: 'query-log']                           || false
+        'another description'     | [description: 'Capture each statement.']      || false
+        'another type'            | [type: 'string', value: null]                 || false
+        'another property'        | [property: 'demo.tail']                       || false
+        'another value'           | [value: 'false']                              || false
+    }
+
+    def "of the plugins that declare a name otherwise, a line names three and counts the others"() {
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        ['a', 'b', 'c', 'd', 'e'].each { String jar ->
+            builder.add("org.example:${jar}:1.0".toString(), element(jar, [TAIL + [property: "demo.${jar}".toString()]]))
+        }
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        !catalog.containsKey('commandOptions')
+        catalog.diagnostics == ['The option run-app --query-tail is not used because more than one declares it, and not the same: ' +
+                                        'org.example:a:1.0, org.example:b:1.0, org.example:c:1.0 and 2 more.']
+
+        when: 'the application declares it as well'
+        builder.add(ToolCatalogBuilder.ORIGIN_APPLICATION, element('application', [TAIL]))
+        catalog = builder.build()
+
+        then:
+        catalog.commandOptions*.origin == ['application']
+        catalog.diagnostics == ['The option run-app --query-tail is as the application declares it: what org.example:a:1.0, org.example:b:1.0, ' +
+                                        'org.example:c:1.0 and 2 more declares for that name is not used.']
     }
 
     def "an element declares no more options than an element can, and a catalog lists no more than a catalog can"() {
@@ -254,6 +342,10 @@ class CommandOptionsSpec extends Specification {
             'at most 128 characters, that is not a property of the JVM, of the build, or one that says which environment, configuration, profiles or classes ' +
             'the application is started with'
     private static final String VALUE = 'sets a value that is not at most 64 letters, digits, dots, hyphens and underscores, as a string'
+
+    private static CommandOptions.Declared declared(Map<String, String> members) {
+        new CommandOptions.Declared(members.command, members.name, members.description, members.type, members.property, members.value)
+    }
 
     private File element(String name, List<Map> options) {
         File element = new File(dir, name)
