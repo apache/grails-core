@@ -35,7 +35,7 @@ class InstantJsonConverter implements JsonGenerator.Converter {
 
     @Override
     boolean handles(Class<?> type) {
-        Instant == type
+        type.is(Instant)
     }
 
     @Override

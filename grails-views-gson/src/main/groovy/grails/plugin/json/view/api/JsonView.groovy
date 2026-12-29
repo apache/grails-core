@@ -58,34 +58,59 @@ trait JsonView extends GrailsView {
      */
     StreamingJsonBuilder json
 
-    Collection<ParentInfo> parentData = []
+    Collection<ParentInfo> parentData = new ArrayList<>(0)
+
     /**
      * Overrides the default helper with new methods specific to JSON building
      */
-    private GrailsJsonViewHelper viewHelper = new DefaultGrailsJsonViewHelper(this)
+    private GrailsJsonViewHelper viewHelper
 
     /**
      * @return The default view helper
      */
     @Override
     GrailsJsonViewHelper getG() {
-        return viewHelper
+        if (this.viewHelper == null) {
+            this.viewHelper = new DefaultGrailsJsonViewHelper(this)
+        }
+        return this.viewHelper
     }
 
     /**
      * The HAL view helper
      */
-    HalViewHelper hal = new DefaultHalViewHelper(this, viewHelper)
+    HalViewHelper hal
+
+    HalViewHelper getHal() {
+        if (this.hal == null) {
+            this.hal = new DefaultHalViewHelper(this, getG())
+        }
+        return this.hal
+    }
 
     /**
      * The JSON API view helper
      */
-    JsonApiViewHelper jsonapi = new DefaultJsonApiViewHelper(this, viewHelper)
+    JsonApiViewHelper jsonapi
+
+    JsonApiViewHelper getJsonapi() {
+        if (this.jsonapi == null) {
+            this.jsonapi = new DefaultJsonApiViewHelper(this, getG())
+        }
+        return this.jsonapi
+    }
 
     /**
      * The template namespace
      */
-    TemplateRenderer tmpl = new TemplateRenderer(viewHelper)
+    TemplateRenderer tmpl
+
+    TemplateRenderer getTmpl() {
+        if (this.tmpl == null) {
+            this.tmpl = new TemplateRenderer(getG())
+        }
+        return this.tmpl
+    }
 
     void setGenerator(JsonGenerator jsonGenerator) {
         this.generator = jsonGenerator

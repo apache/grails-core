@@ -32,6 +32,11 @@ import grails.views.api.http.Parameters
 @CompileStatic
 class EmptyParameters implements Parameters {
 
+    /**
+     * The instance that views without request parameters share
+     */
+    public static final Parameters INSTANCE = new EmptyParameters()
+
     @Override
     Set<String> keySet() {
         return Collections.emptySet()

@@ -55,5 +55,5 @@ trait HttpView extends View {
     /**
      * The parameters
      */
-    Parameters params = new EmptyParameters()
+    Parameters params = EmptyParameters.INSTANCE
 }

@@ -35,7 +35,7 @@ class OffsetTimeJsonConverter implements JsonGenerator.Converter {
 
     @Override
     boolean handles(Class<?> type) {
-        OffsetTime == type
+        type.is(OffsetTime)
     }
 
     @Override

@@ -113,12 +113,15 @@ trait GrailsView extends HttpView implements WriterProvider, WritableScript {
      */
     Config config
 
-    private GrailsViewHelper viewHelper = new DefaultGrailsViewHelper(this)
+    private GrailsViewHelper viewHelper
 
     /**
      * @return Obtain the view helper
      */
     GrailsViewHelper getG() {
+        if (this.viewHelper == null) {
+            this.viewHelper = new DefaultGrailsViewHelper(this)
+        }
         return this.viewHelper
     }
 

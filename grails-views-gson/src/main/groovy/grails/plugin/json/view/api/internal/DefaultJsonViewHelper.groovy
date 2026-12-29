@@ -57,6 +57,10 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
     public static final List<String> DEFAULT_VALIDATEABLE_EXCLUDES = DEFAULT_EXCLUDES + ['errors']
     public static final List<String> DEFAULT_GORM_EXCLUDES = DEFAULT_VALIDATEABLE_EXCLUDES + ['version', 'attached', 'dirty']
 
+    private static final IncludeExcludeSupport<String> SIMPLE_SUPPORT = new SharedIncludeExcludeSupport(DEFAULT_EXCLUDES)
+    private static final IncludeExcludeSupport<String> VALIDATEABLE_SUPPORT = new SharedIncludeExcludeSupport(DEFAULT_VALIDATEABLE_EXCLUDES)
+    private static final IncludeExcludeSupport<String> GORM_SUPPORT = new SharedIncludeExcludeSupport(DEFAULT_GORM_EXCLUDES)
+
     /**
      * The expand parameter
      */
@@ -67,11 +71,9 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
      */
     String ASSOCIATIONS = 'associations'
 
-    protected final Set<String> TO_STRING_TYPES = [
-            'org.bson.types.ObjectId'
-    ] as Set
+    protected static final Set<String> TO_STRING_TYPES = Collections.singleton('org.bson.types.ObjectId')
 
-    protected final JsonOutput.JsonWritable NULL_OUTPUT = new JsonOutput.JsonWritable() {
+    protected static final JsonOutput.JsonWritable NULL_OUTPUT = new JsonOutput.JsonWritable() {
         @Override
         Writer writeTo(Writer out) throws IOException {
             out.write(JsonOutput.NULL_VALUE)
@@ -79,9 +81,9 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
         }
     }
 
-    IncludeExcludeSupport<String> simpleIncludeExcludeSupport = new DefaultJsonViewIncludeExcludeSupport(null, DEFAULT_EXCLUDES)
-    IncludeExcludeSupport<String> validateableIncludeExcludeSupport = new DefaultJsonViewIncludeExcludeSupport(null, DEFAULT_VALIDATEABLE_EXCLUDES)
-    IncludeExcludeSupport<String> includeExcludeSupport = new DefaultJsonViewIncludeExcludeSupport(null, DEFAULT_GORM_EXCLUDES)
+    IncludeExcludeSupport<String> simpleIncludeExcludeSupport = SIMPLE_SUPPORT
+    IncludeExcludeSupport<String> validateableIncludeExcludeSupport = VALIDATEABLE_SUPPORT
+    IncludeExcludeSupport<String> includeExcludeSupport = GORM_SUPPORT
 
     List<String> getIncludes(Map arguments) {
         ViewUtils.getStringListFromMap(IncludeExcludeSupport.INCLUDES_PROPERTY, arguments, null)
@@ -286,6 +288,28 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
 
     groovy.json.JsonGenerator getGenerator() {
         ((JsonView) view).generator
+    }
+
+    /**
+     * The default includes and excludes, which all views share and which are therefore immutable. A view that needs
+     * others sets another instance on its helper.
+     */
+    @CompileStatic
+    private static class SharedIncludeExcludeSupport extends DefaultJsonViewIncludeExcludeSupport {
+
+        SharedIncludeExcludeSupport(List<String> defaultExcludes) {
+            super(null, Collections.unmodifiableList(new ArrayList<String>(defaultExcludes)))
+        }
+
+        @Override
+        void setDefaultIncludes(List<String> defaultIncludes) {
+            throw new UnsupportedOperationException('The default includes are shared by all JSON views')
+        }
+
+        @Override
+        void setDefaultExcludes(List<String> defaultExcludes) {
+            throw new UnsupportedOperationException('The default excludes are shared by all JSON views')
+        }
     }
 
 }

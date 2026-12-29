@@ -35,7 +35,7 @@ class ZonedDateTimeJsonConverter implements JsonGenerator.Converter {
 
     @Override
     boolean handles(Class<?> type) {
-        ZonedDateTime == type
+        type.is(ZonedDateTime)
     }
 
     @Override

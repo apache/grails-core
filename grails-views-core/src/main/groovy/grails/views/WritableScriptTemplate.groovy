@@ -19,6 +19,7 @@
 
 package grails.views
 
+import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -61,6 +62,11 @@ class WritableScriptTemplate implements Template {
     long lastModified = -1
 
     protected final Map<String, VariableSetter> modelSetters = [:]
+
+    /**
+     * Resolved on first use, since subclasses may instantiate template classes that have no default constructor
+     */
+    private Constructor<? extends GrailsView> templateConstructor
 
     WritableScriptTemplate(Class<? extends GrailsView> templateClass) {
         this(templateClass, null)
@@ -135,7 +141,10 @@ class WritableScriptTemplate implements Template {
     @Override
     Writable make(Map binding) {
 
-        WritableScript writableTemplate = templateClass.getDeclaredConstructor().newInstance()
+        if (templateConstructor == null) {
+            templateConstructor = templateClass.getDeclaredConstructor()
+        }
+        WritableScript writableTemplate = templateConstructor.newInstance()
         writableTemplate.viewTemplate = (GrailsViewTemplate) this
         writableTemplate.prettyPrint = prettyPrint
         if (!binding.isEmpty()) {
@@ -145,7 +154,7 @@ class WritableScriptTemplate implements Template {
                 if (value != null) {
                     VariableSetter setMethod = modelSetter.value
                     def expectedType = setMethod.type
-                    if (expectedType.isInstance(value) || value == null) {
+                    if (expectedType.isInstance(value)) {
                         setMethod.invoke(writableTemplate, value)
                     }
                     else {
