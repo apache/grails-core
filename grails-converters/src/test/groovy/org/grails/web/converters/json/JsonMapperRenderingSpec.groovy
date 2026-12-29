@@ -1032,6 +1032,31 @@ class JsonMapperRenderingSpec extends Specification {
         json.toString() == '{}'
     }
 
+    void "a JSON subclass overriding #override applies its filter with empty inherited maps when legacy is #legacy"() {
+        given:
+        initialize(['grails.converters.json.legacy': legacy])
+        def customer = new FilterCustomer(display: 'Ada', internalCode: 'C-42')
+        def rootConverter = factory(customer)
+        def nestedConverter = factory([customer: customer])
+        def controlRoot = new JSON(customer)
+        controlRoot.setExcludes(FilterCustomer, ['internalCode'])
+        def controlNested = new JSON([customer: customer])
+        controlNested.setExcludes(FilterCustomer, ['internalCode'])
+
+        expect:
+        rootConverter.toString() == '{"display":"Ada"}'
+        nestedConverter.toString() == '{"customer":{"display":"Ada"}}'
+        controlRoot.toString() == '{"display":"Ada"}'
+        controlNested.toString() == '{"customer":{"display":"Ada"}}'
+
+        where:
+        override      | legacy | factory
+        'getExcludes' | false  | { Object target -> new ExcludingCustomerJson(target) }
+        'getIncludes' | false  | { Object target -> new IncludingCustomerJson(target) }
+        'getExcludes' | true   | { Object target -> new ExcludingCustomerJson(target) }
+        'getIncludes' | true   | { Object target -> new IncludingCustomerJson(target) }
+    }
+
     void "the includes and excludes of the converter apply to the entries of a @JsonAnyGetter, as to the property it is"() {
         expect:
         written(['secrets'], null) == '{"name":"a"}'
@@ -1686,4 +1711,33 @@ class EqualLink {
 
 class NamedMapperBean {
     String firstName
+}
+
+class FilterCustomer {
+    String display
+    String internalCode
+}
+
+class ExcludingCustomerJson extends JSON {
+
+    ExcludingCustomerJson(Object target) {
+        super(target)
+    }
+
+    @Override
+    List<String> getExcludes(Class type) {
+        type == FilterCustomer ? ['internalCode'] : super.getExcludes(type)
+    }
+}
+
+class IncludingCustomerJson extends JSON {
+
+    IncludingCustomerJson(Object target) {
+        super(target)
+    }
+
+    @Override
+    List<String> getIncludes(Class type) {
+        type == FilterCustomer ? ['display'] : super.getIncludes(type)
+    }
 }

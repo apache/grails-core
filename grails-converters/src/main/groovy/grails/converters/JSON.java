@@ -427,7 +427,7 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
      * {@code render} and {@code respond} do.
      */
     private BiPredicate<String, String> propertyFilter(Object bean) {
-        if (includes.isEmpty() && excludes.isEmpty()) {
+        if (getClass() == JSON.class && includes.isEmpty() && excludes.isEmpty()) {
             return null;
         }
         BiPredicate<String, String> filter = pinnedFilters.get(bean);
