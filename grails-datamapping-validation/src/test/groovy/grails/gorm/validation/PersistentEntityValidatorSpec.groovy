@@ -187,6 +187,34 @@ class PersistentEntityValidatorSpec extends Specification {
         !author.dirtyPublisher.validateCalled
     }
 
+    def "toMany validation cascades to the dirty elements alone when the cascadeValidate option is set to dirty"() {
+        Publisher clean = new Publisher()
+        clean.trackChanges()
+        Publisher dirty = new Publisher()
+        Author author = new Author(name: 'Author', dirtyPublishers: [clean, dirty] as Set)
+        Errors errors = new ValidationErrors(author)
+
+        when:
+        authorValidator.validate(author, errors)
+
+        then:
+        !errors.hasErrors()
+        dirty.validateCalled
+        !clean.validateCalled
+    }
+
+    def "an object that is not an instance of the entity of the validator is refused"() {
+        when:
+        authorValidator.validate(candidate, new ValidationErrors(new Author()))
+
+        then:
+        IllegalArgumentException e = thrown()
+        e.message.contains(Author.name)
+
+        where:
+        candidate << [new Book(), null]
+    }
+
     void 'a plain entity reports its persistent and transient errors before cascading to its children'() {
         given:
         MappingContext context = new KeyValueMappingContext('test')
@@ -739,9 +767,10 @@ class Author {
     Set<Book> books
     Set<Book> defaultBooks
     Set<Book> noneBooks
+    Set<Publisher> dirtyPublishers
 
     static hasMany = [
-        books: Book, defaultBooks: Book, noneBooks: Book
+        books: Book, defaultBooks: Book, noneBooks: Book, dirtyPublishers: Publisher
     ]
 
     static constraints = {
@@ -761,6 +790,7 @@ class Author {
         ownedPublisher(cascadeValidate: 'owned') // Only cascade validation when owned (should not be validated since author doesn't own publisher)
         defaultPublisher(cascadeValidate: 'default') // Explicitly use the default cascade logic
         dirtyPublisher(cascadeValidate: 'dirty') // Only cascade validation if the object is dirty
+        dirtyPublishers(cascadeValidate: 'dirty') // Only cascade validation to the elements that are dirty
         nonePublisher(cascadeValidate: 'none') // Don't cascade validation at all
     }
 }

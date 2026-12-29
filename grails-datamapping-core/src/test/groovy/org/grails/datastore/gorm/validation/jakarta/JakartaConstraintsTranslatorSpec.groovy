@@ -32,12 +32,15 @@ import jakarta.validation.Payload
 import jakarta.validation.ReportAsSingleViolation
 import jakarta.validation.Validation
 import jakarta.validation.Validator
+import jakarta.validation.constraints.AssertFalse
 import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.DecimalMax
 import jakarta.validation.constraints.DecimalMin
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.Negative
+import jakarta.validation.constraints.NegativeOrZero
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.NotNull
@@ -45,6 +48,7 @@ import jakarta.validation.constraints.Null
 import jakarta.validation.constraints.Past
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Positive
+import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 
 import org.hibernate.validator.constraints.CompositionType
@@ -62,6 +66,7 @@ import spock.lang.Unroll
 
 import grails.gorm.validation.ConstrainedProperty
 import grails.gorm.validation.DefaultConstrainedProperty
+import org.grails.datastore.gorm.validation.constraints.factory.ConstraintFactory
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 
@@ -385,6 +390,109 @@ class JakartaConstraintsTranslatorSpec extends Specification {
         merged.plain.matches == '[a-z]+'
     }
 
+    void "the constraints on the emptiness, the sign and the truth of a property are described"() {
+        given:
+        Map<String, ConstrainedProperty> merged = translatorFor(BoundedProduct).translate([:], registry)
+
+        expect: "@NotEmpty requires a value with one character or element"
+        !merged.title.nullable
+        merged.title.minSize == 1
+        !merged.tags.nullable
+        merged.tags.minSize == 1
+
+        and: "a type without a size in GORM, such as a map, keeps the nullability alone"
+        !merged.attributes.nullable
+        merged.attributes.minSize == null
+
+        and: "a sign is a bound of a whole number"
+        merged.count.min == 1
+        merged.stock.min == 0
+        merged.debt.max == -1
+        merged.balance.max == 0L
+
+        and: "a strict sign is not a bound of a decimal number, which has no nearest value"
+        merged.rate.min == null
+        merged.loss.max == null
+
+        and: "@AssertFalse admits false alone"
+        merged.discontinued.inList == [false]
+    }
+
+    void "a decimal bound of a decimal property is described when it is inclusive"() {
+        given:
+        Map<String, ConstrainedProperty> merged = translatorFor(BoundedProduct).translate([:], registry)
+
+        expect:
+        merged.price.min == null
+        merged.price.max == 9.5G
+        merged.cost.max == null
+    }
+
+    @Unroll
+    void "a bound is converted to the #type.simpleName type of the property"() {
+        given:
+        Map<String, ConstrainedProperty> merged = translatorFor(BoundedProduct).translate([:], registry)
+
+        expect:
+        type.isInstance(merged[property].min)
+        type.isInstance(merged[property].max)
+        merged[property].min == 1
+        merged[property].max == 5
+
+        where:
+        property | type
+        'ratio'  | Double
+        'factor' | Float
+        'small'  | Short
+        'tiny'   | Byte
+        'big'    | BigInteger
+    }
+
+    void "a bound that does not fit in the type of the property, or of a property that is not a number, is left out"() {
+        given:
+        Map<String, ConstrainedProperty> merged = translatorFor(BoundedProduct).translate([:], registry)
+
+        expect: "1000 is not a byte"
+        merged.overflowing.min == (byte) 1
+        merged.overflowing.max == null
+
+        and: "the provider compares the number a string holds, GORM the string"
+        merged.numeric.min == null
+    }
+
+    void "a constraint GORM cannot build is left out, and the others are still described"() {
+        given: "a registry that builds every constraint but nullable"
+        ConstraintRegistry real = registry
+        ConstraintFactory failing = Stub(ConstraintFactory) {
+            supports(_) >> true
+            build(*_) >> { throw new IllegalStateException('cannot be built') }
+        }
+        ConstraintRegistry failingRegistry = Stub(ConstraintRegistry) {
+            findConstraintFactories(_ as String) >> { String name ->
+                name == ConstrainedProperty.NULLABLE_CONSTRAINT ? [failing] : real.findConstraintFactories(name)
+            }
+        }
+
+        and: "a block constraining the name with it"
+        DefaultConstrainedProperty name = constrained('name', String, [nullable: false, maxSize: 20])
+
+        when:
+        Map<String, ConstrainedProperty> merged = translator.translate([name: name], failingRegistry)
+
+        then: "neither the copy of the block nor the @NotNull of the property fails the translation"
+        !merged.name.hasAppliedConstraint(ConstrainedProperty.NULLABLE_CONSTRAINT)
+        merged.name.maxSize == 20
+        merged.name.minSize == 3
+    }
+
+    void "the groups of a sequence are the ones of the sequences it nests, each once, in the order they are first met"() {
+        expect:
+        JakartaConstraintsTranslator.sequenceGroupsOf(NestingSequence) == [Basics, ShippingChecks, OnReview]
+        JakartaConstraintsTranslator.isGroupSequence(NestingSequence)
+        !JakartaConstraintsTranslator.isGroupSequence(Basics)
+        !JakartaConstraintsTranslator.isGroupSequence(SequencedProduct)
+    }
+
     private static class PatternProduct {
         @Pattern(regexp = '[a-z]+', flags = [Pattern.Flag.CASE_INSENSITIVE, Pattern.Flag.COMMENTS]) String flagged
         @Pattern(regexp = '[a-z]+', flags = Pattern.Flag.CANON_EQ) String canonical
@@ -506,6 +614,32 @@ class SequenceInheritingProduct extends SequencedProductBase {
 class SequenceRedefiningProduct extends SequencedProductBase {
     @NotNull(groups = OnReview) String reviewer
     @Size(max = 5, groups = ShippingChecks) String code
+}
+
+@GroupSequence([Basics, ShippingSequence, OnReview, ShippingSequence, ShippingChecks])
+interface NestingSequence {}
+
+@SuppressWarnings('unused')
+class BoundedProduct {
+    @NotEmpty String title
+    @NotEmpty List<String> tags
+    @NotEmpty Map<String, String> attributes
+    @Positive Integer count
+    @PositiveOrZero Integer stock
+    @Negative Integer debt
+    @NegativeOrZero Long balance
+    @Positive BigDecimal rate
+    @Negative BigDecimal loss
+    @AssertFalse Boolean discontinued
+    @DecimalMin(value = '1.5', inclusive = false) @DecimalMax('9.5') BigDecimal price
+    @DecimalMax(value = '9.5', inclusive = false) BigDecimal cost
+    @Min(1L) @Max(5L) Double ratio
+    @Min(1L) @Max(5L) Float factor
+    @Min(1L) @Max(5L) Short small
+    @Min(1L) @Max(5L) Byte tiny
+    @Min(1L) @Max(5L) BigInteger big
+    @Min(1L) @Max(1000L) Byte overflowing
+    @Min(1L) String numeric
 }
 
 @SuppressWarnings('unused')

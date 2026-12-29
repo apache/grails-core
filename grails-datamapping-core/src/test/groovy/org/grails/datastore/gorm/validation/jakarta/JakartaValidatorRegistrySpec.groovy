@@ -998,6 +998,7 @@ class JakartaValidatorRegistrySpec extends Specification {
         registry.constraintValidatorFactory != null
         registry.parameterNameProvider != null
         registry.clockProvider != null
+        registry.unwrap(org.hibernate.validator.HibernateValidatorFactory) != null
     }
 
 }
