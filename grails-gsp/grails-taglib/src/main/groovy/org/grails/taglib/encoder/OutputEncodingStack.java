@@ -29,6 +29,8 @@ import org.grails.buffer.CodecPrintWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter.DestinationFactory;
 import org.grails.buffer.GrailsWrappedWriter;
+import org.grails.buffer.StreamCharBuffer;
+import org.grails.encoder.DefaultEncodingStateRegistry;
 import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
 import org.grails.encoder.EncodedAppenderWriterFactory;
@@ -389,6 +391,39 @@ public final class OutputEncodingStack {
 
     public OutputProxyWriter getTaglibWriter() {
         return taglibWriter;
+    }
+
+    /**
+     * Finds the buffer that output captured on this stack would be copied to unchanged if it was then written
+     * to the given writer. Such output can be written on the current level of the stack in the first place,
+     * without capturing it: it ends up in the same buffer, with the same encoding.
+     *
+     * <p>That holds when the writer is this stack's own, applies no encoder to the captured output, and writes
+     * to a buffer in memory. A buffer connected to the response is excluded, as writing to it can commit the
+     * response, which captured output does not do before it is complete. A stack that publishes its writer as
+     * the current writer of the request is excluded too, as output can bypass this stack through that one.</p>
+     *
+     * @param writer the writer the captured output would be written to
+     * @return the buffer, or {@code null} when the output has to be captured
+     * @since 10.0
+     */
+    public StreamCharBuffer findPassThroughBuffer(Writer writer) {
+        if (autoSync || stack.isEmpty()) {
+            return null;
+        }
+        StackEntry stackEntry = stack.peek();
+        Encoder encoder;
+        if (writer == taglibWriter) {
+            encoder = stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder;
+        } else if (writer == outWriter) {
+            encoder = stackEntry.outEncoder;
+        } else {
+            return null;
+        }
+        if (!DefaultEncodingStateRegistry.isNoneEncoder(encoder)) {
+            return null;
+        }
+        return StreamCharBuffer.findAppendTarget(stackEntry.unwrappedTarget);
     }
 
     public Encoder getOutEncoder() {

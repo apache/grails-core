@@ -336,25 +336,25 @@ class DefaultLinkGenerator implements LinkGenerator, PluginManagerAware {
     }
 
     /**
-     * Describes what a link built from the given attributes resolves to, for a cache of generated links to
+     * Appends what a link built from the given attributes resolves to, for a cache of generated links to
      * key on alongside the attributes themselves: the controller, namespace, action and HTTP method the
      * link targets, any of which can depend on the request it is generated in. Links that target a URI
      * rather than a controller resolve to nothing.
      */
     @PackageScope
-    String resolvedLinkKey(Map attrs) {
+    void appendResolvedLinkKey(StringBuilder key, Map attrs) {
         if (attrs.get(ATTRIBUTE_URI) != null || attrs.get(ATTRIBUTE_RELATIVE_URI) != null) {
-            return ''
+            return
         }
         def urlAttribute = attrs.get(ATTRIBUTE_URL)
         if (truthy(urlAttribute) && !(urlAttribute instanceof Map)) {
-            return ''
+            return
         }
         LinkTarget target = resolveLinkTarget(attrs, urlAttribute instanceof Map ? (Map) urlAttribute : attrs)
-        return new StringBuilder(96).append('target[controller:').append(target.controller)
+        key.append('target[controller:').append(target.controller)
                 .append(', namespace:').append(target.namespace)
                 .append(', action:').append(target.action)
-                .append(', method:').append(target.httpMethod).append(']').toString()
+                .append(', method:').append(target.httpMethod).append(']')
     }
 
     /**

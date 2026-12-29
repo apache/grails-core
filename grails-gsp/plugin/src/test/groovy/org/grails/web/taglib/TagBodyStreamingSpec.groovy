@@ -1,0 +1,205 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.web.taglib
+
+import org.springframework.web.context.request.RequestContextHolder
+import spock.lang.Specification
+
+import grails.artefact.Artefact
+import grails.testing.web.UrlMappingsUnitTest
+import org.grails.plugins.web.taglib.ApplicationTagLib
+import org.grails.plugins.web.taglib.FormTagLib
+import org.grails.taglib.encoder.OutputEncodingStack
+import org.grails.web.servlet.mvc.GrailsWebRequest
+
+/**
+ * The tags that write their body straight into their own output, on their own, where the page has to capture the
+ * body, and inside a tag that captures its own body, where it does not.
+ */
+class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<BodyStreamingUrlMappings> {
+
+    private static final String STATIC_PAGE = '<%@ page compileStatic="true" %>'
+
+    void setup() {
+        mockTagLibs(ApplicationTagLib, FormTagLib, BodyStreamingTagLib, ExtendedApplicationTagLib)
+    }
+
+    void 'g:#tag renders the same whether or not its body is captured: #description'() {
+        given:
+        def model = [value: '<"&>', nothing: null]
+
+        expect:
+        applyTemplate(template, model) == expected
+        applyTemplate("<b:capture>${template}</b:capture>", model) == expected
+        applyTemplate("<b:capture><b:capture>1${template}2</b:capture></b:capture>", model) == "1${expected}2"
+
+        and: 'a statically compiled page, which treats some expressions differently, does so either way'
+        applyTemplate("${STATIC_PAGE}<b:capture>${template}</b:capture>", model) == applyTemplate("${STATIC_PAGE}${template}", model)
+
+        where:
+        tag       | description                   | template                                                                                     || expected
+        'link'    | 'a text body'                 | '<g:link controller="book" action="list">Books</g:link>'                                     || '<a href="/book/list">Books</a>'
+        'link'    | 'no body'                     | '<g:link controller="book" action="list"/>'                                                  || '<a href="/book/list"></a>'
+        'link'    | 'an empty body'               | '<g:link controller="book" action="list"></g:link>'                                          || '<a href="/book/list"></a>'
+        'link'    | 'an expression that is null'  | '<g:link controller="book" action="list">${nothing}</g:link>'                                || '<a href="/book/list"></a>'
+        'link'    | 'markup and an expression'    | '<g:link controller="book" action="list"><i>${value}</i></g:link>'                           || '<a href="/book/list"><i>&lt;&quot;&amp;&gt;</i></a>'
+        'link'    | 'a raw expression'            | '<g:link controller="book" action="list">${raw(value)}</g:link>'                             || '<a href="/book/list"><"&></a>'
+        'link'    | 'a long body'                 | '<g:link controller="book" action="list">' + 'x' * 3000 + '${value}</g:link>'                || '<a href="/book/list">' + 'x' * 3000 + '&lt;&quot;&amp;&gt;</a>'
+        'link'    | 'a body closure'              | '${raw(g.link(controller: "book", action: "list") { "Click" })}'                              || '<a href="/book/list">Click</a>'
+        'link'    | 'a string body'               | '${raw(g.link(controller: "book", action: "list", "Click"))}'                                || '<a href="/book/list">Click</a>'
+        'link'    | 'its own codec'               | '<g:link controller="book" action="list" encodeAs="Raw"><i>${value}</i></g:link>'            || '<a href="/book/list" encodeAs="Raw"><i><"&></i></a>'
+        'withTag' | 'a nested tag'                | '<g:withTag name="p">a<g:withTag name="i">${value}</g:withTag>b</g:withTag>'                 || '<p>a<i>&lt;&quot;&amp;&gt;</i>b</p>'
+        'withTag' | 'a link'                      | '<g:withTag name="p"><g:link controller="book" action="list">x</g:link></g:withTag>'         || '<p><a href="/book/list">x</a></p>'
+        'form'    | 'markup and a field'          | '<g:form controller="book" action="list"><i>${value}</i><g:textField name="q"/></g:form>'    || '<form action="/book/list" method="post" ><i>&lt;&quot;&amp;&gt;</i><input type="text" name="q" value="" id="q" /></form>'
+        'withTag' | 'encoded markup'              | '<g:applyCodec staticPartsCodec="HTML"><g:withTag name="p"><i>${value}</g:withTag></g:applyCodec>' || '<p>&lt;i&gt;&lt;&quot;&amp;&gt;</p>'
+        'withTag' | 'output encoded as a whole'   | '<g:applyCodec taglibCodec="HTML"><g:withTag name="p"><i>${value}</g:withTag></g:applyCodec>'      || '&lt;p&gt;&lt;i&gt;&lt;&quot;&amp;&gt;&lt;/p&gt;'
+    }
+
+    void 'the body of g:#tag is written straight into the buffer that a page captures'() {
+        given: 'a page that prints which buffer the tag writes to, and which one its body does'
+        def template = "<b:target/>|${open}<b:target/>${close}"
+
+        when:
+        def (outer, inner) = targets(applyTemplate("<b:capture>${template}</b:capture>"))
+
+        then:
+        inner == outer
+
+        when: 'the tag writes to the response, which has to receive the body as a whole'
+        (outer, inner) = targets(applyTemplate(template))
+
+        then:
+        inner != outer
+
+        where:
+        tag       | open                                          | close
+        'link'    | '<g:link controller="book" action="list">'    | '</g:link>'
+        'withTag' | '<g:withTag name="p">'                        | '</g:withTag>'
+        'form'    | '<g:form controller="book" action="list">'    | '</g:form>'
+    }
+
+    void 'g:link writes #description'() {
+        given:
+        def model = [value: '<"&>', nothing: null]
+
+        expect:
+        applyTemplate(template, model) == expected
+        applyTemplate("<b:capture>${template}</b:capture>", model) == expected
+
+        where:
+        description                             | template                                                                                                     || expected
+        'attributes in their order'             | '<g:link title="t" controller="book" class="c" action="list" rel="r">x</g:link>'                              || '<a href="/book/list" title="t" class="c" rel="r">x</a>'
+        'attribute values encoded'              | '<g:link controller="book" action="list" title="${value}">x</g:link>'                                         || '<a href="/book/list" title="&lt;&quot;&amp;&gt;">x</a>'
+        'encoded attribute values once'         | '<g:link controller="book" action="list" title="${value.encodeAsHTML()}">x</g:link>'                          || '<a href="/book/list" title="&lt;&quot;&amp;&gt;">x</a>'
+        'an attribute built from text'          | '<g:link controller="book" action="list" title="a ${value}">x</g:link>'                                       || '<a href="/book/list" title="a &lt;&quot;&amp;&gt;">x</a>'
+        'other values as text'                  | '<g:link controller="book" action="list" tabindex="${1}" data-list="${[1, 2]}" data-on="${true}">x</g:link>'  || '<a href="/book/list" tabindex="1" data-list="[1, 2]" data-on="true">x</a>'
+        'an empty attribute for null'           | '<g:link controller="book" action="list" title="${nothing}">x</g:link>'                                       || '<a href="/book/list" title="">x</a>'
+        'elementId as the id, before the others' | '<g:link class="c" elementId="e" controller="book" action="list">x</g:link>'                                  || '<a href="/book/list" id="e" class="c">x</a>'
+        'the attributes in its params'          | '<g:link controller="book" action="list" params="${[q: 1, attrs: [class: value, rel: null]]}">x</g:link>'      || '<a href="/book/list?q=1" class="&lt;&quot;&amp;&gt;" rel="">x</a>'
+        'its own attributes before those'       | '<g:link title="t" controller="book" action="list" params="${[attrs: [class: \'c\']]}">x</g:link>'             || '<a href="/book/list" title="t" class="c">x</a>'
+        'the attributes of a named mapping'     | '<link:productDetail attrs="[class: \'c\']" productName="scotch">x</link:productDetail>'                      || '<a href="/showProduct/scotch" class="c">x</a>'
+        'the event as a parameter'              | '<g:link controller="book" action="list" event="buy" params="${[q: 1]}">x</g:link>'                           || '<a href="/book/list?q=1&amp;_eventId=buy">x</a>'
+    }
+
+    void 'g:createLink adds parameters for an event only'() {
+        given:
+        def params = [q: 1]
+
+        expect: 'the parameters it was given are as they were'
+        applyTemplate('${raw(g.createLink(controller: "book", action: "list", params: p))}', [p: params]) == '/book/list?q=1'
+        params == [q: 1]
+
+        and:
+        applyTemplate('<g:createLink controller="book" action="list" event="buy"/>') == '/book/list?_eventId=buy'
+        applyTemplate('<g:createLink url="${[controller: \'book\', action: \'list\', event: \'buy\']}"/>') == '/book/list?_eventId=buy'
+    }
+
+    void 'g:createLink has the response add the session id when that is enabled'() {
+        given:
+        def tagLib = applicationContext.getBean(ApplicationTagLib.name, ApplicationTagLib)
+        tagLib.useJsessionId = true
+        RequestContextHolder.setRequestAttributes(new GrailsWebRequest(request, new JsessionIdMockHttpServletResponse(), servletContext))
+
+        expect:
+        tagLib.createLink(controller: 'book', action: 'list') == '/book/list;jsessionid=test'
+
+        cleanup:
+        tagLib.useJsessionId = false
+        RequestContextHolder.setRequestAttributes(webRequest)
+    }
+
+    void 'a tag library that extends ApplicationTagLib renders its links'() {
+        expect:
+        applyTemplate('<ext:link controller="book" action="list" title="t">x</ext:link>') == '<a href="/extended/book/list" title="t">x</a>'
+    }
+
+    void 'attrsToString encodes the values, and leaves out those that are null'() {
+        expect:
+        ApplicationTagLib.attrsToString(attrs) == expected
+
+        where:
+        attrs                                       || expected
+        [title: '<"&>', none: null, tabindex: 1]    || ' title="&lt;&quot;&amp;&gt;" tabindex="1"'
+        [title: "a ${1}"]                           || ' title="a 1"'
+        [:]                                         || ''
+        null                                        || ''
+    }
+
+    private static List<String> targets(String output) {
+        output.findAll(/#\d+/)
+    }
+}
+
+@Artefact('TagLib')
+class BodyStreamingTagLib {
+
+    static namespace = 'b'
+
+    Closure capture = { attrs, body ->
+        out << body()
+    }
+
+    Closure target = { attrs ->
+        out << '#' << System.identityHashCode(OutputEncodingStack.currentStack().currentOriginalWriter)
+    }
+}
+
+@Artefact('TagLib')
+class ExtendedApplicationTagLib extends ApplicationTagLib {
+
+    static namespace = 'ext'
+
+    @Override
+    def createLink(Map attrs) {
+        "/extended${super.createLink(attrs)}"
+    }
+}
+
+@Artefact('UrlMappings')
+class BodyStreamingUrlMappings {
+
+    static mappings = {
+        "/$controller/$action?/$id?"()
+
+        name productDetail: "/showProduct/$productName/$flavor?" {
+            controller = 'product'
+            action = 'show'
+        }
+    }
+}

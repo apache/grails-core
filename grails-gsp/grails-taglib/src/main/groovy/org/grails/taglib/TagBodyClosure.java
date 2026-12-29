@@ -18,6 +18,7 @@
  */
 package org.grails.taglib;
 
+import java.io.IOException;
 import java.io.Writer;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -28,6 +29,7 @@ import groovy.lang.Closure;
 
 import org.springframework.util.Assert;
 
+import org.grails.buffer.StreamCharBuffer;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputEncodingStack;
 
@@ -67,14 +69,50 @@ public class TagBodyClosure extends Closure {
 
     private Object captureClosureOutput(Object args, boolean hasArgument) {
         final GroovyPageTagWriter capturedOut = new GroovyPageTagWriter();
+        try {
+            pushCapturedOut(capturedOut);
+
+            Object bodyResult = executeInBinding(args, hasArgument);
+
+            if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
+                return bodyResult;
+            }
+            return capturedOut.getBuffer();
+        }
+        finally {
+            popCapturedOut();
+        }
+    }
+
+    /**
+     * Writes the body to a tag's output. The result is that of {@code out << body()}, but the output of the
+     * body is not captured and then copied when the body can write it to the same place itself.
+     *
+     * @param out the writer to write the body to, usually the {@code out} of the tag the body belongs to
+     * @throws IOException when the writer throws it
+     * @since 10.0
+     */
+    public void writeTo(Writer out) throws IOException {
+        OutputEncodingStack outputStack = OutputEncodingStack.currentStack(outputContext, false);
+        StreamCharBuffer buffer = outputStack != null ? outputStack.findPassThroughBuffer(out) : null;
+        if (buffer == null) {
+            TagOutput.writeResult(out, captureClosureOutput(null, false));
+            return;
+        }
+
+        StreamCharBuffer.ContentMark mark = buffer.markContent();
+        Object bodyResult = executeInBinding(null, false);
+        // A body that writes nothing can return its output instead, as in link(action: 'show') { 'Show' }
+        if (bodyResult != null && !(bodyResult instanceof Writer) && !buffer.hasContentSince(mark)) {
+            TagOutput.writeResult(out, bodyResult);
+        }
+    }
+
+    private Object executeInBinding(Object args, boolean hasArgument) {
         Binding currentBinding = outputContext.getBinding();
         Map<String, Object> savedVariablesMap = null;
         Object originalIt = null;
         try {
-            pushCapturedOut(capturedOut);
-
-            Object bodyResult;
-
             if (currentBinding != null) {
                 if (hasArgument) {
                     originalIt = saveItVariable(currentBinding, args);
@@ -104,12 +142,7 @@ public class TagBodyClosure extends Closure {
                     savedVariablesMap = addAndSaveVariables(currentBinding, (Map) args);
                 }
             }
-            bodyResult = executeClosure(args);
-
-            if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
-                return bodyResult;
-            }
-            return capturedOut.getBuffer();
+            return executeClosure(args);
         }
         finally {
             if (currentBinding != null) {
@@ -118,7 +151,6 @@ public class TagBodyClosure extends Closure {
                     restoreItVariable(currentBinding, originalIt);
                 }
             }
-            popCapturedOut();
         }
     }
 

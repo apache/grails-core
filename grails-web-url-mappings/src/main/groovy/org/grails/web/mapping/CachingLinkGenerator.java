@@ -18,12 +18,16 @@
  */
 package org.grails.web.mapping;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Map;
 
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+
+import org.springframework.util.ReflectionUtils;
 
 import grails.util.GrailsMetaClassUtils;
 import grails.web.mapping.LinkGenerator;
@@ -51,7 +55,29 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
     private static final String KEY_VALUE_SEPARATOR = ":";
     private static final String THIS_MAP = "(this Map)";
 
+    private static final int KEY_CAPACITY = 256;
+
+    /**
+     * The {@code ident()} method that domain classes have, or {@code null} for a class without one that can be
+     * called directly.
+     */
+    private static final ClassValue<Method> IDENT_METHOD = new ClassValue<>() {
+        @Override
+        protected Method computeValue(Class<?> type) {
+            try {
+                Method method = type.getMethod("ident");
+                return Modifier.isPublic(method.getDeclaringClass().getModifiers()) ? method : null;
+            } catch (NoSuchMethodException e) {
+                return null;
+            }
+        }
+    };
+
     private Cache<String, Object> linkCache;
+
+    /** Whether a subclass renders the keys itself, so that its {@link #makeKey} has to be called for each. */
+    private final boolean makeKeyOverridden = ReflectionUtils.findMethod(getClass(), "makeKey", String.class, Map.class)
+            .getDeclaringClass() != CachingLinkGenerator.class;
 
     public CachingLinkGenerator(String serverBaseURL, String contextPath) {
         super(serverBaseURL, contextPath);
@@ -70,7 +96,8 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
         }
 
         // The encoding decides how the link's parameters are escaped, so a link is cached per encoding.
-        final String key = linkKey(attrs) + "encoding[" + encoding + "]";
+        final String key = appendLinkKey(new StringBuilder(KEY_CAPACITY), attrs)
+                .append("encoding[").append(encoding).append(CLOSING_BRACKET).toString();
         Object resourceLink = linkCache.getIfPresent(key);
         if (resourceLink == null) {
             resourceLink = super.link(attrs, encoding);
@@ -86,7 +113,17 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
      * {@code AssetSupportingCachingLinkGenerator} does, still keys each link on it.
      */
     String linkKey(Map attrs) {
-        return makeKey(LINK_PREFIX, attrs) + resolvedLinkKey(attrs);
+        return appendLinkKey(new StringBuilder(KEY_CAPACITY), attrs).toString();
+    }
+
+    private StringBuilder appendLinkKey(StringBuilder key, Map attrs) {
+        if (makeKeyOverridden) {
+            key.append(makeKey(LINK_PREFIX, attrs));
+        } else {
+            appendKey(key, LINK_PREFIX, attrs);
+        }
+        appendResolvedLinkKey(key, attrs);
+        return key;
     }
 
     protected boolean isCacheable(Map attrs) {
@@ -130,7 +167,12 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
     protected String getCacheKeyValueForResource(Object o) {
         StringBuilder builder = new StringBuilder(o.getClass().getName());
         builder.append("->");
-        Object idValue = GrailsMetaClassUtils.invokeMethodIfExists(o, "ident", new Object[0]);
+        Object idValue = null;
+        if (!(o instanceof CharSequence) && !(o instanceof Class)) {
+            Method ident = IDENT_METHOD.get(o.getClass());
+            idValue = ident != null ? ReflectionUtils.invokeMethod(ident, o) :
+                    GrailsMetaClassUtils.invokeMethodIfExists(o, "ident");
+        }
         if (idValue != null) {
             builder.append(idValue.toString());
         } else {
@@ -153,6 +195,12 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
               .append(KEY_VALUE_SEPARATOR);
         if (value == map) {
             buffer.append(THIS_MAP);
+        } else if (value instanceof String) {
+            buffer.append((String) value);
+        } else if (value instanceof Long || value instanceof Integer) {
+            buffer.append(((Number) value).longValue());
+        } else if (value instanceof Boolean) {
+            buffer.append(((Boolean) value).booleanValue());
         } else {
             buffer.append(DefaultGroovyMethods.toString(value));
         }
@@ -170,7 +218,12 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
     }
 
     protected String makeKey(String prefix, Map attrs) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(KEY_CAPACITY);
+        appendKey(sb, prefix, attrs);
+        return sb.toString();
+    }
+
+    private void appendKey(StringBuilder sb, String prefix, Map attrs) {
         sb.append(prefix);
         if (getConfiguredServerBaseURL() == null && isAbsolute(attrs)) {
             if (attrs.get(ATTRIBUTE_BASE) != null) {
@@ -183,7 +236,6 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
             }
         }
         appendMapKey(sb, attrs);
-        return sb.toString();
     }
 
     private Cache<String, Object> createDefaultCache() {

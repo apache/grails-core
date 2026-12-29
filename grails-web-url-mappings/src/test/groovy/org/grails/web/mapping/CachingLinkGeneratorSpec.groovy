@@ -19,6 +19,8 @@
 
 package org.grails.web.mapping
 
+import groovy.transform.PackageScope
+
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.util.GrailsWebMockUtil
@@ -161,6 +163,130 @@ class CachingLinkGeneratorSpec extends Specification {
         fromBook == '/book/create'
     }
 
+    void "the key renders a value of each type as its text"() {
+        expect:
+        linkGenerator.linkKey([controller: 'book', action: 'show', id: value]) ==
+                "link[controller:book, action:show, id:${rendered}]target[controller:book, namespace:null, action:show, method:*]"
+
+        where:
+        value                     || rendered
+        'text'                    || 'text'
+        "text ${1}"               || 'text 1'
+        1                         || '1'
+        -1L                       || '-1'
+        1.50G                     || '1.50'
+        1.5d                      || '1.5'
+        true                      || 'true'
+        'c' as char               || 'c'
+        [1, 'two', null]          || '[1, two, null]'
+        [q: 'x', nested: [a: 1]]  || '[q:x, nested:[a:1]]'
+        [1, 2] as int[]           || '[1, 2]'
+        [q: null]                 || '[q:null]'
+    }
+
+    void "the key leaves out attributes that are null"() {
+        expect:
+        linkGenerator.linkKey([controller: 'book', action: 'show', id: null, params: [:]]) ==
+                'link[controller:book, action:show, params:[:]]target[controller:book, namespace:null, action:show, method:*]'
+    }
+
+    void "the key of a link to a URI holds no target"() {
+        expect:
+        linkGenerator.linkKey([uri: '/books']) == 'link[uri:/books]'
+        linkGenerator.linkKey([url: 'https://example.org']) == 'link[url:https://example.org]'
+    }
+
+    void "the key identifies a resource by its ident, and otherwise by its text"() {
+        expect:
+        linkGenerator.linkKey([resource: resource, action: 'show']).startsWith("link[resource:${rendered}, action:show]")
+
+        where:
+        resource                        || rendered
+        new Resource(id: 5)             || "${Resource.name}->5"
+        new Resource()                  || "${Resource.name}->widget"
+        new ResourceSubclass(id: 5)     || "${ResourceSubclass.name}->5"
+        new HiddenResource()            || "${HiddenResource.name}->7"
+        new UnidentifiedResource()      || "${UnidentifiedResource.name}->unidentified"
+        'widget'                        || 'java.lang.String->widget'
+        Resource                        || "java.lang.Class->class ${Resource.name}"
+    }
+
+    void "links to two instances of a resource are cached apart"() {
+        given:
+        def generator = configured(new CachingLinkGenerator('http://localhost', ''))
+
+        expect:
+        generator.link(resource: 'book', action: 'show', id: 1) == '/book/show/1'
+        generator.link(resource: 'book', action: 'show', id: 2) == '/book/show/2'
+        generator.link(resource: 'book', action: 'show', id: 1) == '/book/show/1'
+    }
+
+    void "a subclass that adds to the key of the superclass has its links cached by it"() {
+        given: 'a generator whose key and links depend on a tenant'
+        def generator = (TenantLinkGenerator) configured(new TenantLinkGenerator('http://localhost', ''))
+
+        when:
+        generator.tenant = 'one'
+        def key = generator.linkKey(controller: 'book', action: 'list')
+        def one = generator.link(controller: 'book', action: 'list')
+        generator.tenant = 'two'
+        def two = generator.link(controller: 'book', action: 'list')
+
+        then:
+        key == 'link[controller:book, action:list]tenant:onetarget[controller:book, namespace:null, action:list, method:*]'
+        one == '/book/list'
+        two == '/book/list'
+        generator.renderedKeys == ['one', 'one', 'two']
+    }
+
+    void "a subclass that renders the values of the key itself is called for each"() {
+        given:
+        def generator = new UpperCaseKeyLinkGenerator('http://localhost')
+        generator.requestStateLookupStrategy = new DefaultRequestStateLookupStrategy(request)
+
+        expect:
+        generator.linkKey(controller: 'book', action: 'list') ==
+                'link[controller=BOOK, action=LIST]target[controller:book, namespace:null, action:list, method:*]'
+    }
+
+    private CachingLinkGenerator configured(CachingLinkGenerator generator) {
+        def ctx = new MockApplicationContext()
+        ctx.registerMockBean(GrailsApplication.APPLICATION_ID, new DefaultGrailsApplication())
+        generator.grailsUrlConverter = new CamelCaseUrlConverter()
+        generator.urlMappingsHolder = new DefaultUrlMappingsHolder(new DefaultUrlMappingEvaluator(ctx).evaluateMappings {
+            "/$controller/$action?/$id?"()
+        })
+        generator
+    }
+
+    static class TenantLinkGenerator extends CachingLinkGenerator {
+
+        String tenant
+        List<String> renderedKeys = []
+
+        TenantLinkGenerator(String serverBaseURL, String contextPath) {
+            super(serverBaseURL, contextPath)
+        }
+
+        @Override
+        protected String makeKey(String prefix, Map attrs) {
+            renderedKeys << tenant
+            super.makeKey(prefix, attrs) + 'tenant:' + tenant
+        }
+    }
+
+    static class UpperCaseKeyLinkGenerator extends CachingLinkGenerator {
+
+        UpperCaseKeyLinkGenerator(String serverBaseURL) {
+            super(serverBaseURL)
+        }
+
+        @Override
+        protected void appendKeyValue(StringBuilder buffer, Map map, Object key, Object value) {
+            buffer.append(key).append('=').append(value.toString().toUpperCase())
+        }
+    }
+
     class MyCachingLinkGenerator extends CachingLinkGenerator {
         public MyCachingLinkGenerator(String serverBaseURL) {
             super(serverBaseURL)
@@ -184,7 +310,7 @@ class CachingLinkGeneratorSpec extends Specification {
         }
     }
 
-    class Resource {
+    static class Resource {
         Long id
 
         Long ident() {
@@ -193,6 +319,25 @@ class CachingLinkGeneratorSpec extends Specification {
 
         String toString() {
             'widget'
+        }
+    }
+
+    static class ResourceSubclass extends Resource {
+    }
+
+    // Not a public class, so that its method cannot be called directly
+    @PackageScope
+    static class HiddenResource {
+
+        Long ident() {
+            7
+        }
+    }
+
+    static class UnidentifiedResource {
+
+        String toString() {
+            'unidentified'
         }
     }
 }

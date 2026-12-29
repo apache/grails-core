@@ -54,6 +54,7 @@ import org.grails.encoder.AbstractEncodedAppender;
 import org.grails.encoder.ChainedEncoders;
 import org.grails.encoder.CodecIdentifier;
 import org.grails.encoder.DefaultCodecIdentifier;
+import org.grails.encoder.DefaultEncodingStateRegistry;
 import org.grails.encoder.Encodeable;
 import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
@@ -886,6 +887,82 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             }
         }
         return false;
+    }
+
+    /**
+     * Finds the buffer that everything written to a writer is appended to unchanged. That is the buffer the
+     * writer belongs to, reached directly or through a writer that applies no encoder.
+     *
+     * @param target the writer
+     * @return the buffer, or {@code null} when the writer belongs to none, when it encodes what is written to
+     *         it, or when the buffer is connected to another writer and so does not keep its content
+     * @since 10.0
+     */
+    public static StreamCharBuffer findAppendTarget(Writer target) {
+        StreamCharBufferWriter bufferWriter = null;
+        if (target instanceof StreamCharBufferWriter) {
+            bufferWriter = (StreamCharBufferWriter) target;
+        }
+        else if (target != null && target.getClass() == EncodedAppenderWriter.class) {
+            EncodedAppenderWriter appenderWriter = (EncodedAppenderWriter) target;
+            EncodedAppender appender = appenderWriter.getEncodedAppender();
+            if (appender instanceof StreamCharBufferEncodedAppender && !appender.isIgnoreEncodingState() &&
+                    DefaultEncodingStateRegistry.isNoneEncoder(appenderWriter.getEncoder())) {
+                bufferWriter = ((StreamCharBufferEncodedAppender) appender).getWriter();
+            }
+        }
+        if (bufferWriter == null || bufferWriter.getBuffer().isConnectedMode()) {
+            return null;
+        }
+        return bufferWriter.getBuffer();
+    }
+
+    /**
+     * Marks the end of the content appended so far, for {@link #hasContentSince} to tell whether any was
+     * appended after it. The buffer must not be connected to another writer, as that empties it.
+     *
+     * @return the mark
+     * @since 10.0
+     */
+    public ContentMark markContent() {
+        return new ContentMark(lastChunk, totalCharsInList + allocBuffer.charsUsed());
+    }
+
+    /**
+     * @param mark a mark taken from this buffer, which has not been reset or emptied since
+     * @return whether any character was appended after the mark; as for {@link #isEmpty()}, writing an empty
+     *         value or an empty buffer does not count
+     * @since 10.0
+     */
+    public boolean hasContentSince(ContentMark mark) {
+        if (totalCharsInList + allocBuffer.charsUsed() > mark.charCount) {
+            return true;
+        }
+        // The characters of appended buffers are not in the count, as those buffers can still change.
+        AbstractChunk chunk = mark.lastChunk != null ? mark.lastChunk.next : firstChunk;
+        while (chunk != null) {
+            if (chunk instanceof StreamCharBufferSubChunk && ((StreamCharBufferSubChunk) chunk).getSourceBuffer().isNotEmpty()) {
+                return true;
+            }
+            chunk = chunk.next;
+        }
+        return false;
+    }
+
+    /**
+     * A position in the content of a buffer.
+     *
+     * @see #markContent()
+     * @since 10.0
+     */
+    public static final class ContentMark {
+        private final AbstractChunk lastChunk;
+        private final int charCount;
+
+        private ContentMark(AbstractChunk lastChunk, int charCount) {
+            this.lastChunk = lastChunk;
+            this.charCount = charCount;
+        }
     }
 
     boolean isSizeLarger(int minSize) {

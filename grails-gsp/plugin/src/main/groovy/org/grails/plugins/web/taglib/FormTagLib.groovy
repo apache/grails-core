@@ -547,7 +547,7 @@ class FormTagLib implements ApplicationContextAware, InitializingBean, TagLibrar
         }
 
         // output the body
-        writer << body()
+        TagOutput.writeBody(writer, body)
 
         //Write RequestDataValueProcessor hidden fields if necessary
         if (requestDataValueProcessor != null) {
