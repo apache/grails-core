@@ -48,6 +48,8 @@ JAVA_HOME=/path/to/jdk-21 ./gradlew --no-daemon :grails-test-examples-benchmarks
 
 Add allocation profiling with `-Pjmh.profilers=gc`, which populates the `gc.alloc.rate.norm`
 (bytes per operation) metric the CI report shows as an advisory column.
+An increase above both 16 B/op and 5% is a candidate for investigation.
+When the baseline is zero, the report shows the absolute change and applies only the 16 B/op threshold.
 
 == Comparing results locally
 
@@ -147,7 +149,10 @@ Benchmarks are grouped by package, and the CI report aggregates per group:
 | `controllers` | Controller action invocation, the `redirect` and `render(template:)` response paths, and the per-request collection of controller URL mappings
 | `web` | Binding a `GrailsWebRequest`, building `params`, multipart discovery, Groovy request property access
 | `databinding` | Binding a map onto an object, with and without type conversion
-| `gsp` | GSP parsing (template text to generated Groovy source)
+| `gorm` | Hibernate 7 entity hydration, writes, flushes and queries against an in-memory H2 database
+| `gsp` | GSP parsing, compiled page rendering, HTML escaping, closure and method tags in a 25-item loop, and SiteMesh 3 decoration
+| `json` | `as JSON` rendering of a DTO, a domain instance and 25- and 100-element domain lists with the legacy and Jackson renderers
+| `dispatch` | Dirty tracking, validation error access and reset, and adapted and exact method handles for the same getter
 | `interceptors` | Interceptor URI match decisions, and the interceptor handler chain per request
 | `views` | JSON and markup view rendering
 | `ruler` | Pure-JDK probes used to detect an unstable CI runner
@@ -157,6 +162,19 @@ The `ruler` benchmarks touch no Grails or Groovy code. Because CI measures the b
 revisions on the *same* runner, a ruler that moves between the two halves of a run means the
 runner itself was unstable and the whole comparison is untrustworthy. They are excluded from
 verdicts and group summaries.
+
+`GormHydrationBenchmark` clears the session for each operation. The `rows` parameter selects
+1, 25 or 100 books. Each operation loads the entire set through individual `get` calls,
+a single `list()`, or a single HQL query with a normal or read-only session.
+Scores and allocations cover the whole set. `GormWriteFlushBenchmark` keeps one book managed
+for clean and dirty flushes and for the two query paths, so they reuse the entity.
+The insert path skips validation, clears the session before each save and rolls back every
+256 inserts to bound the size of the transaction.
+
+`GspRuntimeBenchmark` compiles the page and layout templates during setup. Each measured
+render writes to a fresh output buffer. The decoration case also renders the layout through
+the SiteMesh view resolver. `JsonSerializationBenchmark` configures the renderer explicitly
+for each trial, so a change to the framework default leaves both measurements comparable.
 
 == Known gap: validation
 
