@@ -63,6 +63,10 @@ public class GrailsFlashScope implements FlashScope {
 
     public void next() {
         current.clear();
+        // Nearly every request has nothing flashed, and then there is nothing to carry over
+        if (next.isEmpty()) {
+            return;
+        }
         current = new ConcurrentHashMap(next);
         next.clear();
         reassociateObjectsWithErrors(current);

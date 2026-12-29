@@ -286,7 +286,7 @@ abstract class AbstractGrailsControllerUrlMappings implements UrlMappings {
         // whether either has wildcard captures ($action/$controller/$namespace).
         // Same wildcard status: preserve URL matcher's original order (stable sort).
         // When validation is disabled, preserve original URL matcher order entirely.
-        if (validateWildcardMappings) {
+        if (validateWildcardMappings && matches.size() > 1) {
             matches.sort(true) { a, b ->
                 if (a.hasWildcardCaptures() == b.hasWildcardCaptures()) return 0
                 // Primary: more literal URL tokens wins
@@ -299,7 +299,7 @@ abstract class AbstractGrailsControllerUrlMappings implements UrlMappings {
                 0  // preserve original order
             }
         }
-        matches as UrlMappingInfo[]
+        matches.toArray(new UrlMappingInfo[0])
     }
 
     private static int literalTokenCount(UrlMappingInfo info) {

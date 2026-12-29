@@ -91,6 +91,8 @@ public class GrailsSecurityHeadersFilter extends OncePerRequestFilter {
 
     private static final String HTTPS = "https";
     private static final String FORWARDED = "Forwarded";
+    private static final String X_FORWARDED_PROTO = "X-Forwarded-Proto";
+    private static final String X_FORWARDED_SSL = "X-Forwarded-Ssl";
 
     private final GrailsSecurityHeadersProperties properties;
 
@@ -236,6 +238,11 @@ public class GrailsSecurityHeadersFilter extends OncePerRequestFilter {
     private static boolean isSecure(HttpServletRequest request) {
         if (request.isSecure()) {
             return true;
+        }
+        if (request.getHeader(FORWARDED) == null && request.getHeader(X_FORWARDED_PROTO) == null &&
+                request.getHeader(X_FORWARDED_SSL) == null) {
+            // Nothing forwards a scheme, so there is no reason to copy every request header to look for one
+            return HTTPS.equalsIgnoreCase(request.getScheme());
         }
         HttpHeaders headers = new ServletServerHttpRequest(request).getHeaders();
         try {

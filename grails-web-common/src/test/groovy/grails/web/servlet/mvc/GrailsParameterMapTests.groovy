@@ -552,6 +552,55 @@ class GrailsParameterMapTests {
     }
 
     @Test
+    void testChangingACloneLeavesTheOriginalAsItWas() {
+        mockRequest.addParameter("name", "Dierk Koenig")
+        mockRequest.addParameter("address.postCode", "345435")
+        theMap = new GrailsParameterMap(mockRequest)
+
+        GrailsParameterMap theClone = theMap.clone()
+        theClone.put("name", "Graeme Rocher")
+        theClone.put("added", "value")
+        theClone['address'].put("town", "Swindon")
+
+        assert theMap['name'] == "Dierk Koenig"
+        assert !theMap.containsKey("added")
+        assert !theMap['address'].containsKey("town")
+        assert theClone.request().is(mockRequest)
+    }
+
+    @Test
+    void testCloneOfAnEmptyMapCanBeWrittenToAndStaysSeparate() {
+        theMap = new GrailsParameterMap(mockRequest)
+
+        GrailsParameterMap theClone = theMap.clone()
+        theClone.put("book.title", "Making Java Groovy")
+
+        assert theMap.isEmpty()
+        assert theClone['book']['title'] == "Making Java Groovy"
+        assert theClone.getDate("missing") == null
+    }
+
+    @Test
+    void testAnAssembledDateIsForgottenWhenItsEntryIsReplacedOrRemoved() {
+        mockRequest.addParameter("foo", "date.struct")
+        mockRequest.addParameter("foo_year", "2007")
+        mockRequest.addParameter("bar", "date.struct")
+        mockRequest.addParameter("bar_year", "2008")
+        theMap = new GrailsParameterMap(mockRequest)
+
+        assert theMap.get("foo") == "date.struct"
+        assert theMap.getDate("foo") instanceof Date
+        assert theMap.getDate("bar") instanceof Date
+        assert theMap.get("foo") instanceof Date
+
+        theMap.put("foo", "replaced")
+        theMap.remove("bar")
+
+        assert theMap.get("foo") == "replaced"
+        assert theMap.get("bar") == null
+    }
+
+    @Test
     void testNestedKeyAutoGeneration() {
         def request = new MockHttpServletRequest()
         def params = new GrailsParameterMap(request)

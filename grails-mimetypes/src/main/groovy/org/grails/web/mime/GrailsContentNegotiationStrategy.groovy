@@ -301,6 +301,10 @@ class GrailsContentNegotiationStrategy {
         if (!useAcceptHeader) {
             return true
         }
+        if (disableForUserAgents.isEmpty()) {
+            // no user agent to look for, the default, so neither header is read
+            return false
+        }
         String userAgent = request.getHeader(HttpHeaders.USER_AGENT)
         boolean xhr = request.getHeader('X-Requested-With') == 'XMLHttpRequest'
         return !(useAcceptHeaderXhr && xhr) &&

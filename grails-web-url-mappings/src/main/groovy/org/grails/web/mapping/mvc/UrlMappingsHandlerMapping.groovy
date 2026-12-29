@@ -101,6 +101,8 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
     protected MimeTypeResolver mimeTypeResolver
     protected HandlerInterceptor[] webRequestHandlerInterceptors
 
+    private volatile VersionedMappings versionedMappings
+
     /**
      * The HTTP method to match URL mappings against.
      *
@@ -311,12 +313,43 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
 
     protected String findRequestedVersion(GrailsWebRequest currentRequest) {
         String version = currentRequest.getHeader(HttpHeaders.ACCEPT_VERSION)
-        if (!version && mimeTypeResolver) {
+        if (!version && mimeTypeResolver && resolvesMimeTypeWhileMatching(currentRequest)) {
             // none where the request accepts no configured type, as with grails.mime.negotiation.spring
             MimeType mimeType = mimeTypeResolver.resolveResponseMimeType(currentRequest)
             version = mimeType?.version
         }
         return version
+    }
+
+    /**
+     * Whether matching negotiates the response MIME type of the request, which reads its {@code Accept} header and
+     * builds its parameters. Its only use to matching is the version it may carry, which selects between mappings only
+     * where one declares a version, so otherwise it is left until something asks for it. A format the request names is
+     * still resolved here, ahead of the mapping adding parameters of its own, and so is every request with
+     * {@code grails.mime.negotiation.spring}.
+     */
+    private boolean resolvesMimeTypeWhileMatching(GrailsWebRequest webRequest) {
+        if (markHandledRequests || hasVersionedMappings()) {
+            return true
+        }
+        HttpServletRequest request = webRequest.request
+        return request.getAttribute(GrailsApplicationAttributes.RESPONSE_FORMAT) != null ||
+                WebUtils.readParameter(request, 'format') != null
+    }
+
+    private boolean hasVersionedMappings() {
+        UrlMapping[] mappings = urlMappingsHolder.urlMappings
+        if (mappings == null || mappings.length == 0) {
+            // nothing to tell from, as with a holder that does not expose its mappings
+            return true
+        }
+        // Mappings that are added or reloaded come as a new array
+        VersionedMappings known = versionedMappings
+        if (known == null || !known.mappings.is(mappings)) {
+            known = new VersionedMappings(mappings)
+            versionedMappings = known
+        }
+        return known.versioned
     }
 
     /**
@@ -407,5 +440,24 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
 
     void setGrailsCorsConfiguration(GrailsCorsConfiguration grailsCorsConfiguration) {
         this.corsConfigurations = grailsCorsConfiguration.corsConfigurations
+    }
+
+    private static final class VersionedMappings {
+
+        final UrlMapping[] mappings
+        final boolean versioned
+
+        VersionedMappings(UrlMapping[] mappings) {
+            this.mappings = mappings
+            boolean found = false
+            for (UrlMapping mapping : mappings) {
+                String version = mapping.version
+                if (version != null && version != UrlMapping.ANY_VERSION) {
+                    found = true
+                    break
+                }
+            }
+            this.versioned = found
+        }
     }
 }
