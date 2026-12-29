@@ -65,10 +65,11 @@ class SpringdocEndpointsFunctionalSpec extends Specification implements HttpClie
                 '#/components/schemas/ValidationErrors'
         shelf.components.schemas.ValidationErrors.get('properties').keySet() == ['count', 'problems'] as Set
 
-        and: 'the Grails endpoints answer a failed validation with the errors, under the name of their class'
-        shelf.paths['/books'].post.responses['422'].content['application/json'].schema.'$ref' ==
-                '#/components/schemas/grails.validation.ValidationErrors'
-        shelf.components.schemas['grails.validation.ValidationErrors'].get('properties').errors
+        and: 'the Grails endpoints answer a failed validation with a problem, which has a name of its own'
+        shelf.paths['/books'].post.responses['422'].content.keySet() == ['application/problem+json'] as Set
+        shelf.paths['/books'].post.responses['422'].content['application/problem+json'].schema.'$ref' ==
+                '#/components/schemas/ValidationProblem'
+        shelf.components.schemas.ValidationProblem.get('properties').errors
     }
 
     void 'a class springdoc described for one document is not taken for another class of its name in the next'() {

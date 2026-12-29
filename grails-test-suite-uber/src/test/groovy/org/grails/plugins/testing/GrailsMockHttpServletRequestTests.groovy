@@ -18,9 +18,16 @@
  */
 package org.grails.plugins.testing
 
+import java.nio.charset.StandardCharsets
+
+import tools.jackson.core.exc.StreamReadException
+
 import spock.lang.Specification
 
-import java.nio.charset.StandardCharsets
+import grails.core.DefaultGrailsApplication
+import org.grails.web.converters.configuration.ConvertersConfigurationHolder
+import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
+import org.grails.web.converters.exceptions.ConverterException
 
 /**
  * Test case for {@link org.grails.plugins.testing.GrailsMockHttpServletRequest}.
@@ -46,11 +53,29 @@ class GrailsMockHttpServletRequestTests extends Specification {
 
     static final String TEST_JSON_CONTENT = """\
     [
+        { "qty": 10, "name": "Orange", "type": "Fruit" },
+        { "qty": 6, "name": "Apple", "type": "Fruit" },
+        { "qty": 2, "name": "Chair", "type": "Furniture" }
+    ]
+    """.stripIndent()
+
+    static final String TEST_LENIENT_JSON_CONTENT = """\
+    [
         { qty: 10, name: "Orange", type: "Fruit" },
         { qty: 6, name: "Apple", type: "Fruit" },
         { qty: 2, name: "Chair", type: "Furniture" }
     ]
     """.stripIndent()
+
+    static final String TEST_TEXT_CONTENT = """\
+    First line
+    Second line
+    """.stripIndent()
+
+    void cleanup() {
+        // The settings of the JSON converter are static, so those a test sets would reach the next one
+        ConvertersConfigurationHolder.clear()
+    }
 
     void testGetXML() {
 
@@ -161,21 +186,61 @@ class GrailsMockHttpServletRequestTests extends Specification {
         0 == (Integer) request.JSON.size()
     }
 
-    void testGetJSONContentNotJson() {
+    void "testGetJSONContentNotJson: #description is rejected"() {
 
         given:
-        def content = """\
-        First line
-        Second line
-        """.stripIndent()
+        def request = new GrailsMockHttpServletRequest()
+        request.contentType = contentType
+        request.content = content.getBytes('UTF-8')
+
+        when:
+        request.JSON
+
+        then:
+        def e = thrown(ConverterException)
+        e.cause.cause instanceof StreamReadException
+
+        where:
+        description               | contentType                       | content
+        'plain text'              | 'text/plain; charset=UTF-8'       | TEST_TEXT_CONTENT
+        'JSON with unquoted keys' | 'text/json; charset=UTF-8'        | TEST_LENIENT_JSON_CONTENT
+        'truncated JSON'          | 'application/json; charset=UTF-8' | '[{"qty": 10'
+    }
+
+    void "testGetJSON with grails.converters.json.legacy accepts unquoted keys on repeated reads"() {
+
+        given:
+        useLegacyJson()
+        def request = new GrailsMockHttpServletRequest()
+
+        when:
+        request.contentType = 'text/json; charset=UTF-8'
+        request.content = TEST_LENIENT_JSON_CONTENT.getBytes('UTF-8')
+
+        then:
+        verifyJsonResult(request.JSON)
+        // Try again.
+        verifyJsonResult(request.JSON)
+    }
+
+    void "testGetJSONContentNotJson with grails.converters.json.legacy returns an empty result"() {
+
+        given:
+        useLegacyJson()
         def request = new GrailsMockHttpServletRequest()
 
         when:
         request.contentType = 'text/plain; charset=UTF-8'
-        request.content = content.getBytes('UTF-8')
+        request.content = TEST_TEXT_CONTENT.getBytes('UTF-8')
 
         then: 'should not contain JSON'
         request.JSON.isEmpty()
+    }
+
+    private static void useLegacyJson() {
+        def application = new DefaultGrailsApplication()
+        application.config.setAt('grails.converters.json.legacy', true)
+        new ConvertersConfigurationInitializer(grailsApplication: application).initialize()
     }
 
     void verifyXmlResult(xml) {
@@ -185,8 +250,8 @@ class GrailsMockHttpServletRequestTests extends Specification {
     }
 
     void verifyJsonResult(json) {
-        3 == json.size() as int
-        'Apple' == json[1].name as String
-        2 == json[2].qty as int
+        assert json.size() == 3
+        assert json[1].name == 'Apple'
+        assert json[2].qty == 2
     }
 }
