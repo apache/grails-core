@@ -39,14 +39,18 @@ class RequestmapFilterInvocationDefinition extends AbstractFilterInvocationDefin
             return
         }
 
-        try {
-            reset()
-            initialized = true
-        }
-        catch (RuntimeException e) {
-            log.warn("Exception initializing; this is ok if it's at startup and due " +
-                    'to GORM not being initialized yet since the first web request will ' +
-                    're-initialize. Error message is: {}', e.message)
+        synchronized (this) {
+            if (initialized) {
+                return
+            }
+            try {
+                reset()
+            }
+            catch (RuntimeException e) {
+                log.warn("Exception initializing; this is ok if it's at startup and due " +
+                        'to GORM not being initialized yet since the first web request will ' +
+                        're-initialize. Error message is: {}', e.message)
+            }
         }
     }
 
@@ -55,9 +59,11 @@ class RequestmapFilterInvocationDefinition extends AbstractFilterInvocationDefin
      */
     @Override
     synchronized void reset() {
+        initialized = false
         resetConfigs()
 
         loadRequestmaps().each { InterceptedUrl iu -> compileAndStoreMapping(iu) }
+        initialized = true
 
         log.trace 'configs: {}', configAttributeMap
     }

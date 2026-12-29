@@ -49,6 +49,33 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
         hierarchy.getReachableGrantedAuthorities([new SimpleGrantedAuthority(role)])*.authority as Set<String>
     }
 
+    void 'empty hierarchies reuse the authorities through reloads and handle absent authorities'() {
+        given:
+        def hierarchy = new MutableRoleHierarchy()
+        def authorities = [new SimpleGrantedAuthority('ROLE_ADMIN')]
+
+        expect:
+        hierarchy.getReachableGrantedAuthorities(authorities).is(authorities)
+        hierarchy.getReachableGrantedAuthorities(null).empty
+
+        when:
+        hierarchy.hierarchy = 'ROLE_ADMIN > ROLE_USER'
+
+        then:
+        hierarchy.getReachableGrantedAuthorities([]).empty
+        hierarchy.getReachableGrantedAuthorities(null).empty
+        reachable(hierarchy, 'ROLE_ADMIN') == ['ROLE_ADMIN', 'ROLE_USER'] as Set
+
+        when:
+        hierarchy.hierarchy = cleared
+
+        then:
+        hierarchy.getReachableGrantedAuthorities(authorities).is(authorities)
+
+        where:
+        cleared << [null, '', '  ']
+    }
+
     @Unroll
     void 'the hierarchy reloaded from #stored is read as it is at startup'() {
         given:

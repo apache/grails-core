@@ -18,6 +18,10 @@
  */
 package grails.plugin.springsecurity.web.access.intercept
 
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
 import groovy.util.logging.Slf4j
 
 import org.springframework.http.HttpMethod
@@ -26,6 +30,7 @@ import org.springframework.security.access.SecurityConfig
 import org.springframework.security.access.vote.AuthenticatedVoter
 import org.springframework.security.access.vote.RoleVoter
 import org.springframework.security.web.FilterInvocation
+import org.springframework.util.AntPathMatcher
 
 import grails.plugin.springsecurity.AbstractUnitSpec
 import grails.plugin.springsecurity.ReflectionUtils
@@ -39,6 +44,117 @@ import org.grails.web.util.WebUtils
 class InterceptUrlMapFilterInvocationDefinitionSpec extends AbstractUnitSpec {
 
     private InterceptUrlMapFilterInvocationDefinition fid = new InterceptUrlMapFilterInvocationDefinition()
+
+    void 'cached matches preserve first rule order, method restrictions and the current no-rule policy'() {
+        given:
+        ReflectionUtils.setConfigProperty('interceptUrlMap',
+                [[pattern: '/secure/**', access: 'ROLE_FIRST', httpMethod: 'GET'],
+                 [pattern: '/secure/item', access: 'ROLE_EXACT', httpMethod: 'GET'],
+                 [pattern: '/secure/item', access: 'ROLE_WRITE', httpMethod: 'POST']])
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+        request.requestURI = '/Secure/Item?x=1'
+        request.method = 'GET'
+
+        expect:
+        fid.getAttributes(invocation)*.attribute == ['ROLE_FIRST']
+        fid.getAttributes(invocation)*.attribute == ['ROLE_FIRST']
+
+        when:
+        request.method = 'POST'
+
+        then:
+        fid.getAttributes(invocation)*.attribute == ['ROLE_WRITE']
+
+        when:
+        request.method = 'PATCH'
+
+        then:
+        fid.getAttributes(invocation) == null
+
+        when:
+        fid.rejectIfNoRule = true
+
+        then:
+        fid.getAttributes(invocation)*.attribute == ['_DENY_']
+
+        when:
+        ReflectionUtils.setConfigProperty('interceptUrlMap', [[pattern: '/secure/item', access: 'ROLE_NEW']])
+        fid.reset()
+
+        then:
+        fid.getAttributes(invocation)*.attribute == ['ROLE_NEW']
+
+        when:
+        request.method = 'GET'
+
+        then:
+        fid.getAttributes(invocation)*.attribute == ['ROLE_NEW']
+    }
+
+    void 'an in-flight lookup cannot restore a stale rule after reset'() {
+        given:
+        def started = new CountDownLatch(1)
+        def resume = new CountDownLatch(1)
+        def matcher = new AntPathMatcher() {
+            @Override
+            boolean match(String pattern, String path) {
+                if (pattern == '/old/**') {
+                    started.countDown()
+                    assert resume.await(10, TimeUnit.SECONDS)
+                }
+                super.match(pattern, path)
+            }
+        }
+        def source = new MatchingUrlMap(matcher)
+        ReflectionUtils.setConfigProperty('interceptUrlMap', [[pattern: '/old/**', access: 'ROLE_OLD']])
+        source.reset()
+        request.requestURI = '/old/path'
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+
+        when:
+        def pending = CompletableFuture.supplyAsync { source.getAttributes(invocation) }
+        assert started.await(10, TimeUnit.SECONDS)
+        ReflectionUtils.setConfigProperty('interceptUrlMap', [[pattern: '/**', access: 'ROLE_NEW']])
+        source.reset()
+        resume.countDown()
+
+        then:
+        pending.get(10, TimeUnit.SECONDS)*.attribute == ['ROLE_OLD']
+        source.getAttributes(invocation)*.attribute == ['ROLE_NEW']
+
+        cleanup:
+        resume.countDown()
+    }
+
+    void 'repeated positive and negative lookups skip pattern matching until the cache evicts them'() {
+        given:
+        def matcher = new CountingMatcher()
+        def source = new MatchingUrlMap(matcher)
+        ReflectionUtils.setConfigProperty('interceptUrlMap', [[pattern: '/secure/**', access: 'ROLE_USER']])
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+
+        when:
+        2.times {
+            request.requestURI = '/secure/item'
+            assert source.getAttributes(invocation)*.attribute == ['ROLE_USER']
+            request.requestURI = '/missing'
+            assert source.getAttributes(invocation) == null
+        }
+
+        then:
+        matcher.calls == 2
+
+        when:
+        4200.times { int id ->
+            request.requestURI = "/other/$id"
+            source.getAttributes(invocation)
+        }
+        request.requestURI = '/missing'
+
+        then:
+        source.getAttributes(invocation) == null
+        matcher.calls == 4203
+    }
 
     void 'store mapping'() {
         expect:
@@ -207,4 +323,20 @@ class MockInterceptUrlMapFilterInvocationDefinition extends InterceptUrlMapFilte
     String url
 
     protected String findGrailsUrl(UrlMappingInfo mapping) { url }
+}
+
+class MatchingUrlMap extends InterceptUrlMapFilterInvocationDefinition {
+    MatchingUrlMap(AntPathMatcher matcher) {
+        urlMatcher = matcher
+    }
+}
+
+class CountingMatcher extends AntPathMatcher {
+    int calls
+
+    @Override
+    boolean match(String pattern, String path) {
+        calls++
+        super.match(pattern, path)
+    }
 }

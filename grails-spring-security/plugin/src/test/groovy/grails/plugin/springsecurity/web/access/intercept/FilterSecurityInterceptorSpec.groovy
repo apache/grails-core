@@ -48,10 +48,40 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint
 import org.springframework.security.web.savedrequest.NullRequestCache
 
 import grails.plugin.springsecurity.AbstractUnitSpec
+import grails.plugin.springsecurity.ReflectionUtils
 import grails.plugin.springsecurity.access.vote.AuthenticatedVetoableDecisionManager
 import grails.plugin.springsecurity.web.access.expression.WebExpressionVoter
 
 class FilterSecurityInterceptorSpec extends AbstractUnitSpec {
+
+    void 'the same cached URL rule allows the admin and denies the next user'() {
+        given:
+        ReflectionUtils.setConfigProperty('interceptUrlMap', [[pattern: '/reports/**', access: 'hasRole("ADMIN")']])
+        def voter = new WebExpressionVoter(expressionHandler: applicationContext.webExpressionHandler)
+        def interceptor = new FilterSecurityInterceptor(
+            securityMetadataSource: new InterceptUrlMapFilterInvocationDefinition(),
+            accessDecisionManager: new AuthenticatedVetoableDecisionManager([voter])
+        )
+        FilterChain chain = Mock()
+        request.requestURI = '/reports/index'
+        request.method = 'GET'
+        SecurityContextHolder.context.authentication = UsernamePasswordAuthenticationToken.authenticated(
+            'admin', '', AuthorityUtils.createAuthorityList('ROLE_ADMIN'))
+
+        when:
+        interceptor.doFilter(request, response, chain)
+
+        then:
+        1 * chain.doFilter(request, response)
+
+        when:
+        SecurityContextHolder.context.authentication = UsernamePasswordAuthenticationToken.authenticated('user', '', [])
+        interceptor.doFilter(new MockHttpServletRequest('GET', '/reports/index'), response, chain)
+
+        then:
+        thrown(AccessDeniedException)
+        0 * chain._
+    }
 
     void 'doFilter delegates to the chain for public invocations when allowed'() {
         given:

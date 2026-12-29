@@ -20,11 +20,16 @@ package grails.plugin.springsecurity.web.access.intercept
 
 import groovy.util.logging.Slf4j
 
+import org.springframework.http.HttpMethod
 import org.springframework.mock.web.MockFilterChain
 import org.springframework.security.web.FilterInvocation
 
+import grails.core.GrailsApplication
 import grails.plugin.springsecurity.AbstractUnitSpec
 import grails.plugin.springsecurity.InterceptedUrl
+import grails.plugin.springsecurity.ReflectionUtils
+import grails.plugin.springsecurity.SpringSecurityService
+import grails.plugin.springsecurity.SpringSecurityUtils
 
 /**
  * Unit tests for RequestmapFilterInvocationDefinition.
@@ -34,6 +39,61 @@ import grails.plugin.springsecurity.InterceptedUrl
 class RequestmapFilterInvocationDefinitionSpec extends AbstractUnitSpec {
 
     private RequestmapFilterInvocationDefinition fid = new TestRequestmapFilterInvocationDefinition()
+
+    void 'reloading requestmaps replaces hits and misses after inserts, updates and deletes'() {
+        given:
+        def context = applicationContext
+        ReflectionUtils.application = Stub(GrailsApplication) {
+            getClassForName(RequestmapRow.name) >> RequestmapRow
+            getMainContext() >> context
+        }
+        def config = new ConfigObject()
+        config.requestMap.className = RequestmapRow.name
+        config.requestMap.urlField = 'url'
+        config.requestMap.configAttributeField = 'rule'
+        config.requestMap.httpMethodField = 'method'
+        SpringSecurityUtils.securityConfig = config
+        def source = new RequestmapFilterInvocationDefinition()
+        def service = new SpringSecurityService(objectDefinitionSource: source)
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+        request.method = 'GET'
+        request.requestURI = '/reports/export'
+
+        expect:
+        source.getAttributes(invocation) == null
+        source.getAttributes(invocation) == null
+
+        when:
+        RequestmapRow.rows = [new RequestmapRow(url: '/reports/**', rule: 'ROLE_READER'),
+                              new RequestmapRow(url: '/reports/export', method: HttpMethod.GET, rule: 'ROLE_EXPORT')]
+        service.clearCachedRequestmaps()
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_EXPORT']
+
+        when:
+        RequestmapRow.rows.last().rule = 'ROLE_ADMIN'
+        service.clearCachedRequestmaps()
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_ADMIN']
+
+        when:
+        request.method = 'POST'
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_READER']
+
+        when:
+        RequestmapRow.rows.clear()
+        service.clearCachedRequestmaps()
+
+        then:
+        source.getAttributes(invocation) == null
+
+        cleanup:
+        RequestmapRow.rows = []
+    }
 
     void 'split'() {
         expect:
@@ -150,5 +210,20 @@ class TestRequestmapFilterInvocationDefinition extends RequestmapFilterInvocatio
 
     protected List<InterceptedUrl> loadRequestmaps() {
         [new InterceptedUrl('/foo/bar', ['ROLE_USER'], null), new InterceptedUrl('/admin/**', ['ROLE_ADMIN'], null)]
+    }
+}
+
+class RequestmapRow {
+    static List<RequestmapRow> rows = []
+    String url
+    String rule
+    HttpMethod method
+
+    static List<RequestmapRow> list() {
+        rows
+    }
+
+    static withTransaction(Closure work) {
+        work.call()
     }
 }

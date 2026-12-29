@@ -44,6 +44,7 @@ import org.grails.core.DefaultGrailsControllerClass
 import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.web.mapping.DefaultUrlMappingEvaluator
 import org.grails.web.mapping.DefaultUrlMappingsHolder
+import org.grails.web.mapping.mvc.GrailsControllerUrlMappingInfo
 import org.grails.web.mime.HttpServletResponseExtension
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.WebUtils
@@ -60,6 +61,59 @@ class AnnotationFilterInvocationDefinitionSpec extends AbstractUnitSpec {
     private @Shared
     AnnotationFilterInvocationDefinition fid = new AnnotationFilterInvocationDefinition(
             httpServletResponseExtension: httpServletResponseExtension)
+
+    void 'repeated paths use the current mapped action, namespace and reinitialized rules'() {
+        given:
+        def source = new AnnotationFilterInvocationDefinition(httpServletResponseExtension: httpServletResponseExtension, servletContext: servletContext)
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+        request.requestURI = '/alias'
+        String action = null
+        String namespace = null
+        def info = Stub(UrlMappingInfo) {
+            getURI() >> null
+            getViewName() >> null
+            getControllerName() >> 'Book'
+            getNamespace() >> { namespace }
+            getActionName() >> { action }
+            getRedirectInfo() >> null
+        }
+        def mapping = new GrailsControllerUrlMappingInfo(null, info)
+        def holder = Stub(UrlMappingsHolder) {
+            matchAll('/alias', _, _) >> ([mapping] as UrlMappingInfo[])
+        }
+        def classes = [] as GrailsClass[]
+        source.initialize([[pattern: '/book/**', access: 'ROLE_DEFAULT'],
+                           [pattern: '/book/index', access: 'ROLE_INDEX'],
+                           [pattern: '/staff:book/show', access: 'ROLE_STAFF']], holder, classes, classes)
+
+        expect:
+        source.getAttributes(invocation)*.attribute == ['ROLE_INDEX']
+        source.getAttributes(invocation)*.attribute == ['ROLE_INDEX']
+
+        when:
+        action = 'show'
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_DEFAULT']
+
+        when:
+        namespace = 'staff'
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_STAFF']
+
+        when:
+        source.initialize([[pattern: '/staff:book/show', access: 'ROLE_UPDATED']], holder, classes, classes)
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_UPDATED']
+
+        when:
+        source.initialize([], holder, classes, classes)
+
+        then:
+        source.getAttributes(invocation) == null
+    }
 
     void 'supports'() {
         expect:

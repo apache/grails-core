@@ -50,15 +50,20 @@ class MutableRoleHierarchy implements RoleHierarchy {
 
     String hierarchy = ''
 
-    private RoleHierarchy delegate = RoleHierarchyImpl.fromHierarchy('')
+    private volatile RoleHierarchy delegate
 
     void setHierarchy(String hierarchy) {
-        this.hierarchy = hierarchy ?: ''
-        delegate = RoleHierarchyImpl.fromHierarchy(this.hierarchy)
+        String definition = hierarchy ?: ''
+        delegate = definition.isBlank() ? null : RoleHierarchyImpl.fromHierarchy(definition)
+        this.hierarchy = definition
     }
 
     @Override
     Collection<? extends GrantedAuthority> getReachableGrantedAuthorities(Collection<? extends GrantedAuthority> authorities) {
-        delegate.getReachableGrantedAuthorities(authorities)
+        if (authorities == null || authorities.isEmpty()) {
+            return Collections.emptyList()
+        }
+        RoleHierarchy current = delegate
+        current == null ? authorities : current.getReachableGrantedAuthorities(authorities)
     }
 }

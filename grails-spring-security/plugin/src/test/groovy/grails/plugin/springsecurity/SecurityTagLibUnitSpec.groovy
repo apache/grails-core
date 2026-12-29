@@ -26,6 +26,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.web.access.WebInvocationPrivilegeEvaluator
+import org.springframework.security.web.access.expression.DefaultWebSecurityExpressionHandler
 
 import grails.testing.web.taglib.TagLibUnitTest
 import org.grails.web.mapping.DefaultLinkGenerator
@@ -67,7 +68,25 @@ class SecurityTagLibUnitSpec extends Specification implements TagLibUnitTest<Sec
         tagLib.springSecurityService = mockSpringSecurityService
     }
 
-    def cleanup() {
+    void 'access tags reuse parsed expressions and evaluate the current authentication once per call'() {
+        given:
+        tagLib.webExpressionHandler = new DefaultWebSecurityExpressionHandler()
+        def service = Mock(SpringSecurityService)
+        tagLib.springSecurityService = service
+        def admin = UsernamePasswordAuthenticationToken.authenticated('admin', '', [new SimpleGrantedAuthority('ROLE_ADMIN')])
+        def user = UsernamePasswordAuthenticationToken.authenticated('user', '', [])
+        String rule = 'hasRole("ADMIN") && principal == "admin"'
+
+        when:
+        String first = tagLib.access([expression: rule], TAG_BODY)
+        String second = tagLib.access([expression: rule], TAG_BODY)
+        String third = tagLib.noAccess([expression: rule], TAG_BODY)
+
+        then:
+        3 * service.getAuthentication() >>> [admin, user, user]
+        first == TAG_BODY
+        !second
+        third == TAG_BODY
     }
 
     void "test no access if not authorized"() {
