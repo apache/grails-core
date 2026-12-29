@@ -114,11 +114,7 @@ public class MongoSession extends AbstractMongoSession {
         WriteConcern currentWriteConcern = this.getWriteConcern();
         try {
             this.writeConcern = writeConcern;
-            final Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates = getPendingUpdates();
-            final Map<PersistentEntity, Collection<PendingInsert>> pendingInserts = getPendingInserts();
-            final Map<PersistentEntity, Collection<PendingDelete>> pendingDeletes = getPendingDeletes();
-
-            if (pendingUpdates.isEmpty() && pendingInserts.isEmpty() && pendingDeletes.isEmpty()) {
+            if (pendingUpdatesForFlush().isEmpty() && pendingInsertsForFlush().isEmpty() && pendingDeletesForFlush().isEmpty()) {
                 return;
             }
 
@@ -126,6 +122,7 @@ public class MongoSession extends AbstractMongoSession {
             Map<String, Integer> numberOfPessimisticUpdates = new LinkedHashMap<>();
 
             Map<PersistentEntity, List<WriteModel<Document>>> writeModels = new LinkedHashMap<>();
+            final Map<PersistentEntity, Collection<PendingInsert>> pendingInserts = pendingInsertsForFlush();
             for (PersistentEntity persistentEntity : pendingInserts.keySet()) {
                 final Collection<PendingInsert> inserts = pendingInserts.get(persistentEntity);
                 if (inserts != null && !inserts.isEmpty()) {
@@ -143,6 +140,7 @@ public class MongoSession extends AbstractMongoSession {
                 }
             }
 
+            final Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates = pendingUpdatesForFlush();
             for (PersistentEntity persistentEntity : pendingUpdates.keySet()) {
 
                 final String name = persistentEntity.isRoot() ? persistentEntity.getName() : persistentEntity.getRootEntity().getName();
@@ -191,6 +189,7 @@ public class MongoSession extends AbstractMongoSession {
 
             }
 
+            final Map<PersistentEntity, Collection<PendingDelete>> pendingDeletes = pendingDeletesForFlush();
             for (PersistentEntity persistentEntity : pendingDeletes.keySet()) {
                 final Collection<PendingDelete> deletes = pendingDeletes.get(persistentEntity);
                 if (deletes != null && !deletes.isEmpty()) {
@@ -254,7 +253,6 @@ public class MongoSession extends AbstractMongoSession {
             }
         } finally {
             clearPendingOperations();
-            postFlushOperations.clear();
             firstLevelCollectionCache.clear();
             this.writeConcern = currentWriteConcern;
             flushActive = false;

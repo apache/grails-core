@@ -30,6 +30,7 @@ import com.mongodb.client.model.WriteModel;
 import com.mongodb.client.result.DeleteResult;
 import com.mongodb.client.result.UpdateResult;
 import org.bson.Document;
+import org.bson.codecs.configuration.CodecRegistry;
 import org.bson.conversions.Bson;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -66,6 +67,12 @@ public abstract class AbstractMongoSession extends AbstractSession<MongoClient> 
     protected ClientSession clientSession;
     protected Map<PersistentEntity, String> mongoCollections = new ConcurrentHashMap<>();
     protected Map<PersistentEntity, String> mongoDatabases = new ConcurrentHashMap<>();
+
+    // Keep only the last immutable driver handle. Resolve the namespace again on every
+    // access because the schema tenant and session overrides can change between reads.
+    private com.mongodb.client.MongoCollection<Document> lastCollection;
+    private MongoClient lastClient;
+    private CodecRegistry lastRegistry;
 
     public AbstractMongoSession(MongoDatastore datastore, MappingContext mappingContext, ApplicationEventPublisher publisher) {
         this(datastore, mappingContext, publisher, false);
@@ -201,10 +208,16 @@ public abstract class AbstractMongoSession extends AbstractSession<MongoClient> 
         if (entity.isRoot()) {
             final String database = getDatabase(entity);
             final String collectionName = getCollectionName(entity);
-            return getNativeInterface()
-                    .getDatabase(database)
-                    .getCollection(collectionName)
-                    .withCodecRegistry(getDatastore().getCodecRegistry());
+            MongoClient client = getNativeInterface();
+            CodecRegistry registry = getDatastore().getCodecRegistry();
+            if (lastCollection == null || client != lastClient || registry != lastRegistry ||
+                    !database.equals(lastCollection.getNamespace().getDatabaseName()) ||
+                    !collectionName.equals(lastCollection.getNamespace().getCollectionName())) {
+                lastCollection = client.getDatabase(database).getCollection(collectionName).withCodecRegistry(registry);
+                lastClient = client;
+                lastRegistry = registry;
+            }
+            return lastCollection;
         }
         else {
             final PersistentEntity root = entity.getRootEntity();

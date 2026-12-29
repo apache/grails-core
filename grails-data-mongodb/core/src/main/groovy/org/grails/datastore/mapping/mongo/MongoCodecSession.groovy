@@ -119,11 +119,7 @@ class MongoCodecSession extends AbstractMongoSession {
         WriteConcern currentWriteConcern = this.getWriteConcern()
         try {
             this.writeConcern = writeConcern
-            final Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates = getPendingUpdates()
-            final Map<PersistentEntity, Collection<PendingInsert>> pendingInserts = getPendingInserts()
-            final Map<PersistentEntity, Collection<PendingDelete>> pendingDeletes = getPendingDeletes()
-
-            if (pendingUpdates.isEmpty() && pendingInserts.isEmpty() && pendingDeletes.isEmpty()) {
+            if (pendingUpdatesForFlush().isEmpty() && pendingInsertsForFlush().isEmpty() && pendingDeletesForFlush().isEmpty()) {
                 return
             }
 
@@ -131,6 +127,7 @@ class MongoCodecSession extends AbstractMongoSession {
             Map<String,Integer> numberOfPessimisticUpdates = [:].withDefault { 0 }
 
             Map<PersistentEntity, List<WriteModel<Object>>> writeModels = [:]
+            final Map<PersistentEntity, Collection<PendingInsert>> pendingInserts = pendingInsertsForFlush()
             for (PersistentEntity persistentEntity in pendingInserts.keySet()) {
                 final Collection<PendingInsert> inserts = pendingInserts[persistentEntity]
                 if (inserts) {
@@ -149,6 +146,7 @@ class MongoCodecSession extends AbstractMongoSession {
                 }
             }
 
+            final Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates = pendingUpdatesForFlush()
             for (PersistentEntity persistentEntity in pendingUpdates.keySet()) {
 
                 final String name = persistentEntity.isRoot() ? persistentEntity.name : persistentEntity.rootEntity.name
@@ -202,6 +200,7 @@ class MongoCodecSession extends AbstractMongoSession {
                 }
             }
 
+            final Map<PersistentEntity, Collection<PendingDelete>> pendingDeletes = pendingDeletesForFlush()
             for (PersistentEntity persistentEntity in pendingDeletes.keySet()) {
                 final Collection<PendingDelete> deletes = pendingDeletes[persistentEntity]
                 if (deletes) {
@@ -274,7 +273,6 @@ class MongoCodecSession extends AbstractMongoSession {
             }
         } finally {
             clearPendingOperations()
-            postFlushOperations.clear()
             firstLevelCollectionCache.clear()
             this.writeConcern = currentWriteConcern
             flushActive = false

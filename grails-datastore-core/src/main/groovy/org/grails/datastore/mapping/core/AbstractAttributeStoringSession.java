@@ -28,32 +28,36 @@ import org.grails.datastore.mapping.transactions.SessionHolder;
 
 public abstract class AbstractAttributeStoringSession implements Session {
 
-    protected Map<Integer, Map<String, Object>> attributes = new ConcurrentHashMap<>();
-    protected Map<String, Object> sessionPropertyMap = new ConcurrentHashMap<>();
+    protected Map<Integer, Map<String, Object>> attributes;
+    protected Map<String, Object> sessionPropertyMap;
     private boolean connected = true;
 
     public void setAttribute(Object entity, String attributeName, Object value) {
-        if (entity == null) {
+        if (entity == null || attributeName == null) {
             return;
         }
-
         int id = System.identityHashCode(entity);
-        Map<String, Object> attrs = attributes.get(id);
-        if (attrs == null) {
-            attrs = new ConcurrentHashMap<>();
-            attributes.put(id, attrs);
+        if (value == null) {
+            Map<String, Object> attrs = attributes == null ? null : attributes.get(id);
+            if (attrs != null) {
+                attrs.remove(attributeName);
+            }
+            return;
         }
+        if (attributes == null) {
+            attributes = new ConcurrentHashMap<>();
+        }
+        attributes.computeIfAbsent(id, key -> new ConcurrentHashMap<>(2)).put(attributeName, value);
+    }
 
-        if (attributeName != null && value != null) {
-            attrs.put(attributeName, value);
-        }
-        if (attributeName != null && value == null) {
-            attrs.remove(attributeName);
+    void clearAttributes() {
+        if (attributes != null) {
+            attributes.clear();
         }
     }
 
     public Object getAttribute(Object entity, String attributeName) {
-        if (entity == null) {
+        if (entity == null || attributes == null) {
             return null;
         }
 
@@ -66,7 +70,7 @@ public abstract class AbstractAttributeStoringSession implements Session {
     }
 
     protected void removeAttributesForEntity(Object entity) {
-        if (entity == null) {
+        if (entity == null || attributes == null) {
             return;
         }
         attributes.remove(System.identityHashCode(entity));
@@ -80,6 +84,9 @@ public abstract class AbstractAttributeStoringSession implements Session {
      */
     @Override
     public Object setSessionProperty(String property, Object value) {
+        if (sessionPropertyMap == null) {
+            sessionPropertyMap = new ConcurrentHashMap<>(2);
+        }
         return sessionPropertyMap.put(property, value);
     }
 
@@ -91,7 +98,7 @@ public abstract class AbstractAttributeStoringSession implements Session {
      */
     @Override
     public Object getSessionProperty(String property) {
-        return sessionPropertyMap.get(property);
+        return sessionPropertyMap == null ? null : sessionPropertyMap.get(property);
     }
 
     /**
@@ -102,7 +109,7 @@ public abstract class AbstractAttributeStoringSession implements Session {
      */
     @Override
     public Object clearSessionProperty(String property) {
-        return sessionPropertyMap.remove(property);
+        return sessionPropertyMap == null ? null : sessionPropertyMap.remove(property);
     }
 
     /**
@@ -113,7 +120,7 @@ public abstract class AbstractAttributeStoringSession implements Session {
         connected = false;
         try {
             clear();
-            attributes.clear();
+            clearAttributes();
         }
         finally {
             SessionHolder sessionHolder = (SessionHolder) TransactionSynchronizationManager.getResource(getDatastore());

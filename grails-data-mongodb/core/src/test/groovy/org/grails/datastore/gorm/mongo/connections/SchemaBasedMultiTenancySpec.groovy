@@ -126,6 +126,35 @@ class SchemaBasedMultiTenancySpec extends AutoStartedMongoSpec {
         companyCount['test2'] == 1
     }
 
+    void 'a session resolves the schema tenant again for identifier and query reads'() {
+        given:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'codecTenantA')
+        def company = new CompanyB(name: 'only in A').save(flush: true, failOnError: true)
+        Session session = datastore.connect()
+
+        expect:
+        session.retrieve(CompanyB, company.id).name == 'only in A'
+        session.createQuery(CompanyB).list()*.id == [company.id]
+
+        when: 'the same session and persister read another schema after clearing the identity map'
+        session.clear()
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'codecTenantB')
+
+        then:
+        session.retrieve(CompanyB, company.id) == null
+        session.createQuery(CompanyB).list().isEmpty()
+
+        when:
+        System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'codecTenantA')
+
+        then:
+        session.createQuery(CompanyB).list()*.id == [company.id]
+
+        cleanup:
+        session?.disconnect()
+        datastore.mongoClient.getDatabase('codecTenantA').drop()
+    }
+
     void "Test each tenant is still resolved after the datastore is checkpointed and restored"() {
         given: "a tenant database on the server"
         datastore.mongoClient.getDatabase('test1').getCollection('restoreMarker').insertOne(new Document('marker', true))

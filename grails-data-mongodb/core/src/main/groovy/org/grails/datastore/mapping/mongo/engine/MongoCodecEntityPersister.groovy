@@ -93,6 +93,8 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
     protected boolean hasNumericalIdentifier = false
     protected boolean hasStringIdentifier = false
     protected final EntityReflector fastClassData
+    private MongoCollection<Document> sourceCollection
+    private MongoCollection typedCollection
 
     MongoCodecEntityPersister(MappingContext mappingContext, PersistentEntity entity, MongoCodecSession session, ApplicationEventPublisher publisher, TPCacheAdapterRepository<Object> cacheAdapterRepository) {
         super(mappingContext, entity, session, publisher, cacheAdapterRepository)
@@ -159,17 +161,15 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
             return null
         } else {
             MongoCollection mongoCollection = getMongoCollection(pe)
-                    .withDocumentClass(persistentEntity.javaClass)
-                    .withCodecRegistry(mongoDatastore.codecRegistry)
             Document idQuery = createIdQuery(coerceIdToStoredType(key, pe))
-            // a subclass shares its root's collection, so a document of another class must not match
-            idQuery.putAll(MongoQuery.createClassFieldQuery(pe))
-            // with no session bound, decode in a session of its own, as MongoQuery.executeQuery does
-            o = DatastoreUtils.execute(mongoDatastore, { Session bound ->
-                mongoSession.find(mongoCollection, idQuery, pe.javaClass)
-                        .limit(1)
-                        .first()
-            } as SessionCallback<Object>)
+            if (!pe.isRoot()) {
+                idQuery.putAll(MongoQuery.createClassFieldQuery(pe))
+            }
+            if (mongoDatastore.hasCurrentSession()) {
+                o = mongoSession.find(mongoCollection, idQuery, pe.javaClass).limit(1).first()
+            } else {
+                o = findWithNewSession(mongoCollection, idQuery, pe.javaClass)
+            }
 
             if (o != null) {
                 if (!cancelLoad(pe, createEntityAccess(pe, o))) {
@@ -179,6 +179,16 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
             }
         }
         return null
+    }
+
+    // Isolate the captured values here so a bound read needs no Groovy references.
+    private Object findWithNewSession(MongoCollection collection, Document query, Class type) {
+        return DatastoreUtils.execute(mongoDatastore, new SessionCallback<Object>() {
+            @Override
+            Object doInSession(Session bound) {
+                return mongoSession.find(collection, query, type).limit(1).first()
+            }
+        })
     }
 
     protected Document createIdQuery(Object key) {
@@ -576,16 +586,21 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
     }
 
     protected MongoCollection getMongoCollection(PersistentEntity pe) {
-        def database = mongoSession.getDatabase(pe)
-        String collection = getCollectionName(pe)
+        if (pe.isRoot() || mongoSession.getDatabase(pe) == mongoSession.getDatabase(pe.rootEntity)) {
+            return codecCollection(mongoSession.getCollection(pe))
+        }
+        // An identifier lookup can have a database override on the subclass itself.
+        return mongoSession.nativeInterface.getDatabase(mongoSession.getDatabase(pe))
+                .getCollection(getCollectionName(pe), pe.javaClass)
+                .withCodecRegistry(mongoDatastore.codecRegistry)
+    }
 
-        MongoClient client = (MongoClient) mongoSession.nativeInterface
-
-        MongoCollection mongoCollection = client
-                .getDatabase(database)
-                .getCollection(collection)
-                .withDocumentClass(pe.javaClass)
-        return mongoCollection
+    MongoCollection codecCollection(MongoCollection<Document> collection) {
+        if (sourceCollection !== collection) {
+            typedCollection = collection.withDocumentClass(persistentEntity.javaClass)
+            sourceCollection = collection
+        }
+        return typedCollection
     }
 
     protected String getCollectionName(PersistentEntity pe) {
