@@ -41,7 +41,9 @@ Find the Grails version the application is on, the `grailsVersion` in its `gradl
 
 Each change is listed under the release that first carried it. A change that adds a configuration setting names the setting and its default. Where there is a way to keep the previous result, the entry gives it.
 
-No Grails 10 release has changed anything after 10.0.0 yet.
+### 10.0.0
+
+- **`grails-fields` `bean` attribute lookup**: Passing an object instance directly to `bean` in `f:*` tags now uses that bean directly instead of calling `bean.toString()` to look up a page variable. Pass a `String` or `GString` name (for example `bean="item"`) when resolving a bean from page scope by name.
 
 ## Primary Sources
 
