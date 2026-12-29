@@ -46,6 +46,7 @@ class ClassPathScannerSpec extends Specification {
         scanner.scan(MarkedType, InvisibleMarker).empty
         scanner.scan(Application, Entity) == [Foo] as Set
         scanner.scan(MarkedType) { String name -> name == ScanMarker.name } == [MarkedType] as Set
+        scanner.scan(MarkedType) { String name -> name == ScanMarker.name ? 'groovy truth' : null } == [MarkedType] as Set
     }
 
     void 'a runtime marker supplied only at compile time does not make a controller discoverable'(@TempDir Path classes) {
@@ -82,6 +83,71 @@ class ClassPathScannerSpec extends Specification {
 
         then:
         discovered.empty
+    }
+
+    void 'the annotation filter is only given annotations it can load'(@TempDir Path classes) {
+        given:
+        def unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: classes.toFile()))
+        unit.addSource('Marker.groovy', '''
+            package grails.optional
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Marker {}
+        ''')
+        unit.addSource('Target.groovy', '''
+            package filtered
+            @grails.optional.Marker
+            class Target {}
+        ''')
+        unit.compile()
+        if (!markerAvailable) {
+            Files.delete(classes.resolve('grails/optional/Marker.class'))
+        }
+        def loader = new URLClassLoader([classes.toUri().toURL()] as URL[], getClass().classLoader)
+        def target = loader.loadClass('filtered.Target')
+        def seen = []
+
+        when:
+        def discovered = new ClassPathScanner().scan(target) { String name ->
+            seen << name
+            loader.loadClass(name).isAnnotation()
+        }
+
+        then:
+        discovered == (markerAvailable ? [target] as Set : [] as Set)
+        seen.contains('grails.optional.Marker') == markerAvailable
+
+        cleanup:
+        loader?.close()
+
+        where:
+        markerAvailable << [false, true]
+    }
+
+    void 'a class annotated only with @Deprecated is skipped by the type and the closure scan'(@TempDir Path classes) {
+        given:
+        def unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: classes.toFile()))
+        unit.addSource('Outdated.groovy', '''
+            package outdated
+            @Deprecated
+            class Outdated {}
+        ''')
+        unit.compile()
+        def loader = new URLClassLoader([classes.toUri().toURL()] as URL[], getClass().classLoader)
+        def target = loader.loadClass('outdated.Outdated')
+        def scanner = new ClassPathScanner()
+        def seen = []
+
+        expect:
+        target.isAnnotationPresent(Deprecated)
+        scanner.scan(target, Deprecated).empty
+        scanner.scan(target) { String name -> seen << name }.empty
+        !seen.contains(Deprecated.name)
+
+        cleanup:
+        loader?.close()
     }
 
     void 'the same immutable package list can be reused across startup phases'() {

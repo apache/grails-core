@@ -200,11 +200,13 @@ public class ClassPropertyFetcher {
             // This lookup, unlike getMetaClass(), never creates a MetaClass
             if (info.getMetaClassForClass() == null) {
                 Method getter = staticGetter(clazz, name);
-                if (getter != null && getter.trySetAccessible()) {
+                if (getter != null && !MissingProperties.hasCompetingAccessor(clazz, name) && getter.trySetAccessible()) {
                     return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.invokeMethod(getter, null), requiredType);
                 }
                 Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
-                if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) && field.trySetAccessible()) {
+                // An accessor, even of an instance or in another case, can shadow the field or make the property non-static
+                if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) &&
+                        !MissingProperties.hasAccessor(clazz, name) && field.trySetAccessible()) {
                     return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.getField(field, null), requiredType);
                 }
             }
@@ -267,7 +269,7 @@ public class ClassPropertyFetcher {
                 if (MissingProperties.isStaticPropertyMissing(owner, name)) {
                     continue;
                 }
-                if (current.getMetaClassForClass() == null) {
+                if (current.getMetaClassForClass() == null && !MissingProperties.hasCompetingAccessor(owner, name)) {
                     // Hierarchy reads prefer the backing field even when a getter is present.
                     Field field = org.springframework.util.ReflectionUtils.findField(owner, name);
                     if (field != null && field.getDeclaringClass() == owner && Modifier.isStatic(field.getModifiers()) &&

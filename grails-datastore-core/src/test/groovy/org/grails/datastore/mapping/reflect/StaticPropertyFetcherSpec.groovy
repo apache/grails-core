@@ -19,14 +19,23 @@
 
 package org.grails.datastore.mapping.reflect
 
+import java.nio.file.Files
+import java.nio.file.Path
+
+import javax.tools.ToolProvider
+
 import groovy.runtime.metaclass.org.grails.datastore.mapping.reflect.ConventionPropertiesMetaClass
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
 import org.codehaus.groovy.reflection.ClassInfo
 import spock.lang.Specification
+import spock.lang.TempDir
 
 class StaticPropertyFetcherSpec extends Specification {
+
+    @TempDir
+    Path fixtures
 
     void 'static accessors and fields work before Groovy creates a metaclass'() {
         given:
@@ -293,6 +302,82 @@ class StaticPropertyFetcherSpec extends Specification {
         HierarchyGap      | 'property' || ['base', 'base']        | true
         HierarchyConstant | 'property' || ['base', 'constant']    | false
         HierarchyOpen     | 'open'     || ['open', 'open']        | false
+    }
+
+    void 'a static field next to #accessors reads the same before and after Groovy creates the metaclass'() {
+        given: 'a Java class of its own class loader, for which no metaclass can exist yet'
+        def loader = compileFixture("""
+            public class Fixture extends Parent {
+                public static String scope = "field";
+                $members
+            }
+            class Parent {
+                $inherited
+            }
+        """)
+        def fixture = loader.loadClass('Fixture')
+        def info = ClassInfo.getClassInfo(fixture)
+        assert info.metaClassForClass == null
+
+        when:
+        def cold = ClassPropertyFetcher.getStaticPropertyValue(fixture, 'scope', Object)
+        def untouched = info.metaClassForClass == null
+        GroovySystem.metaClassRegistry.getMetaClass(fixture)
+        def warm = ClassPropertyFetcher.getStaticPropertyValue(fixture, 'scope', Object)
+
+        then:
+        cold == expected
+        warm == expected
+        untouched == reflective
+
+        cleanup:
+        loader?.close()
+
+        where:
+        accessors                       | members                                                    | inherited                                       || expected | reflective
+        'no accessor'                   | ''                                                         | ''                                              || 'field'  | true
+        'an unrelated accessor'         | 'public String getOther() { return "other"; }'             | ''                                              || 'field'  | true
+        'an instance getter'            | 'public String getScope() { return "getter"; }'            | ''                                              || null     | false
+        'an instance is getter'         | 'public boolean isScope() { return true; }'                | ''                                              || null     | false
+        'an inherited instance getter'  | ''                                                         | 'public String getScope() { return "getter"; }' || null     | false
+        'a lower case static getter'    | 'public static String getscope() { return "lower"; }'      | ''                                              || 'lower'  | false
+        'a static getter'               | 'public static String getScope() { return "getter"; }'     | ''                                              || 'getter' | true
+    }
+
+    void 'hierarchy reads of a class with #members agree with Groovy'() {
+        given:
+        def loader = compileFixture("""
+            public class Fixture {
+                $members
+            }
+        """)
+        def fixture = loader.loadClass('Fixture')
+        assert ClassInfo.getClassInfo(fixture).metaClassForClass == null
+
+        when:
+        def cold = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(fixture, 'scope', String)
+        GroovySystem.metaClassRegistry.getMetaClass(fixture)
+        def warm = ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(fixture, 'scope', String)
+
+        then:
+        cold == expected
+        warm == expected
+
+        cleanup:
+        loader?.close()
+
+        where:
+        members                                                                                              || expected
+        'public static String scope = "field";'                                                              || ['field']
+        'public static String scope = "field"; public String getScope() { return "getter"; }'                || []
+        'public static String scope = "field"; public static String getScope() { return "getter"; }'         || ['field']
+        'public static String getScope() { return "getter"; } public static void setScope(Integer scope) {}' || null
+    }
+
+    private URLClassLoader compileFixture(String source) {
+        def file = Files.writeString(fixtures.resolve('Fixture.java'), source)
+        assert ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none', '-d', fixtures.toString(), file.toString()) == 0
+        new URLClassLoader([fixtures.toUri().toURL()] as URL[], getClass().classLoader)
     }
 
     static class MissingParent implements MissingContract {}

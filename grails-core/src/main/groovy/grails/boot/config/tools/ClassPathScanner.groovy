@@ -28,6 +28,7 @@ import org.springframework.asm.ClassReader
 import org.springframework.asm.ClassVisitor
 import org.springframework.asm.Opcodes
 import org.springframework.asm.Type
+import org.springframework.core.annotation.AnnotationFilter
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.Resource
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
@@ -197,8 +198,9 @@ class ClassPathScanner {
     private static class ClassAnnotationVisitor extends ClassVisitor {
 
         private final ClassLoader classLoader
-        private final Closure<Boolean> annotationFilter
-        private final Map<String, Boolean> resolvableAnnotations = new HashMap<>()
+        // Not Closure<Boolean>, for which a filter that relies on Groovy truth would fail with a ClassCastException
+        private final Closure<?> annotationFilter
+        private final Map<String, Boolean> selectableAnnotations = new HashMap<>()
         String className
         boolean matched
 
@@ -218,25 +220,34 @@ class ClassPathScanner {
         AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
             if (visible && !matched) {
                 String name = Type.getType(descriptor).className
-                matched = annotationFilter.call(name) && isResolvable(name)
+                // The filter is application code: only give it names it can load
+                matched = isSelectable(name) && annotationFilter.call(name)
             }
             // Leave annotation values and all member visitors to ASM to skip.
             return null
         }
 
-        private boolean isResolvable(String name) {
-            Boolean resolvable = resolvableAnnotations.get(name)
-            if (resolvable == null) {
-                // Runtime-visible annotations may come from compile-only dependencies.
-                try {
-                    classLoader.loadClass(name)
-                    resolvable = true
-                } catch (ClassNotFoundException | LinkageError | TypeNotPresentException ignored) {
-                    resolvable = false
-                }
-                resolvableAnnotations.put(name, resolvable)
+        /**
+         * Applies the rules by which Spring's annotation metadata lists the annotations of a class: plain
+         * {@code java.lang} and {@code org.springframework.lang} annotations are left out, and so are
+         * annotations that cannot be loaded, since they may come from compile-only dependencies.
+         */
+        private boolean isSelectable(String name) {
+            Boolean selectable = selectableAnnotations.get(name)
+            if (selectable == null) {
+                selectable = !AnnotationFilter.PLAIN.matches(name) && isLoadable(name)
+                selectableAnnotations.put(name, selectable)
             }
-            return resolvable
+            return selectable
+        }
+
+        private boolean isLoadable(String name) {
+            try {
+                ClassUtils.forName(name, classLoader)
+                return true
+            } catch (ClassNotFoundException | LinkageError ignored) {
+                return false
+            }
         }
     }
 

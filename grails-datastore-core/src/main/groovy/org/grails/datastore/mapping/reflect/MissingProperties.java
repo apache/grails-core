@@ -21,7 +21,9 @@ package org.grails.datastore.mapping.reflect;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import groovy.lang.ExpandoMetaClass;
@@ -108,6 +110,53 @@ final class MissingProperties {
         return isMissing(clazz, name, false);
     }
 
+    /** @return whether any type of the hierarchy, or an extension module, may have an accessor of the property */
+    static boolean hasAccessor(Class<?> clazz, String name) {
+        String[] accessors = accessorNames(name);
+        for (ClassInfo info : ClassInfo.getClassInfo(clazz).getCachedClass().getHierarchy()) {
+            DeclaredNames declared = DECLARED_NAMES.get(info.getTheClass());
+            if (declared == null || containsAny(declared.staticNames(), accessors) || containsAny(declared.competitors(), accessors)) {
+                return true;
+            }
+        }
+        return hasExtensionAccessor(clazz, accessors);
+    }
+
+    /**
+     * Several accessors of one property compete, and which one a MetaClass picks depends on more than their names.
+     *
+     * @return whether the property may have any other accessor than one kind of static getter, <code>getFoo()</code>
+     * or <code>isFoo()</code>, and the static setter that belongs to it
+     */
+    static boolean hasCompetingAccessor(Class<?> clazz, String name) {
+        String[] accessors = accessorNames(name);
+        String capitalized = NameUtils.capitalize(name);
+        boolean get = false;
+        boolean is = false;
+        for (ClassInfo info : ClassInfo.getClassInfo(clazz).getCachedClass().getHierarchy()) {
+            DeclaredNames declared = DECLARED_NAMES.get(info.getTheClass());
+            if (declared == null || containsAny(declared.competitors(), accessors)) {
+                return true;
+            }
+            if (!capitalized.equals(name)) {
+                for (String prefix : ACCESSOR_PREFIXES) {
+                    if (declared.staticNames().contains(prefix + name)) {
+                        return true;
+                    }
+                }
+            }
+            get |= declared.staticNames().contains("get" + capitalized);
+            is |= declared.staticNames().contains("is" + capitalized);
+        }
+        return (get && is) || hasExtensionAccessor(clazz, accessors);
+    }
+
+    private static boolean hasExtensionAccessor(Class<?> clazz, String[] accessors) {
+        return !(GroovySystem.getMetaClassRegistry() instanceof MetaClassRegistryImpl registry) ||
+                hasExtension(registry.getStaticMethods(), clazz, accessors) ||
+                hasExtension(registry.getInstanceMethods(), clazz, accessors);
+    }
+
     // Groovy holds the MetaClass it created itself softly. One that was installed, or changed, is held strongly.
     private static boolean isStock(ClassInfo info) {
         if (info.getStrongMetaClass() != null) {
@@ -162,6 +211,15 @@ final class MissingProperties {
         return false;
     }
 
+    private static boolean containsAny(Set<String> names, String[] candidates) {
+        for (String candidate : candidates) {
+            if (names.contains(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean isAccessor(String methodName) {
         for (String prefix : ACCESSOR_PREFIXES) {
             if (methodName.startsWith(prefix)) {
@@ -171,20 +229,48 @@ final class MissingProperties {
         return false;
     }
 
-    private record DeclaredNames(Set<String> staticNames, Set<String> instanceNames) {
+    /**
+     * @param competitors the accessors that can make a property non-static, change its type or replace the accessors a
+     * superclass has for it: those of instances, and static setters without a static getter of the same type
+     */
+    private record DeclaredNames(Set<String> staticNames, Set<String> instanceNames, Set<String> competitors) {
 
         static DeclaredNames of(Class<?> type) {
             Set<String> staticNames = new HashSet<>();
             Set<String> instanceNames = new HashSet<>();
+            Set<String> competitors = new HashSet<>();
+            Map<String, Class<?>> getterTypes = new HashMap<>();
             for (Field field : type.getDeclaredFields()) {
                 (Modifier.isStatic(field.getModifiers()) ? staticNames : instanceNames).add(field.getName());
             }
-            for (Method method : type.getDeclaredMethods()) {
+            Method[] methods = type.getDeclaredMethods();
+            for (Method method : methods) {
                 if (isAccessor(method.getName())) {
                     (Modifier.isStatic(method.getModifiers()) ? staticNames : instanceNames).add(method.getName());
+                    if (Modifier.isStatic(method.getModifiers()) && method.getParameterCount() == 0) {
+                        getterTypes.put(method.getName(), method.getReturnType());
+                    }
                 }
             }
-            return new DeclaredNames(Set.copyOf(staticNames), Set.copyOf(instanceNames));
+            for (Method method : methods) {
+                String methodName = method.getName();
+                boolean setter = methodName.startsWith("set");
+                // GroovyObject.getProperty(String), for one, is no accessor of a property named property
+                if (!isAccessor(methodName) || method.getParameterCount() != (setter ? 1 : 0)) {
+                    continue;
+                }
+                if (!Modifier.isStatic(method.getModifiers())) {
+                    competitors.add(methodName);
+                }
+                else if (setter) {
+                    String property = methodName.substring("set".length());
+                    Class<?> getterType = getterTypes.getOrDefault("get" + property, getterTypes.get("is" + property));
+                    if (method.getParameterTypes()[0] != getterType) {
+                        competitors.add(methodName);
+                    }
+                }
+            }
+            return new DeclaredNames(Set.copyOf(staticNames), Set.copyOf(instanceNames), Set.copyOf(competitors));
         }
 
         boolean mayDeclare(String property, String[] accessors, boolean onlyStatic) {
@@ -192,15 +278,7 @@ final class MissingProperties {
         }
 
         private static boolean contains(Set<String> names, String property, String[] accessors) {
-            if (names.contains(property)) {
-                return true;
-            }
-            for (String accessor : accessors) {
-                if (names.contains(accessor)) {
-                    return true;
-                }
-            }
-            return false;
+            return names.contains(property) || containsAny(names, accessors);
         }
     }
 }
