@@ -296,7 +296,29 @@ interface GrailsHibernatePersistentEntity extends PersistentEntity {
 
     default String getMultiTenantFilterCondition(DefaultColumnNameFetcher fetcher) {
         HibernatePersistentProperty tenantId = getHibernateTenantId()
-        return tenantId != null ? ':tenantId = ' + fetcher.getDefaultColumnName(tenantId) : null
+        if (tenantId == null) {
+            return null
+        }
+        // A property a subclass inherits is bound once, by the topmost class that has it, to the column that class
+        // maps in every inheritance mode, whatever column the subclass's own mapping names for it
+        HibernatePersistentProperty bound = tenantId
+        for (PersistentEntity parent = parentEntity; parent != null; parent = parent.parentEntity) {
+            if (parent instanceof GrailsHibernatePersistentEntity) {
+                HibernatePersistentProperty declared = ((GrailsHibernatePersistentEntity) parent).getHibernatePropertyByName(tenantId.name)
+                if (declared != null) {
+                    bound = declared
+                }
+            }
+        }
+        // The column the mapping gives the tenant id, or else the default one, named as the binder's Column names it,
+        // so that a quoted name, such as [firm_id], is quoted for the dialect instead of sent as written. A tenant id
+        // mapped to several columns has no one column to compare, so it keeps the default one instead of failing
+        PropertyConfig config = bound.mappedForm
+        String columnName = config != null && config.columns.size() > 1 ? null : bound.getColumnName(null)
+        if (columnName == null) {
+            columnName = fetcher.getDefaultColumnName(bound)
+        }
+        return columnName == null ? null : ':tenantId = ' + new Column(columnName).quotedName
     }
 
     default String getSchema(@Nonnull InFlightMetadataCollector mappings) {

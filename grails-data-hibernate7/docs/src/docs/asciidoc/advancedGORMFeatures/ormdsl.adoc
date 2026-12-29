@@ -16,22 +16,20 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[advancedGORMFeatures-ormdsl]]
-== ORM DSL
 
 The ORM DSL is a `static mapping` closure on every domain class that gives you fine-grained control over how GORM maps your domain model to the database schema.
 
 See the subsections below for details on each feature:
 
-* xref:ormdsl-tableAndColumnNames[Table and Column Names]
-* xref:ormdsl-identity[Identity]
-* xref:ormdsl-compositePrimaryKeys[Composite Primary Keys]
-* xref:ormdsl-optimisticLockingAndVersioning[Optimistic Locking and Versioning]
-* xref:ormdsl-inheritanceStrategies[Inheritance Strategies]
-* xref:ormdsl-fetchingDSL[Fetching Strategies]
-* xref:ormdsl-caching[Caching]
-* xref:ormdsl-customCascadeBehaviour[Custom Cascade Behaviour]
-* xref:ormdsl-customNamingStrategy[Custom Naming Strategy]
-* xref:ormdsl-customHibernateTypes[Custom Hibernate Types]
-* xref:ormdsl-derivedProperties[Derived Properties]
-* xref:ormdsl-databaseIndices[Database Indices]
+* xref:tableAndColumnNames[Table and Column Names]
+* xref:identity[Identity]
+* xref:compositePrimaryKeys[Composite Primary Keys]
+* xref:optimisticLockingAndVersioning[Optimistic Locking and Versioning]
+* xref:inheritanceStrategies[Inheritance Strategies]
+* xref:fetchingDSL[Fetching Strategies]
+* xref:caching[Caching]
+* xref:customCascadeBehaviour[Custom Cascade Behaviour]
+* xref:customNamingStrategy[Custom Naming Strategy]
+* xref:customHibernateTypes[Custom Hibernate Types]
+* xref:derivedProperties[Derived Properties]
+* xref:databaseIndices[Database Indices]

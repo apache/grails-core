@@ -68,7 +68,7 @@ class IOFeatureUtil {
     private static void walkFiles(final Path path, final ClassLoader classLoader, BiFunction<String, URLTemplate, GeneratorContext> addTemplate) throws IOException {
         if (Files.exists(path)) {
             try (Stream<Path> paths = Files.walk(path)) {
-                paths.filter(Files::isRegularFile)
+                paths.filter(file -> Files.isRegularFile(file))
                         .map(file -> path.getParent().relativize(file).toString())
                         .forEach(relativePath -> addTemplate.apply(relativePath, new URLTemplate(relativePath, classLoader.getResource(relativePath))))
             }

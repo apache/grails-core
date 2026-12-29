@@ -20,6 +20,7 @@ package org.grails.plugin.hibernate.support
 
 import java.lang.reflect.UndeclaredThrowableException
 import java.util.concurrent.atomic.AtomicLong
+import java.util.function.Supplier
 
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
@@ -30,6 +31,7 @@ import org.hibernate.FlushMode
 import org.hibernate.HibernateException
 import org.hibernate.Session
 import org.hibernate.SessionFactory
+import org.hibernate.engine.spi.SessionLazyDelegator
 import org.hibernate.engine.spi.SharedSessionContractImplementor
 
 import org.springframework.dao.DataAccessException
@@ -54,8 +56,8 @@ import org.grails.orm.hibernate.support.hibernate7.support.OpenSessionInViewInte
  * <p>
  * The default datasource's SessionFactory is managed by the parent class.
  * Additional (non-default) datasource SessionFactories are managed by this
- * subclass, which opens and closes sessions for each one alongside the
- * default session. As the parent class does for the default session, a request
+ * subclass. With lazy opening, each factory's holder acquires a session only
+ * when it is first used. As the parent class does for the default session, a request
  * that finds a session already bound, such as an include within a request that
  * opened one, uses that session and leaves it to the one that opened it. A
  * request that goes asynchronous takes the sessions it opened off the thread, so
@@ -97,6 +99,82 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
 
     private final List<AdditionalSessionFactoryConfig> additionalSessionFactories = []
 
+    private boolean lazy
+
+    void setLazy(boolean lazy) {
+        this.lazy = lazy
+    }
+
+    @Override
+    protected SessionHolder createSessionHolder() {
+        return lazy ? new LazySessionHolder(new RequestSession({ openSession() } as Supplier<Session>)) : super.createSessionHolder()
+    }
+
+    /**
+     * Spring checks for an EntityManager before calling getEntityManager(), so keep a lazy handle in the
+     * superclass. Both JPA and Hibernate callers must receive the same concrete session, including the
+     * transaction manager which needs Hibernate's SessionImplementor.
+     */
+    private static final class LazySessionHolder extends SessionHolder {
+
+        @PackageScope final RequestSession requestSession
+
+        LazySessionHolder(RequestSession requestSession) {
+            super(new SessionLazyDelegator(requestSession))
+            this.requestSession = requestSession
+        }
+
+        @Override
+        Session getEntityManager() {
+            return requestSession.get()
+        }
+
+        @Override
+        Session getSessionForClose() {
+            return requestSession.finish()
+        }
+
+    }
+
+    private static final class RequestSession implements Supplier<Session> {
+
+        private Supplier<Session> opener
+        private Session session
+        @PackageScope boolean opening
+        @PackageScope boolean rendering
+
+        RequestSession(Supplier<Session> opener) {
+            this.opener = opener
+        }
+
+        @Override
+        synchronized Session get() {
+            if (session == null) {
+                Assert.state(opener != null, 'The Hibernate request has completed')
+                Assert.state(!opening, 'Recursive Hibernate Session acquisition')
+                opening = true
+                try {
+                    session = opener.get()
+                } finally {
+                    opening = false
+                }
+            }
+            return session
+        }
+
+        // A Callable may first use the session while the servlet container is completing the request.
+        @PackageScope synchronized Session finish() {
+            opener = null
+            return session
+        }
+
+        @PackageScope synchronized Session prepareForView() {
+            rendering = true
+            return session
+        }
+
+    }
+
     private static class AdditionalSessionFactoryConfig {
 
         @PackageScope final String connectionName
@@ -116,7 +194,7 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
      * {@link #applyFlushMode its flush mode}. A {@link HibernateException} from opening it or setting MANUAL is
      * wrapped, as the parent class does; a failure of {@link #applyFlushMode} is thrown on as it is.
      *
-     * <p>The session is not bound yet, so when a step fails, it is closed here, before the failure is thrown on: any
+     * <p>The session has not been handed to the holder yet, so when a step fails, it is closed here: any
      * failure, as code written in Groovy can throw a checked exception it does not declare. A failure to close it is
      * attached to the failure that is thrown. A session bound for the factory while this one was set up is left as
      * it is, and this one is closed with an {@link IllegalStateException}, instead of being bound over it.
@@ -144,7 +222,7 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
         }
         try {
             applyFlushMode(session)
-            checkNotBoundDuringSetup(sf, 'the default datasource')
+            finishSetup(sf, session, 'the default datasource')
         } catch (Throwable ex) {
             closeSession(session, ex)
             throw ex
@@ -157,8 +235,13 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
      * factory while a new session was set up for it, by code that setup ran, is looked for before the new one is
      * bound, and left as it is.
      */
-    private static void checkNotBoundDuringSetup(SessionFactory sf, String datasource) {
-        if (TransactionSynchronizationManager.hasResource(sf)) {
+    private static void finishSetup(SessionFactory sf, Session session, String datasource) {
+        Object bound = TransactionSynchronizationManager.getResource(sf)
+        if (bound instanceof LazySessionHolder && ((LazySessionHolder) bound).requestSession.opening) {
+            if (((LazySessionHolder) bound).requestSession.rendering) {
+                session.setHibernateFlushMode(FlushMode.MANUAL)
+            }
+        } else if (bound != null) {
             throw new IllegalStateException("A Hibernate Session was bound for ${datasource}".toString() +
                     ' while a new one was opened for it: the new one is closed, and the bound one is left as it is')
         }
@@ -179,14 +262,12 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
                 if (TransactionSynchronizationManager.hasResource(sf)) {
                     // a session is already open for this request: use it, and leave it to the one that opened it
                     incrementParticipateCount(request, sf)
+                } else if (lazy) {
+                    TransactionSynchronizationManager.bindResource(sf, new LazySessionHolder(
+                            new RequestSession({ openAdditionalSession(config) } as Supplier<Session>)))
                 } else {
-                    if (logger.isDebugEnabled()) {
-                        logger.debug("Opening additional Hibernate Session for datasource '${config.connectionName}' in OpenSessionInViewInterceptor".toString())
-                    }
-                    Session session = sf.openSession()
+                    Session session = openAdditionalSession(config)
                     try {
-                        session.setHibernateFlushMode(config.flushMode)
-                        checkNotBoundDuringSetup(sf, "datasource '${config.connectionName}'".toString())
                         TransactionSynchronizationManager.bindResource(sf, new SessionHolder(session))
                     } catch (Throwable ex) {
                         // not bound yet, so the release below would not find it
@@ -199,6 +280,21 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
         } catch (Throwable ex) {
             // any failure: code written in Groovy can throw a checked exception it does not declare
             releaseAfterFailedPreHandle(request, acquired, ex)
+            throw ex
+        }
+    }
+
+    private Session openAdditionalSession(AdditionalSessionFactoryConfig config) {
+        if (logger.isDebugEnabled()) {
+            logger.debug("Opening additional Hibernate Session for datasource '${config.connectionName}' in OpenSessionInViewInterceptor".toString())
+        }
+        Session session = config.sessionFactory.openSession()
+        try {
+            session.setHibernateFlushMode(config.flushMode)
+            finishSetup(config.sessionFactory, session, "datasource '${config.connectionName}'".toString())
+            return session
+        } catch (Throwable ex) {
+            closeSession(session, ex)
             throw ex
         }
     }
@@ -240,8 +336,9 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
         }
         SessionHolder sessionHolder =
                 (SessionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(getSessionFactory())
-        if (sessionHolder != null) {
-            closeSession(sessionHolder.session, failure)
+        Session session = sessionHolder != null ? sessionHolder.getSessionForClose() : null
+        if (session != null) {
+            closeSession(session, failure)
         }
     }
 
@@ -283,11 +380,17 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
         return failure instanceof RuntimeException || failure instanceof Error ? failure : new UndeclaredThrowableException(failure)
     }
 
+    private static Session prepareForView(SessionFactory factory) {
+        SessionHolder holder = (SessionHolder) TransactionSynchronizationManager.getResource(factory)
+        if (holder instanceof LazySessionHolder) {
+            return ((LazySessionHolder) holder).requestSession.prepareForView()
+        }
+        return holder != null ? holder.getSession() : null
+    }
+
     @Override
     void postHandle(WebRequest request, ModelMap model) throws DataAccessException {
-        SessionHolder sessionHolder =
-                (SessionHolder) TransactionSynchronizationManager.getResource(getSessionFactory())
-        Session session = sessionHolder != null ? sessionHolder.session : null
+        Session session = prepareForView(getSessionFactory())
         try {
             super.postHandle(request, model)
             FlushMode flushMode = session != null ? session.hibernateFlushMode : null
@@ -306,10 +409,8 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
 
         RuntimeException firstFlushException = null
         for (AdditionalSessionFactoryConfig config : additionalSessionFactories) {
-            SessionFactory sf = config.sessionFactory
-            SessionHolder additionalHolder = (SessionHolder) TransactionSynchronizationManager.getResource(sf)
-            if (additionalHolder != null) {
-                Session additionalSession = additionalHolder.session
+            Session additionalSession = prepareForView(config.sessionFactory)
+            if (additionalSession != null) {
                 try {
                     try {
                         FlushMode additionalFlushMode = additionalSession.hibernateFlushMode
@@ -431,13 +532,16 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
                 TransactionSynchronizationManager.hasResource(getSessionFactory())) {
             SessionHolder sessionHolder =
                     (SessionHolder) TransactionSynchronizationManager.unbindResource(getSessionFactory())
-            released.add(sessionHolder.session)
+            Session session = sessionHolder.getSessionForClose()
+            if (session != null) {
+                released.add(session)
+            }
         } else {
             SessionHolder sessionHolder = isParticipating(request) ? null :
                     (SessionHolder) TransactionSynchronizationManager.getResource(getSessionFactory())
             super.afterConcurrentHandlingStarted(request)
             if (sessionHolder != null) {
-                closeIfLeftOpenWhenAsynchronousRequestCompletes(request, sessionHolder.session)
+                closeIfLeftOpenWhenAsynchronousRequestCompletes(request, sessionHolder)
             }
         }
     }
@@ -446,9 +550,10 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
      * Closes the default session that the parent class took off the thread when the asynchronous request completes,
      * unless it is closed by then. Without an asynchronous context to listen to, it is left to the parent class.
      */
-    private void closeIfLeftOpenWhenAsynchronousRequestCompletes(WebRequest request, Session session) {
+    private void closeIfLeftOpenWhenAsynchronousRequestCompletes(WebRequest request, SessionHolder holder) {
         AsynchronousCompletion.onComplete(request) {
-            if (session.isOpen()) {
+            Session session = holder.getSessionForClose()
+            if (session != null && session.isOpen()) {
                 closeSessions(List.of(session), null)
             }
         }
@@ -611,8 +716,8 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
         if (sessionHolder == null) {
             return
         }
-        Session session = sessionHolder.session
-        if (flushFirst) {
+        Session session = sessionHolder.getSessionForClose()
+        if (flushFirst && session != null) {
             try {
                 if (isFlushAllowed(session)) {
                     if (logger.isDebugEnabled()) {
@@ -630,6 +735,9 @@ class GrailsOpenSessionInViewInterceptor extends OpenSessionInViewInterceptor {
             }
         } catch (Throwable unbindEx) {
             releaseFailures.add(Map.entry(config.connectionName, unbindEx))
+        }
+        if (session == null) {
+            return
         }
         if (released != null) {
             released.add(session)

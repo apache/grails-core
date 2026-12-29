@@ -216,7 +216,7 @@ class PartitionedMultiTenancyFilterSpec extends Specification {
         fetched.members*.name == ['alice-1']
     }
 
-    void 'load and proxy return an instance of the current tenant only'() {
+    void 'read, load and proxy return an instance of the current tenant only'() {
         given:
         shelfWithBooks()
         final aliceBookId = Tenants.withoutId(datastore) { FilteredBook.findByTitle('alice-1').id }
@@ -225,12 +225,14 @@ class PartitionedMultiTenancyFilterSpec extends Specification {
         FilterSpecTenantResolver.tenantId = 'alice'
 
         expect:
+        FilteredBook.read(aliceBookId).title == 'alice-1'
+        FilteredBook.read(bobBookId) == null
         FilteredBook.load(aliceBookId).title == 'alice-1'
         FilteredBook.load(bobBookId) == null
         FilteredBook.proxy(bobBookId) == null
     }
 
-    void 'a resolver that returns null fails a query and a save'() {
+    void 'a resolver that returns null fails a query and a save instead of ignoring the tenant'() {
         given:
         shelfWithBooks()
         FilterSpecTenantResolver.resolveNull = true

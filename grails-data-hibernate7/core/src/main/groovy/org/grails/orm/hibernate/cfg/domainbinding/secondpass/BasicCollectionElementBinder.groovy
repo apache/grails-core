@@ -76,6 +76,13 @@ class BasicCollectionElementBinder {
             Collection collection = property.collection
             BasicValue element = simpleValueColumnBinder.bindSimpleValue(
                     metadataBuildingContext, collection.collectionTable, typeName, columnName, true)
+            PropertyConfig elementConfig = property.hibernateMappedForm
+            if (elementConfig != null) {
+                Column elementColumn = simpleValueColumnFetcher.getColumnForSimpleValue(element)
+                if (elementColumn != null) {
+                    TextElementColumn.bind(elementColumn, typeName)
+                }
+            }
             Optional<ColumnConfig> columnConfigOptional = property.columnConfigOptional
             if (columnConfigOptional.isPresent()) {
                 Column column = simpleValueColumnFetcher.getColumnForSimpleValue(element)

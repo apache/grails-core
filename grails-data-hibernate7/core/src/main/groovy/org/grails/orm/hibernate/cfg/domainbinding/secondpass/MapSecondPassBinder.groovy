@@ -87,11 +87,29 @@ class MapSecondPassBinder {
             String columnName = collectionProperty.getMapElementName(namingStrategy)
             BasicValue elt = simpleValueColumnBinder.bindSimpleValue(
                     metadataBuildingContext, map.collectionTable, typeName, columnName, false)
+            bindElementColumn(collectionProperty, elt, typeName)
             map.element = elt
         }
 
         map.inverse = false
         collectionSecondPassBinder.createCollectionKeys(property)
+    }
+
+    /**
+     * Applies what the mapping says about the property to the column of the values of the map, as is done for the
+     * elements of a list: an unbounded text column for type {@code text}. The {@code maxSize} of a map bounds its
+     * number of entries, so it is not the length of a value.
+     */
+    private void bindElementColumn(HibernateToManyCollectionProperty property, BasicValue element, String typeName) {
+        PropertyConfig mappedForm = property.hibernateMappedForm
+        if (mappedForm == null) {
+            return
+        }
+        Column column = simpleValueColumnFetcher.getColumnForSimpleValue(element)
+        if (column == null) {
+            return
+        }
+        TextElementColumn.bind(column, typeName)
     }
 
     @PackageScope ColumnConfig getSingleColumnConfig(PropertyConfig propertyConfig) {
