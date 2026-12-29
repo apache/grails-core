@@ -5831,3 +5831,14 @@ As of Grails 8.0.3 the `totalCount` is the number of groups. The database counts
 * Code that builds a page navigation from the `totalCount` needs no change: it now matches the pages of the grouped list.
 
 No compatibility setting is needed: the earlier total did not match the list that it came with, so no application could use it to page through the groups.
+
+==== OAuth2 authorization URLs and account linking
+
+Update custom Spring Security OAuth2 providers and direct callers together. Replace `getAuthorizationUrl(String providerName)` with `getAuthorizationUrl(String providerName, String state)` and `getAuthUrl(Map params)` with `getAuthUrl(String state, Map params)`. Pass the state from the initiating controller unchanged to the authorization URL builder. The callback checks the value against the initiating session and consumes a match before exchanging the code. A separately generated value will fail this check.
+
+Account linking and creation routes now require `POST` requests:
+
+* `GET` requests to `/oauth2/linkaccount`, `/oauth2/createaccount` and `/oauth2/linkcurrentaccount` now return HTTP `405 Method Not Allowed`.
+* Update applications, views or links that navigated directly to `/oauth2/linkaccount` or `/oauth2/createaccount` over `GET` to open `/oauth2/ask` and submit the appropriate form instead.
+* Visiting `/oauth2/ask` while signed in displays a confirmation form. If you override this view, submit a `POST` to `/oauth2/linkcurrentaccount` with `useToken="true"` on the Grails form.
+* The default failure handler preserves an existing login. There is no switch to accept unverified callbacks or to link or create an account on `GET`.

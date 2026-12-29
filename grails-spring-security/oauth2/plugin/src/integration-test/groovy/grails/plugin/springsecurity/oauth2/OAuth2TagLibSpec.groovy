@@ -38,6 +38,22 @@ import grails.testing.web.taglib.TagLibUnitTest
 @Integration
 class OAuth2TagLibSpec extends Specification implements TagLibUnitTest<OAuth2TagLib> {
 
+    void 'the account page only offers actions available to the current user'() {
+        given:
+        String template = new File('grails-app/views/springSecurityOAuth2/ask.gsp').getText('UTF-8')
+
+        when:
+        String page = applyTemplate(template, [linkCurrentAccount: loggedIn])
+
+        then:
+        page.contains('name="linkCurrentAccount"') == loggedIn
+        page.contains('name="password1"') == !loggedIn
+        page.contains('name="password"') == !loggedIn
+
+        where:
+        loggedIn << [true, false]
+    }
+
     void "ifLoggedInWith should print body if session is valid"() {
         given:
         def springSecurityService = Mock(SpringSecurityService)

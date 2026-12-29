@@ -2125,6 +2125,12 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
 - No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
 
+## OAuth2 authorization URLs and account linking
+
+- Migrate custom OAuth2 services, providers and direct calls from `getAuthorizationUrl(providerName)` to `getAuthorizationUrl(providerName, state)` and from `getAuthUrl(params)` to `getAuthUrl(state, params)`. Include the controller-supplied state unchanged in the URL. Verify that a fresh callback succeeds once and that an invalid state preserves an existing login.
+- `/oauth2/linkaccount`, `/oauth2/createaccount` and `/oauth2/linkcurrentaccount` are now `POST`-only (`GET` returns HTTP `405`). Search views, controllers and tests for links or redirects to `/oauth2/linkaccount` or `/oauth2/createaccount` and update them to open `/oauth2/ask` and submit the appropriate form instead.
+- Update overrides of `/oauth2/ask` to use a confirmation form with `useToken="true"` and `POST` to `/oauth2/linkcurrentaccount`.
+
 # After the Upgrade
 
 ## Verification Checklist
