@@ -148,6 +148,8 @@ class TracedRunFixture {
         File requested = new File(args[1])
         String behaviour = args.length > 2 ? args[2] : 'ok'
 
+        requested << "AOT ${System.getProperty('spring.aot.enabled')}\n"
+
         long openAt = System.currentTimeMillis() + 1500
 
         HttpServer server = HttpServer.create(new InetSocketAddress('localhost', port), 0)
@@ -172,6 +174,9 @@ class TracedRunFixture {
             if (!(method in ['GET', 'POST'])) {
                 requested << "HEADERS ${exchange.requestHeaders.getFirst('Content-Type')} ${exchange.requestHeaders.getFirst('Accept')}\n"
             }
+            if (behaviour == 'actions') {
+                saysItInvokes(path)
+            }
             boolean signedIn = exchange.requestHeaders.getFirst('Cookie')?.contains('session=in')
 
             int status = 200
@@ -179,6 +184,87 @@ class TracedRunFixture {
             if (path == '/broken') {
                 status = 500
                 response = 'no'
+            }
+            else if (path == '/missing') {
+                if (exchange.requestHeaders.getFirst('X-Api-Key') != null) {
+                    requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
+                }
+                status = 404
+                response = '{"error":"no such book"}'
+            }
+            else if (path == '/token') {
+                status = exchange.requestHeaders.getFirst('Authorization') == 'Bearer a-token' ? 200 : 401
+            }
+            else if (path == '/cover') {
+                status = exchange.requestHeaders.getFirst('Range') == 'bytes=0-9' ? 206 : 200
+            }
+            else if (path in ['/nearby', '/elsewhere']) {
+                // The other name of this machine is another origin
+                String origin = path == '/nearby' ? '' : "http://127.0.0.1:${port}"
+                exchange.responseHeaders.add('Location', "${origin}/arrived")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path ==~ /\/redirect\/(301|302|303|307|308)\/(nearby|elsewhere)/) {
+                String[] parts = path.substring('/redirect/'.length()).split('/', 2)
+                int code = Integer.parseInt(parts[0])
+                String origin = parts[1] == 'nearby' ? '' : "http://127.0.0.1:${port}"
+                exchange.responseHeaders.add('Location', "${origin}/arrived")
+                exchange.sendResponseHeaders(code, -1)
+                exchange.close()
+                return
+            }
+            else if (path ==~ /\/hop\/\d+\/.+/) {
+                String[] parts = path.substring('/hop/'.length()).split('/', 2)
+                int remaining = Integer.parseInt(parts[0])
+                String next = remaining > 1 ? "/hop/${remaining - 1}/${parts[1]}" : "/${parts[1]}"
+                requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
+                exchange.responseHeaders.add('Location', next)
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path ==~ /\/elsewhere-hop\/\d+\/.+/) {
+                String[] parts = path.substring('/elsewhere-hop/'.length()).split('/', 2)
+                int remaining = Integer.parseInt(parts[0])
+                String next = remaining > 0 ? "/hop/${remaining}/${parts[1]}" : "/${parts[1]}"
+                exchange.responseHeaders.add('Location', "http://127.0.0.1:${port}${next}")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/elsewhere-bounce') {
+                exchange.responseHeaders.add('Location', "http://127.0.0.1:${port}/bounce-back")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/bounce-back') {
+                exchange.responseHeaders.add('Location', "http://localhost:${port}/arrived")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/elsewhere-loop') {
+                exchange.responseHeaders.add('Location', "http://127.0.0.1:${port}/loop")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/loop') {
+                exchange.responseHeaders.add('Location', '/loop')
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/redirect-without-location') {
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/arrived') {
+                requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
             }
             else if (path == '/create') {
                 response = TWO_FORMS
@@ -229,6 +315,12 @@ class TracedRunFixture {
                 status = 500
                 response = 'no'
             }
+            else if (path == '/save' && behaviour == 'save-loops') {
+                exchange.responseHeaders.add('Location', '/loop')
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
 
             byte[] bytes = response.bytes
             exchange.sendResponseHeaders(status, bytes.length ?: -1)
@@ -240,8 +332,27 @@ class TracedRunFixture {
             }
         }
         server.start()
+        if (behaviour in ['actions', 'silentActions']) {
+            debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=null, name=book, plugin=null, actions=[save, index]')
+            debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=admin, name=shelf, plugin=null, actions=[list]')
+            debug('AbstractGrailsControllerUrlMappings', 'Registering controller: namespace=null, name=login, plugin=security, actions=[auth]')
+        }
         println 'Started Application in 0.05 seconds'
         System.out.flush()
         new CountDownLatch(1).await()
+    }
+
+    private static void saysItInvokes(String path) {
+        String controller = path == '/shelf' ? 'namespace=admin, name=shelf' : 'namespace=null, name=book'
+        String action = [('/'): 'index', ('/save'): 'save', ('/shelf'): 'list'][path]
+        debug('UrlMappingsInfoHandlerAdapter', "Invoking controller: ${controller}, plugin=null, action=[${action}]")
+    }
+
+    /** What a Grails application prints of a debug message: nothing, unless it was started with that logger at debug. */
+    private static void debug(String logger, String message) {
+        if (System.getenv('TRACED_ARGUMENTS').contains("--logging.level.org.grails.web.mapping.mvc.${logger}=debug")) {
+            println "DEBUG 1 --- [main] ${logger} : ${message}"
+            System.out.flush()
+        }
     }
 }

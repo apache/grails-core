@@ -26,6 +26,7 @@ under the License.
 <%@ page import="org.grails.forge.build.gradle.GradleDsl" %>
 <%@ page import="org.grails.forge.build.gradle.GradlePlugin" %>
 <%@ page import="org.grails.forge.feature.Features" %>
+<%@ page import="org.grails.forge.feature.grails.GrailsNativeImage" %>
 <%@ page import="org.grails.forge.util.VersionInfo" %>
 <%@ page import="org.grails.forge.options.JdkVersion" %>
 <%@ page import="org.grails.forge.build.gradle.GradleDependency" %>
@@ -114,6 +115,27 @@ grails {
         <% if (features.contains('gsp')) { %>
         gsp = true
         <% } %>
+    }
+    <% if (features.contains('grails-native-image')) { %>
+    nativeMetadata {
+        // What traceNativeMetadata asks the application for. What is not listed here, or in forms and requests, may not
+        // work in the native image, so extend it with the application.
+        <% if (features.contains('asset-pipeline-grails')) { %>
+        paths = ['/', '/assets/application.css']
+        <% } else { %>
+        paths = ['/']
+        <% } %>
+    }
+    <% } %>
+}
+
+<% } %>
+<% if (features.contains('grails-native-image')) { %>
+graalvmNative {
+    binaries {
+        main {
+            imageName = '${GrailsNativeImage.imageName(project)}'
+        }
     }
 }
 

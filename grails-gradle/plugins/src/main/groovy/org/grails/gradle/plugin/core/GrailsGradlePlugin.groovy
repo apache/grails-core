@@ -41,9 +41,13 @@ import org.gradle.api.artifacts.Dependency
 import org.gradle.api.artifacts.DependencyResolveDetails
 import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.artifacts.ModuleDependency
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.dsl.DependencyHandler
+import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.AttributeMatchingStrategy
 import org.gradle.api.attributes.Category
+import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.execution.TaskExecutionGraph
 import org.gradle.api.file.CopySpec
 import org.gradle.api.file.Directory
@@ -112,7 +116,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
     /** The plugin that compiles the pages, which are half of what a native image has to be told about. */
     private static final String GSP_PLUGIN = 'org.apache.grails.gradle.grails-gsp'
 
-    private static final String SPRING_BOOT_PLUGIN = 'org.springframework.boot'
+    protected static final String SPRING_BOOT_PLUGIN = 'org.springframework.boot'
 
     private static final String ASSET_PIPELINE_PLUGIN = 'cloud.wondrify.asset-pipeline'
 
@@ -1270,7 +1274,7 @@ ${importStatements}
             TaskProvider<?> bootJar = project.tasks.named('bootJar')
             Provider<JavaLauncher> launcher = trainingLauncher(project)
 
-            project.tasks.register('traceNativeMetadata', TraceNativeMetadataTask) { TraceNativeMetadataTask task ->
+            TaskProvider<TraceNativeMetadataTask> trace = project.tasks.register('traceNativeMetadata', TraceNativeMetadataTask) { TraceNativeMetadataTask task ->
                 task.group = BasePlugin.BUILD_GROUP
                 task.description = 'Runs the application under the tracing agent and records the reflection it does'
                 task.dependsOn(bootJar)
@@ -1287,7 +1291,73 @@ ${importStatements}
                 task.startTimeoutSeconds.set(extension.startTimeoutSeconds)
                 task.outputDirectory.set(extension.outputDirectory)
             }
+            project.pluginManager.withPlugin(NATIVE_IMAGE_PLUGIN) {
+                runImageTasksAfterTrace(project, trace)
+            }
         }
+    }
+
+    /**
+     * Has the tasks that read the classpath of an image wait for the trace when both are asked for in one build.
+     * Gradle would otherwise build the image first or at the same time, with the metadata of the trace before, as the
+     * two share no declared input.
+     *
+     * <p>An order rather than a dependency: an image is also built from what was recorded earlier.</p>
+     */
+    private static void runImageTasksAfterTrace(Project project, TaskProvider<TraceNativeMetadataTask> trace) {
+        Set<String> pendingTasks = new HashSet<>()
+        project.tasks.configureEach { Task task ->
+            if (pendingTasks.contains(task.name)) {
+                task.mustRunAfter(trace)
+            }
+        }
+        orderNativeImageBinaryTasksAfterTrace(project, trace, pendingTasks)
+    }
+
+    /**
+     * Orders the compile, classpath-JAR, and resource-configuration tasks of each configured GraalVM binary
+     * after the trace.
+     *
+     * <p>Dynamically, for the reason {@link #addToNativeImageClasspath} is.</p>
+     */
+    @CompileDynamic
+    private static void orderNativeImageBinaryTasksAfterTrace(Project project,
+                                                              TaskProvider<TraceNativeMetadataTask> trace,
+                                                              Set<String> pendingTasks) {
+        def graalvm = project.extensions.findByName('graalvmNative')
+        graalvm?.binaries?.configureEach { binary ->
+            orderBinaryTasksAfterTrace(project, binary.name as String, trace, pendingTasks)
+        }
+    }
+
+    private static void orderBinaryTasksAfterTrace(Project project,
+                                                   String binaryName,
+                                                   TaskProvider<TraceNativeMetadataTask> trace,
+                                                   Set<String> pendingTasks) {
+        for (String taskName : nativeImageClasspathTaskNames(binaryName)) {
+            if (project.tasks.names.contains(taskName)) {
+                project.tasks.named(taskName).configure { Task task ->
+                    task.mustRunAfter(trace)
+                }
+            } else {
+                pendingTasks.add(taskName)
+            }
+        }
+    }
+
+    /**
+     * The task names GraalVM's plugin derives for a binary's classpath-reading tasks:
+     * {@code native<Name>Compile}, {@code native<Name>CompileClasspathJar}, and
+     * {@code generate<Name>ResourcesConfigFile}. For {@code main} the binary segment is omitted;
+     * otherwise only its first character is upper-cased (in {@link Locale#US}), preserving hyphens,
+     * dots, and other allowed characters verbatim.
+     */
+    private static List<String> nativeImageClasspathTaskNames(String binaryName) {
+        String segment = binaryName == 'main' || !binaryName
+                ? ''
+                : binaryName.substring(0, 1).toUpperCase(Locale.US) + binaryName.substring(1)
+        String compileTask = 'native' + segment + 'Compile'
+        [compileTask, compileTask + 'ClasspathJar', 'generate' + segment + 'ResourcesConfigFile']
     }
 
     /**
@@ -1685,7 +1755,7 @@ ${importStatements}
      * <p>Read as a task that consumes the archive is configured, by which time the build has applied
      * its plugins and configured its archives.</p>
      */
-    private static TaskProvider<?> executableArchive(Project project) {
+    protected static TaskProvider<?> executableArchive(Project project) {
         if (project.pluginManager.hasPlugin(WAR_PLUGIN)) {
             TaskProvider<?> bootWar = project.tasks.named('bootWar')
             if (bootWar.get().enabled) {
@@ -1714,8 +1784,9 @@ ${importStatements}
     }
 
     /**
-     * Records the application's own classes and pages so a native image keeps them usable. The build
-     * output already names both, so an application does not have to be traced to be buildable.
+     * Records the application's own classes and pages, and the classes of the projects of the build it
+     * depends on, so a native image keeps them usable. The build output already names them, so an
+     * application does not have to be traced to be buildable.
      */
     protected void configureNativeMetadata(Project project) {
         // Only where an image is actually being built. The metadata is read by nothing else, and
@@ -1730,11 +1801,12 @@ ${importStatements}
 
     private void configureNativeMetadataTask(Project project) {
         SourceSet sourceSet = SourceSets.findMainSourceSet(project)
+        LibraryElements classesElements = project.objects.named(LibraryElements, LibraryElements.CLASSES)
 
         TaskProvider<GenerateNativeMetadataTask> metadataTask = project.tasks.register(
                 'generateNativeMetadata', GenerateNativeMetadataTask) { GenerateNativeMetadataTask task ->
             task.group = BasePlugin.BUILD_GROUP
-            task.description = 'Records the application classes and pages a native image must keep'
+            task.description = 'Records the classes and pages of the application and of the projects it depends on that a native image must keep'
             // The classes directory is written by more than one task, so the dependency has to be
             // stated. Against the compilations rather than the classes task, because what reads
             // this task's output has to run after the pages are compiled, and compiling the pages
@@ -1748,6 +1820,18 @@ ${importStatements}
                 }
             }
             task.classesDirs.from(sourceSet.output.classesDirs)
+            // The other projects of the build the application depends on, such as its own plugins, are as much
+            // its code as what it compiles itself, and are reflected on the same way. Their classes directories
+            // are asked for rather than their JARs, and leniently, for the reason given for the pages below.
+            task.classesDirs.from(project.configurations.named('runtimeClasspath').map { conf ->
+                conf.incoming.artifactView { view ->
+                    view.lenient(true)
+                    view.componentFilter { ComponentIdentifier id -> id instanceof ProjectComponentIdentifier }
+                    view.attributes { AttributeContainer attributes ->
+                        attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, classesElements)
+                    }
+                }.files
+            })
             task.pageClassesDirs.from(project.layout.buildDirectory.dir('gsp-classes/main'))
             // Leniently: the pages compiled into dependencies are worth finding, but not at the
             // price of making every build that writes a resource resolve the whole runtime

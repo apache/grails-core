@@ -647,10 +647,10 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 
 ## Pages Are Compiled Again Only for Changes They Can See
 
-`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member no longer compiles every page again, and `generateScaffoldedViews` no longer expands every scaffolded page again. Libraries, Groovy and the page compiler are still compared by content, as is the whole output of the `ast` source set (its classes, and the resources that register its transformations and extension modules), every file of the application's classes directories other than a class, and so are all of the application's classes when it has a `grails-app/conf/application.groovy`.
+`compileGroovyPages` and `compileWebappGroovyPages` compare the application's own classes by their ABI, so a change to a method body or a private member normally leaves the pages up to date. `generateScaffoldedViews` also compares application classes by ABI and tracks namespace declarations separately. Libraries supplied by other projects in the build are compared by ABI unless the build detects compile-time code in a project library or the application's classes, the project's `ast` source set has nonempty output, or an `application.groovy` file exists. An empty `ast` source set alone does not enable full content comparison. External libraries, the whole output of the `ast` source set and files other than classes in the application's classes directories are compared by content. All application classes are compared by content when `grails-app/conf/application.groovy` exists.
 
 - Search the main sources for classes implementing `ASTTransformation` that the pages apply. Move them to `src/ast` or a library to have the pages compiled again when only what they do changes; one in the main sources is compared by its ABI only, and its pages keep the previous result until a change they can see, or a `clean`.
-- A `GroovyPageForkCompileTask` the build registers itself still compares its whole `classpath` by content unless it sets `projectClasses`.
+- A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content when both `projectClasses` and `projectLibraries` are empty. Setting either collection enables ABI comparison for its entries, subject to the content checks described above.
 
 # Grails 9.0.0
 
@@ -689,6 +689,15 @@ Grails 8 failed at startup when the configuration defined a property under `grai
 - A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
 - `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
 
+## MongoDB Integration Tests Start a Container and Use the Database of the Application's Configuration
+
+With `grails-testing-support-mongodb`, the integration tests run against a container the library starts, even when a MongoDB listens on `localhost:27017`, which Grails 8 used instead; the new `mongodbUseRunningServer` system property, `false` by default, has them use that server. They use the database of the application's configuration: the library points a configured `grails.mongodb.url`, also one in a file that `grails.config.locations` names, at the server the tests use and keeps its database, without the URL's hosts, credentials and options, unless the URL names the MongoDB on `localhost:27017` that the tests use. With `mongodbUseRunningServer`, the `@Integration` specifications, and those that extend one, fail when nothing listens on `localhost:27017`; when the container cannot be started, a specification that extends one now fails too, where Grails 8 failed only the annotated ones. Grails 8 used the database `myDb` in a container, a URL that a `grails.config.locations` file set even when it started a container, and the configured URL unchanged when MongoDB was already running. The library no longer sets the `grails.mongodb.url` and `spring.data.mongodb.uri` system properties, and `StartMongoGrailsIntegrationExtension.connectionString` names the server without a database.
+
+- If the integration tests are to keep using a MongoDB on `localhost:27017`, such as where Docker is not available, set `systemProperty('mongodbUseRunningServer', 'true')` on the `integrationTest` task. If the `test` environment uses the database of an environment whose data matters, such as `development`, give the `test` environment a database of its own first.
+- Search the integration tests for `myDb`, `System.getProperty('grails.mongodb.url')` and `StartMongoGrailsIntegrationExtension.connectionString`, and read the database and URL from the application's configuration instead.
+- Search for `spring.data.mongodb.uri`: an application that reads it itself sets it in the configuration of its `test` environment.
+- Integration tests whose `grails.mongodb.url` names another server, while a MongoDB listens on `localhost:27017`, now run against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
+
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
 - **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
@@ -696,6 +705,30 @@ Grails 8 failed at startup when the configuration defined a property under `grai
   - To keep the 403, define `authenticationEntryPoint(Http403ForbiddenEntryPoint)` in `grails-app/conf/spring/resources.groovy`. Do not set `x509.continueFilterChainOnUnsuccessfulAuthentication` to `false` for it: a certificate that fails authentication then ends in a server error on every URL, public ones included.
   - `authenticationEntryPointBeanClass` applies to the entry point that X.509 keeps when the entry point can be built for the login form. The plugin builds it once at startup, as the default definition does: `auth.loginFormUrl` as the constructor argument, then `ajaxLoginFormUrl`, `forceHttps`, `useForward`, `portMapper`, `portResolver` and `redirectStrategy`, then its initialization. A class with no login-URL constructor or without those properties, such as `Http403ForbiddenEntryPoint`, or one whose constructor, setter or initialization throws for the configured values (a blank or relative `auth.loginFormUrl` for the default class), gives the bare 403 built with no arguments, as before, and the application still starts. A warning in the log names the class and the cause.
   - With `interceptUrlMap` or `Requestmap`, add a rule that permits `/login/**`.
+
+## A Scaffolded Controller With a Namespace Prefers the Scaffolded Template of Its Namespace
+
+`grails.scaffolding.enableNamespaceViewDefaults`, added in Grails 7.1.0, is now `true` by default. A scaffolded controller with a namespace that has no view in its namespace renders the scaffolded template of its namespace, when there is one, rather than the view of the same name outside the namespace: for an `EventController` with `static namespace = 'admin'`, `src/main/templates/scaffolding/admin/index.gsp` rather than `grails-app/views/event/index.gsp`, unless `grails-app/views/admin/event/index.gsp` exists. Grails 8 rendered the view outside the namespace by default.
+
+- Search for scaffolded templates in a directory named after a namespace, such as `src/main/templates/scaffolding/admin/` or `META-INF/templates/scaffolding/admin/`. Where a controller of that namespace should keep a view outside the namespace, copy the view into the namespace's views directory (`grails-app/views/admin/event/`) or remove the namespace's template.
+- A view in the namespace still wins, a controller without a namespace is not affected, and one with no template of its namespace still renders the view outside the namespace.
+- `grails.scaffolding.enableNamespaceViewDefaults: false` keeps the Grails 8 resolution and logs a startup warning; Grails 10 removes the setting.
+- A template override plugin's own `ScaffoldingViewResolver` registered as `jspViewResolver` follows the setting too, unless the plugin sets `enableNamespaceViewDefaults` on it; in Grails 8 it ignored the setting:
+
+  ```groovy
+  jspViewResolver(ScaffoldingViewResolver, this.class) { bean ->
+      bean.lazyInit = true
+      bean.parent = 'abstractViewResolver'
+  }
+  ```
+
+## `traceNativeMetadata` Runs an AOT-Processed Application With AOT Enabled
+
+`traceNativeMetadata` runs an archive that holds AOT output (the project applies `org.graalvm.buildtools.native` or `org.springframework.boot.aot`) with `-Dspring.aot.enabled=true`, as an image runs it. Grails 8 ran it without.
+
+- Search `build.gradle` for `nativeMetadata`. An application that does not trace needs no change.
+- A trace that now fails to start shows what the image would fail on, such as a circular dependency between beans. Fix that.
+- To keep the previous result, set `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
 
 # After the Upgrade
 

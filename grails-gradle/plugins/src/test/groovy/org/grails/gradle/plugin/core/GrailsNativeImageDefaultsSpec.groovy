@@ -18,8 +18,11 @@
  */
 package org.grails.gradle.plugin.core
 
+import groovy.json.JsonSlurper
+
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
 
 /**
  * Covers what an application gets for building a native image, and what it does not get for not
@@ -104,6 +107,29 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
 
         then:
             result.output.contains('which an image cannot read metadata from')
+    }
+
+    void 'the classes of the projects an application depends on are recorded with its own'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-metadata-projects')
+
+        when:
+            BuildResult result = runner.withArguments(
+                    [':plugin:testClasses', 'generateNativeMetadata', '--configuration-cache', '--stacktrace']).forwardOutput().build()
+            File metadata = new File(runner.projectDir, 'build/generated-resources/grails-native/META-INF/native-image/grails/reachability-metadata.json')
+            List<Map> reflection = new JsonSlurper().parse(metadata).reflection as List<Map>
+
+        then: 'their classes were compiled for it'
+            result.task(':plugin:compileJava').outcome == TaskOutcome.SUCCESS
+
+        and: 'so were the tests beside them'
+            new File(runner.projectDir, 'plugin/build/classes/java/test/plugin/RemoteCheck.class').exists()
+
+        and: 'also those reached through another project, but no tests and nothing that is not there at run time'
+            reflection*.type == ['app.Shelf', 'library.Transport', 'plugin.Remote', 'plugin.Remote$Saved']
+
+        and: 'every member is, as for a class of the application'
+            reflection.every { it.allDeclaredMethods && it.allDeclaredFields && it.allDeclaredConstructors }
     }
 
     void 'an application that builds an image and turns invokedynamic off fails the build with the reason'() {
@@ -241,6 +267,36 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             cachedRun.output.contains(':compileGroovy is configured to compile classic call sites')
     }
 
+    void 'the headers and status of a traced request reach the task from the build script and from the configuration cache'() {
+        given: 'a header a request cannot be given, which the task refuses by name before it runs anything'
+            GradleRunner runner = setupTestResourceProject('native-defaults-on')
+            new File(runner.projectDir, 'build.gradle') << '''
+                springBoot {
+                    mainClass = 'demo.Dynamic'
+                }
+                def token = 'a-token'
+                grails {
+                    nativeMetadata {
+                        requests = [[method: 'DELETE', path: '/book/1'],
+                                    [method: 'GET', path: '/book/0', status: 404,
+                                     headers: [Authorization: "Bearer ${token}", Host: 'example.com']]]
+                    }
+                }
+                '''.stripIndent()
+
+        when:
+            BuildResult stored = runner.withArguments('traceNativeMetadata').forwardOutput().buildAndFail()
+            BuildResult reused = runner.withArguments('traceNativeMetadata').forwardOutput().buildAndFail()
+
+        then:
+            stored.output.contains('its header Host is not one a request can be given')
+
+        and:
+            reused.output.contains('Reusing configuration cache.')
+            reused.output.contains('status:404, headers:[Authorization, Host]')
+            reused.output.contains('its header Host is not one a request can be given')
+    }
+
     void 'the pages are recorded after they are compiled, not before'() {
         given: 'an application with pages, which are half of what an image has to be told about'
             setupTestResourceProject('native-metadata-ordering')
@@ -254,6 +310,180 @@ class GrailsNativeImageDefaultsSpec extends GradleSpecification {
             compiled >= 0
             recorded >= 0
             compiled < recorded
+    }
+
+    void '#task waits for the trace when both are asked for'() {
+        given:
+            setupTestResourceProject('native-metadata-ordering')
+
+        when: 'the image is asked for first, without the cache that would resolve the JUnit of the test image'
+            BuildResult result = executeTask(task, ['traceNativeMetadata', '--dry-run', '--no-configuration-cache'])
+
+        then:
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int built = result.output.indexOf(":${task} SKIPPED")
+            traced >= 0
+            built > traced
+
+        where: 'the tasks that read what is recorded'
+            task << [
+                    'nativeCompile',
+                    'nativeCompileClasspathJar',
+                    'generateResourcesConfigFile',
+                    'nativeTestCompile',
+                    'nativeTestCompileClasspathJar',
+                    'generateTestResourcesConfigFile',
+            ]
+    }
+
+    void '#task for custom binary #binary waits for the trace when both are asked for'() {
+        given: 'custom binaries with hyphens and dots, whose characters GraalVM preserves in derived task names'
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            new File(runner.projectDir, 'build.gradle') << '''
+                graalvmNative {
+                    binaries {
+                        create('admin-api') {
+                            useFatJar = true
+                        }
+                        create('api.v2') {
+                            useFatJar = true
+                        }
+                    }
+                }
+                '''.stripIndent()
+
+        when: 'the custom binary task is asked for first'
+            BuildResult result = executeTask(task, ['traceNativeMetadata', '--dry-run'])
+
+        then: 'it runs after the trace'
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int built = result.output.indexOf(":${task} SKIPPED")
+            traced >= 0
+            built > traced
+
+        where:
+            binary      | task
+            'admin-api' | 'nativeAdmin-apiCompile'
+            'admin-api' | 'nativeAdmin-apiCompileClasspathJar'
+            'admin-api' | 'generateAdmin-apiResourcesConfigFile'
+            'api.v2'    | 'nativeApi.v2Compile'
+            'api.v2'    | 'nativeApi.v2CompileClasspathJar'
+            'api.v2'    | 'generateApi.v2ResourcesConfigFile'
+    }
+
+    void 'compiling a custom fat-jar binary waits for the trace before packaging and resource generation'() {
+        given:
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            new File(runner.projectDir, 'build.gradle') << '''
+                graalvmNative {
+                    binaries {
+                        create('admin-api') {
+                            useFatJar = true
+                        }
+                        create('api.v2') {
+                            useFatJar = true
+                        }
+                    }
+                }
+                '''.stripIndent()
+
+        when: 'the compile task is asked for ahead of the trace'
+            BuildResult result = executeTask(compileTask, ['traceNativeMetadata', '--dry-run'])
+
+        then: 'the trace finishes before the classpath JAR, resource config, and native compile tasks'
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int resources = result.output.indexOf(":${resourcesTask} SKIPPED")
+            int classpathJar = result.output.indexOf(":${classpathJarTask} SKIPPED")
+            int compiled = result.output.indexOf(":${compileTask} SKIPPED")
+            traced >= 0
+            resources > traced
+            classpathJar > traced
+            compiled > traced
+
+        where:
+            compileTask              | classpathJarTask                     | resourcesTask
+            'nativeAdmin-apiCompile' | 'nativeAdmin-apiCompileClasspathJar' | 'generateAdmin-apiResourcesConfigFile'
+            'nativeApi.v2Compile'    | 'nativeApi.v2CompileClasspathJar'    | 'generateApi.v2ResourcesConfigFile'
+    }
+
+    void 'unrelated task #task is not ordered after the trace'() {
+        given: 'tasks whose names resemble GraalVM tasks without belonging to a configured binary'
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            new File(runner.projectDir, 'build.gradle') << '''
+                tasks.register('nativeCustomCompile')
+                tasks.register('nativeCustomCompileClasspathJar')
+                tasks.register('generateCustomResourcesConfigFile')
+                '''.stripIndent()
+
+        when: 'the unrelated task is asked for ahead of the trace'
+            BuildResult result = executeTask(task, ['traceNativeMetadata', '--dry-run'])
+
+        then: 'it keeps command-line order ahead of the trace'
+            int unrelated = result.output.indexOf(":${task} SKIPPED")
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            unrelated >= 0
+            traced > unrelated
+
+        where:
+            task << [
+                    'nativeCustomCompile',
+                    'nativeCustomCompileClasspathJar',
+                    'generateCustomResourcesConfigFile',
+            ]
+    }
+
+    void 'custom binary tasks wait for the trace when GraalVM plugin is applied before Grails'() {
+        given: 'the GraalVM plugin applied ahead of grails-app, with a hyphenated binary'
+            GradleRunner runner = setupTestResourceProject('native-metadata-ordering')
+            File buildFile = new File(runner.projectDir, 'build.gradle')
+            String original = buildFile.text
+            String lineEnding = original.contains('\r\n') ? '\r\n' : '\n'
+            String graalvmLine = original.readLines().find { String line ->
+                line.contains("id 'org.graalvm.buildtools.native'")
+            }
+            assert graalvmLine != null : 'expected GraalVM plugin declaration in native-metadata-ordering fixture'
+            String grailsAppLine = "    id 'org.apache.grails.gradle.grails-app'"
+            String reordered = original
+                    .replace(lineEnding + graalvmLine, '')
+                    .replace(grailsAppLine, graalvmLine + lineEnding + grailsAppLine)
+            assert reordered != original : 'expected GraalVM plugin line to move ahead of grails-app'
+            assert reordered.indexOf("id 'org.graalvm.buildtools.native'") <
+                    reordered.indexOf("id 'org.apache.grails.gradle.grails-app'")
+            buildFile.text = reordered
+            buildFile << '''
+                graalvmNative {
+                    binaries {
+                        create('admin-api') {
+                            useFatJar = true
+                        }
+                    }
+                }
+                '''.stripIndent()
+
+        when:
+            BuildResult result = executeTask('nativeAdmin-apiCompile', ['traceNativeMetadata', '--dry-run'])
+
+        then:
+            int traced = result.output.indexOf(':traceNativeMetadata SKIPPED')
+            int resources = result.output.indexOf(':generateAdmin-apiResourcesConfigFile SKIPPED')
+            int classpathJar = result.output.indexOf(':nativeAdmin-apiCompileClasspathJar SKIPPED')
+            int compiled = result.output.indexOf(':nativeAdmin-apiCompile SKIPPED')
+            traced >= 0
+            resources > traced
+            classpathJar > traced
+            compiled > traced
+    }
+
+    void 'an image is built without running the trace'() {
+        given:
+            setupTestResourceProject('native-metadata-ordering')
+
+        when:
+            BuildResult result = executeTask('nativeCompile', ['--dry-run'])
+
+        then: 'from what was recorded before'
+            result.output.contains(':nativeCompile SKIPPED')
+            !result.output.contains(':traceNativeMetadata')
     }
 
     void 'the recorded metadata is not reached through processResources'() {

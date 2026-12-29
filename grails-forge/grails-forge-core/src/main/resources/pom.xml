@@ -36,7 +36,7 @@
             <groupId>io.micronaut.platform</groupId>
             <artifactId>micronaut-platform</artifactId>
             <type>pom</type>
-            <version>4.10.16</version>
+            <version>4.10.26</version>
         </dependency>
         <dependency>
             <groupId>org.grails.plugins</groupId>
@@ -58,6 +58,11 @@
             <groupId>com.gradleup.shadow</groupId>
             <artifactId>shadow-gradle-plugin</artifactId>
             <version>9.2.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.graalvm.buildtools</groupId>
+            <artifactId>native-gradle-plugin</artifactId>
+            <version>1.1.12</version>
         </dependency>
         <dependency>
             <groupId>org.zeroturnaround</groupId>

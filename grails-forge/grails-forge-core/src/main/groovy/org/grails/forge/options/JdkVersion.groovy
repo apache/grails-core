@@ -33,7 +33,7 @@ enum JdkVersion {
     JDK_21(21),
     // 25 is an LTS release and will be supported by Spring Framework 6.2.x and Spring Boot 3.5.x
     JDK_25(25),
-    JDK_26(26)
+    JDK_27(27)
 
     public static final JdkVersion DEFAULT_OPTION = JDK_21
 

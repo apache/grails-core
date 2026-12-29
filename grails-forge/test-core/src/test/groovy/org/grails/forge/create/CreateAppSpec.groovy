@@ -21,9 +21,15 @@ package org.grails.forge.create
 
 import org.grails.forge.application.ApplicationType
 import org.grails.forge.application.OperatingSystem
+import org.grails.forge.application.generator.ProjectGenerator
+import org.grails.forge.io.ConsoleOutput
+import org.grails.forge.io.FileSystemOutputHandler
 import org.grails.forge.options.DevelopmentReloading
 import org.grails.forge.options.GormImpl
 import org.grails.forge.options.JdkVersion
+import org.grails.forge.options.Options
+import org.grails.forge.options.ServletImpl
+import org.grails.forge.util.NameUtils
 import org.grails.forge.utils.CommandSpec
 
 class CreateAppSpec extends CommandSpec {
@@ -85,6 +91,42 @@ class CreateAppSpec extends CommandSpec {
         []                               | ApplicationType.REST_API | GormImpl.HIBERNATE7 | ['compileGroovy']
     }
 
+    void "a #applicationType application with grails-native-image is processed ahead of time"() {
+        given:
+        generateProject(OperatingSystem.MACOS_ARCH64, ['grails-native-image'], applicationType,
+                DevelopmentReloading.DEFAULT_OPTION, JdkVersion.DEFAULT_OPTION, GormImpl.MONGODB)
+
+        when: 'as far as an image is prepared without a GraalVM'
+        final String output = executeGradle('aotClasses', 'generateNativeMetadata').getOutput()
+
+        then:
+        output.contains('BUILD SUCCESSFUL')
+
+        where:
+        applicationType << [ApplicationType.WEB, ApplicationType.REST_API]
+    }
+
+    void 'a restapi application named with an apostrophe configures and builds with grails-native-image'() {
+        given:
+        applicationContext.getBean(ProjectGenerator).generate(
+                ApplicationType.REST_API,
+                NameUtils.parse("com.example.O'Brien"),
+                new Options(DevelopmentReloading.DEFAULT_OPTION, GormImpl.MONGODB, ServletImpl.DEFAULT_OPTION, JdkVersion.DEFAULT_OPTION),
+                OperatingSystem.MACOS_ARCH64,
+                ['grails-native-image'],
+                new FileSystemOutputHandler(dir, ConsoleOutput.NOOP),
+                ConsoleOutput.NOOP
+        )
+
+        when: 'Gradle parses build.gradle and runs AOT metadata generation'
+        final String output = executeGradle('aotClasses', 'generateNativeMetadata').getOutput()
+
+        then:
+        output.contains('BUILD SUCCESSFUL')
+        new File(dir, 'build.gradle').getText('UTF-8').contains("            imageName = 'O-Brien'\n")
+        new File(dir, 'README.md').getText('UTF-8').contains('./gradlew nativeCompile\nbuild/native/nativeCompile/O-Brien\n')
+    }
+
     void "test create-app contains i18n files"() {
         given:
         generateProject(OperatingSystem.MACOS_ARCH64)
@@ -129,7 +171,7 @@ class CreateAppSpec extends CommandSpec {
 
         expect:
         gradleProperties.exists()
-        gradleProperties.text.contains('micronautPlatformVersion=4.10.16')
+        gradleProperties.text.contains('micronautPlatformVersion=4.10.26')
         gradleBuildFile.exists()
         gradleBuildFile.text.contains('implementation "org.apache.grails:grails-micronaut"')
     }
