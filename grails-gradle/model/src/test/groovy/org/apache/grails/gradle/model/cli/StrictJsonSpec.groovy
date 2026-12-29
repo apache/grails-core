@@ -193,6 +193,47 @@ class StrictJsonSpec extends Specification {
         text << ['01', '1.', '.5', '1e', '-', '+1', '0x10', 'Infinity', '-Infinity', 'NaN', '1 2', '１']
     }
 
+    def "numbers read from a text are equal, and hash alike, exactly when they are written alike"() {
+        when:
+        List numbers = (List) StrictJson.parse('[1, 1, 1.0, -0, 0]', 1)
+
+        then:
+        numbers[0] == numbers[1]
+        numbers[0].hashCode() == numbers[1].hashCode()
+        numbers[0] != numbers[2]
+        numbers[3] != numbers[4]
+        numbers.toSet() == [new StrictJson.Numeral('1'), new StrictJson.Numeral('1.0'), new StrictJson.Numeral('-0'), new StrictJson.Numeral('0')] as Set
+
+        and: 'a number is no text and no integer, whatever it is written as'
+        !numbers[0].equals('1')
+        !numbers[0].equals(1)
+        numbers[0].toString() == '1'
+    }
+
+    def "what is written is maps, collections, texts, numbers, integers, longs, booleans and null, in ASCII"() {
+        expect:
+        StrictJson.write([1, 2L, true, false, null, new StrictJson.Numeral('2.5e3'), new StringBuilder('a\u00e9'), ['x'] as LinkedHashSet, [b: []]]) ==
+                '[1,2,true,false,null,2.5e3,"a\\u00e9",["x"],{"b":[]}]'
+    }
+
+    @Unroll
+    def "a value that is no JSON value this class writes is refused when it is written: #value"() {
+        when:
+        StrictJson.write([value: value])
+
+        then:
+        IllegalArgumentException refused = thrown()
+        refused.message == "Not a JSON value: ${type}".toString()
+
+        where:
+        value        || type
+        new Date(0)  || 'java.util.Date'
+        1.5d         || 'java.lang.Double'
+        1.5G         || 'java.math.BigDecimal'
+        'c' as char  || 'java.lang.Character'
+        new Object() || 'java.lang.Object'
+    }
+
     private static String verdict(byte[] bytes, String shape) {
         try {
             if (shape == 'array') {
