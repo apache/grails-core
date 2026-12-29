@@ -33,6 +33,8 @@
  */
 package org.grails.orm.hibernate.dirty
 
+import java.util.concurrent.ConcurrentHashMap
+
 import groovy.transform.CompileStatic
 
 import org.hibernate.CustomEntityDirtinessStrategy
@@ -42,7 +44,6 @@ import org.hibernate.engine.spi.EntityEntry
 import org.hibernate.engine.spi.SessionImplementor
 import org.hibernate.engine.spi.Status
 import org.hibernate.persister.entity.EntityPersister
-import org.hibernate.type.Type
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -67,6 +68,13 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     protected static final Logger LOG = LoggerFactory.getLogger(GrailsEntityDirtinessStrategy)
 
+    /**
+     * The entity classes GORM maps without embedded properties. The GORM mapping decides, because Hibernate sees an
+     * embedded property with a user type as a basic property. The key is the class and not the persister, because
+     * embedded objects are reset with the persister of the entity that owns them.
+     */
+    private final Set<Class<?>> classesWithoutEmbedded = ConcurrentHashMap.newKeySet()
+
     @Override
     boolean canDirtyCheck(Object entity, EntityPersister persister, Session session) {
         return entity instanceof DirtyCheckable
@@ -82,11 +90,16 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
         if (canDirtyCheck(entity, persister, session)) {
             cast(entity).trackChanges()
             // Hibernate calls this for every entity it loads, and the lookup below is only needed for embedded objects
-            if (!mayHaveEmbedded(persister)) return
+            Class<?> entityClass = Hibernate.getClass(entity)
+            if (classesWithoutEmbedded.contains(entityClass)) return
             try {
-                PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity))
+                PersistentEntity persistentEntity = GormEnhancer.findEntity(entityClass)
                 if (persistentEntity != null) {
-                    resetDirtyEmbeddedObjects(persistentEntity, entity, persister, session)
+                    if (persistentEntity.embedded.isEmpty()) {
+                        classesWithoutEmbedded.add(entityClass)
+                    } else {
+                        resetDirtyEmbeddedObjects(persistentEntity, entity, persister, session)
+                    }
                 }
             } catch (IllegalStateException e) {
                 if (LOG.isDebugEnabled()) {
@@ -94,14 +107,6 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
                 }
             }
         }
-    }
-
-    private static boolean mayHaveEmbedded(EntityPersister persister) {
-        if (persister == null) return true
-        for (Type type in persister.propertyTypes) {
-            if (type.isComponentType()) return true
-        }
-        false
     }
 
     private void resetDirtyEmbeddedObjects(PersistentEntity persistentEntity,
