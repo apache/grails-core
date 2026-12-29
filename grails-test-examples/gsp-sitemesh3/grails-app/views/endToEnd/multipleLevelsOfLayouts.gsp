@@ -16,9 +16,10 @@
   ~  specific language governing permissions and limitations
   ~  under the License.
   --%>
-<g:applyLayout name="base"><g:applyLayout name="dialog">
+<g:set var="label" value='A & B "sample"'/>
+<g:applyLayout name="base"><g:applyLayout name="dialog" model="${[label: label]}">
     <html>
-    <head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><title>This is the title</title></head>
+    <head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><meta name="author" content="Ada"><title>This is the title</title></head>
     <body onload="test();">body text</body>
     </html>
 </g:applyLayout></g:applyLayout>

@@ -183,6 +183,34 @@ public class Sitemesh3CapturedPage implements Content {
         markUsed();
     }
 
+    public void copyHeadMetadata(Content source) {
+        if (source instanceof Sitemesh3CapturedPage captured) {
+            // Only forward captured tags, not overrides supplied through applyLayout params.
+            for (Map.Entry<String, String> entry : captured.pageProperties.entrySet()) {
+                if (entry.getKey().startsWith("meta.")) {
+                    addProperty(entry.getKey(), entry.getValue());
+                }
+            }
+        } else {
+            ContentProperty root = source.getExtractedProperties();
+            if (root.hasChild("meta")) {
+                copyMetadata(root.getChild("meta"), "meta");
+            }
+        }
+    }
+
+    private void copyMetadata(ContentProperty parent, String prefix) {
+        for (ContentProperty child : parent.getChildren()) {
+            String name = prefix + "." + child.getName();
+            if (child.hasValue()) {
+                addProperty(name, child.getValue());
+            }
+            if (child.hasChildren()) {
+                copyMetadata(child, name);
+            }
+        }
+    }
+
     public boolean isUsed() {
         return used;
     }

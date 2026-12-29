@@ -20,6 +20,7 @@ package org.grails.plugins.sitemesh3
 
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.StreamCharBuffer
+import org.sitemesh.content.memory.InMemoryContent
 
 import spock.lang.Specification
 
@@ -69,6 +70,42 @@ class Sitemesh3CapturedPageSpec extends Specification {
         page.titleBuffer.is(wrapper)
         page.extractedProperties.getChild('title').value == 'Title'
         headOf(page) == '<link>'
+    }
+
+    void 'forwarding a captured head carries only its meta tags in render order'() {
+        given:
+        def source = new Sitemesh3CapturedPage()
+        source.addProperty('meta.author', 'Ada')
+        source.addProperty('meta.description', 'original')
+        source.addProperty('body.class', 'inner')
+        source.extractedProperties.getChild('meta').getChild('author').setValue('param')
+        def layout = new Sitemesh3CapturedPage()
+        layout.addProperty('meta.author', 'before')
+
+        when:
+        layout.copyHeadMetadata(source)
+        layout.addProperty('meta.description', 'after')
+
+        then:
+        layout.extractedProperties.getChild('meta').getChild('author').value == 'Ada'
+        layout.extractedProperties.getChild('meta').getChild('description').value == 'after'
+        !layout.extractedProperties.hasChild('body')
+    }
+
+    void 'forwarding a parsed head retains nested meta properties'() {
+        given:
+        def source = new InMemoryContent()
+        def meta = source.extractedProperties.getChild('meta')
+        meta.getChild('author').setValue('Ada')
+        meta.getChild('http-equiv').getChild('Content-Type').setValue('text/html')
+        def layout = new Sitemesh3CapturedPage()
+
+        when:
+        layout.copyHeadMetadata(source)
+
+        then:
+        layout.extractedProperties.getChild('meta').getChild('author').value == 'Ada'
+        layout.extractedProperties.getChild('meta').getChild('http-equiv').getChild('Content-Type').value == 'text/html'
     }
 
     void 'only reuse a nested layout when it accounts for the whole output'() {

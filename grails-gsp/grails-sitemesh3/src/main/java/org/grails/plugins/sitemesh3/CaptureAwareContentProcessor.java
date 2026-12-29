@@ -43,20 +43,28 @@ import org.sitemesh.webapp.WebAppContext;
 public class CaptureAwareContentProcessor implements ContentProcessor {
 
     private final ContentProcessor fallback;
+    private final boolean defaultFallback;
 
     public CaptureAwareContentProcessor() {
-        this(new TagBasedContentProcessor(
+        this.fallback = new TagBasedContentProcessor(
                 new CoreHtmlTagRuleBundle(),
                 new DecoratorTagRuleBundle(),
-                new Sm2TagRuleBundle()));
+                new Sm2TagRuleBundle());
+        this.defaultFallback = true;
     }
 
     public CaptureAwareContentProcessor(ContentProcessor fallback) {
         this.fallback = fallback;
+        this.defaultFallback = false;
     }
 
     public CaptureAwareContentProcessor(TagRuleBundle... bundles) {
         this(new TagBasedContentProcessor(bundles));
+    }
+
+    /** A custom processor or rule bundle may extract properties even from plain text. */
+    public boolean canSkipPlainTextParsing() {
+        return defaultFallback && getClass() == CaptureAwareContentProcessor.class;
     }
 
     @Override

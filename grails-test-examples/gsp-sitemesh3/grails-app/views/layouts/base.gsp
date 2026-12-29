@@ -18,5 +18,5 @@
   --%>
 <html>
 <head><g:layoutHead /><title>Base - <g:layoutTitle /></title></head>
-<body onload="${g.pageProperty(name:'body.onload')}"><div id="base"><g:layoutBody /></div></body>
+<body onload="${g.pageProperty(name:'body.onload')}"><div id="base" data-author="<g:pageProperty name="meta.author" default="unknown"/>"<g:pageProperty name="body.title" writeEntireProperty="true"/>><g:layoutBody /></div></body>
 </html>

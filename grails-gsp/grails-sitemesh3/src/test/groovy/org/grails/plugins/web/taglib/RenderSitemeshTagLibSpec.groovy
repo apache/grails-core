@@ -35,6 +35,7 @@ import org.springframework.web.servlet.ViewResolver
 import spock.lang.Specification
 import spock.lang.Unroll
 
+import org.grails.encoder.impl.StandaloneCodecLookup
 import org.grails.plugins.sitemesh3.CaptureAwareContentProcessor
 import org.grails.plugins.sitemesh3.Sitemesh3CapturedPage
 import org.grails.plugins.sitemesh3.Sitemesh3LayoutTagLib
@@ -90,7 +91,7 @@ class RenderSitemeshTagLibSpec extends Specification {
         request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, 'simple')
         def fallback = Mock(ContentProcessor)
         def processor = new CaptureAwareContentProcessor(fallback)
-        def capture = new Sitemesh3LayoutTagLib()
+        def capture = new Sitemesh3LayoutTagLib(codecLookup: new StandaloneCodecLookup().tap { it.afterPropertiesSet() })
         def tags = new RenderSitemeshTagLib(contentProcessor: processor)
         tags.decoratorSelector = { page, siteMeshContext ->
             ['/layouts/' + request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)] as String[]
@@ -110,7 +111,14 @@ class RenderSitemeshTagLibSpec extends Specification {
                         })
                     })
                     capture.captureContent([tag: 'nav']) { name }
-                    capture.captureBody([class: name], tagBody {
+                    capture.captureBody([class: name, title: 'A & B "sample"'], tagBody {
+                        if (name == 'base') {
+                            tags.out << '<div'
+                            tags.pageProperty([name: 'body.title', writeEntireProperty: true])
+                            tags.out << '>'
+                            tags.pageProperty([name: 'meta.author', default: 'unknown'])
+                            tags.out << '</div>'
+                        }
                         tags.pageProperty([name: 'body.class'])
                         tags.pageProperty([name: 'page.nav'])
                         tags.pageProperty([name: 'page.extra'])
@@ -129,6 +137,7 @@ class RenderSitemeshTagLibSpec extends Specification {
             tags.applyLayout([name: 'dialog'], tagBody {
                 capture.captureHead([:], tagBody {
                     capture.captureTitle([:]) { 'Title' }
+                    capture.captureMeta([name: 'author', content: 'Ada'], null)
                     tags.out << '<link>'
                 })
                 capture.captureBody([:]) { 'text' }
@@ -143,8 +152,9 @@ class RenderSitemeshTagLibSpec extends Specification {
         request.getAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE).is(outer)
         request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE) == 'simple'
         content.extractedProperties.getChild('title').value == 'base dialog Title'
-        content.extractedProperties.getChild('head').value == '<link>'
-        content.extractedProperties.getChild('body').value == 'dialogdialogparamtext'
+        content.extractedProperties.getChild('head').value == '<meta name="author" content="Ada"><link>'
+        content.extractedProperties.getChild('meta').getChild('author').value == 'Ada'
+        content.extractedProperties.getChild('body').value == '<div title="A &amp; B &quot;sample&quot;">Ada</div>dialogdialogparamtext'
         content.extractedProperties.getChild('page').getChild('nav').value == 'base'
         content.data.value == output
 
@@ -184,9 +194,8 @@ class RenderSitemeshTagLibSpec extends Specification {
     void 'literal and buffered text need no HTML parser'() {
         given:
         bindRequest()
-        def fallback = Mock(ContentProcessor)
         def selector = Mock(DecoratorSelector)
-        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor(fallback),
+        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor(),
                 decoratorSelector: selector)
         Closure body = buffered ? tagBody { tags.out << 'plain text' } : { 'plain text' }
 
@@ -195,8 +204,7 @@ class RenderSitemeshTagLibSpec extends Specification {
         tags.out.flush()
 
         then:
-        0 * fallback._
-        1 * selector.selectDecoratorPaths({ it.extractedProperties.getChild('body').value == 'plain text' }, _) >> new String[0]
+        1 * selector.selectDecoratorPaths({ it instanceof Sitemesh3CapturedPage && it.extractedProperties.getChild('body').value == 'plain text' }, _) >> new String[0]
         GrailsWebRequest.lookup().out.toString() == 'plain text'
 
         cleanup:
@@ -204,6 +212,62 @@ class RenderSitemeshTagLibSpec extends Specification {
 
         where:
         buffered << [false, true]
+    }
+
+    void 'plain text reaches a custom processor or fallback before decorator selection'() {
+        given:
+        bindRequest()
+        def processor = Mock(ContentProcessor)
+        def selector = Mock(DecoratorSelector)
+        def tags = new RenderSitemeshTagLib(contentProcessor: wrapped ? new CaptureAwareContentProcessor(processor) : processor,
+                decoratorSelector: selector)
+
+        when:
+        tags.applyLayout([:]) { 'hello' }
+        tags.out.flush()
+
+        then:
+        1 * processor.build({ it.toString() == 'hello' }, _) >> {
+            def content = new InMemoryContent()
+            content.extractedProperties.getChild('page').getChild('variant').setValue('custom')
+            content
+        }
+        1 * selector.selectDecoratorPaths({ it.extractedProperties.getChild('page').getChild('variant').value == 'custom' }, _) >> new String[0]
+        GrailsWebRequest.lookup().out.toString() == 'hello'
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        wrapped << [false, true]
+    }
+
+    void 'a missing inner layout leaves the outer body and whitespace intact and its params private'() {
+        given:
+        def request = bindRequest()
+        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor())
+        def pages = [:]
+        tags.decoratorSelector = { content, context ->
+            pages[request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)] = content.extractedProperties
+            new String[0]
+        } as DecoratorSelector
+
+        when:
+        tags.applyLayout([name: 'outer'], tagBody {
+            tags.out << '  '
+            tags.applyLayout([name: 'missing', params: params]) { 'plain body' }
+            tags.out << '  '
+        })
+
+        then:
+        pages.outer.getChild('body').value == '  plain body  '
+        !pages.outer.getChild('title').hasValue()
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        params << [[:], [body: 'override', title: 'Unused']]
     }
 
     void 'a failed body restores the enclosing page and layout'() {

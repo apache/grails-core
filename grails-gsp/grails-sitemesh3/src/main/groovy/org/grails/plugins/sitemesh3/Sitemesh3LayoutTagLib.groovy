@@ -20,6 +20,8 @@ package org.grails.plugins.sitemesh3
 
 import jakarta.servlet.http.HttpServletRequest
 
+import org.sitemesh.webapp.WebAppContext
+
 import org.springframework.beans.factory.annotation.Autowired
 
 import grails.artefact.TagLibrary
@@ -57,6 +59,11 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
     CodecLookup codecLookup
 
     def captureTagContent(GrailsPrintWriter writer, String tagname, Map attrs, Object body, boolean noEndTagForEmpty = false) {
+        writeTagContent(writer, tagname, attrs, body, noEndTagForEmpty, null)
+    }
+
+    private Object writeTagContent(GrailsPrintWriter writer, String tagname, Map attrs, Object body,
+                                   boolean noEndTagForEmpty, Sitemesh3CapturedPage bodyPage) {
         Object content = null
         if (body != null) {
             if (body instanceof Closure) {
@@ -78,12 +85,19 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                 useXmlClosingForEmptyTag = true
             }
             Encoder htmlEncoder = codecLookup?.lookupEncoder('HTML')
+            boolean decorating = bodyPage != null && request.getAttribute(WebAppContext.CONTENT_KEY) != null
             attrs.each { k, v ->
                 writer << ' '
                 writer << k
                 writer << '="'
-                writer << (htmlEncoder != null ? htmlEncoder.encode(v) : v)
+                Object renderedValue = htmlEncoder != null ? htmlEncoder.encode(v) : v
+                writer << renderedValue
                 writer << '"'
+                if (bodyPage != null && content != null) {
+                    // Reusing a decorator must match parsing its HTML. Keep the original value on a source page.
+                    Object propertyValue = decorating ? renderedValue : v
+                    bodyPage.addProperty("body.${k?.toString()?.toLowerCase()}".toString(), propertyValue?.toString())
+                }
             }
         }
 
@@ -156,17 +170,10 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
      * @attr class optional — body CSS class, stored as {@code body.class}
      */
     def captureBody(Map attrs, Closure body) {
-        Object content = captureTagContent(out, 'body', attrs, body)
-        if (content != null) {
-            Sitemesh3CapturedPage page = findCapturedPage(request)
-            if (page != null) {
-                page.setBodyBuffer(wrapContentInBuffer(content))
-                if (attrs) {
-                    attrs.each { k, v ->
-                        page.addProperty("body.${k?.toString()?.toLowerCase()}".toString(), v?.toString())
-                    }
-                }
-            }
+        Sitemesh3CapturedPage page = findCapturedPage(request)
+        Object content = writeTagContent(out, 'body', attrs, body, false, page)
+        if (page != null && content != null) {
+            page.setBodyBuffer(wrapContentInBuffer(content))
         }
     }
 

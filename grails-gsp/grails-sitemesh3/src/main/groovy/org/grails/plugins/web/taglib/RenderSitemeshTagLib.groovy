@@ -42,6 +42,7 @@ import org.grails.buffer.FastStringWriter
 import org.grails.buffer.StreamCharBuffer
 import org.grails.encoder.CodecLookup
 import org.grails.encoder.Encoder
+import org.grails.plugins.sitemesh3.CaptureAwareContentProcessor
 import org.grails.plugins.sitemesh3.GrailsSiteMeshViewContext
 import org.grails.plugins.sitemesh3.Sitemesh3CapturedPage
 import org.grails.taglib.TagLibraryLookup
@@ -196,7 +197,8 @@ class RenderSitemeshTagLib implements TagLibrary {
                     captured.bodyBuffer = asBuffer(markup)
                 }
                 content = captured
-            } else if (!forceParse && isPlainText(markup)) {
+            } else if (!forceParse && contentProcessor instanceof CaptureAwareContentProcessor &&
+                    contentProcessor.canSkipPlainTextParsing() && isPlainText(markup)) {
                 bodyPage.bodyBuffer = asBuffer(markup)
                 bodyPage.setRenderedContent(markup)
                 content = bodyPage
@@ -233,14 +235,14 @@ class RenderSitemeshTagLib implements TagLibrary {
             }
             if (decorated) {
                 content.getData().writeValueTo(out)
+                if (savedCapturedPage instanceof Sitemesh3CapturedPage && content instanceof Sitemesh3CapturedPage) {
+                    savedCapturedPage.rememberLayout(content)
+                }
             } else {
                 // No layout was resolved: emit the undecorated body verbatim,
                 // matching SiteMesh 2's GrailsLayoutTagLib which writes the raw
                 // content when no decorator is found.
                 out << markup
-            }
-            if (savedCapturedPage instanceof Sitemesh3CapturedPage && content instanceof Sitemesh3CapturedPage) {
-                savedCapturedPage.rememberLayout(content)
             }
         } finally {
             if (savedCapturedPage != null) {
@@ -382,9 +384,15 @@ class RenderSitemeshTagLib implements TagLibrary {
     }
 
     def layoutHead(Map attrs, Closure body) {
-        ContentProperty headProp = getContentProperty('head')
+        Content source = (Content) request.getAttribute(WebAppContext.CONTENT_KEY)
+        ContentProperty headProp = source?.extractedProperties?.getChild('head')
         if (headProp?.hasValue()) {
             headProp.writeValueTo(out)
+            // Forwarded markup does not run the layout's captureMeta tags again.
+            def target = request.getAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE)
+            if (target instanceof Sitemesh3CapturedPage && !target.is(source)) {
+                target.copyHeadMetadata(source)
+            }
         } else if (body) {
             out << body.call()
         }

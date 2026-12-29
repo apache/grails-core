@@ -16,4 +16,4 @@
   ~  specific language governing permissions and limitations
   ~  under the License.
   --%>
-<g:applyLayout name="model" model="${[greeting: 'hi from the model']}">plain body</g:applyLayout>
+<g:applyLayout name="model" model="${[greeting: 'hi from the model']}">  <g:applyLayout name="missing" params="${[body: 'override', title: 'Unused']}">plain body</g:applyLayout>  </g:applyLayout>

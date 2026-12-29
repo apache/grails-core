@@ -26,6 +26,7 @@ import org.sitemesh.SiteMeshContext
 import org.sitemesh.content.Content
 import org.sitemesh.content.ContentProcessor
 import org.sitemesh.content.memory.InMemoryContent
+import org.sitemesh.content.tagrules.html.CoreHtmlTagRuleBundle
 import org.sitemesh.webapp.WebAppContext
 
 import org.springframework.mock.web.MockHttpServletRequest
@@ -46,6 +47,14 @@ class CaptureAwareContentProcessorSpec extends Specification {
             getRequest() >> request
             getContentToMerge() >> null
         }
+    }
+
+    void 'only the stock processor with its default rules skips plain text parsing'() {
+        expect:
+        new CaptureAwareContentProcessor().canSkipPlainTextParsing()
+        !processor.canSkipPlainTextParsing()
+        !new CaptureAwareContentProcessor(new CoreHtmlTagRuleBundle()).canSkipPlainTextParsing()
+        !new CaptureAwareContentProcessor() { }.canSkipPlainTextParsing()
     }
 
     void 'returns captured page when populated'() {

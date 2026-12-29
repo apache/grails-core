@@ -49,8 +49,8 @@ class EndToEndSpec extends ContainerGebSpec {
         go('endToEnd/multipleLevelsOfLayouts')
 
         then:
-        pageSource == """<html><head><title>Decorated Base - Dialog - This is the title</title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head>
-<body><h1>Hello</h1><div id="base"><div id="dialog">body text</div></div>
+        pageSource == """<html><head><title>Decorated Base - Dialog - This is the title</title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><meta name="author" content="Ada"></head>
+<body><h1>Hello</h1><div id="base" data-author="Ada" title="A &amp; B &quot;sample&quot;"><div id="dialog">body text</div></div>
 </body></html>"""
     }
 
@@ -104,8 +104,8 @@ class EndToEndSpec extends ContainerGebSpec {
         go('endToEnd/asyncMultipleLevelsOfLayouts')
 
         then:
-        pageSource == """<html><head><title>Decorated Base - Dialog - This is the title</title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head>
-<body><h1>Hello</h1><div id="base"><div id="dialog">body text</div></div>
+        pageSource == """<html><head><title>Decorated Base - Dialog - This is the title</title><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><meta name="author" content="Ada"></head>
+<body><h1>Hello</h1><div id="base" data-author="Ada" title="A &amp; B &quot;sample&quot;"><div id="dialog">body text</div></div>
 </body></html>"""
     }
 
@@ -166,7 +166,7 @@ class EndToEndSpec extends ContainerGebSpec {
         go('endToEnd/modelContent')
 
         then:
-        pageSource.contains('<span id="model">hi from the model</span>')
-        pageSource.contains('plain body')
+        title == 'Model'
+        pageSource.contains('<span id="model">hi from the model</span>  plain body  ')
     }
 }

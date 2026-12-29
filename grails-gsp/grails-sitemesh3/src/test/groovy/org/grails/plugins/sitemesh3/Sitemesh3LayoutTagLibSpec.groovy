@@ -18,10 +18,18 @@
  */
 package org.grails.plugins.sitemesh3
 
+import org.sitemesh.content.memory.InMemoryContent
+import org.sitemesh.webapp.WebAppContext
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.web.context.request.RequestContextHolder
+
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.GrailsPrintWriter
 import org.grails.encoder.impl.StandaloneCodecLookup
 import org.grails.taglib.TagMethodInvoker
+import org.grails.web.servlet.mvc.GrailsWebRequest
+
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -75,6 +83,36 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         then: 'the value stays inside the attribute instead of closing it and opening a tag'
         !out.toString().contains('<script>')
         out.toString().contains('&quot;&gt;&lt;script&gt;')
+    }
+
+    void 'body properties keep source values but match the rendered HTML when capturing a decorator'() {
+        given:
+        def tags = new Sitemesh3LayoutTagLib(codecLookup: codecLookup())
+        def page = new Sitemesh3CapturedPage()
+        def request = new MockHttpServletRequest()
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, page)
+        if (decorating) {
+            request.setAttribute(WebAppContext.CONTENT_KEY, new InMemoryContent())
+        }
+        def webRequest = new GrailsWebRequest(request, new MockHttpServletResponse(), request.servletContext)
+        webRequest.out = new StringWriter()
+        RequestContextHolder.setRequestAttributes(webRequest)
+
+        when:
+        tags.captureBody([title: 'A & B "sample"']) { 'text' }
+        tags.out.flush()
+
+        then:
+        page.extractedProperties.getChild('body').getChild('title').value == expected
+        GrailsWebRequest.lookup().out.toString() == '<body title="A &amp; B &quot;sample&quot;">text</body>'
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        decorating | expected
+        false      | 'A & B "sample"'
+        true       | 'A &amp; B &quot;sample&quot;'
     }
 
     void 'literal capture retains the original string and existing buffers stay reusable'() {
