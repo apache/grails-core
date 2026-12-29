@@ -45,7 +45,7 @@ class ToolCatalogTestPhasesSpec extends Specification {
         ToolCatalogBuilder builder = new ToolCatalogBuilder()
         Map<String, String> phases = [unit: 'test', integration: 'integrationTest', 'end-to-end': 'endToEndTest', smoke: 'smoke']
         phases.putAll(['api_check': 'api_check', 'Upper': 'Upper', '': 'empty', '-x': 'x', 'a--b': 'ab', ('x' * 65): 'long', 'odd': 'a task', 'esc': 'a\u001b[31m',
-                       'dollar': 'a$b', 'at': 'a@b', 'longTask': ('t' * 65)])
+                       'dollar': 'a$b', 'at': 'a@b', 'longTask': ('t' * 65), 'long': ('t' * 65)])
 
         when:
         builder.testPhases(phases)

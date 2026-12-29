@@ -18,6 +18,9 @@
  */
 package org.apache.grails.gradle.model.cli
 
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -70,6 +73,61 @@ class ToolCatalogBuilderSpec extends Specification {
         catalog.tools*.origin == ['application']
         catalog.diagnostics == []
         catalog.complete == true
+    }
+
+    @Unroll
+    def "a jar that registers the class of the application without a descriptor says nothing else, and nothing is said of it: the jar #place"() {
+        given:
+        File application = element('application', ToolDescriptor.describe(CLASS, 'audit-report', 'Writes it'))
+        File registers = element('registers', null)
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        if (jarFirst) {
+            builder.add('org.example:registers:1.0', registers)
+        }
+        builder.add(ToolCatalogBuilder.ORIGIN_APPLICATION, application)
+        if (!jarFirst) {
+            builder.add('org.example:registers:1.0', registers)
+        }
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == [[name: 'audit-report', aliases: [], description: 'Writes it', origin: 'application', target: 'application', startsApplication: true,
+                           registration: 'descriptor']]
+        catalog.diagnostics == []
+        catalog.complete == true
+
+        where:
+        place                                    || jarFirst
+        'comes before the application'           || true
+        'comes after the application'            || false
+    }
+
+    def "the command of the application whose descriptor is refused is not listed, and why is said"() {
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add(ToolCatalogBuilder.ORIGIN_APPLICATION, element('application', '{"format":1,"class":"demo.OtherCommand","name":"report"}'))
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == []
+        catalog.diagnostics == ['The command class demo.ReportCommand of application is not listed: its descriptor is the descriptor of another class.']
+        catalog.complete == false
+    }
+
+    def "the application that has two descriptors of one class that differ, in two places of its output, does not list the class"() {
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add(ToolCatalogBuilder.ORIGIN_APPLICATION, [element('classes', ToolDescriptor.describe(CLASS, 'one', null)),
+                                                           element('resources', ToolDescriptor.describe(CLASS, 'two', null))])
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == []
+        catalog.diagnostics.size() == 1
+        catalog.diagnostics[0].startsWith('The command class demo.ReportCommand is not listed: it has descriptors that differ, in application')
+        catalog.complete == false
     }
 
     def "two jars that describe one class differently still leave it out: neither is the one whose class it is"() {
@@ -155,13 +213,13 @@ class ToolCatalogBuilderSpec extends Specification {
     }
 
     @Unroll
-    def "a tool of the output of #folders is listed when it is of the target of the source set, and left out with the reason when it is not: #target"() {
+    def "a tool of the output of #folders of #origin is listed when it is of the target of the source set, and left out with the reason when it is not: #target"() {
         given:
         File output = element('output', ToolDescriptor.describe(CLASS, 'report', 'Writes it', target, false, []))
 
         when:
         ToolCatalogBuilder builder = new ToolCatalogBuilder()
-        builder.add(ToolCatalogBuilder.ORIGIN_APPLICATION, [output], folders, expected)
+        builder.add(origin, [output], folders, expected)
         Map<String, Object> catalog = builder.build()
 
         then:
@@ -170,11 +228,14 @@ class ToolCatalogBuilderSpec extends Specification {
         catalog.complete == (said == null)
 
         where:
-        folders           | expected                            | target                              || said
-        'src/standalone'  | ToolDescriptor.TARGET_STANDALONE    | ToolDescriptor.TARGET_STANDALONE    || null
-        'src/cli'         | ToolDescriptor.TARGET_APPLICATION   | ToolDescriptor.TARGET_APPLICATION   || null
-        'src/cli'         | ToolDescriptor.TARGET_APPLICATION   | ToolDescriptor.TARGET_STANDALONE    || STANDALONE_ELSEWHERE
-        'src/standalone'  | ToolDescriptor.TARGET_STANDALONE    | ToolDescriptor.TARGET_APPLICATION   || APPLICATION_IN_STANDALONE
+        origin                                 | folders           | expected                            | target                              || said
+        ToolCatalogBuilder.ORIGIN_APPLICATION  | 'src/standalone'  | ToolDescriptor.TARGET_STANDALONE    | ToolDescriptor.TARGET_STANDALONE    || null
+        ToolCatalogBuilder.ORIGIN_APPLICATION  | 'src/cli'         | ToolDescriptor.TARGET_APPLICATION   | ToolDescriptor.TARGET_APPLICATION   || null
+        ToolCatalogBuilder.ORIGIN_APPLICATION  | 'src/cli'         | ToolDescriptor.TARGET_APPLICATION   | ToolDescriptor.TARGET_STANDALONE    || STANDALONE_ELSEWHERE
+        ToolCatalogBuilder.ORIGIN_APPLICATION  | 'src/standalone'  | ToolDescriptor.TARGET_STANDALONE    | ToolDescriptor.TARGET_APPLICATION   || APPLICATION_IN_STANDALONE
+        'org.example:tools:1.0'                | 'src/standalone'  | ToolDescriptor.TARGET_STANDALONE    | ToolDescriptor.TARGET_STANDALONE    || null
+        'org.example:tools:1.0'                | 'src/cli'         | ToolDescriptor.TARGET_APPLICATION   | ToolDescriptor.TARGET_STANDALONE    || STANDALONE_ELSEWHERE
+        'org.example:tools:1.0'                | 'src/standalone'  | ToolDescriptor.TARGET_STANDALONE    | ToolDescriptor.TARGET_APPLICATION   || APPLICATION_IN_STANDALONE
     }
 
     private static final String STANDALONE_ELSEWHERE = 'demo.ReportCommand is a StandaloneTool, and it is compiled from src/cli, not from src/standalone: ' +
@@ -327,6 +388,218 @@ class ToolCatalogBuilderSpec extends Specification {
 
         then:
         ((List<Map>) builder.build().tools)*.name == ['export']
+    }
+
+    def "a command of Grails 7 is named by the first plugin that registers it, and not at all where it is registered for this version as well"() {
+        given:
+        File first = files('first', ['META-INF/grails.factories': 'grails.dev.commands.ApplicationCommand=old.FirstCommand\n'])
+        File second = files('second', ['META-INF/grails.factories': 'grails.dev.commands.ApplicationCommand=old.FirstCommand\n'])
+        File both = files('both', ['META-INF/grails.factories'    : 'grails.dev.commands.ApplicationCommand=old.FirstCommand\n',
+                                   'META-INF/grails-cli.factories': "${ToolDescriptor.FACTORIES_KEY_TOOL}=old.FirstCommand\n".toString()])
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:first:7.0', first)
+        builder.add('org.example:second:7.0', second)
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == []
+        catalog.diagnostics == ['org.example:first:7.0 has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10.']
+
+        when:
+        builder = new ToolCatalogBuilder()
+        builder.add('org.example:both:8.0', both)
+        catalog = builder.build()
+
+        then:
+        ((List<Map>) catalog.tools).collect { [it.name, it.registration] } == [['first', 'factories']]
+        catalog.diagnostics == []
+        catalog.complete == true
+    }
+
+    @Unroll
+    def "no more than 2048 classes are looked at for commands, and that is said: one more registered #title"() {
+        given: 'elements that register as many classes as are looked at, each as many as an element can'
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        (0..<8).each { int part ->
+            List<String> classes = (0..<ToolCatalogBuilder.MAX_COMMANDS_PER_ORIGIN).collect { int number -> "demo.Part${part}Number${number}Tool".toString() }
+            builder.add("org.example:part${part}:1.0".toString(),
+                    files("part${part}", ['META-INF/grails-cli.factories': "${ToolDescriptor.FACTORIES_KEY_TOOL}=${classes.join(',')}\n".toString()]))
+        }
+
+        when:
+        builder.add('org.example:more:1.0', files('more', [(location): registration]))
+        Map<String, Object> catalog = builder.build()
+
+        then: 'the one more is neither listed nor named'
+        catalog.diagnostics == ['More than 2048 classes are registered as commands; the rest are not looked at.',
+                                'There are 2048 commands, more than a catalog lists (512): the last 1536 by name are not listed.']
+        ((List<Map>) catalog.tools).size() == ToolCatalogBuilder.MAX_COMMANDS
+        ((List<Map>) catalog.tools).every { it.name ==~ /part[0-7]-number[0-9]+/ }
+        catalog.complete == false
+
+        where:
+        title                     | location                          || registration
+        'as a tool'               | 'META-INF/grails-cli.factories'   || "${ToolDescriptor.FACTORIES_KEY_TOOL}=demo.MoreTool\n".toString()
+        'as a command of Grails 7' | 'META-INF/grails.factories'      || 'grails.dev.commands.ApplicationCommand=old.MoreCommand\n'
+    }
+
+    def "a catalog says no more than 64 things, and how many more there are"() {
+        given: 'seventy classes whose descriptors are not JSON'
+        List<String> classes = (0..<70).collect { int number -> "demo.Broken${number}Command".toString() }
+        Map<String, String> content = ['META-INF/grails-cli.factories': "${ToolDescriptor.FACTORIES_KEY_TOOL}=${classes.join(',')}\n".toString()]
+        classes.each { String className -> content.put(ToolDescriptor.location(className), 'not JSON') }
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:broken:1.0', files('broken', content))
+        Map<String, Object> catalog = builder.build()
+        List<String> said = classes.collect { String className ->
+            "The command class ${className} of org.example:broken:1.0 is not listed: its descriptor is not JSON in UTF-8 as the descriptor format has it " +
+                    '(strict JSON, nested at most 4 deep).'
+        }.sort()
+
+        then:
+        catalog.tools == []
+        catalog.diagnostics == said.take(ToolCatalogBuilder.MAX_DIAGNOSTICS) + ['And 6 more.']
+        catalog.complete == false
+    }
+
+    @Unroll
+    def "a registration that #title is said, and nothing it registers is listed"() {
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:broken:1.0', files('broken', [(location): content]))
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == []
+        catalog.diagnostics == ["The commands of org.example:broken:1.0 are not listed: its ${location} ${why}.".toString()]
+        catalog.complete == false
+
+        where:
+        title                                            | location                        | content                                                                   || why
+        'cannot be read as properties'                   | 'META-INF/grails-cli.factories' | "${ToolDescriptor.FACTORIES_KEY_TOOL}=demo.\\u00zzTool\n".toString()     || 'cannot be read as properties'
+        'of Grails 7 cannot be read as properties'       | 'META-INF/grails.factories'     | 'grails.dev.commands.ApplicationCommand=old.\\u00zzCommand\n'             || 'cannot be read as properties'
+        'has more bytes than are read'                   | 'META-INF/grails-cli.factories' | '#' * (ToolCatalogBuilder.MAX_FACTORIES_BYTES + 1)                        || 'has more than 262144 bytes or cannot be read'
+    }
+
+    @Unroll
+    def "where a command comes from is shown as one line a terminal takes: #title"() {
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add(origin, element('jar', ToolDescriptor.describe(CLASS, 'report', null)))
+
+        then:
+        ((List<Map>) builder.build().tools)*.origin == [shown]
+
+        where:
+        title                                              | origin                                       || shown
+        'coordinates'                                      | 'org.example:tools:1.0'                      || 'org.example:tools:1.0'
+        'more than 120 characters'                         | 'org.example:' + 'x' * 200                   || 'org.example:' + 'x' * 108
+        'with what a terminal or a template takes for its own' | 'org.example:a b@c$d\u00e9\u007f\u001b:1.0' || 'org.example:a?b?c?d???:1.0'
+    }
+
+    @Unroll
+    def "the commands, the descriptors and the options of an archive are read from it, whatever its file is named: #name, #declaring"() {
+        given:
+        Map<String, String> entries = ['META-INF/'                     : null,
+                                       'META-INF/grails-cli.factories' : "${ToolDescriptor.FACTORIES_KEY_TOOL}=${CLASS}\n".toString(),
+                                       (ToolDescriptor.location(CLASS)): ToolDescriptor.describe(CLASS, 'report', 'Writes it')]
+        if (options) {
+            entries.put('META-INF/grails-command-options.json', StrictJson.write([format: 1, options: [OPTION]]))
+        }
+        File archive = archive(name, entries)
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:report:1.0', archive)
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == [[name: 'report', aliases: [], description: 'Writes it', origin: 'org.example:report:1.0', target: 'application', startsApplication: true,
+                           registration: 'descriptor']]
+        catalog.commandOptions == (options ? [OPTION + [type: 'boolean', value: 'true', origin: 'org.example:report:1.0']] : null)
+        catalog.diagnostics == []
+
+        where:
+        name                 | options
+        'report-1.0.jar'     | true
+        'report-1.0.jar'     | false
+        'report-1.0.zip'     | true
+        'report-1.0.classes' | true
+
+        declaring = options ? 'with options for a command' : 'without options for a command'
+    }
+
+    def "an entry of an archive that is a directory is no file: neither a descriptor nor the options"() {
+        given:
+        File archive = archive('report-1.0.jar', ['META-INF/grails-cli.factories'                 : "${ToolDescriptor.FACTORIES_KEY_TOOL}=${CLASS}\n".toString(),
+                                                  (ToolDescriptor.location(CLASS) + '/')          : null,
+                                                  'META-INF/grails-command-options.json/'         : null])
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:report:1.0', archive)
+        Map<String, Object> catalog = builder.build()
+
+        then: 'the class is listed by the name its class name gives, and no option is declared'
+        ((List<Map>) catalog.tools).collect { [it.name, it.registration] } == [['report', 'factories']]
+        !catalog.containsKey('commandOptions')
+        catalog.diagnostics == []
+    }
+
+    @Unroll
+    def "a file of the class path that is not an archive has no commands, and one named as an archive is said: #name"() {
+        given:
+        File file = new File(dir, name)
+        file.text = 'not an archive'
+
+        when:
+        ToolCatalogBuilder builder = new ToolCatalogBuilder()
+        builder.add('org.example:broken:1.0', file)
+        Map<String, Object> catalog = builder.build()
+
+        then:
+        catalog.tools == []
+        catalog.diagnostics == (said ? ['The archive of org.example:broken:1.0 cannot be read, so its commands are not listed.'] : [])
+
+        where:
+        name         || said
+        'broken.jar' || true
+        'BROKEN.ZIP' || true
+        'notes.txt'  || false
+    }
+
+    private static final Map OPTION = [command: 'run-app', name: 'trace', description: 'Log every request.', property: 'logging.level.web']
+
+    // a directory with files, each with its text
+    private File files(String name, Map<String, String> content) {
+        File element = new File(dir, name)
+        content.each { String path, String text ->
+            File file = new File(element, path)
+            file.parentFile.mkdirs()
+            file.text = text
+        }
+        element
+    }
+
+    // an archive with entries, each with its text; one whose name ends with a slash is a directory
+    private File archive(String name, Map<String, String> entries) {
+        File archive = new File(dir, name)
+        archive.withOutputStream { OutputStream output ->
+            ZipOutputStream zip = new ZipOutputStream(output)
+            entries.each { String path, String text ->
+                zip.putNextEntry(new ZipEntry(path))
+                if (text != null) {
+                    zip.write(text.getBytes('UTF-8'))
+                }
+                zip.closeEntry()
+            }
+            zip.finish()
+        }
+        archive
     }
 
     // the values of a document as the reader of a catalog counts them: every value, and not the names of the members of objects
