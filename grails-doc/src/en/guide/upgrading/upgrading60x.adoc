@@ -1740,6 +1740,21 @@ Before, such a value was not checked when the mapping was read:
 
 Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
+==== Unknown tokens in Spring Security REST
+
+*Redis and Grails cache.* The logout endpoint (`/api/logout` by default) now returns 404 instead of 200 for a token
+that was never issued, has expired or was already removed. A stored token still returns 200 on logout.
+`TokenStorageService.removeToken` now throws `TokenNotFoundException` for a missing token with these backends.
+There is no compatibility setting: the plugin guide specifies 404, and GORM and memcached already return it.
+
+Clients that only need to know the token is no longer valid should treat 404 from logout as success.
+If clients require 200, provide a `tokenStorageService` bean that delegates to the storage service and catches
+`TokenNotFoundException` in `removeToken`. Direct callers of `removeToken` should handle the exception too.
+
+*Memcached.* A token longer than 250 bytes now counts as missing. Instead of 500, logout returns 404 and validation
+returns 401 by default. With bearer tokens disabled, `grails.plugin.springsecurity.rest.login.failureStatusCode`
+sets the validation failure status. Logout still returns 400 for an empty or absent token.
+
 ==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
 
 With `grails.plugin.springsecurity.useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`,

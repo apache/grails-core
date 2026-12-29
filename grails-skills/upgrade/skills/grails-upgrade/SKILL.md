@@ -1122,6 +1122,12 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 - A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
 - Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
 
+## Spring Security REST: unknown tokens
+
+- With Redis or Grails cache, check clients and tests that expect 200 from logout (`/api/logout` by default) for an unknown, expired or already removed token. Logout now returns 404, as documented and as it already does with GORM and memcached. Treat 404 from logout as already logged out.
+- Search for direct calls to `removeToken` and handle `TokenNotFoundException` when the token may be missing. To keep returning 200, provide a `tokenStorageService` bean that catches this exception when delegating `removeToken`. There is no compatibility setting.
+- With memcached, update tests for tokens longer than 250 bytes: instead of 500, expect 404 on logout and 401 by default on validation. With bearer tokens disabled, check `grails.plugin.springsecurity.rest.login.failureStatusCode` for the validation status. An empty or absent token still gives 400 on logout.
+
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
 - **With `useX509` and the default `x509.continueFilterChainOnUnsuccessfulAuthentication` of `true`, a request that needs authentication and has no usable certificate is answered with a 302 to `/login/auth` (`/login/authAjax` for Ajax), not a 403.** The same holds for a certificate that maps to no user. A certificate that maps to a user, a certificate on a URL that needs a role the user lacks, and `continueFilterChainOnUnsuccessfulAuthentication: false` are unchanged.
