@@ -186,7 +186,8 @@ class WrapperOutputSpec extends Specification {
         builder.environment().put('JAVA_HOME', System.getProperty('java.home'))
         builder.environment().put('GRAILS_WRAPPER_HOME', home.path)
         builder.environment().put('GRAILS_REPO_URL', repository.path)
-        builder.environment().put('JAVA_OPTS', proxy.systemProperties.collect { String name, String value -> "-D${name}=${value}" }.join(' '))
+        builder.environment().put('JAVA_OPTS', (StartedJvmCoverage.jvmArguments() +
+                proxy.systemProperties.collect { String name, String value -> "-D${name}=${value}".toString() }).join(' '))
         Process process = builder.start()
         try {
             assert process.waitFor(3, TimeUnit.MINUTES): "the wrapper did not end:\n${out.text}\n${err.text}"

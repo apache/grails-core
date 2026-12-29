@@ -225,6 +225,7 @@ class GrailsUpdaterDownloadSpec extends Specification {
         File out = new File(dir, 'out.txt')
         File err = new File(dir, 'err.txt')
         List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path]
+        command.addAll(StartedJvmCoverage.jvmArguments())
         command.addAll(proxy.systemProperties.collect { String name, String value -> "-D${name}=${value}".toString() })
         command.add("-Duser.home=${new File(dir, 'user').path}".toString())
         command.addAll(['-cp', new File(GrailsUpdater.protectionDomain.codeSource.location.toURI()).path, 'grails.init.Start', 'help'])

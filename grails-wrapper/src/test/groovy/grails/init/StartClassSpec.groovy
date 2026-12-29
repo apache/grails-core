@@ -356,8 +356,8 @@ class StartClassSpec extends Specification {
     private Map run(String classPath, File home, List<String> arguments) {
         File working = new File(dir, 'working')
         working.mkdirs()
-        List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path, "-Duser.home=${new File(dir, 'user').path}".toString(),
-                                '-cp', classPath, 'grails.init.Start'] + arguments
+        List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path] + StartedJvmCoverage.jvmArguments() +
+                ["-Duser.home=${new File(dir, 'user').path}".toString(), '-cp', classPath, 'grails.init.Start'] + arguments
         File out = new File(dir, 'out.txt')
         File err = new File(dir, 'err.txt')
         ProcessBuilder builder = new ProcessBuilder(command).directory(working).redirectOutput(out).redirectError(err)
