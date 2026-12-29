@@ -344,8 +344,8 @@ class ConstructionReader {
         null
     }
 
-    // the classes compiled with the command whose code can set a property of it: the command, the classes it
-    // extends, the traits they have, and the classes declared in any of them
+    // the classes compiled with the command whose code can set a property of it: the command, the classes it extends, the
+    // traits they have, and the classes declared in any of them, which only the class itself and not a name of it has
     private static Set<ClassNode> written(ClassNode command) {
         Set<ClassNode> types = new LinkedHashSet<ClassNode>()
         Deque<ClassNode> pending = new ArrayDeque<ClassNode>()
@@ -356,7 +356,7 @@ class ConstructionReader {
         while (!pending.isEmpty()) {
             ClassNode type = pending.poll()
             if (type.isPrimaryClassNode() && types.add(type)) {
-                pending.addAll(type.innerClasses.toList())
+                pending.addAll(type.redirect().innerClasses.toList())
             }
         }
         types
@@ -871,8 +871,8 @@ class ConstructionReader {
                 return
             }
             if (access instanceof AttributeExpression) {
-                // the field itself, written without its setter
-                if (name != property) {
+                // the field itself, written without its setter; the field of a property of a trait has another name
+                if (name != property || trait != null) {
                     escapeIf(state, carries)
                 } else if (onThis && frame.owner.name == declaring.name) {
                     set(state, value, carries)
@@ -900,8 +900,8 @@ class ConstructionReader {
     // a property of the command written: into the field of the class whose code it is, or through the runtime and a setter
     private void writeProperty(String name, Expression value, boolean carries, boolean ownField, State state, Frame frame) {
         if (ownField) {
-            // the field of the class itself, which is the property only in the class that declares it
-            if (name == property && frame.owner.name == declaring.name) {
+            // the field of the class itself: the property only in the class that declares it, and never one of a trait
+            if (trait == null && name == property && frame.owner.name == declaring.name) {
                 set(state, value, carries)
             } else {
                 escapeIf(state, carries)
