@@ -2125,6 +2125,14 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
 - No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
 
+## Chained Transaction Manager: uninstantiated singleton `FactoryBean` discovery
+
+When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.0.3 discovers uninstantiated singleton-scoped `FactoryBean` definitions whose declared product type is assignable to `PlatformTransactionManager` (via `FactoryBean.OBJECT_TYPE_ATTRIBUTE` or generic type parameters) and whose concrete class is guaranteed to produce singletons without eager instantiation — including secondary Hibernate datasource transaction managers and custom `FactoryBean` classes that inherit the default `FactoryBean.isSingleton()` (`true`). Previously, uninstantiated `FactoryBean` definitions were omitted from the chain.
+
+- This applies at runtime even without Spring AOT. Search applications that set `grails.transaction.chainedTransactionManager.enabled: true` for custom `FactoryBean` beans producing a `PlatformTransactionManager` (especially ones inheriting the default `isSingleton()`) and verify which transaction managers participate in `ChainedTransactionManager` commit and rollback.
+- Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
+- Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
+
 # After the Upgrade
 
 ## Verification Checklist
@@ -2163,6 +2171,7 @@ Run verification through public application behavior, not only compilation.
 - With promises or async controllers, run a request that takes longer than the async request timeout and confirm the response, and exercise blocking tasks under load against the configured `applicationTaskExecutor`.
 - Compile and test statically compiled code and Java code that uses `count()`, and regenerate GraphQL clients and schema snapshots that include a count field.
 - With several datasources, verify for every block opened on a named connection which database each read and write inside it reaches.
+- If `grails.transaction.chainedTransactionManager.enabled` is `true`, verify which `PlatformTransactionManager` beans (including custom singleton `FactoryBean`s) participate in `ChainedTransactionManager` commit and rollback, and exclude independent managers with `grails.transaction.chainedTransactionManager.blacklistPattern`.
 - With multi-tenancy, verify `lock(id)` with an id that belongs to another tenant.
 - Exercise every `mutex` call inside a transaction with an attached instance, and confirm that changes are applied inside the closure.
 - On Hibernate 7 with PostgreSQL or Oracle, start against a copy of the production schema and insert a row for a domain class with the default id mapping and for one with `id generator: 'sequence'`, before any environment runs with `dbCreate: update`.
