@@ -164,7 +164,9 @@ grails:
             "[mail.smtp.auth]": true
 ----
 
-Read the block with `config.getProperty('grails.mail.props', Map)`. When the block is written only with brackets, reading it as `config.grails.mail.props` gives an empty map.
+Read one such setting by its full name, `config.getProperty('grails.mail.props.mail.smtp.auth')`.
+
+`config.getProperty('grails.mail.props', Map)` returns the whole block, but it can leave out a bracketed key of `application.yml`. That happens when a key without dots, such as `debug`, follows it in the block or is set in a YAML file with a higher precedence, also when that key is written in brackets. Where the whole block is read, put the keys without dots first in the block and set no others in a YAML file with a higher precedence, or write the block in `application.groovy`. Reading the block as `config.grails.mail.props` gives an empty map when the block is written only with brackets.
 
 Do not also write the name as a path, such as `grails.mail.props.mail.smtp.auth: false`. The block then holds both `mail.smtp.auth` and a nested `mail` map, each with its own value, and reading the whole name with `getProperty` can return the value from the file with the lower precedence.
 
