@@ -202,6 +202,21 @@ class ResultTool implements StandaloneTool {
         new File(dir, '.grails/run').list().toList().sort() == ['arguments.json']
     }
 
+    def "a result is not written over what is there of the name of its file when the tool has returned, and one line says why"() {
+        given: 'the file of a result made way for, and something of its name there when the tool has returned'
+        File prepared = ToolResults.prepare(new File(dir, '.grails/run/command-args-8.json'))
+        prepared.text = 'written meanwhile'
+        ByteArrayOutputStream err = new ByteArrayOutputStream()
+
+        when:
+        ToolResults.give('result', prepared, [count: 1], new PrintStream(err, true, 'UTF-8'))
+
+        then:
+        prepared == resultFile(8)
+        err.toString('UTF-8').readLines() == ['| Warning result: the result it set is not given, since tool-result-8.json cannot be written']
+        prepared.text == 'written meanwhile'
+    }
+
     private Map<String, Object> run(int number, String kind) {
         File file = new File(dir, ".grails/run/command-args-${number}.json")
         file.setText(JsonOutput.toJson(['result', kind]), 'UTF-8')
