@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 is in development. Each change that an application has to act on is added to this guide, and to the `grails-upgrade` agent skill, with the pull request that makes it.
+Grails 10 is in development. Each change that an application has to act on is added to this guide and to the `grails-upgrade` agent skill with the pull request that makes it.
 
 [TIP]
 ====
@@ -1800,3 +1800,22 @@ The tools Grails and its plugins ship declare the options and parameters they ta
 * Where a script gives a `dbm-*` tool a change log name without an extension under the default data source, the file is now `NAME.groovy` and no longer `NAME-dataSource.groovy`. Change logs already written under the old name, and the includes that name them, keep working; give the full name with its extension to write to one of them again. Where `excludeObjects` or `includeObjects` is set, the change logs `dbm-generate-changelog` and `dbm-generate-gorm-changelog` write now leave those objects out.
 * A job that writes the output of one of these `dbm-*` tools to the same file on every run, as `dbm-update-sql out.sql`, now has to remove the file first or write to a new name, and one that writes outside the project has to write inside it and move the file afterwards.
 * Change a script that relies on an argument that was ignored, or on exit code 1 for a missing domain class or a missing argument.
+
+==== 43. Open Hibernate Sessions on Demand (Optional)
+
+With Hibernate 7, Open Session in View (OSIV) still opens a session for each datasource at the start of request handling by default.
+If many requests use only some datasources or serve cached responses, you can defer opening each session until the request first needs it.
+
+[source,yaml]
+.application.yml
+----
+hibernate:
+    osiv:
+        lazy: true
+----
+
+An action and its view still share the same session for each datasource they use.
+Starting a transaction can open a session even if the transaction executes no SQL.
+With lazy opening, session setup and any errors it raises occur on first access.
+Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
+The setting has no effect when `hibernate.osiv.enabled` is `false`.

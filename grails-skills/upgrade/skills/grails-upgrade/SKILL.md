@@ -66,6 +66,7 @@ Grails 10 is in development. Each change an application has to act on is added t
 
 - The Grails shell (`grails-shell-cli`) and the profiles are gone, and `grails` is one command line, the Grails Forge command line of Grails 9: see [The Command Line of Grails 10: Where to Start](#the-command-line-of-grails-10-where-to-start) and the sections around it, from [A GSP Error Names the Line of the Page It Is On](#a-gsp-error-names-the-line-of-the-page-it-is-on) to [GORM for Neo4j Uses `grails-neo4j-bom`](#gorm-for-neo4j-uses-grails-neo4j-bom).
 - The Grails BOM manages the MCP Java SDK (`io.modelcontextprotocol.sdk:mcp-bom`) at the version Spring AI depends on, 2.2.0; remove an application's own pin of it.
+- With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
 
 Verify these before touching application code:
 
