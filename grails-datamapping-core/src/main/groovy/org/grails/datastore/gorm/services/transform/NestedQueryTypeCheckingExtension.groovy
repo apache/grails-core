@@ -28,14 +28,17 @@ import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.TernaryExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor
 import org.codehaus.groovy.transform.stc.StaticTypesMarker
 import org.codehaus.groovy.transform.stc.TypeCheckingExtension
 
 import grails.gorm.api.GormStaticOperations
 import org.grails.datastore.gorm.GormEntity
+import org.grails.datastore.gorm.query.GormQueryOperations
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria
 import org.grails.datastore.mapping.query.api.Criteria
 import org.grails.datastore.mapping.query.api.ProjectionList
@@ -60,6 +63,7 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
     private static final ClassNode CRITERIA = ClassHelper.make(Criteria)
     private static final ClassNode DETACHED_CRITERIA = ClassHelper.make(AbstractDetachedCriteria)
     private static final ClassNode PROJECTION_LIST = ClassHelper.make(ProjectionList)
+    private static final ClassNode QUERY_OPERATIONS = ClassHelper.make(GormQueryOperations)
     private static final List<ClassNode> DOMAIN_TYPES = [ClassHelper.make(GormEntity), ClassHelper.make(GormStaticOperations)]
     private static final Set<String> DOMAIN_QUERY_METHODS = ['where', 'whereLazy', 'whereAny', 'find', 'findAll', 'withCriteria'] as Set
     private static final Set<String> JUNCTION_METHODS = ['and', 'or', 'not'] as Set
@@ -81,23 +85,29 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
 
         /**
          * One entry for each enclosing closure, the innermost first: {@link #DETACHED_CRITERIA}, {@link #CRITERIA}
-         * or {@link #PROJECTION_LIST} when the method it is passed to sets one as the delegate, or null
+         * or {@link #PROJECTION_LIST} when the method it is passed to sets one as the delegate, {@link #QUERY_OPERATIONS}
+         * when the delegate is only known at runtime, or null. The delegate is a detached criteria or, for a named
+         * query, a proxy in that case. The proxy is no {@link Criteria}, it forwards the calls to one.
          */
         private final LinkedList<ClassNode> delegates = new LinkedList<>()
 
         /** The calls that were changed by {@link #useReceiverType}: a call chained to one has the same receiver type */
         private final Map<Expression, ClassNode> receiverTypes = new IdentityHashMap<>()
 
+        /** The criterion a call on {@link #QUERY_OPERATIONS} stands for, as such a call has no target method */
+        private final Map<Expression, MethodNode> criterionMethods = new IdentityHashMap<>()
+
         @Override
         void visitMethodCallExpression(MethodCallExpression call) {
-            if (call.implicitThis) {
+            boolean implicit = call.implicitThis
+            if (implicit) {
                 useOwnDelegate(call)
             }
             call.objectExpression.visit(this)
             ClassNode receiverType = receiverTypes.get(call.objectExpression)
-            if (receiverType != null) {
+            if (!implicit && receiverType != null) {
                 MethodNode resolved = getTargetMethod(call)
-                useReceiverType(call, receiverType, resolved == null ? null : receiverType.getMethod(resolved.name, resolved.parameters))
+                useReceiverType(call, receiverType, resolved == null ? null : findMethod(receiverType, resolved))
             }
             call.method.visit(this)
             ClassNode delegate = findDelegate(call)
@@ -140,11 +150,11 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
         }
 
         private ClassNode findDelegate(MethodCallExpression call) {
-            MethodNode method = getTargetMethod(call)
+            MethodNode method = getTargetMethod(call) ?: criterionMethods.get(call)
             if (method == null) {
                 // the criteria builders have a projections method that Criteria does not declare
                 ClassNode receiverType = call.implicitThis ? findOwnDelegate() : receiverTypes.get(call.objectExpression)
-                return call.methodAsString == 'projections' && receiverType == CRITERIA ? PROJECTION_LIST : null
+                return call.methodAsString == 'projections' && receiverType in [CRITERIA, QUERY_OPERATIONS] ? PROJECTION_LIST : null
             }
             ClassNode type = method.declaringClass
             if (isType(type, CRITERIA)) {
@@ -161,7 +171,7 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
                     (AstUtils.isDomainClass(type) || DOMAIN_TYPES.any { ClassNode domainType -> isType(type, domainType) })) {
                 return method.name == 'withCriteria' ? CRITERIA : DETACHED_CRITERIA
             }
-            return null
+            return isType(type, QUERY_OPERATIONS) ? QUERY_OPERATIONS : null
         }
 
         private ClassNode findOwnDelegate() {
@@ -201,21 +211,55 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
             if (own < 0 || (onDelegate ? receiver.count('owner') < own : projection == null)) {
                 return
             }
-            if (onDelegate && receiver.count('owner') == own &&
+            if (onDelegate && receiver.count('owner') == own && delegates[own] != QUERY_OPERATIONS &&
                     (delegates[own] == DETACHED_CRITERIA || target == null || !isType(target.declaringClass, DETACHED_CRITERIA))) {
                 return // already resolved to the own delegate and a type it has
             }
             call.putNodeMetaData(StaticTypesMarker.IMPLICIT_RECEIVER, 'owner.' * own + 'delegate')
             if (delegates[own] != DETACHED_CRITERIA) {
-                useReceiverType(call, delegates[own], projection ?: (target == null ? null : CRITERIA.getMethod(target.name, target.parameters)))
+                useReceiverType(call, delegates[own], projection ?: (target == null ? null : findMethod(CRITERIA, target)))
+                if (call.methodTarget == null) {
+                    useExplicitReceiver(call, own, delegates[own])
+                }
             }
+        }
+
+        /**
+         * A call that is resolved at runtime ignores the implicit receiver. The closure looks for the method itself then,
+         * and finds the enclosing query first when its delegate only forwards the call, as the proxy of a named query does.
+         */
+        private void useExplicitReceiver(MethodCallExpression call, int own, ClassNode type) {
+            Expression receiver = new VariableExpression('this', ClassHelper.CLOSURE_TYPE)
+            own.times {
+                receiver = closureProperty(receiver, 'owner', ClassHelper.CLOSURE_TYPE)
+            }
+            receiver = closureProperty(receiver, 'delegate', ClassHelper.OBJECT_TYPE)
+            receiverTypes.put(receiver, type)
+            call.objectExpression = receiver
+            call.implicitThis = false
+            call.removeNodeMetaData(StaticTypesMarker.IMPLICIT_RECEIVER)
+        }
+
+        private Expression closureProperty(Expression object, String name, ClassNode type) {
+            PropertyExpression property = new PropertyExpression(object, name)
+            property.implicitThis = object instanceof VariableExpression
+            property.putNodeMetaData(StaticTypesMarker.INFERRED_TYPE, type)
+            property
+        }
+
+        private MethodNode findMethod(ClassNode type, MethodNode method) {
+            (type == QUERY_OPERATIONS ? CRITERIA : type).getMethod(method.name, method.parameters)
         }
 
         /**
          * Calls the method on another type than the one the call was resolved to
          */
-        private void useReceiverType(MethodCallExpression call, ClassNode type, MethodNode target) {
+        private void useReceiverType(MethodCallExpression call, ClassNode type, MethodNode method) {
             receiverTypes.put(call, type)
+            MethodNode target = type == QUERY_OPERATIONS ? null : method
+            if (type == QUERY_OPERATIONS) {
+                criterionMethods.put(call, method)
+            }
             call.methodTarget = target
             if (target != null) {
                 call.putNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET, target)

@@ -23,6 +23,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.transactions.Rollback
 import groovy.transform.CompileStatic
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
+import org.grails.datastore.gorm.query.GormQueryOperations
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 import spock.lang.AutoCleanup
 import spock.lang.Issue
@@ -98,6 +99,31 @@ class WhereNestedQuerySpec extends Specification {
 
         when:
         service.deleteImplicitCount()
+
+        then:
+        NestedItem.list()*.qty.sort() == [4, 10]
+    }
+
+    @Rollback
+    void 'the additional criteria of a query argument do not filter the enclosing query'() {
+        given:
+        DetachedCriteria<NestedItem> all = new DetachedCriteria<>(NestedItem)
+
+        expect:
+        service.listQueryArgument(all)*.qty.sort() == [1, 2, 3]
+        service.listQueryArgumentEither(all)*.qty.sort() == [1]
+    }
+
+    @Rollback
+    void 'the additional criteria of a named query do not filter the enclosing query'() {
+        expect:
+        service.listNamedQuery()*.qty.sort() == [1, 2, 3]
+        service.listNamedQueryEither()*.qty.sort() == [1]
+        service.listNamedQueryInLoop()*.qty.sort() == [1, 2, 3]
+        service.listQueryArgument(NestedItem.positive)*.qty.sort() == [1, 2, 3]
+
+        when:
+        service.deleteNamedQuery()
 
         then:
         NestedItem.list()*.qty.sort() == [4, 10]
@@ -197,6 +223,12 @@ class NestedItem {
     static constraints = {
         floor nullable: true
     }
+
+    static namedQueries = {
+        positive {
+            gt('qty', 0)
+        }
+    }
 }
 
 @Service(NestedItem)
@@ -267,6 +299,24 @@ abstract class NestedItemService {
 
     @Where({ qty < (new NestedItemLimits().with { NestedItem.where { qty > lowest() }.count() } as Integer) })
     abstract List<NestedItem> listWithLimits()
+
+    @Where({ qty < (NestedItem.positive.list([:]) { gt('qty', 1) }.size() as Integer) })
+    abstract List<NestedItem> listNamedQuery()
+
+    @Where({ qty < (NestedItem.positive.list([:]) { or { eq('qty', 1); eq('qty', 4) } }.size() as Integer) })
+    abstract List<NestedItem> listNamedQueryEither()
+
+    @Where({ qty < (NestedItem.positive.list([:]) { [0, 1].each { Integer low -> gt('qty', low) } }.size() as Integer) })
+    abstract List<NestedItem> listNamedQueryInLoop()
+
+    @Where({ qty < (NestedItem.positive.list([:]) { gt('qty', 1) }.size() as Integer) })
+    abstract void deleteNamedQuery()
+
+    @Where({ qty < (items.count([:]) { gt('qty', 1) } as Integer) })
+    abstract List<NestedItem> listQueryArgument(GormQueryOperations<NestedItem> items)
+
+    @Where({ qty < (items.count([:]) { or { eq('qty', 1); eq('qty', 4) } } as Integer) })
+    abstract List<NestedItem> listQueryArgumentEither(GormQueryOperations<NestedItem> items)
 
     @Where({ qty < (NestedItem.where { qty > min }.count() as Integer) })
     abstract List<NestedItem> listBelowMin(Integer min)

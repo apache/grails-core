@@ -24,6 +24,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
 import grails.gorm.services.Where
 import grails.gorm.transactions.Rollback
+import org.grails.datastore.gorm.query.GormQueryOperations
 import org.grails.orm.hibernate.HibernateDatastore
 import spock.lang.AutoCleanup
 import spock.lang.Issue
@@ -94,6 +95,29 @@ class WhereNestedQueryServiceSpec extends Specification {
         service.listProjectionIfEnabled()*.qty.sort() == [3]
     }
 
+    void 'the additional criteria of a query argument are applied to it'() {
+        given:
+        saveItems()
+        DetachedCriteria<StockItem> all = new DetachedCriteria<>(StockItem)
+
+        expect:
+        service.listQueryArgument(all)*.qty.sort() == [1, 2, 3]
+        service.listQueryArgumentProjection(all)*.qty.sort() == [3]
+    }
+
+    void 'the additional criteria of a named query are applied to it'() {
+        given:
+        saveItems()
+
+        expect:
+        service.listNamedQuery()*.qty.sort() == [1, 2, 3]
+        service.listNamedQueryEither()*.qty.sort() == [1]
+        service.listNamedQueryChained()*.qty.sort() == [1, 2, 3]
+        service.listNamedQueryProjection()*.qty.sort() == [3]
+        service.listQueryArgument(StockItem.positive)*.qty.sort() == [1, 2, 3]
+        service.listQueryArgumentProjection(StockItem.positive)*.qty.sort() == [3]
+    }
+
     void 'an aggregate function with its own criteria selects from them'() {
         given:
         saveItems()
@@ -130,6 +154,12 @@ class WhereNestedQueryServiceSpec extends Specification {
 class StockItem {
     Integer qty
     Shelf shelf
+
+    static namedQueries = {
+        positive {
+            gt('qty', 0)
+        }
+    }
 }
 
 @Entity
@@ -162,6 +192,24 @@ abstract class StockItemService {
 
     @Where({ qty < ((StockItem.withCriteria { or { eq('qty', 1); eq('qty', 4) } } as List).size() as Integer) })
     abstract List<StockItem> listEitherWithCriteria()
+
+    @Where({ qty < (StockItem.positive.list([:]) { gt('qty', 1) }.size() as Integer) })
+    abstract List<StockItem> listNamedQuery()
+
+    @Where({ qty < (StockItem.positive.list([:]) { or { eq('qty', 1); eq('qty', 4) } }.size() as Integer) })
+    abstract List<StockItem> listNamedQueryEither()
+
+    @Where({ qty < (StockItem.positive.list([:]) { gt('qty', 1).order('qty', 'asc') }.size() as Integer) })
+    abstract List<StockItem> listNamedQueryChained()
+
+    @Where({ qty == ((StockItem.positive.list([:]) { lt('qty', 4); projections { max('qty') } } as List)[0] as Integer) })
+    abstract List<StockItem> listNamedQueryProjection()
+
+    @Where({ qty < (items.count([:]) { gt('qty', 1) } as Integer) })
+    abstract List<StockItem> listQueryArgument(GormQueryOperations<StockItem> items)
+
+    @Where({ qty == ((items.list([:]) { lt('qty', 4); projections { max('qty') } } as List)[0] as Integer) })
+    abstract List<StockItem> listQueryArgumentProjection(GormQueryOperations<StockItem> items)
 
     @Where({ notIn('id', StockItem.where { qty > 1 }.id()) })
     abstract List<StockItem> listNotInSubquery()
