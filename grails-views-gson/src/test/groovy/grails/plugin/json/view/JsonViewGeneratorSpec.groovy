@@ -183,6 +183,45 @@ class JsonViewGeneratorSpec extends Specification {
         !generator.isExcludingValues(42L)
     }
 
+    void 'a subclass can look converters up in a field that it initializes'() {
+        given:
+        JsonGenerator generator = new CustomConverterGenerator(new JsonGenerator.Options())
+
+        expect:
+        generator.toJson([amount: 7]) == '{"amount":7}'
+        generator.toJson(7) == '7'
+
+        when:
+        generator.custom[Integer] = new ToggleableJsonConverter(type: Integer, enabled: true)
+
+        then:
+        generator.toJson([amount: 7]) == '{"amount":"converted"}'
+        generator.toJson(7) == '"converted"'
+        generator.toJson([amount: 7L]) == '{"amount":7}'
+    }
+
+    void 'a subclass can exclude values, both on their own and nested'() {
+        given:
+        JsonGenerator generator = new HiddenValueGenerator(new JsonGenerator.Options())
+
+        expect:
+        generator.toJson('hidden') == ''
+        generator.toJson([message: 'hidden']) == '{}'
+        generator.toJson('visible') == '"visible"'
+        generator.toJson([message: 'visible']) == '{"message":"visible"}'
+    }
+
+    void 'a subclass can exclude types, both on their own and nested'() {
+        given:
+        JsonGenerator generator = new HiddenTypeGenerator(new JsonGenerator.Options())
+
+        expect:
+        generator.toJson(7) == ''
+        generator.toJson([amount: 7]) == '{}'
+        generator.toJson(7L) == '7'
+        generator.toJson([amount: 7L]) == '{"amount":7}'
+    }
+
     void 'dates are formatted correctly while several threads use the generator'() {
         given:
         JsonGenerator.Options options = new JsonGenerator.Options().dateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
@@ -221,5 +260,43 @@ class ToggleableJsonConverter implements JsonGenerator.Converter {
     @Override
     Object convert(Object value, String key) {
         'converted'
+    }
+}
+
+class CustomConverterGenerator extends JsonViewGenerator {
+
+    final Map<Class, JsonGenerator.Converter> custom = [:]
+
+    CustomConverterGenerator(JsonGenerator.Options options) {
+        super(options)
+    }
+
+    @Override
+    JsonGenerator.Converter findConverter(Class<?> type) {
+        custom.get(type) ?: super.findConverter(type)
+    }
+}
+
+class HiddenValueGenerator extends JsonViewGenerator {
+
+    HiddenValueGenerator(JsonGenerator.Options options) {
+        super(options)
+    }
+
+    @Override
+    boolean isExcludingValues(Object value) {
+        value == 'hidden' || super.isExcludingValues(value)
+    }
+}
+
+class HiddenTypeGenerator extends JsonViewGenerator {
+
+    HiddenTypeGenerator(JsonGenerator.Options options) {
+        super(options)
+    }
+
+    @Override
+    protected boolean shouldExcludeType(Class<?> type) {
+        type == Integer || super.shouldExcludeType(type)
     }
 }

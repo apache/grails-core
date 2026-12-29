@@ -41,6 +41,7 @@ import grails.plugin.json.converters.OffsetDateTimeJsonConverter;
 import grails.plugin.json.converters.OffsetTimeJsonConverter;
 import grails.plugin.json.converters.PeriodJsonConverter;
 import grails.plugin.json.converters.ZonedDateTimeJsonConverter;
+import grails.plugin.json.view.JsonViewGenerator;
 import org.apache.grails.views.gson.internal.converters.SimpleTypeJsonConverter;
 
 /**
@@ -51,6 +52,9 @@ import org.apache.grails.views.gson.internal.converters.SimpleTypeJsonConverter;
  * {@link CharBuf}. The number methods of {@code CharBuf} create a cache of about 50 KB per buffer and number type, so
  * that writing a single number costs as much as a large response. This generator appends the text of numbers directly,
  * and writes strings, numbers, booleans and dates that need no conversion or escaping without a buffer.</p>
+ *
+ * <p>A subclass other than {@link JsonViewGenerator} may override how values are excluded or converted, so it is asked
+ * about each value, as {@link DefaultJsonGenerator} asks it.</p>
  *
  * @since 10.0
  */
@@ -79,8 +83,14 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
     private final Converter[] converterArray;
 
     /**
-     * The scalar types that no converter handles and that are not excluded. Empty if any converter is not one of
-     * {@link #FIXED_CONVERTERS}, so that the converters are asked for each value.
+     * Whether this is a generator of Grails itself, whose methods no application overrides.
+     */
+    private final boolean stock;
+
+    /**
+     * The scalar types that no converter handles and that are not excluded. Empty if this generator is not
+     * {@link #stock} or if any converter is not one of {@link #FIXED_CONVERTERS}, so that the generator and its
+     * converters are asked for each value.
      */
     private final Set<Class<?>> directTypes = new HashSet<>();
 
@@ -95,9 +105,11 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
     public LeanJsonGenerator(JsonGenerator.Options options) {
         super(options);
         this.converterArray = converters.toArray(new Converter[0]);
-        if (converters.stream().allMatch(converter -> FIXED_CONVERTERS.contains(converter.getClass()))) {
+        this.stock = getClass() == JsonViewGenerator.class || getClass() == LeanJsonGenerator.class;
+        // calls no method that a subclass can override, since the fields of the subclass are not initialized yet
+        if (stock && converters.stream().allMatch(converter -> FIXED_CONVERTERS.contains(converter.getClass()))) {
             for (Class<?> type : SCALAR_TYPES) {
-                if (findConverter(type) == null && !shouldExcludeType(type)) {
+                if (firstConverter(type) == null && !super.shouldExcludeType(type)) {
                     directTypes.add(type);
                 }
             }
@@ -124,7 +136,7 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
 
     @Override
     public boolean isExcludingValues(Object value) {
-        if (excludedFieldTypes.isEmpty()) {
+        if (stock && excludedFieldTypes.isEmpty()) {
             return value == null && excludeNulls;
         }
         return super.isExcludingValues(value);
@@ -132,9 +144,13 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
 
     @Override
     protected Converter findConverter(Class<?> type) {
-        if (directTypes.contains(type)) {
-            return null;
+        if (!stock) {
+            return super.findConverter(type);
         }
+        return directTypes.contains(type) ? null : firstConverter(type);
+    }
+
+    private Converter firstConverter(Class<?> type) {
         for (Converter converter : converterArray) {
             if (converter.handles(type)) {
                 return converter;
