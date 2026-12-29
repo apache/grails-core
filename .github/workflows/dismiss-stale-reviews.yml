@@ -23,11 +23,11 @@
 # the diff of the pull request. Such an update merge is not a change of the pull request to review again, so the
 # approval is kept as well, as long as every commit pushed after it is a merge of the base branch that differs from
 # the merge git makes by itself only inside the conflicts git could not merge, and resolves each of them as a whole:
-# one side, the other, or both. Any other resolution is a change like any other. The pull request then gets a comment
-# naming the files whose conflicts were resolved, once for each merge, since nobody reviewed the resolution. A merge
-# that changes any other line, or that merges anything but the base branch, dismisses the approval like any other
-# push, and so does a walk over the merges that cannot finish, because a request fails or the walk takes more than
-# its two minutes. How many merges follow the approval does not matter.
+# one side, the other, or both, also with one empty line between them. Any other resolution is a change like any
+# other. The pull request then gets a comment naming the files whose conflicts were resolved, once for each merge,
+# since nobody reviewed the resolution. A merge that changes any other line, or that merges anything but the base
+# branch, dismisses the approval like any other push, and so does a walk over the merges that cannot finish, because a
+# request fails or the walk takes more than its two minutes. How many merges follow the approval does not matter.
 #
 # A pull_request run from a fork gets a read-only token that cannot dismiss a review, so this workflow does not react
 # to the pull request. It reacts to the Code Style workflow being requested for one, which a push to a pull request
@@ -110,7 +110,8 @@ jobs:
           # a whole. The file git merges by itself holds each conflict between markers labelled with the two
           # parents, and the pushed file has to be that file with every line outside the conflicts as git wrote it
           # and each conflict replaced by what git offers for one: the lines of the pull request's side, those of
-          # the base branch's side, or both sides one after the other, in either order. Conflict markers left in the
+          # the base branch's side, or both sides one after the other, in either order. Both sides can also have one
+          # empty line between them, which two sections that each end without one need. Conflict markers left in the
           # file are no resolution. The pushed file is matched against those choices line by line from the start,
           # so the answer does not depend on how a diff would line the two files up; lines are compared with their
           # line ends, and the file has to end, or not, with a newline as the choice that ends it does. Lines picked
@@ -161,6 +162,12 @@ jobs:
                 if (!same(p, a, b - 1) || p + b - a != lines) return 0
                 return (resolved[lines] "") == ((s == "ours" ? ours_last : theirs_last) "") ? lines + 1 : 0
               }
+              # The pushed line p when it is an empty line with the line end of the line before it, \r\n after a line
+              # of Windows line ends: the position after it, or 0.
+              function blank(p) {
+                if (p < 2 || p > lines) return 0
+                return (resolved[p] "") == (resolved[p - 1] ~ /\r$/ ? "\r" : "") ? p + 1 : 0
+              }
               FILENAME == ARGV[1] { merged[FNR] = $0; total = FNR; next }
               FILENAME == ARGV[2] { resolved[FNR] = $0; lines = FNR; next }
               FILENAME == ARGV[3] { ours_last = $0; next }
@@ -193,6 +200,13 @@ jobs:
                     # Both sides one after the other end the file as the second one does, unless it has no lines.
                     if ((e = side(q, "ours", eof && !t)) && (e = side(e, "theirs", eof))) next_reach[e] = next_reach[e] (t ? " theirs" : " ours")
                     if ((e = side(q, "theirs", eof && !o)) && (e = side(e, "ours", eof))) next_reach[e] = next_reach[e] (o ? " ours" : " theirs")
+                    # Both sides with one empty line between them, which two sections that each end without one
+                    # need, such as the notes two pull requests add at the end of the same part of a document. Only
+                    # between two sides that have lines: beside one side, the line is written by hand.
+                    if (o && t) {
+                      if ((e = side(q, "ours", 0)) && (e = blank(e)) && (e = side(e, "theirs", eof))) next_reach[e] = next_reach[e] " theirs"
+                      if ((e = side(q, "theirs", 0)) && (e = blank(e)) && (e = side(e, "ours", eof))) next_reach[e] = next_reach[e] " ours"
+                    }
                   }
                   delete reach; for (p in next_reach) reach[p] = next_reach[p]; done_to = shut[k]
                 }
@@ -434,7 +448,7 @@ jobs:
               status=0; pull_unchanged "$number" "${pull_heads[$number]}" "${pull_bases[$number]}" || status=$?
               (( status != 1 )) || return 0
               (( status == 0 )) || return 1
-              if ! before_job_end gh api "repos/$REPO/issues/$number/comments" -f body="An approval of this pull request was kept across merge $merge of the base branch, whose conflicts were resolved by hand. Each resolution keeps one side of a conflict, the other, or both, and nobody has reviewed it yet: $files"$'\n\n'"<!-- kept-resolution:$merge -->" > /dev/null; then
+              if ! before_job_end gh api "repos/$REPO/issues/$number/comments" -f body="An approval of this pull request was kept across merge $merge of the base branch, whose conflicts were resolved by hand. Each resolution keeps one side of a conflict, the other, or both, also with one empty line between them, and nobody has reviewed it yet: $files"$'\n\n'"<!-- kept-resolution:$merge -->" > /dev/null; then
                 # A comment that fails leaves the comments of the other merges to be written.
                 failed=1
                 continue

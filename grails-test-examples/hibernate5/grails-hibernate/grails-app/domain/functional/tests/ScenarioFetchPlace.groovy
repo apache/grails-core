@@ -16,19 +16,13 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package databasemigration
 
-import groovy.transform.CompileStatic
+package functional.tests
 
-import grails.boot.GrailsApp
-import grails.boot.config.GrailsAutoConfiguration
-import grails.plugins.metadata.PluginSource
+import grails.gorm.annotation.Entity
 
-@PluginSource
-@CompileStatic
-class Application extends GrailsAutoConfiguration {
+@Entity
+class ScenarioFetchPlace {
 
-    static void main(String[] args) {
-        GrailsApp.run(Application)
-    }
+    String city
 }
