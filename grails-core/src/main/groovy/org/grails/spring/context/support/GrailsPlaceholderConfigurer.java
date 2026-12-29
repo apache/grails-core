@@ -20,8 +20,10 @@ package org.grails.spring.context.support;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -121,8 +123,8 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
      * <p>What a name reads, a list or nothing, is remembered, so that a placeholder resolved again, as
      * one in the annotation of a request parameter is on each request, is not bound again. It is read
      * afresh after a property source of the environment is added, removed, replaced or moved, or after
-     * a source backed by a map gains or loses keys. A value replaced under an existing key of such a
-     * map is not noticed.</p>
+     * the keys of a source backed by a map change, also when as many are added as are removed. A value
+     * replaced under an existing key of such a map is not noticed.</p>
      */
     @Override
     protected ConfigurablePropertyResolver createPropertyResolver(MutablePropertySources propertySources) {
@@ -220,6 +222,11 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
     /**
      * What the names looked up so far read from the property sources, as those were when this was created.
+     *
+     * <p>A map does not tell that its keys changed, and as many can be added as are removed, so the keys of
+     * each source backed by a map are compared with those it had. They are compared in the order the map
+     * iterates them, which hashes nothing and finds the same key objects as long as the map is unchanged. A
+     * map iterating the same keys in another order is taken as changed, which costs no more than binding again.</p>
      */
     private static final class Lookups {
 
@@ -227,9 +234,14 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
         private static final int MAXIMUM_SIZE = 2048;
 
+        private static final Object[] NO_KEYS = new Object[0];
+
         private final PropertySource<?>[] propertySources;
 
-        private final int[] sizes;
+        /**
+         * The keys of each property source, {@code null} for one whose keys changed while they were read.
+         */
+        private final Object[][] keys;
 
         private final Map<String, Object> values = new ConcurrentHashMap<>();
 
@@ -237,9 +249,9 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
             List<PropertySource<?>> snapshot = new ArrayList<>();
             current.forEach(snapshot::add);
             this.propertySources = snapshot.toArray(new PropertySource<?>[0]);
-            this.sizes = new int[this.propertySources.length];
-            for (int i = 0; i < this.sizes.length; i++) {
-                this.sizes[i] = sizeOf(this.propertySources[i]);
+            this.keys = new Object[this.propertySources.length][];
+            for (int i = 0; i < this.keys.length; i++) {
+                this.keys[i] = keysOf(this.propertySources[i]);
             }
         }
 
@@ -248,7 +260,7 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
             for (PropertySource<?> propertySource : current) {
                 // compared by identity: property sources are equal when their names are
                 if (index == this.propertySources.length || this.propertySources[index] != propertySource ||
-                        this.sizes[index] != sizeOf(propertySource)) {
+                        !hasKeys(propertySource, this.keys[index])) {
                     return false;
                 }
                 index++;
@@ -266,8 +278,45 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
             }
         }
 
-        private static int sizeOf(PropertySource<?> propertySource) {
-            return propertySource.getSource() instanceof Map<?, ?> map ? map.size() : 0;
+        private static Object[] keysOf(PropertySource<?> propertySource) {
+            if (!(propertySource.getSource() instanceof Map<?, ?> map)) {
+                return NO_KEYS;
+            }
+            try {
+                List<Object> keys = new ArrayList<>(map.size());
+                for (Object key : map.keySet()) {
+                    keys.add(key);
+                }
+                return keys.toArray();
+            }
+            catch (ConcurrentModificationException ex) {
+                return null;
+            }
+        }
+
+        private static boolean hasKeys(PropertySource<?> propertySource, Object[] keys) {
+            if (keys == null) {
+                return false;
+            }
+            if (!(propertySource.getSource() instanceof Map<?, ?> map)) {
+                return true;
+            }
+            if (map.size() != keys.length) {
+                return false;
+            }
+            try {
+                int index = 0;
+                for (Object key : map.keySet()) {
+                    if (index == keys.length || !Objects.equals(keys[index], key)) {
+                        return false;
+                    }
+                    index++;
+                }
+                return index == keys.length;
+            }
+            catch (ConcurrentModificationException ex) {
+                return false;
+            }
         }
     }
 }

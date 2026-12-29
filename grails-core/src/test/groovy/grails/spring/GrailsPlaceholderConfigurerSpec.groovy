@@ -400,6 +400,43 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
     }
 
+    void "a placeholder resolved again follows a key swapped for another in a source backed by a #type"() {
+        given:
+        configuration['app.names[0]'] = 'first'
+        def runner = contextRunner(load('app.unrelated: value'))
+                .withInitializer { context ->
+                    context.environment.propertySources.addFirst(new MapPropertySource('mutable', configuration))
+                    ConfigurationPropertySources.attach(context.environment)
+                }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            def other = { context.beanFactory.resolveEmbeddedValue('${app.other:none}') }
+            assert names() == 'first'
+            assert other() == 'none'
+
+            // as many keys as before
+            configuration.remove('app.names[0]')
+            configuration['app.other[0]'] = 'second'
+            assert configuration.size() == 1
+            assert names() == 'none'
+            assert other() == 'second'
+
+            // and back, reading them in the other order
+            configuration.remove('app.other[0]')
+            configuration['app.names[0]'] = 'third'
+            assert configuration.size() == 1
+            assert other() == 'none'
+            assert names() == 'third'
+        }
+
+        where:
+        configuration << [new LinkedHashMap<String, Object>(), new HashMap<String, Object>(), new ConcurrentHashMap<String, Object>()]
+        type = configuration.getClass().simpleName
+    }
+
     void "the placeholders in the elements of a list are resolved anew each time"() {
         given:
         Map<String, Object> configuration = ['app.origin': 'https://first.example.com']
