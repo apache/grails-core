@@ -30,6 +30,7 @@ import groovy.json.JsonOutput
 import grails.build.logging.GrailsConsole
 import org.apache.grails.core.cli.ExecutionContext
 import spock.lang.IgnoreIf
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -167,6 +168,7 @@ class ScriptCommandRunnerSpec extends Specification {
         ScriptCommandRunner.commandName('_Events.groovy') == null
         ScriptCommandRunner.commandName('data import.groovy') == null
         ScriptCommandRunner.commandName('data-import.yml') == null
+        ScriptCommandRunner.commandName(null) == null
     }
 
     def 'a script calls another script as a method, and hears when one starts and ends'() {
@@ -296,9 +298,10 @@ class ScriptCommandRunnerSpec extends Specification {
         'calls a script that fails'           | 'return fails()'                         | 1     | 'The script broken returned false, which is how a script says that it did not succeed.'
     }
 
-    def 'a script that uses a class of the Grails shell is not compiled, and it is said why'() {
+    @Unroll
+    def 'a script that uses #what of the Grails shell is not compiled, and it is said why, of the first'() {
         given:
-        script('old', 'import org.grails.cli.interactive.completers.DomainClassCompleter\nprintln DomainClassCompleter')
+        script('old', source)
 
         when:
         int exit = run('old')
@@ -307,9 +310,14 @@ class ScriptCommandRunnerSpec extends Specification {
         exit == 1
         said().readLines() == ['The script could not be compiled, line 1: unable to resolve class org.grails.cli.interactive.completers.DomainClassCompleter. ' +
                                        'A script is compiled without the Grails shell: what it imports from org.grails.cli is not there.']
+
+        where:
+        what          | source
+        'a class'     | 'import org.grails.cli.interactive.completers.DomainClassCompleter\nprintln DomainClassCompleter'
+        'two classes' | 'import org.grails.cli.interactive.completers.DomainClassCompleter\nimport org.grails.cli.profile.Profile\nprintln DomainClassCompleter'
     }
 
-    def 'a script with a mistake in it is not compiled, and the mistake and its line are said, not the Grails shell'() {
+    def 'a script with a mistake in it is not compiled, and the first mistake and its line are said, not the Grails shell'() {
         given:
         script('wrong', source)
 
@@ -323,11 +331,31 @@ class ScriptCommandRunnerSpec extends Specification {
         said().contains(mistake)
         !said().contains('org.grails.cli')
         !said().contains('Grails shell')
+        !said().contains('no.such.Second')
 
         where:
         source                                      | line | mistake
-        'println 1\nprintln 2\ndef x = (\n'        | 3    | "Missing ')'"    
+        'println 1\nprintln 2\ndef x = (\n'        | 3    | "Missing ')'"
         'println 1\nimport no.such.Type\nprintln 2' | 2    | 'unable to resolve class no.such.Type'
+        'import no.such.First\nimport no.such.Second\nprintln 1' | 1 | 'unable to resolve class no.such.First'
+    }
+
+    def 'a script that is not compiled for a reason that is no mistake in it is said with the first line of the reason, and without a line'() {
+        given: 'a plugin on the class path that declares a transformation of the compiler that is not there'
+        File services = new File(plugin, 'META-INF/services/org.codehaus.groovy.transform.ASTTransformation')
+        services.parentFile.mkdirs()
+        services.text = 'example.MissingTransformation\n'
+        script('plain', 'println 1')
+
+        when:
+        int exit = run('plain')
+
+        then:
+        exit == 1
+        said().readLines().size() == 1
+        said().startsWith('The script could not be compiled: Could not instantiate global transform class example.MissingTransformation specified at ')
+        said().readLines()[0].endsWith('because of exception java.lang.ClassNotFoundException: example.MissingTransformation')
+        !said().contains('Grails shell')
     }
 
     def 'what a script says through the console is whole lines of plain text, and the stack trace of what it threw is shown when asked for'() {
@@ -397,6 +425,7 @@ class ScriptCommandRunnerSpec extends Specification {
         'a method that is caught'      | 'caught noSuchThing'        | 'def result\ntry { noSuchThing(1) } catch (MissingMethodException e) { result = "caught " + e.method }'
         'a property that is caught'    | 'caught gradle'             | 'def result\ntry { gradle.build() } catch (MissingPropertyException e) { result = "caught " + e.property }'
         'a property of the delegate'   | 'p'                         | 'def c = { profile }\nc.delegate = [profile: "p"]\ndef result = c()'
+        'Ant, which is made once'      | 'true'                      | 'def result = ant.is(ant)'
     }
 
     def 'the arguments of a script are data: none of them changes the environment or a property of the JVM'() {
@@ -433,6 +462,30 @@ class ScriptCommandRunnerSpec extends Specification {
             assert exit == (each[2] == '-' ? 1 : 0), each.toString()
             assert each[2] != '-' || errors.toString().startsWith("There is no script command ${each[1]}: "), each.toString()
         }
+    }
+
+    // the owner of a directory reads it whatever its permissions are when that owner is root
+    @Requires({ !os.windows && sys['user.name'] != 'root' })
+    def 'a directory of scripts that cannot be read has no script, of the project or of a plugin'() {
+        given: 'a script of the project and one of a directory of the class path, each in a directory that cannot be read'
+        script('there', 'file("ran.txt").text = "ran"')
+        File commands = new File(plugin, 'META-INF/commands')
+        commands.mkdirs()
+        new File(commands, 'there.groovy').text = 'file("ran.txt").text = "ran"'
+        List<File> unreadable = [new File(project, 'src/main/scripts'), commands]
+        unreadable.each { File each -> assert each.setReadable(false, false) }
+
+        when:
+        int exit = run('there')
+
+        then:
+        exit == 1
+        said().readLines() == ['There is no script command there: the project has no script of that name in src/main/scripts, ' +
+                                       'and no plugin on the class path has META-INF/commands/there.groovy.']
+        !new File(project, 'ran.txt').exists()
+
+        cleanup:
+        unreadable.each { File each -> each.setReadable(true, false) }
     }
 
     def 'a script in the jar of a plugin is found by the name its file gives it, whichever way the file is named'() {
@@ -614,6 +667,31 @@ class ScriptCommandRunnerSpec extends Specification {
         property << ['grails.full.stacktrace', 'grails.show.stacktrace']
     }
 
+    def 'an error a script says with no throwable is one line, also when the stack trace is asked for'() {
+        given: 'code compiled statically, as the code of a plugin can be, that says an error and has nothing that was thrown'
+        script('talk', '''
+            @groovy.transform.CompileStatic
+            void say(grails.build.logging.GrailsConsole console) {
+                Throwable none = null
+                console.error('without a cause', none)
+                console.error(none)
+            }
+            say(console)
+        ''')
+        System.setProperty('grails.full.stacktrace', 'true')
+
+        when:
+        int exit = run('talk')
+
+        then:
+        exit == 0
+        out.toString() == ''
+        err.toString().readLines() == ['| Error without a cause', '| Error null']
+
+        cleanup:
+        System.clearProperty('grails.full.stacktrace')
+    }
+
     @Unroll
     def 'a script that #what fails with the type of what was thrown and its message'() {
         given:
@@ -635,6 +713,7 @@ class ScriptCommandRunnerSpec extends Specification {
         'calls a method a value of it has not' | '"text".noSuchMethod()'                   | 'The script failed: groovy.lang.MissingMethodException: No signature of method: noSuchMethod for class: java.lang.String'
         'uses a property there is none of'     | 'println noSuchThing'                     | 'The script failed: groovy.lang.MissingPropertyException: No such property: noSuchThing for class: broken'
         'uses the Spring context of the shell' | 'spring.getBean("x")'                     | 'The script broken uses spring, which a script has only in the Grails shell.'
+        'uses gradle of a value it has'        | 'new Object().gradle'                     | 'The script failed: groovy.lang.MissingPropertyException: No such property: gradle for class: java.lang.Object'
         'is a class and has no statements'     | 'class Thing { }'                         | 'broken is not a script: its file declares a class and has no statements of its own.'
     }
 
@@ -689,9 +768,11 @@ class ScriptCommandRunnerSpec extends Specification {
         given: 'a jar that has the directory and the file, and no manifest'
         File jar = jar('plugin-cli.jar', null, true, ['plain-name': 'plain-name'])
         URLClassLoader loader = new URLClassLoader([jar.toURI().toURL()] as URL[], getClass().classLoader)
+        ScriptCommandRunner runner = new ScriptCommandRunner(project, loader, new PrintStream(err, true))
 
-        expect:
-        new ScriptCommandRunner(project, loader, new PrintStream(err, true)).start('--', 'plain-name') == 1
+        expect: 'it is looked in twice'
+        !runner.has('plain-name')
+        runner.start('--', 'plain-name') == 1
         !new File(project, 'ran.txt').exists()
 
         and: 'which jar it is and why is said, once'
@@ -702,12 +783,48 @@ class ScriptCommandRunnerSpec extends Specification {
         loader?.close()
     }
 
+    def 'nothing is said of a jar without a manifest that has no file named as a script in META-INF/commands'() {
+        given: 'a jar without a manifest, whose files there are named as no command is'
+        File jar = jar('plugin-cli.jar', null, true, ['_Events': 'events', 'data import': 'data import'])
+        URLClassLoader loader = new URLClassLoader([jar.toURI().toURL()] as URL[], getClass().classLoader)
+
+        expect:
+        new ScriptCommandRunner(project, loader, new PrintStream(err, true)).start('--', 'absent') == 1
+        err.toString().readLines() == ['There is no script command absent: the project has no script of that name in src/main/scripts, ' +
+                                               'and no plugin on the class path has META-INF/commands/absent.groovy.']
+
+        cleanup:
+        loader?.close()
+    }
+
     @Unroll
-    def 'a script of a jar of Grails is run before one of the same name in another jar, whatever the order of the class path: #order'() {
-        given: 'a jar of Grails, whose name comes after that of the other, and another jar without entries for its directories'
+    def 'of two jars of one name, the script of the one whose place comes first is run, whatever the order of the class path: #order'() {
+        given: 'two jars named alike, in directories whose names put a before b'
+        Map<String, File> jars = ['a', 'b'].collectEntries { String each ->
+            File directory = new File(plugin, each)
+            directory.mkdirs()
+            File written = jar("${each}/plugin-cli.jar", 'example.com', true, [both: each])
+            [(each): written]
+        }
+        URLClassLoader loader = new URLClassLoader(order.collect { String each -> jars[each].toURI().toURL() } as URL[], getClass().classLoader)
+
+        expect:
+        new ScriptCommandRunner(project, loader, new PrintStream(err, true)).start('--', 'both') == 0
+        new File(project, 'ran.txt').text == 'a'
+
+        cleanup:
+        loader?.close()
+
+        where:
+        order << [['a', 'b'], ['b', 'a']]
+    }
+
+    @Unroll
+    def 'a script of a jar of Grails is run before one of the same name in another jar, whatever the order of the class path: #order, the other jar #entries'() {
+        given: 'a jar of Grails, whose name comes after that of the other, and another jar'
         Map<String, File> jars = [
                 grails: jar('zz-grails-thing.jar', 'grails.apache.org', true, [both: 'grails']),
-                other : jar('aa-plugin.jar', 'example.com', false, [both: 'other']),
+                other : jar('aa-plugin.jar', 'example.com', directories, [both: 'other']),
         ]
         URLClassLoader loader = new URLClassLoader(order.collect { String each -> jars[each].toURI().toURL() } as URL[], getClass().classLoader)
 
@@ -719,7 +836,40 @@ class ScriptCommandRunnerSpec extends Specification {
         loader?.close()
 
         where:
-        order << [['grails', 'other'], ['other', 'grails']]
+        [order, directories] << [[['grails', 'other'], ['other', 'grails']], [false, true]].combinations()
+
+        entries = directories ? 'with entries for its directories' : 'without entries for its directories'
+    }
+
+    @Unroll
+    def 'a directory of the class path is of Grails when its manifest says so, as a jar is: #manifest'() {
+        given: 'a jar of Grails, and a directory whose path comes before the name of the jar, each with a script of one name'
+        File jar = jar('zz-grails-thing.jar', 'grails.apache.org', true, [both: 'jar'])
+        File directory = new File(plugin, 'classes')
+        new File(directory, 'META-INF/commands').mkdirs()
+        new File(directory, 'META-INF/commands/both.groovy').text = "new File(baseDir, 'ran.txt').text = 'directory'"
+        if (vendor != null) {
+            Manifest written = new Manifest()
+            written.mainAttributes.put(Attributes.Name.MANIFEST_VERSION, '1.0')
+            written.mainAttributes.put(Attributes.Name.IMPLEMENTATION_VENDOR, vendor)
+            new File(directory, 'META-INF/MANIFEST.MF').withOutputStream { OutputStream output -> written.write(output) }
+        }
+        URLClassLoader loader = new URLClassLoader([jar.toURI().toURL(), directory.toURI().toURL()] as URL[], getClass().classLoader)
+
+        expect:
+        new ScriptCommandRunner(project, loader, new PrintStream(err, true)).start('--', 'both') == 0
+        new File(project, 'ran.txt').text == ran
+
+        cleanup:
+        loader?.close()
+
+        where:
+        vendor              || ran
+        'grails.apache.org' || 'directory'
+        'example.com'       || 'jar'
+        null                || 'jar'
+
+        manifest = vendor == null ? 'none' : "of the vendor ${vendor}"
     }
 
     @Unroll
