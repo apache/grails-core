@@ -198,8 +198,12 @@ class NestedQueryTypeCheckingExtension extends TypeCheckingExtension {
                 return // a method of the service, or the delegate of a block such as with { .. }
             }
             int own = delegates.findIndexOf { ClassNode delegate -> projection == null ? isQuery(delegate) : delegate != null }
-            if (own < 0 || (onDelegate ? receiver.count('owner') <= own : projection == null)) {
+            if (own < 0 || (onDelegate ? receiver.count('owner') < own : projection == null)) {
                 return
+            }
+            if (onDelegate && receiver.count('owner') == own &&
+                    (delegates[own] == DETACHED_CRITERIA || target == null || !isType(target.declaringClass, DETACHED_CRITERIA))) {
+                return // already resolved to the own delegate and a type it has
             }
             call.putNodeMetaData(StaticTypesMarker.IMPLICIT_RECEIVER, 'owner.' * own + 'delegate')
             if (delegates[own] != DETACHED_CRITERIA) {

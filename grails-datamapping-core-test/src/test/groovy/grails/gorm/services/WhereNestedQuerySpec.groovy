@@ -265,12 +265,8 @@ abstract class NestedItemService {
     @Where({ qty < (count({ gt('qty', 1) } as Closure) as Integer) })
     abstract List<NestedItem> listCastClosure()
 
-    @Where({ qty < (limits.with { NestedItem.where { qty > lowest() }.count() } as Integer) })
+    @Where({ qty < (new NestedItemLimits().with { NestedItem.where { qty > lowest() }.count() } as Integer) })
     abstract List<NestedItem> listWithLimits()
-
-    NestedItemLimits getLimits() {
-        new NestedItemLimits()
-    }
 
     @Where({ qty < (NestedItem.where { qty > min }.count() as Integer) })
     abstract List<NestedItem> listBelowMin(Integer min)
