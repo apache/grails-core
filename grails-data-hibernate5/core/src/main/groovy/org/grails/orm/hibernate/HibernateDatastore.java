@@ -159,6 +159,11 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         initializeConverters(this.mappingContext);
 
         if (!(connectionSources instanceof SingletonConnectionSources)) {
+            if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.gorm.joinedHierarchyBelowAbstractRoot", Boolean.class))) {
+                LOG.warn("grails.gorm.joinedHierarchyBelowAbstractRoot is explicitly false. Grails 10 changes its default to true and " +
+                        "Grails 11 removes this compatibility setting; enable it and move the rows of an affected hierarchy before upgrading.");
+            }
+
             final HibernateDatastore parent = this;
             Iterable<ConnectionSource<SessionFactory, HibernateConnectionSourceSettings>> allConnectionSources = connectionSources.getAllConnectionSources();
             for (ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource : allConnectionSources) {

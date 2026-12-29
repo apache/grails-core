@@ -58,6 +58,7 @@ public class HibernateMappingContext extends AbstractMappingContext {
     private static final String[] DEFAULT_IDENTITY_MAPPING = new String[] {GormProperties.IDENTITY};
     private final HibernateMappingFactory mappingFactory;
     private final MappingConfigurationStrategy syntaxStrategy;
+    private boolean joinedHierarchyBelowAbstractRoot;
 
     /**
      * Construct a HibernateMappingContext for the given arguments
@@ -72,6 +73,7 @@ public class HibernateMappingContext extends AbstractMappingContext {
         // The mapping factory needs to be configured before initialize can be safely called
         initialize(settings);
 
+        this.joinedHierarchyBelowAbstractRoot = settings.isJoinedHierarchyBelowAbstractRoot();
         this.mappingFactory.setDefaultMapping(settings.getDefault().getMapping());
         this.mappingFactory.setDefaultConstraints(settings.getDefault().getConstraints());
         this.mappingFactory.setDefaultNullable(settings.getDefault().isNullable());
@@ -92,6 +94,16 @@ public class HibernateMappingContext extends AbstractMappingContext {
 
     public HibernateMappingContext() {
         this(new HibernateConnectionSourceSettings());
+    }
+
+    /**
+     * @return Whether an abstract base class that does not declare its strategy follows a subclass that sets
+     * <code>tablePerHierarchy false</code>, as the <code>grails.gorm.joinedHierarchyBelowAbstractRoot</code>
+     * setting requests
+     * @since 9.1.0
+     */
+    public boolean isJoinedHierarchyBelowAbstractRoot() {
+        return joinedHierarchyBelowAbstractRoot;
     }
 
     /**

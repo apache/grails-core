@@ -24,6 +24,7 @@ You can refer to the link:../api/org/grails/orm/hibernate/connections/HibernateC
 name,description,default value
 `grails.gorm.flushMode`, The flush mode to use, `COMMIT`
 `grails.gorm.failOnError`, Whether to throw an exception on validation error, `false`
+`grails.gorm.joinedHierarchyBelowAbstractRoot`, Whether an abstract base class that does not declare its strategy is stored in joined tables when a direct subclass sets `tablePerHierarchy false`, `false` (Grails 10 changes the default to `true`; Grails 11 removes the setting)
 `grails.gorm.default.mapping`,The default mapping to apply to all classes, `null`
 `grails.gorm.default.constraints`,The default constraints to apply to all classes, `null`
 `grails.gorm.multiTenancy.mode`,The multi tenancy mode, `NONE`

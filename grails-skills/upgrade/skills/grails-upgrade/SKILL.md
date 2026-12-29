@@ -714,7 +714,9 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 
 # Grails 9.1.0
 
-Grails 9.1.0 carries the changes of every Grails 9.0 release up to Grails 9.0.0. It has no upgrade notes of its own.
+Grails 9.1.0 carries the changes of every Grails 9.0 release up to Grails 9.0.0.
+
+- **GORM for Hibernate 5 can join a hierarchy below an abstract base class.** `grails.gorm.joinedHierarchyBelowAbstractRoot` is `false` by default in Grails 9.1, which changes nothing: an abstract base class that does not declare `tablePerHierarchy` keeps the single table with a `class` column. With `true` it follows a direct subclass that sets `tablePerHierarchy false`, so with a managed schema the rows of that subclass have to be moved to a table of its own. Grails 10 changes the default to `true` and Grails 11 removes the setting with GORM for Hibernate 5. An explicit `false` logs a startup warning.
 
 # After the Upgrade
 
