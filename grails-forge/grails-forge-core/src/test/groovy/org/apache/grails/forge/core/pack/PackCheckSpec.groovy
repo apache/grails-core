@@ -351,7 +351,7 @@ class PackCheckSpec extends Specification {
         PackModel.samples(descriptor).keySet().toList() == [
                 'applicationType web, options [data:hibernate5, jdk:21, reloading:devtools, servlet:tomcat]',
                 'applicationType rest-api, options [data:hibernate7, jdk:25, reloading:jrebel, servlet:jetty]',
-                'applicationType web-plugin, options [data:mongodb, jdk:26, reloading:none, servlet:undertow]',
+                'applicationType web-plugin, options [data:mongodb, jdk:27, reloading:none, servlet:undertow]',
                 'applicationType plugin, options [data:neo4j, jdk:21, reloading:devtools, servlet:none]',
                 'applicationType rest-api-plugin, options [data:hibernate5, jdk:25, reloading:jrebel, servlet:tomcat]',
         ]

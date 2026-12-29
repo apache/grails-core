@@ -121,7 +121,7 @@ class PackPresetSpec extends ApplicationContextSpec {
 
         and: 'two presets read from the same text are equal, and one with other options is not'
         parser.parse(PRESET + 'options: { jdk: 25 }\n', 'a.yml') == parser.parse(PRESET + 'options: { jdk: 25 }\n', 'b.yml')
-        parser.parse(PRESET + 'options: { jdk: 25 }\n', 'a.yml') != parser.parse(PRESET + 'options: { jdk: 26 }\n', 'a.yml')
+        parser.parse(PRESET + 'options: { jdk: 25 }\n', 'a.yml') != parser.parse(PRESET + 'options: { jdk: 27 }\n', 'a.yml')
     }
 
     @Unroll
@@ -147,8 +147,8 @@ class PackPresetSpec extends ApplicationContextSpec {
         'its Grails Data is unknown'            | PRESET + 'options: { data: hibernate }\n'                           || "options.data: must be one of [hibernate5, hibernate7, mongodb, neo4j], as --data takes it, but is 'hibernate'"
         'its servlet container is unknown'      | PRESET + 'options: { servlet: Tomcat }\n'                           || "options.servlet: must be one of [tomcat, jetty, undertow, none], as --servlet takes it, but is 'Tomcat'"
         'its reloading is unknown'              | PRESET + 'options: { reloading: spring }\n'                         || "options.reloading: must be one of [devtools, jrebel, none], as --reloading takes it, but is 'spring'"
-        'its Java is not one Forge has'         | PRESET + 'options: { jdk: 17 }\n'                                   || 'options.jdk: must be one of [21, 25, 26], the versions of Java this version of Forge generates for, but is the number 17'
-        'its Java is text'                      | PRESET + "options: { jdk: '25' }\n"                                 || "options.jdk: must be one of [21, 25, 26], the versions of Java this version of Forge generates for, but is '25'"
+        'its Java is not one Forge has'         | PRESET + 'options: { jdk: 17 }\n'                                   || 'options.jdk: must be one of [21, 25, 27], the versions of Java this version of Forge generates for, but is the number 17'
+        'its Java is text'                      | PRESET + "options: { jdk: '25' }\n"                                 || "options.jdk: must be one of [21, 25, 27], the versions of Java this version of Forge generates for, but is '25'"
         'it asks for a feature twice'           | PRESET + 'features: [views-json, views-json]\n'                     || "features[1]: 'views-json' is listed earlier too"
         'it asks for what is no feature'        | PRESET + "features: ['../x']\n"                                     || "features[0]: must be the name of a feature, or 'group:artifact#name' for the feature of another pack, but is '../x'"
         'it asks for itself'                    | PRESET + 'features: [acme-service]\n'                               || "features[0]: must not name the feature itself, 'acme-service'"

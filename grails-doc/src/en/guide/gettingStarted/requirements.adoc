@@ -40,7 +40,7 @@ Grails {grailsMajorVersion} is built on, and generates applications for:
 | Component | Grails {grailsMajorVersion}
 
 | JDK
-| 21 or later. `create-app` generates for Java 21, and for Java 25 or 26 with `--jdk`.
+| 21 or later. `create-app` generates for Java 21, and for Java 25 or 27 with `--jdk`.
 
 | Gradle
 | {gradleMinimumVersion} or later. Generated applications use Gradle {gradleVersion}, through the Gradle wrapper.

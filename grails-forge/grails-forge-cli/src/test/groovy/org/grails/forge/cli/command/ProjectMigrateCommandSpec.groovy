@@ -719,7 +719,7 @@ dependencies {
         ['--features', 'org.acme:audit:1.0']                        || 'org.acme:audit:1.0, given to --features, is no feature of Grails'
         ['--exclude-features', 'no-such-feature']                   || 'no-such-feature, given to --exclude-features, is no feature of Grails'
         ['--features', 'cache', '--exclude-features', 'cache']      || 'cache cannot be given to --features and to --exclude-features both'
-        ['--jdk', '8']                                              || '--jdk is one of 21, 25, 26'
+        ['--jdk', '8']                                              || '--jdk is one of 21, 25, 27'
         ['--servlet', 'websphere']                                  || '--servlet'
         ['--no-such-option']                                        || 'project migrate has no option --no-such-option'
     }

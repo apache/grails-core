@@ -716,7 +716,7 @@ No application is generated. A template is compiled once and rendered for a few 
 |`jrebel`
 
 |`web-plugin`
-|`26`
+|`27`
 |`mongodb`
 |`undertow`
 |`none`

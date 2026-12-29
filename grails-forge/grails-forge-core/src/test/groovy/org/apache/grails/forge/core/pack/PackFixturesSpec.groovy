@@ -289,7 +289,7 @@ class PackFixturesSpec extends Specification {
         'has an option without a value'       | 'one web data=\n'                     || 'Line 1 of the fixtures: the fixture one can have data=, servlet=, reloading=, jdk= and features=, each with a value, and this is data='
         'has an option twice'                 | 'one web data=mongodb data=neo4j\n'   || 'Line 1 of the fixtures: the fixture one has data twice'
         'has a value an option has not'       | 'one web data=oracle\n'               || 'The fixture one has data=oracle, and data is one of [hibernate5, hibernate7, mongodb, neo4j]'
-        'has a Java there is not'             | 'one web jdk=8\n'                     || 'The fixture one has jdk=8, and jdk is one of [21, 25, 26]'
+        'has a Java there is not'             | 'one web jdk=8\n'                     || 'The fixture one has jdk=8, and jdk is one of [21, 25, 27]'
         'has more fixtures than can be'       | (1..33).collect { "f${it} web\n" }.join('') || 'There are more than 32 fixtures'
     }
 

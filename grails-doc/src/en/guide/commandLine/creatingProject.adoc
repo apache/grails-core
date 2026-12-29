@@ -150,7 +150,7 @@ The "create-*" commands are used to produce a fundamental Grails project, allowi
 | Flag | Description | Example
 
 | --jdk, --java-version
-| The JDK version the project should target. Possible values: 21, 25, 26.
+| The JDK version the project should target. Possible values: 21, 25, 27.
 |
 [source,shell]
 ----
