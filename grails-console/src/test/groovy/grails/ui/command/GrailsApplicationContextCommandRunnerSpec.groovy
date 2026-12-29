@@ -16,11 +16,13 @@
  */
 package grails.ui.command
 
+import grails.util.Environment
 import org.apache.grails.core.cli.ApplicationCommandTargetAware
 import org.apache.grails.core.cli.ApplicationTool
 import org.apache.grails.core.cli.ExecutionContext
 import org.apache.grails.core.cli.GrailsTool
 import org.apache.grails.core.cli.StandaloneTool
+import org.grails.build.parsing.CommandLine
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -53,6 +55,38 @@ class GrailsApplicationContextCommandRunnerSpec extends Specification {
         'an adapter of a tool that does not start it'                | new RunnerSpecAdapterTool(target: new RunnerSpecApplicationTool(startsApplication: false)) || false
         'an adapter of what is no tool, which says it starts it'     | new RunnerSpecAdapterTool(target: new Object())               || true
         'an adapter of what is no tool, which says it does not'      | new RunnerSpecAdapterTool(target: new Object(), startsApplication: false) || false
+    }
+
+    @Unroll
+    def "-Dgrails.env=production among the arguments of a tool is one of them, and the environment of the JVM stays #before"() {
+        given:
+        String saved = System.getProperty(Environment.KEY)
+        if (environment == null) {
+            System.clearProperty(Environment.KEY)
+        } else {
+            System.setProperty(Environment.KEY, environment)
+        }
+
+        when:
+        CommandLine commandLine = GrailsApplicationContextCommandRunner.parseToolArguments(['report', '-Dgrails.env=production', 'more'] as String[])
+
+        then:
+        System.getProperty(Environment.KEY) == environment
+        commandLine.systemProperties.getProperty(Environment.KEY) == 'production'
+        commandLine.commandName == 'report'
+        commandLine.remainingArgs == ['more']
+
+        cleanup:
+        if (saved == null) {
+            System.clearProperty(Environment.KEY)
+        } else {
+            System.setProperty(Environment.KEY, saved)
+        }
+
+        where:
+        environment << [null, 'development']
+
+        before = environment == null ? 'without one' : environment
     }
 
     def "unknown command output appends the legacy command hint"() {

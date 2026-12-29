@@ -31,6 +31,7 @@ import grails.ui.StartedJvmCoverage
 import org.apache.grails.core.cli.ApplicationTool
 import org.apache.grails.gradle.model.cli.JvmOptions
 import org.apache.grails.core.cli.ExecutionContext
+import org.apache.grails.core.cli.GrailsTool
 import org.apache.grails.core.cli.ToolHints
 import org.apache.grails.core.cli.ToolOption
 import org.apache.grails.core.cli.ToolParameter
@@ -80,6 +81,39 @@ class DeclaredToolArgumentsForkSpec extends Specification {
         how                                | command
         'does not start the application'   | 'declared-arguments-no-app'
         'starts the application'           | 'declared-arguments-app'
+    }
+
+    def "a tool the compiler did not see, whose declarations break a rule, is not run, nothing is started for it, and the JVM ends with 1 and the rule"() {
+        given: 'a tool that was compiled where the compiler of Grails does not hold it to the rules, as a Java tool is, and is registered by hand'
+        File classes = compileUnseenTool('example.UnseenBrokenTool', '''package example
+
+import org.apache.grails.core.cli.ApplicationTool
+import org.apache.grails.core.cli.ExecutionContext
+import org.apache.grails.core.cli.ToolOption
+
+class UnseenBrokenTool implements ApplicationTool {
+
+    @ToolOption(names = ['since'])
+    String since
+
+    boolean handle(ExecutionContext executionContext) {
+        println 'BROKEN RAN'
+        true
+    }
+}
+''')
+
+        when:
+        Map result = runWith(classes, 'unseen-broken', '--since', 'today', ToolKindFailingApplication.name)
+
+        then:
+        result.ended
+        result.exit == 1
+        result.err.readLines().contains('| Error unseen-broken: @ToolOption on UnseenBrokenTool.since has a name that is neither a long name ' +
+                '(two hyphens, a lower-case letter, then letters, digits and single hyphens, at most 32 characters, as --since) ' +
+                'nor a short name (a hyphen and one letter, as -s).')
+        !result.err.contains('Context failed to load')
+        !result.out.contains('BROKEN RAN')
     }
 
     @Unroll
@@ -184,6 +218,25 @@ class ConsoleKeepingTool implements ApplicationTool {
         ] as Set))
         unit.addSource(source)
         unit.compile(Phases.ALL)
+        classes
+    }
+
+    // compiles a tool without the transformations of Grails, which hold a tool to its rules when it is compiled and register it,
+    // and registers it as a jar of a tool written in Java registers its tool
+    private File compileUnseenTool(String className, String text) {
+        File source = new File(dir, "unseen/${className.replace('.', '/')}.groovy")
+        source.parentFile.mkdirs()
+        source.text = text
+        File classes = new File(dir, 'build/classes/unseen')
+        CompilationUnit unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: classes, disabledGlobalASTTransformations: [
+                'org.grails.compiler.injection.GlobalGrailsClassInjectorTransformation',
+                'org.grails.compiler.injection.GlobalImportTransformation',
+                'org.apache.grails.core.cli.compiler.CommandFactoriesTransformation',
+        ] as Set))
+        unit.addSource(source)
+        unit.compile(Phases.ALL)
+        new File(classes, 'META-INF').mkdirs()
+        new File(classes, 'META-INF/grails-cli.factories').text = "${GrailsTool.name}=${className}\n"
         classes
     }
 
