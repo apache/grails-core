@@ -805,6 +805,17 @@ traits and closures -- and `traceNativeMetadata` records what the framework refl
 See the <<deploymentAot,Ahead-of-Time Processing>> section for what it changes at runtime and what it
 does not yet cover.
 
+==== Generate an Application for a Native Image
+
+Grails Forge has a new `grails-native-image` feature that generates an application that can be built as a GraalVM native image. It applies GraalVM's Gradle plugin, adds the `grails-compile-static` feature, and lists the first paths for `traceNativeMetadata`:
+
+[source,console]
+----
+grails -t forge create-app --data=mongodb --features=grails-native-image com.example.demo
+----
+
+It requires MongoDB as the Grails Data implementation. See the <<deploymentAot,Ahead-of-Time Processing>> section.
+
 ==== Ahead-of-Time Caching
 
 On JDK 25 or later, `grails.aotCache` trains a JDK AOT cache by running the packaged application once and recording
