@@ -93,6 +93,48 @@ class BuildSettingsSpec extends Specification {
         !output.contains('unable to write pid file')
     }
 
+    void 'started in the directory of a project, #description'() {
+        given: 'a project that was built'
+        File app = new File(tmp, 'app')
+        new File(app, 'grails-app').mkdirs()
+        new File(app, 'build/classes/groovy/main').mkdirs()
+
+        when:
+        Map<String, String> printed = printBuildSettings(app, imageCode)
+
+        then:
+        printed.GRAILS_APP_DIR_PRESENT == String.valueOf(development)
+        (printed.BASE_DIR == app.canonicalPath) == development
+        (printed.TARGET_DIR == new File(app, 'build').canonicalPath) == development
+        (printed.CLASSES_DIR != 'null') == development
+        (printed.RESOURCES_DIR != 'null') == development
+
+        where:
+        description                                  | imageCode                                     | development
+        'the application is in development on a JVM' | null                                          | true
+        'a native image is not in development'       | '-Dorg.graalvm.nativeimage.imagecode=runtime' | false
+    }
+
+    void 'the base directory of a native image is #description'() {
+        given:
+        File app = new File(tmp, 'app')
+        new File(app, 'grails-app').mkdirs()
+        File executable = new File(ProcessHandle.current().info().command().get())
+        String baseDir = named ? "-Dbase.dir=${app.absolutePath}" : null
+
+        when: 'this is run by a JVM, whose executable stands in for that of the image'
+        Map<String, String> printed = printBuildSettings(tmp, '-Dorg.graalvm.nativeimage.imagecode=runtime', baseDir)
+
+        then:
+        printed.BASE_DIR == (named ? app : executable.parentFile).canonicalPath
+        printed.GRAILS_APP_DIR_PRESENT == 'false'
+
+        where:
+        description                       | named
+        'the directory of its executable' | false
+        'the one named by base.dir'       | true
+    }
+
     private static Map<String, String> printBuildSettings(File workingDir, String... properties) {
         runBuildSettings(workingDir, properties.findAll() as List<String>, []).readLines()
                 .findAll { it.contains('=') }
