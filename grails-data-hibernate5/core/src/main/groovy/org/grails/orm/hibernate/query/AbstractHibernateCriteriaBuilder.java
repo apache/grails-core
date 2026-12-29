@@ -21,12 +21,16 @@ package org.grails.orm.hibernate.query;
 
 import java.beans.PropertyDescriptor;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 import groovy.lang.Closure;
 import groovy.lang.DelegatesTo;
@@ -43,6 +47,7 @@ import org.hibernate.Criteria;
 import org.hibernate.FetchMode;
 import org.hibernate.LockMode;
 import org.hibernate.Metamodel;
+import org.hibernate.QueryException;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.TypeHelper;
@@ -61,22 +66,39 @@ import org.hibernate.criterion.PropertyProjection;
 import org.hibernate.criterion.Restrictions;
 import org.hibernate.criterion.SimpleExpression;
 import org.hibernate.criterion.Subqueries;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.metadata.ClassMetadata;
+import org.hibernate.persister.entity.EntityPersister;
+import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.transform.ResultTransformer;
+import org.hibernate.type.CompositeType;
+import org.hibernate.type.ManyToOneType;
 import org.hibernate.type.Type;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
 
+import org.grails.datastore.gorm.GormEnhancer;
+import org.grails.datastore.mapping.core.Datastore;
+import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
+import org.grails.datastore.mapping.model.types.Association;
 import org.grails.datastore.mapping.model.types.Basic;
+import org.grails.datastore.mapping.model.types.Embedded;
+import org.grails.datastore.mapping.model.types.ToMany;
+import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.multitenancy.MultiTenancySettings;
 import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.BuildableCriteria;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.reflect.NameUtils;
 import org.grails.orm.hibernate.AbstractHibernateDatastore;
+import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
+import org.grails.orm.hibernate.cfg.HibernateMappingContext;
+import org.grails.orm.hibernate.cfg.Mapping;
 
 /**
  * Abstract super class for sharing code between Hibernate 3 and 4 implementations of HibernateCriteriaBuilder
@@ -139,6 +161,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected List<String> aliasStack = new ArrayList<>();
     protected List<Criteria> aliasInstanceStack = new ArrayList<>();
     protected Map<String, String> aliasMap = new HashMap<>();
+    /** The aliases of association blocks that are branches of an "or", which join the association with a left join. */
+    private final Set<String> leftBlockAliases = new HashSet<>();
+    /** What the blocks that use those joins require, until the join types that the query requests are known. */
+    private final List<AssociationRequirement> associationRequirements = new ArrayList<>();
     /**
      * The join types requested with {@link #join(String, JoinType)}, by association path. They are
      * applied once the criteria are built, see {@link #applyRequestedJoinTypes()}.
@@ -146,9 +172,16 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     private final Map<String, JoinType> requestedJoinTypes = new LinkedHashMap<>();
     /**
      * The join types that a fetch mode replaced, by association path. They are kept for the join that
-     * the criteria make for the association, see {@link #applyRequestedJoinTypes()}.
+     * the criteria make for the association, see {@link #applyRequestedJoinTypes()}, and the fetch
+     * mode takes precedence over the outer join that a left join requested below the association
+     * implies for the join of a sort, see {@link #isRequestedLeftSortJoin(String)}.
      */
     private final Map<String, JoinType> supersededJoinTypes = new LinkedHashMap<>();
+    /**
+     * The orders that the criteria request, in the order of the requests. They are added once the
+     * criteria are built, see {@link #applyRequestedOrders()}.
+     */
+    private final List<RequestedOrder> requestedOrders = new ArrayList<>();
     protected static final String ALIAS = "_alias";
     protected ResultTransformer resultTransformer;
     protected int aliasCount;
@@ -376,14 +409,17 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * requested join types make joins of their own.
      */
     private void applyRequestedJoinTypes() {
+        for (AssociationRequirement requirement : associationRequirements) {
+            requirement.apply(requestedJoinTypes);
+            requirement.apply(supersededJoinTypes);
+        }
+        associationRequirements.clear();
         for (Map.Entry<String, JoinType> supersededJoinType : supersededJoinTypes.entrySet()) {
             GrailsHibernateUtil.applyJoinTypeToExistingJoin(criteria, supersededJoinType.getKey(), supersededJoinType.getValue());
         }
-        supersededJoinTypes.clear();
         for (Map.Entry<String, JoinType> requestedJoinType : requestedJoinTypes.entrySet()) {
             GrailsHibernateUtil.applyJoinType(datastore, targetClass, criteria, requestedJoinType.getKey(), requestedJoinType.getValue());
         }
-        requestedJoinTypes.clear();
     }
 
     /**
@@ -720,8 +756,28 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * @throws org.hibernate.HibernateException Indicates a problem creating the sub criteria
      */
     public Criteria createAlias(String associationPath, String alias) {
-        aliasMap.put(associationPath, alias);
+        aliasMap.put(getWholeAssociationPath(associationPath), alias);
         return criteria.createAlias(associationPath, alias);
+    }
+
+    /**
+     * Returns the path of an association from the queried class. The path that an alias is created
+     * with can start with the alias of another join.
+     *
+     * @param associationPath The path that the alias is created with
+     * @return The path from the queried class
+     */
+    protected String getWholeAssociationPath(String associationPath) {
+        int firstDotPos = associationPath.indexOf('.');
+        if (firstDotPos > 0) {
+            String qualifier = associationPath.substring(0, firstDotPos);
+            for (Map.Entry<String, String> aliased : aliasMap.entrySet()) {
+                if (qualifier.equals(aliased.getValue())) {
+                    return aliased.getKey() + associationPath.substring(firstDotPos);
+                }
+            }
+        }
+        return associationPath;
     }
 
     /**
@@ -1485,9 +1541,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             throwRuntimeException(new IllegalArgumentException("Call to [order] with propertyName [" +
                     propertyName + "]not allowed here."));
         }
-        propertyName = calculatePropertyName(propertyName);
-        Order o = Order.asc(propertyName);
-        addOrderInternal(this.criteria, o);
+        requestOrder(propertyName, Order::asc);
         return this;
     }
 
@@ -1498,15 +1552,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * @return A Order instance
      */
     public org.grails.datastore.mapping.query.api.Criteria order(Order o) {
-        final Criteria criteria = this.criteria;
-        addOrderInternal(criteria, o);
+        if (criteria == null) {
+            throwRuntimeException(new IllegalArgumentException("Call to [order] not allowed here."));
+        }
+        requestedOrders.add(new RequestedOrder(o));
         return this;
     }
 
     private void addOrderInternal(Criteria criteria, Order o) {
-        if (criteria == null) {
-            throwRuntimeException(new IllegalArgumentException("Call to [order] not allowed here."));
-        }
         if (paginationEnabledList) {
             orderEntries.add(o);
         }
@@ -1517,27 +1570,294 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria order(Query.Order o) {
-
-        final Criteria criteria = this.criteria;
-        final String property = o.getProperty();
-        addOrderInternal(criteria, o, property);
+        if (criteria == null) {
+            throwRuntimeException(new IllegalArgumentException("Call to [order] not allowed here."));
+        }
+        requestOrder(o.getProperty(), propertyName -> convertOrder(o, propertyName));
         return this;
     }
 
-    private void addOrderInternal(Criteria criteria, Query.Order o, String property) {
-        final int i = property.indexOf('.');
-        if (i == -1) {
-
-            Order order = convertOrder(o, property);
-            addOrderInternal(criteria, order);
+    /**
+     * Records an order that the criteria request. The order is added by {@link #applyRequestedOrders()},
+     * once the criteria are built: an order by a property of an association needs the join of the
+     * association, and which join that is, and whether a collection is fetched through it, depends on
+     * what the rest of the criteria request for the association, before or after the order.
+     *
+     * @param propertyName The property to order by
+     * @param orderFactory Creates the order for the property name that Hibernate resolves
+     */
+    private void requestOrder(String propertyName, Function<String, Order> orderFactory) {
+        String[] tokens = propertyName.split("\\.");
+        if (tokens.length == 1 || datastore == null || tokens.length == 2 && aliasMap.containsValue(tokens[0]) || isAssociationIdentifier(targetClass, tokens, true)) {
+            // a property of the queried class, a path from an alias, or a path that needs no join
+            requestedOrders.add(new RequestedOrder(orderFactory.apply(calculatePropertyName(propertyName))));
         }
         else {
-            String sortHead = property.substring(0, i);
-            String sortTail = property.substring(i + 1);
-            createAliasIfNeccessary(sortHead, sortHead, org.hibernate.sql.JoinType.INNER_JOIN.getJoinTypeValue());
-            final Criteria sub = aliasInstanceStack.get(aliasInstanceStack.size() - 1);
-            addOrderInternal(sub, o, sortTail);
+            requestedOrders.add(new RequestedOrder(tokens, orderFactory, targetClass, getAssociationPath(), getLastAlias()));
         }
+    }
+
+    /**
+     * Whether the path is the identifier of an association to a single instance whose foreign key the
+     * queried class has. Hibernate reads it from the foreign key, so the association is not joined for
+     * an order by it. A projection that groups by the same path, or is distinct on it, reads the foreign
+     * key as well, and a database only accepts an order by what such a projection selects. Hibernate
+     * also reads the identifier under the name <code>id</code>, whatever the name of the identifier
+     * property, and reads a composite identifier and each of its properties. An order uses those
+     * names as well; the joins of a <code>sort</code> argument are made by the name of the identifier
+     * property only. The foreign key of a one-to-one that the other class refers back with, such as a
+     * {@code hasOne}, is in the table of the other class, so such an association is joined.
+     */
+    private boolean isAssociationIdentifier(Class<?> owner, String[] tokens, boolean order) {
+        if (tokens.length != 2) {
+            return false;
+        }
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(owner.getName());
+        PersistentProperty property = entity != null ? entity.getPropertyByName(tokens[0]) : null;
+        if (!(property instanceof ToOne) || property instanceof Embedded) {
+            return false;
+        }
+        EntityPersister persister = ((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(owner.getName());
+        if (!(persister.getPropertyType(tokens[0]) instanceof ManyToOneType)) {
+            return false;
+        }
+        PersistentEntity associatedEntity = ((ToOne) property).getAssociatedEntity();
+        PersistentProperty identity = associatedEntity != null ? associatedEntity.getIdentity() : null;
+        return identity != null && identity.getName().equals(tokens[1]) || order && isMappedPath(persister, tokens[0] + '.' + tokens[1]);
+    }
+
+    /**
+     * Whether Hibernate maps the path for the class of the persister, and so resolves it without a
+     * join. Below an association to a single instance it maps only what the foreign key holds: the
+     * identifier, or the unique key that the foreign key refers to.
+     */
+    private static boolean isMappedPath(EntityPersister persister, String path) {
+        if (!(persister instanceof PropertyMapping)) {
+            return false;
+        }
+        try {
+            ((PropertyMapping) persister).toType(path);
+            return true;
+        }
+        catch (QueryException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Adds the orders that the criteria request. This happens once the criteria are built and the
+     * join types that they request are applied, so that an order by a property of an association
+     * uses the join that the criteria have for the association, with its join type, and does not
+     * keep a collection from being fetched that the criteria ask to fetch, whether the order or the
+     * request came first.
+     */
+    private void applyRequestedOrders() {
+        for (RequestedOrder requested : requestedOrders) {
+            Order order;
+            if (requested.order != null) {
+                order = requested.order;
+            }
+            else {
+                order = requested.orderFactory.apply(isResolvedThroughCriteriaAlias(requested) ?
+                        String.join(".", requested.tokens) : calculateOrderPropertyName(requested, true));
+            }
+            addOrderInternal(criteria, order);
+        }
+        requestedOrders.clear();
+    }
+
+    /**
+     * Whether Hibernate resolves an order of the queried class through the alias that the path starts
+     * with: the alias of a join that the criteria made with the <code>createAlias</code> methods of the
+     * Hibernate criteria, such as the one that takes a Hibernate <code>JoinType</code>, which the builder
+     * does not record. Hibernate reads the first part of a path as such an alias, whatever association
+     * the alias joins, and resolves the rest when it maps it for the aliased class: a property, or the
+     * identifier of an association whose foreign key the aliased class has, as in
+     * <code>order('author.publisher.id')</code> after
+     * <code>createAlias('author', 'author', JoinType.LEFT_OUTER_JOIN)</code>, which it reads from the
+     * foreign key without a join of the association. A path that Hibernate does not map for the aliased
+     * class, such as a property of another association, is resolved by the builder, which joins the
+     * association. So is the identifier of an association that the criteria already join, when the
+     * alias has the name of the association that it joins: it is ordered by the identifier of that
+     * join, as a distinct projection of the join selects it.
+     */
+    private boolean isResolvedThroughCriteriaAlias(RequestedOrder requested) {
+        String[] tokens = requested.tokens;
+        if (requested.alias != null || !requested.associationPath.isEmpty() || aliasMap.containsValue(tokens[0])) {
+            return false;
+        }
+        String joinPath = GrailsHibernateUtil.getJoinPath(criteria, tokens[0]);
+        if (joinPath == null || tokens.length > 2 && tokens[0].equals(joinPath) && GrailsHibernateUtil.getJoinAlias(criteria, joinPath + '.' + tokens[1]) != null) {
+            return false;
+        }
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+        for (String association : joinPath.split("\\.")) {
+            PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
+            entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
+        }
+        return entity != null && isMappedPath(((SessionFactoryImplementor) sessionFactory).getMetamodel().entityPersister(entity.getName()),
+                String.join(".", Arrays.copyOfRange(tokens, 1, tokens.length)));
+    }
+
+    /**
+     * The Hibernate datastore of the connection that owns the session factory of this builder, found through the datastore that
+     * GORM holds for the class of the criteria. It is null for a class that GORM does not know under the default connection,
+     * and for a session factory that none of its connections owns, which keeps the behavior of a builder without a datastore.
+     */
+    private AbstractHibernateDatastore findDatastoreOfTargetClass() {
+        try {
+            Datastore found = GormEnhancer.findDatastore(targetClass, ConnectionSource.DEFAULT);
+            if (found instanceof AbstractHibernateDatastore) {
+                AbstractHibernateDatastore parent = (AbstractHibernateDatastore) found;
+                for (ConnectionSource<SessionFactory, ?> connection : parent.getConnectionSources().getAllConnectionSources()) {
+                    if (connection.getSource() == sessionFactory) {
+                        return parent.getDatastoreForConnection(connection.getName());
+                    }
+                }
+            }
+            return null;
+        }
+        catch (IllegalStateException ignored) {
+            // GORM holds no datastore of the class: the builder goes on without one, as it did before
+            return null;
+        }
+    }
+
+    /**
+     * Whether the arguments, or else the mapping, sort by a path such as <code>author.name</code> that the criteria do not join yet.
+     */
+    private boolean isSortedByUnjoinedPath(Map<?, ?> arguments) {
+        Object sort = arguments.get(HibernateQueryConstants.ARGUMENT_SORT);
+        if (sort instanceof String && ((String) sort).indexOf('.') != -1 &&
+                aliasMap.containsKey(getWholeAssociationPath(((String) sort).substring(0, ((String) sort).lastIndexOf('.'))))) {
+            sort = null;
+        }
+        if (sort == null) {
+            Mapping mapping = GrailsDomainBinder.getMapping(targetClass);
+            sort = mapping != null ? mapping.getSort().getNamesAndDirections() : Collections.emptyMap();
+        }
+        return (sort instanceof Map ? ((Map<?, ?>) sort).keySet() : Collections.singleton(sort)).stream()
+                .anyMatch(property -> String.valueOf(property).indexOf('.') != -1);
+    }
+
+    /**
+     * Makes the joins of an explicit sort that uses a requested left join before the argument
+     * utilities apply the sort. A collection request alone does not create a join, so the utilities
+     * would otherwise create their default inner join after the requested types have been applied.
+     */
+    private void applyRequestedSortJoins(Map<?, ?> arguments) {
+        if (arguments == null || datastore == null) {
+            return;
+        }
+        Object sort = arguments.get(HibernateQueryConstants.ARGUMENT_SORT);
+        Collection<?> properties = sort instanceof Map ? ((Map<?, ?>) sort).keySet() :
+                sort instanceof String ? Collections.singletonList(sort) : Collections.emptyList();
+        for (Object property : properties) {
+            String sortProperty = (String) property;
+            String wholePath = getWholeAssociationPath(sortProperty);
+            int firstPropertyPos = wholePath.indexOf('.');
+            if (firstPropertyPos < 0) {
+                continue;
+            }
+            String firstAssociation = wholePath.substring(0, firstPropertyPos + 1);
+            for (Map.Entry<String, JoinType> requested : requestedJoinTypes.entrySet()) {
+                // Sibling paths can share an implied left join; the resolver chooses each remaining join's type.
+                if (requested.getValue() == JoinType.LEFT && (requested.getKey() + '.').startsWith(firstAssociation)) {
+                    calculateOrderPropertyName(new RequestedOrder(sortProperty.split("\\."), Order::asc, targetClass, "", null), false);
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Qualifies the property of an order with the alias that Hibernate resolves it through. A property
+     * of an association is resolved through the alias of the join of the association: a join that the
+     * criteria already have for the association is used, and an association that they do not join is
+     * joined for the order. Without the <code>grails.gorm.leftJoinAssociationSort</code> setting it is
+     * joined with an inner join unless a left join is explicitly requested. With the setting it is joined with a left join, so that the order
+     * keeps the rows where the association is null, and a collection is joined without being fetched,
+     * since a row limit would leave elements out of it, unless the query fetches it or another
+     * collection: see {@link GrailsHibernateUtil#keepsSortedCollectionUnfetched(Criteria, String)}. An association
+     * after the first one on the path is joined through the alias of the join before it, so that
+     * Hibernate does not read the first association of the path as an alias of the same name.
+     */
+    private String calculateOrderPropertyName(RequestedOrder requested, boolean order) {
+        String[] tokens = requested.tokens;
+        PersistentEntity entity = datastore.getMappingContext().getPersistentEntity(requested.targetClass.getName());
+        String associationPath = requested.associationPath;
+        String alias = requested.alias;
+        for (Map.Entry<String, String> aliased : aliasMap.entrySet()) {
+            if (tokens[0].equals(aliased.getValue())) {
+                entity = datastore.getMappingContext().getPersistentEntity(targetClass.getName());
+                for (String association : aliased.getKey().split("\\.")) {
+                    PersistentProperty property = entity != null ? entity.getPropertyByName(association) : null;
+                    entity = property instanceof Association ? ((Association) property).getAssociatedEntity() : null;
+                }
+                if (entity == null) {
+                    return String.join(".", tokens);
+                }
+                associationPath = aliased.getKey();
+                alias = tokens[0];
+                tokens = Arrays.copyOfRange(tokens, 1, tokens.length);
+                if (isAssociationIdentifier(entity.getJavaClass(), tokens, order)) {
+                    return alias + '.' + String.join(".", tokens);
+                }
+                break;
+            }
+        }
+        for (int i = 0; i < tokens.length - 1; i++) {
+            PersistentProperty property = entity != null ? entity.getPropertyByName(tokens[i]) : null;
+            if (!(property instanceof Association) || property instanceof Embedded) {
+                // the rest of the path is a component path or a property, which Hibernate resolves itself
+                String rest = String.join(".", Arrays.copyOfRange(tokens, i, tokens.length));
+                return alias != null ? alias + '.' + rest : rest;
+            }
+            String parentAlias = alias;
+            associationPath = associationPath.isEmpty() ? tokens[i] : associationPath + '.' + tokens[i];
+            alias = GrailsHibernateUtil.getJoinAlias(criteria, associationPath);
+            if (alias == null) {
+                aliasCount++;
+                alias = tokens[i] + ALIAS + aliasCount;
+                aliasMap.put(associationPath, alias);
+                String joinPath = parentAlias != null ? parentAlias + '.' + tokens[i] : associationPath;
+                boolean requestedLeftJoin = isRequestedLeftSortJoin(associationPath);
+                boolean leftJoin = requestedLeftJoin || GrailsHibernateUtil.isLeftJoinAssociationSort(property.getOwner());
+                CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
+                boolean pagedCollection = requestedLeftJoin && property instanceof ToMany && root != null &&
+                        (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
+                // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
+                // A neutral with-clause keeps it a sort join and leaves the collection to load separately.
+                criteria.createAlias(joinPath, alias, leftJoin ? org.hibernate.sql.JoinType.LEFT_OUTER_JOIN : org.hibernate.sql.JoinType.INNER_JOIN,
+                        pagedCollection ? Restrictions.sqlRestriction("1=1") : null);
+                if (leftJoin && property instanceof ToMany && GrailsHibernateUtil.keepsSortedCollectionUnfetched(criteria, associationPath)) {
+                    GrailsHibernateUtil.keepCollectionUnfetched(criteria, alias);
+                }
+            }
+            entity = ((Association) property).getAssociatedEntity();
+        }
+        return alias + '.' + tokens[tokens.length - 1];
+    }
+
+    /**
+     * A nested left request also applies to intermediate joins made only for its sort, unless
+     * the caller explicitly chose a type or a replacement fetch mode for that intermediate path.
+     * Joins already made by association criteria are reused before this method is consulted.
+     */
+    private boolean isRequestedLeftSortJoin(String associationPath) {
+        if (requestedJoinTypes.containsKey(associationPath)) {
+            return requestedJoinTypes.get(associationPath) == JoinType.LEFT;
+        }
+        if (supersededJoinTypes.containsKey(associationPath)) {
+            return false;
+        }
+        String prefix = associationPath + '.';
+        for (Map.Entry<String, JoinType> requested : requestedJoinTypes.entrySet()) {
+            if (requested.getValue() == JoinType.LEFT && requested.getKey().startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     protected Order convertOrder(Query.Order o, String property) {
@@ -1569,20 +1889,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             throwRuntimeException(new IllegalArgumentException("Call to [order] with propertyName [" +
                     propertyName + "]not allowed here."));
         }
-        propertyName = calculatePropertyName(propertyName);
-        Order o;
-        if (direction.equals(ORDER_DESCENDING)) {
-            o = Order.desc(propertyName);
-        }
-        else {
-            o = Order.asc(propertyName);
-        }
-        if (paginationEnabledList) {
-            orderEntries.add(o);
-        }
-        else {
-            criteria.addOrder(o);
-        }
+        Function<String, Order> orderFactory = direction.equals(ORDER_DESCENDING) ? Order::desc : Order::asc;
+        requestOrder(propertyName, orderFactory);
         return this;
     }
 
@@ -1821,7 +2129,19 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             else {
                 invokeClosureNode(args[0]);
             }
+            if (datastore == null && listArguments != null && isSortedByUnjoinedPath(listArguments)) {
+                // a builder made from a session factory alone: such a sort needs the mapping of the class
+                AbstractHibernateDatastore found = findDatastoreOfTargetClass();
+                if (found != null) {
+                    // as the builder of the class does, so a class with discriminator multi-tenancy is filtered
+                    setDatastore(found);
+                }
+            }
             applyRequestedJoinTypes();
+            applyRequestedSortJoins(listArguments);
+            applyRequestedOrders();
+            requestedJoinTypes.clear();
+            supersededJoinTypes.clear();
 
             if (resultTransformer != null) {
                 criteria.setResultTransformer(resultTransformer);
@@ -1829,6 +2149,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             Object result;
             if (!uniqueResult) {
                 if (scroll) {
+                    // the same query as a list: a deferred collection loads when it is first read, since a scroll reads its rows later
+                    GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                     result = criteria.scroll();
                 }
                 else if (count) {
@@ -1864,8 +2186,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     }
                     // GRAILS-7324 look if we already have association to sort by
                     Map argMap = listArguments;
-                    final String sort = (String) argMap.get(HibernateQueryConstants.ARGUMENT_SORT);
-                    if (sort != null) {
+                    final Object sortArgument = argMap.get(HibernateQueryConstants.ARGUMENT_SORT);
+                    // a map of sort properties is applied with the other arguments
+                    if (sortArgument instanceof String) {
+                        final String sort = (String) sortArgument;
                         boolean ignoreCase = true;
                         Object caseArg = argMap.get(HibernateQueryConstants.ARGUMENT_IGNORE_CASE);
                         if (caseArg instanceof Boolean) {
@@ -1875,7 +2199,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                         final String order = HibernateQueryConstants.ORDER_DESC.equalsIgnoreCase(orderParam) ?
                                 HibernateQueryConstants.ORDER_DESC : HibernateQueryConstants.ORDER_ASC;
                         int lastPropertyPos = sort.lastIndexOf('.');
-                        String associationForOrdering = lastPropertyPos >= 0 ? sort.substring(0, lastPropertyPos) : null;
+                        // the association path of the sort, also when the sort starts with an alias
+                        String associationForOrdering = lastPropertyPos >= 0 ? getWholeAssociationPath(sort.substring(0, lastPropertyPos)) : null;
                         if (associationForOrdering != null && aliasMap.containsKey(associationForOrdering)) {
                             addOrder(criteria, aliasMap.get(associationForOrdering) + "." + sort.substring(lastPropertyPos + 1),
                                     order, ignoreCase);
@@ -1888,11 +2213,19 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     result = createPagedResultList(argMap);
                 }
                 else {
+                    List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                     result = criteria.list();
+                    if (!deferred.isEmpty()) {
+                        GrailsHibernateUtil.initializeCollections(datastore.getMappingContext().getPersistentEntity(targetClass.getName()), (List) result, deferred);
+                    }
                 }
             }
             else {
+                List<String> deferred = GrailsHibernateUtil.deferSortedCollectionFetches(criteria);
                 result = executeUniqueResultWithProxyUnwrap();
+                if (!deferred.isEmpty()) {
+                    GrailsHibernateUtil.initializeCollections(datastore.getMappingContext().getPersistentEntity(targetClass.getName()), Collections.singletonList(result), deferred);
+                }
             }
             if (!participate) {
                 closeSession();
@@ -1998,12 +2331,32 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                 if (attribute.isAssociation()) {
                     Class oldTargetClass = targetClass;
                     targetClass = getClassForAssociationType(attribute);
-                    if (targetClass.equals(oldTargetClass) && !hasMoreThanOneArg) {
-                        joinType = org.hibernate.sql.JoinType.LEFT_OUTER_JOIN.getJoinTypeValue(); // default to left join if joining on the same table
+                    // a block on a collection keeps its inner join, as without the setting: only an association to one entity is a branch of the or
+                    final boolean inOr = isInDisjunction() && !attribute.isCollection();
+                    // a block on an association of the entity's own class is left-joined without the setting too, and asks
+                    // for no associated entity: in an or it stays as it is, so the setting takes no row from it
+                    final boolean branchOfOr = inOr && !hasMoreThanOneArg && !targetClass.equals(oldTargetClass);
+                    if ((targetClass.equals(oldTargetClass) || branchOfOr) && !hasMoreThanOneArg) {
+                        // default to left join if joining on the same table, or when the block is a branch of an
+                        // "or": the entities without the association are still found by the other branches
+                        joinType = org.hibernate.sql.JoinType.LEFT_OUTER_JOIN.getJoinTypeValue();
                     }
                     associationStack.add(name);
                     final String associationPath = getAssociationPath();
+                    final boolean aliasExisted = aliasMap.containsKey(associationPath);
                     createAliasIfNeccessary(name, associationPath, joinType);
+                    final String blockAlias = getLastAlias();
+                    if (branchOfOr && !aliasExisted) {
+                        leftBlockAliases.add(blockAlias);
+                    }
+                    // a block that is a branch of an "or" asks for an associated entity, and so does a block that
+                    // reuses the left join of one, as it does when it makes the join itself; a block that names an inner
+                    // join asks for it as well, as the join it reuses is not the inner join the caller asked for.
+                    // (A join that the caller made, and a left join the caller named, are kept as the caller made them.)
+                    final boolean explicitInnerJoin = hasMoreThanOneArg &&
+                            joinType == org.hibernate.sql.JoinType.INNER_JOIN.getJoinTypeValue();
+                    final boolean requiresAssociated = leftBlockAliases.contains(blockAlias) &&
+                            (!hasMoreThanOneArg || explicitInnerJoin);
                     // the criteria within an association node are grouped with an implicit AND
                     logicalExpressionStack.add(new LogicalExpression(AND));
                     invokeClosureNode(callable);
@@ -2012,6 +2365,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                         aliasInstanceStack.remove(aliasInstanceStack.size() - 1);
                     }
                     LogicalExpression logicalExpression = logicalExpressionStack.remove(logicalExpressionStack.size() - 1);
+                    if (requiresAssociated) {
+                        requireAssociated(associationPath, blockAlias, logicalExpression, !inOr || explicitInnerJoin);
+                    }
                     if (!logicalExpression.args.isEmpty()) {
                         addToCriteria(logicalExpression.toCriterion());
                     }
@@ -2090,6 +2446,80 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         return args.length == 2 && (args[0] instanceof Number) && (args[1] instanceof Closure);
     }
 
+    private boolean isInDisjunction() {
+        if (datastore == null || !(datastore.getMappingContext() instanceof HibernateMappingContext) ||
+                !((HibernateMappingContext) datastore.getMappingContext()).isLeftJoinAssociationInOr()) {
+            return false;
+        }
+        for (LogicalExpression expression : logicalExpressionStack) {
+            if (OR.equals(expression.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Requires the entity that an association block joined with a left join, as an inner join would. A missing associated
+     * entity is a null that a null test in the block would match.
+     *
+     * @param associationPath The path of the association from the queried class
+     * @param alias The alias of the join
+     * @param block The criteria of the block
+     * @param ofWholeQuery Whether the whole query requires the entity, not only the branch of an "or" that the block is
+     */
+    private void requireAssociated(String associationPath, String alias, LogicalExpression block, boolean ofWholeQuery) {
+        AssociationRequirement associated = new AssociationRequirement(associationPath, alias, identifierNameOf(targetClass));
+        associationRequirements.add(associated);
+        if (ofWholeQuery || block.args.isEmpty()) {
+            // a block without criteria is not a branch of the "or"
+            criteria.add(associated);
+            return;
+        }
+        LogicalExpression negation = negationInDisjunction();
+        if (negation == null) {
+            block.args.add(0, associated);
+        }
+        else {
+            negation.required.add(associated);
+        }
+    }
+
+    /**
+     * The name of a property that is null exactly when the entity is missing: the identifier property, or the first
+     * component of a composite identifier that Hibernate names no property for. An ordinary property named "id" is not
+     * the identifier.
+     */
+    private String identifierNameOf(Class<?> type) {
+        ClassMetadata metadata = sessionFactory.getClassMetadata(type);
+        if (metadata == null) {
+            return "id";
+        }
+        String name = metadata.getIdentifierPropertyName();
+        if (name != null) {
+            return name;
+        }
+        if (metadata.getIdentifierType() instanceof CompositeType composite && composite.getPropertyNames().length > 0) {
+            return composite.getPropertyNames()[0];
+        }
+        return "id";
+    }
+
+    /** The outermost "not" around the current block that is inside the nearest "or", or null. */
+    private LogicalExpression negationInDisjunction() {
+        LogicalExpression negation = null;
+        for (int i = logicalExpressionStack.size() - 1; i >= 0; i--) {
+            LogicalExpression expression = logicalExpressionStack.get(i);
+            if (OR.equals(expression.name)) {
+                break;
+            }
+            if (NOT.equals(expression.name)) {
+                negation = expression;
+            }
+        }
+        return negation;
+    }
+
     private void createAliasIfNeccessary(String associationName, String associationPath, int joinType) {
         String newAlias;
         if (aliasMap.containsKey(associationPath)) {
@@ -2130,6 +2560,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         criteriaClosure.setDelegate(this);
         criteriaClosure.call();
         applyRequestedJoinTypes();
+        applyRequestedOrders();
+        requestedJoinTypes.clear();
+        supersededJoinTypes.clear();
         return criteria;
     }
 
@@ -2223,12 +2656,47 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected abstract Class getClassForAssociationType(Attribute<?, ?> type);
 
     /**
+     * An order that the criteria request, see {@link #applyRequestedOrders()}: either the order
+     * itself or, for a property of an association, the path of the property and where the order
+     * was requested, from which the order is made once the joins of the criteria are known.
+     */
+    private static final class RequestedOrder {
+
+        final Order order;
+        final String[] tokens;
+        final Function<String, Order> orderFactory;
+        final Class<?> targetClass;
+        final String associationPath;
+        final String alias;
+
+        RequestedOrder(Order order) {
+            this.order = order;
+            this.tokens = null;
+            this.orderFactory = null;
+            this.targetClass = null;
+            this.associationPath = null;
+            this.alias = null;
+        }
+
+        RequestedOrder(String[] tokens, Function<String, Order> orderFactory, Class<?> targetClass, String associationPath, String alias) {
+            this.order = null;
+            this.tokens = tokens;
+            this.orderFactory = orderFactory;
+            this.targetClass = targetClass;
+            this.associationPath = associationPath;
+            this.alias = alias;
+        }
+    }
+
+    /**
      * instances of this class are pushed onto the logicalExpressionStack
      * to represent all the unfinished "and", "or", and "not" expressions.
      */
     protected class LogicalExpression {
         public final Object name;
         public final List<Criterion> args = new ArrayList<>();
+        /** For a "not" inside an "or", what the blocks inside it require, which the negation must not turn around. */
+        final List<Criterion> required = new ArrayList<>();
 
         public LogicalExpression(Object name) {
             this.name = name;
@@ -2236,18 +2704,14 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
         public Criterion toCriterion() {
             if (name.equals(NOT)) {
-                switch (args.size()) {
-                    case 0:
-                        throwRuntimeException(new IllegalArgumentException("Logical expression [not] must contain at least 1 expression"));
-                        return null;
-
-                    case 1:
-                        return Restrictions.not(args.get(0));
-
-                    default:
-                        // treat multiple sub-criteria as an implicit "OR"
-                        return Restrictions.not(buildJunction(Restrictions.disjunction(), args));
+                if (args.isEmpty()) {
+                    throwRuntimeException(new IllegalArgumentException("Logical expression [not] must contain at least 1 expression"));
+                    return null;
                 }
+                // treat multiple sub-criteria as an implicit "OR"
+                Criterion negation = Restrictions.not(args.size() == 1 ?
+                        args.get(0) : buildJunction(Restrictions.disjunction(), args));
+                return required.isEmpty() ? negation : buildJunction(Restrictions.conjunction(), required).add(negation);
             }
 
             if (name.equals(AND)) {

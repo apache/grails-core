@@ -36,6 +36,11 @@ import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
 import org.grails.datastore.mapping.simple.SimpleMapDatastore
 
+/**
+ * A tenant id equal to the name of the default connection source, which a tenant resolver can return from request
+ * input, is a tenant id like any other. A saved instance gets it instead of keeping a tenant id that data binding
+ * set on it, and only {@code withoutId} runs without a tenant.
+ */
 @RestoreSystemProperties
 class PartitionedMultiTenancyWithoutIdSpec extends Specification {
 

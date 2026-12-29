@@ -29,10 +29,12 @@ import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.core.Authentication
+import org.springframework.security.core.AuthenticationException
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler
 import org.springframework.security.web.authentication.RememberMeServices
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter
 import org.springframework.security.web.savedrequest.RequestCache
+import org.springframework.util.Assert
 
 import grails.plugin.springsecurity.SpringSecurityUtils
 
@@ -50,9 +52,6 @@ import grails.plugin.springsecurity.SpringSecurityUtils
 @CompileStatic
 class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilter {
 
-    /** The request attribute that holds the authentication of a request that is to be redirected. */
-    private static final String REDIRECT_AUTHENTICATION = GrailsRememberMeAuthenticationFilter.name + '.REDIRECT_AUTHENTICATION'
-
     protected RequestCache requestCache
 
     /** Dependency injection for createSessionOnSuccess. */
@@ -63,10 +62,18 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
 
     private AuthenticationSuccessHandler redirectHandler
 
+    /** The request attribute that holds the authentication of a remember-me login made by this request. */
+    private static final String LOGIN = GrailsRememberMeAuthenticationFilter.name + '.LOGIN'
+
     GrailsRememberMeAuthenticationFilter(AuthenticationManager authenticationManager, RememberMeServices rememberMeServices,
                                          RequestCache requestCache) {
         super(authenticationManager, rememberMeServices)
         this.requestCache = requestCache
+        // Spring Security calls its own handler only for a login that succeeded, after every step of it, and then leaves the
+        // chain to the handler. This one notes the login, and the redirect is decided when doFilter returns
+        super.setAuthenticationSuccessHandler({ HttpServletRequest request, HttpServletResponse response, Authentication authentication ->
+            request.setAttribute(LOGIN, authentication)
+        } as AuthenticationSuccessHandler)
     }
 
     /**
@@ -74,30 +81,47 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
      */
     @Override
     void setAuthenticationSuccessHandler(AuthenticationSuccessHandler successHandler) {
+        Assert.notNull(successHandler, 'successHandler cannot be null')
         this.redirectHandler = successHandler
     }
 
     @Override
     void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
-        super.doFilter(request, response, { ServletRequest filteredRequest, ServletResponse filteredResponse ->
-            Authentication redirectAuthentication = (Authentication) filteredRequest.getAttribute(REDIRECT_AUTHENTICATION)
-            if (redirectAuthentication) {
-                filteredRequest.removeAttribute(REDIRECT_AUTHENTICATION)
-                redirectHandler.onAuthenticationSuccess((HttpServletRequest) filteredRequest, (HttpServletResponse) filteredResponse, redirectAuthentication)
+        super.doFilter(request, response, chain)
+        Authentication loggedIn = (Authentication) request.getAttribute(LOGIN)
+        if (loggedIn) {
+            request.removeAttribute(LOGIN)
+            if (redirectHandler && redirects((HttpServletRequest) request)) {
+                redirect((HttpServletRequest) request, (HttpServletResponse) response, loggedIn, chain)
             }
             else {
-                chain.doFilter(filteredRequest, filteredResponse)
+                chain.doFilter(request, response)
             }
-        } as FilterChain)
+        }
+    }
+
+    /**
+     * Calls the success handler, and treats an {@link AuthenticationException} from it as Spring Security's filter does,
+     * which calls its handler where it also handles a failed remember-me login.
+     */
+    private void redirect(HttpServletRequest request, HttpServletResponse response, Authentication loggedIn,
+                          FilterChain chain) throws IOException, ServletException {
+        try {
+            redirectHandler.onAuthenticationSuccess(request, response, loggedIn)
+        }
+        catch (AuthenticationException e) {
+            rememberMeServices.loginFail(request, response)
+            onUnsuccessfulAuthentication(request, response, e)
+            chain.doFilter(request, response)
+        }
     }
 
     @Override
     protected void onSuccessfulAuthentication(HttpServletRequest request, HttpServletResponse response, Authentication authResult) {
-        if (redirectHandler && redirects(request)) {
+        if (redirects(request)) {
             if (!requestCache.getRequest(request, response)) {
                 requestCache.saveRequest request, response
             }
-            request.setAttribute REDIRECT_AUTHENTICATION, authResult
         }
 
         try {
@@ -114,72 +138,8 @@ class GrailsRememberMeAuthenticationFilter extends RememberMeAuthenticationFilte
      * call and not the request for the login form. A page that needs a full login sends a remembered user to the login form,
      * where the cookie logs in again; redirecting back to the page from there would bounce between the two.
      */
-    protected boolean redirects(HttpServletRequest request) {
-        'GET' == request.method && !SpringSecurityUtils.isAjax(request) && !isLoginForm(request)
-    }
-
-    /**
-     * The login form url is a path of the application, or an absolute url, which Spring Security's login entry point accepts as
-     * well. The request has reached this application, so its path is enough to tell whether it is the login form: only the
-     * path of the url is compared, without its query or fragment, and a scheme, host or port that the request reports
-     * are not, as behind a proxy that does not forward them they differ from the public url. The path of an absolute url
-     * includes the context path.
-     */
-    protected boolean isLoginForm(HttpServletRequest request) {
-        if (!loginFormUrl) {
-            return false
-        }
-        String lower = loginFormUrl.toLowerCase(Locale.ROOT)
-        if (lower.startsWith('http://') || lower.startsWith('https://')) {
-            URI form
-            try {
-                form = new URI(loginFormUrl)
-            }
-            catch (URISyntaxException ignored) {
-                return false
-            }
-            // the path the browser sends has no dot segments, so the configured one has none either
-            return request.requestURI == (withoutDotSegments(form.rawPath ?: '/') ?: '/')
-        }
-        request.requestURI == request.contextPath + withoutDotSegments(withoutQueryAndFragment(loginFormUrl))
-    }
-
-    /**
-     * The path as a browser sends it: a segment of one or two dots is removed, with the segment before it for two, and a
-     * {@code ..} at the root stays at the root. A browser reads {@code %2e} as a dot, in either case, so {@code %2e%2e},
-     * {@code .%2E} and the like are dot segments too.
-     */
-    private static String withoutDotSegments(String path) {
-        String[] segments = path.split('/', -1)
-        List<String> kept = []
-        for (int i = 0; i < segments.length; i++) {
-            String segment = segments[i]
-            String dots = segment.toLowerCase(Locale.ROOT).replace('%2e', '.')
-            boolean last = i == segments.length - 1
-            if (dots == '.' || dots == '..') {
-                if (dots == '..' && kept.size() > 1) {
-                    kept.remove(kept.size() - 1)
-                }
-                if (last) {
-                    kept.add('')
-                }
-            }
-            else {
-                kept.add(segment)
-            }
-        }
-        kept.join('/')
-    }
-
-    private static String withoutQueryAndFragment(String url) {
-        int end = url.length()
-        ['?', '#'].each { String mark ->
-            int at = url.indexOf(mark)
-            if (at >= 0 && at < end) {
-                end = at
-            }
-        }
-        url.substring(0, end)
+    private boolean redirects(HttpServletRequest request) {
+        'GET' == request.method && !SpringSecurityUtils.isAjax(request) && !LoginFormMatcher.matches(request, loginFormUrl)
     }
 
     @Override

@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +83,7 @@ import org.grails.orm.hibernate.AbstractHibernateSession;
 import org.grails.orm.hibernate.IHibernateTemplate;
 import org.grails.orm.hibernate.cfg.AbstractGrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
+import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Mapping;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 
@@ -106,11 +108,21 @@ public abstract class AbstractHibernateQuery extends Query {
     }
 
     protected Criteria criteria;
+    private Boolean cacheableBeforeLock;
     protected org.hibernate.criterion.DetachedCriteria detachedCriteria;
     protected AbstractHibernateQuery.HibernateProjectionList hibernateProjectionList;
     protected String alias;
     protected int aliasCount;
     protected Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
+    /** how many disjunctions the criterion being added is inside; a block in one is a branch of an or */
+    int disjunctionDepth;
+    /** inside a negation that is in a disjunction, what the blocks in it require, which the negation must not turn around */
+    List<org.hibernate.criterion.Criterion> negationRequirements;
+    /** the aliases of the joins made for a block that is a branch of an or: left joins, so an entity without the association is kept */
+    private final Map<String, String> leftBlockAliases = new HashMap<>();
+    private final Map<String, String> leftBlockIdentifiers = new HashMap<>();
+    /** what the blocks that use those joins require, until the join types that the query requests are known */
+    private final List<AssociationRequirement> associationRequirements = new ArrayList<>();
     /**
      * The joins of the query by their association path from the root entity. {@link #createdAssociationPaths}
      * also holds each join under its alias, so an alias named like an association, as in
@@ -144,7 +156,11 @@ public abstract class AbstractHibernateQuery extends Query {
      * still has it: see {@link #createJoin(CriteriaAndAlias)}.
      */
     private final Map<String, JoinType> supersededJoinTypes = new HashMap<>();
-
+    /**
+     * The paths of the collections that are initialized once the query has run: see
+     * {@link #loadFetchedCollectionsAfterQuery()}.
+     */
+    private final Set<String> collectionsLoadedAfterQuery = new LinkedHashSet<>();
     protected LinkedList<String> aliasStack = new LinkedList<>();
     protected LinkedList<PersistentEntity> entityStack = new LinkedList<>();
     protected LinkedList<Association> associationStack = new LinkedList<>();
@@ -258,6 +274,11 @@ public abstract class AbstractHibernateQuery extends Query {
 
                 CriteriaAndAlias criteriaAndAlias = getCriteriaAndAlias(associationCriteria);
 
+                if (isLeftBlockAlias(criteriaAndAlias.alias)) {
+                    // the join is the left join of a block in an or: a block outside it asks for an associated entity, as
+                    // it always did
+                    addToRootCriteria(requirementOf(criteriaAndAlias.alias));
+                }
                 if (criteriaAndAlias.criteria != null) {
                     aliasInstanceStack.add(criteriaAndAlias.criteria);
                 }
@@ -624,18 +645,34 @@ public abstract class AbstractHibernateQuery extends Query {
      * that criteria use keeps a join type that the query requested before a fetch mode replaced it,
      * as it did when the join was made at once. A right join of a collection is made as an inner join:
      * it would return a row without an instance for each element that no instance has.
+     * <p>
+     * A left join of a collection is kept from fetching the collection when criteria use it, since
+     * its rows lack the elements that the criteria leave out, and when only a sort or a projection
+     * uses it, unless the query fetches the collection or another one: see
+     * {@link GrailsHibernateUtil#keepsSortedCollectionUnfetched(Criteria, String)} and
+     * {@link GrailsHibernateUtil#deferSortedCollectionFetches(Criteria)}.
      */
     private void createJoin(CriteriaAndAlias join) {
         String associationPath = join.associationPath;
         boolean collection = getAssociation(associationPath) instanceof ToMany;
         JoinType joinType = getRequestedJoinType(join);
         if (joinType == null) {
-            joinType = join.usedByCriteria ? JoinType.INNER : JoinType.LEFT;
+            // the join of a block that is a branch of an or is a left join, so an entity without the association is kept
+            joinType = join.usedByCriteria && !isLeftBlockAlias(join.alias) ? JoinType.INNER : JoinType.LEFT;
         }
         else if (joinType == JoinType.RIGHT && collection) {
             joinType = JoinType.INNER;
         }
         org.hibernate.sql.JoinType hibernateJoinType = resolveJoinType(joinType);
+        String joinPath = associationPath;
+        int dot = associationPath.lastIndexOf('.');
+        if (dot > 0) {
+            CriteriaAndAlias parent = createdAssociationPaths.get(associationPath.substring(0, dot));
+            if (parent != null) {
+                // Qualify through the parent join: the first association may also name the root alias.
+                joinPath = parent.alias + associationPath.substring(dot);
+            }
+        }
         if (hibernateJoinType == org.hibernate.sql.JoinType.RIGHT_OUTER_JOIN && join.criteria != null) {
             rightJoinMade = true;
         }
@@ -645,11 +682,15 @@ public abstract class AbstractHibernateQuery extends Query {
                     (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
             // Hibernate fetches an unrestricted left collection join even with FetchMode.SELECT.
             // Keep this a sort join so limited rows cannot initialize an incomplete collection.
-            join.criteria.createAlias(associationPath, join.alias, hibernateJoinType,
+            join.criteria.createAlias(joinPath, join.alias, hibernateJoinType,
                     pagedIntermediateCollection ? Restrictions.sqlRestriction("1=1") : null);
+            if (hibernateJoinType == org.hibernate.sql.JoinType.LEFT_OUTER_JOIN && collection &&
+                    (join.usedByCriteria || GrailsHibernateUtil.keepsSortedCollectionUnfetched(join.criteria, associationPath))) {
+                GrailsHibernateUtil.keepCollectionUnfetched(join.criteria, join.alias);
+            }
         }
         else if (join.detachedCriteria != null) {
-            join.detachedCriteria.createAlias(associationPath, join.alias, hibernateJoinType);
+            join.detachedCriteria.createAlias(joinPath, join.alias, hibernateJoinType);
         }
     }
 
@@ -657,6 +698,38 @@ public abstract class AbstractHibernateQuery extends Query {
         // a path that the query is restricted to with a subquery is joined, and fetched, with a left join
         JoinType joinType = subqueryJoinedPaths.contains(join.associationPath) ? JoinType.LEFT : joinTypes.get(join.associationPath);
         return joinType == null && join.usedByCriteria ? supersededJoinTypes.get(join.associationPath) : joinType;
+    }
+
+    /**
+     * Has the collections that the query fetches initialized once it has run, when it requests a left
+     * join of a collection that criteria use. Hibernate does not fetch a collection through such a join,
+     * since its rows lack the elements that the criteria leave out, but it then reads a collection that
+     * it does fetch from the columns of that join when both hold elements of the same table. A collection
+     * that is initialized after the query is not read from those columns, and the left join keeps
+     * returning the instances without an element when the criteria accept that. A collection that
+     * criteria use is left alone: it is loaded when it is read.
+     */
+    private void loadFetchedCollectionsAfterQuery() {
+        if (criteria == null || (hibernateProjectionList != null && !hibernateProjectionList.isEmpty())) {
+            return;
+        }
+        Set<String> joinedByCriteria = new HashSet<>();
+        boolean leftJoinRequested = false;
+        for (CriteriaAndAlias join : pendingJoins) {
+            if (join.usedByCriteria && getAssociation(join.associationPath) instanceof ToMany) {
+                joinedByCriteria.add(join.associationPath);
+                leftJoinRequested |= getRequestedJoinType(join) == JoinType.LEFT;
+            }
+        }
+        if (!leftJoinRequested) {
+            return;
+        }
+        for (String path : GrailsHibernateUtil.findFetchedCollections(criteria)) {
+            if (!joinedByCriteria.contains(path)) {
+                criteria.setFetchMode(path, FetchMode.SELECT);
+                collectionsLoadedAfterQuery.add(path);
+            }
+        }
     }
 
     /**
@@ -727,15 +800,34 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query cache(boolean cache) {
-        criteria.setCacheable(cache);
+        if (cacheableBeforeLock != null) {
+            // a locking query stays out of the cache; the setting that is asked for now is the one that comes back
+            cacheableBeforeLock = cache;
+        }
+        else {
+            criteria.setCacheable(cache);
+        }
 
         return super.cache(cache);
     }
 
     @Override
     public Query lock(boolean lock) {
-        criteria.setCacheable(false);
-        criteria.setLockMode(LockMode.PESSIMISTIC_WRITE);
+        if (lock) {
+            if (cacheableBeforeLock == null && criteria instanceof CriteriaImpl) {
+                cacheableBeforeLock = ((CriteriaImpl) criteria).getCacheable();
+            }
+            criteria.setCacheable(false);
+            criteria.setLockMode(LockMode.PESSIMISTIC_WRITE);
+        }
+        else {
+            // a query that does not lock is cached as it was before it was asked to lock
+            if (cacheableBeforeLock != null) {
+                criteria.setCacheable(cacheableBeforeLock);
+                cacheableBeforeLock = null;
+            }
+            criteria.setLockMode(LockMode.NONE);
+        }
         return super.lock(lock);
     }
 
@@ -754,6 +846,12 @@ public abstract class AbstractHibernateQuery extends Query {
     private void applyOrder(Order order) {
         String property = order.getProperty();
         int i = property.indexOf('.');
+        String rootAlias = criteria != null ? criteria.getAlias() : detachedCriteria.getAlias();
+        if (i > 0 && property.substring(0, i).equals(rootAlias) && !isAssociationSortPath(property)) {
+            // Strip the root alias once: the remaining path can start with a property of the same name.
+            property = property.substring(i + 1);
+            i = property.indexOf('.');
+        }
         if (i < 0) {
             addSimpleOrder(order, property);
             return;
@@ -762,8 +860,12 @@ public abstract class AbstractHibernateQuery extends Query {
         String sortHead = property.substring(0, i);
         if (!createdAssociationPaths.containsKey(sortHead)) {
             PersistentProperty persistentProperty = entity.getPropertyByName(sortHead);
+            if (persistentProperty == null) {
+                // neither an alias of this query nor a property of the entity, so there is nothing to sort by: the sort is ignored
+                return;
+            }
             if (!(persistentProperty instanceof Association)) {
-                // neither an alias of this query nor an association, so there is nothing to sort by: the sort is ignored
+                // a property that is not an association has no properties to sort by: the sort is ignored
                 return;
             }
             if (persistentProperty instanceof Embedded) {
@@ -774,6 +876,10 @@ public abstract class AbstractHibernateQuery extends Query {
         }
 
         addAliasedOrder(order, calculateSortPropertyName(property));
+    }
+
+    private boolean isAssociationSortPath(String path) {
+        return GrailsHibernateUtil.isPropertyPath(entity, path);
     }
 
     /**
@@ -830,10 +936,9 @@ public abstract class AbstractHibernateQuery extends Query {
             }
             boolean joined = joinsByPath.containsKey(path);
             CriteriaAndAlias join = getOrRegisterJoinAt(path, token);
-            if (!joined && (!leftJoin || persistentProperty instanceof ToMany) && !hasRequestedLeftJoinBelow(path)) {
+            if (!joined && !leftJoin && !hasRequestedLeftJoinBelow(path)) {
                 // without the leftJoinAssociationSort setting, an association is joined for a sort as it is
-                // for criteria, with an inner join. A collection always is: Hibernate would fetch it through
-                // a left join
+                // for criteria, with an inner join
                 join.usedByCriteria = true;
             }
             currentAlias = join.alias;
@@ -869,11 +974,19 @@ public abstract class AbstractHibernateQuery extends Query {
      * detached criteria are handed to the query that embeds them.
      * <p>
      * Each association is joined once, by its path from the root entity, with the join type that
-     * {@link #createJoin(CriteriaAndAlias)} describes. A requested join type other than a left join is
-     * applied whether or not anything else in the query uses the association: a fetch mode alone always
-     * joins with an outer join.
+     * {@link #createJoin(CriteriaAndAlias)} describes. With the
+     * <code>grails.gorm.leftJoinAssociationSort</code> setting, a sort does not change which rows the
+     * query returns or what it fetches: an association that only a sort uses is joined with a left
+     * join, and a collection is not fetched through that join. A requested join type other than a
+     * left join is applied whether or not anything else in the query uses the association: a fetch
+     * mode alone always joins with an outer join.
      */
     protected void applyDeferredJoins() {
+        for (AssociationRequirement requirement : associationRequirements) {
+            requirement.apply(joinTypes);
+            requirement.apply(supersededJoinTypes);
+        }
+        associationRequirements.clear();
         for (Map.Entry<String, JoinType> requestedJoin : joinTypes.entrySet()) {
             applyRequestedJoin(requestedJoin.getKey(), requestedJoin.getValue());
         }
@@ -882,7 +995,7 @@ public abstract class AbstractHibernateQuery extends Query {
         }
         pendingOrders.clear();
         removeOrdersOfRowCount();
-
+        loadFetchedCollectionsAfterQuery();
         for (CriteriaAndAlias join : pendingJoins) {
             createJoin(join);
         }
@@ -970,7 +1083,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     private Association getAssociation(String associationPath) {
         String path = associationPath;
-        if (alias != null && path.startsWith(alias + '.')) {
+        if (alias != null && path.startsWith(alias + '.') && !isAssociationSortPath(path)) {
             path = path.substring(alias.length() + 1);
         }
         PersistentEntity currentEntity = entity;
@@ -1103,6 +1216,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query join(String property) {
+        property = normalizeFetchPath(property);
         this.hasJoins = true;
         supersedeJoinType(property);
         if (criteria != null)
@@ -1114,6 +1228,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query join(String property, JoinType joinType) {
+        property = normalizeFetchPath(property);
         this.hasJoins = true;
         this.joinTypes.put(property, joinType);
         this.supersededJoinTypes.remove(property);
@@ -1137,6 +1252,7 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query select(String property) {
+        property = normalizeFetchPath(property);
         this.hasJoins = true;
         supersedeJoinType(property);
         if (criteria != null)
@@ -1144,6 +1260,16 @@ public abstract class AbstractHibernateQuery extends Query {
         else if (detachedCriteria != null)
             detachedCriteria.setFetchMode(property, FetchMode.SELECT);
         return this;
+    }
+
+    /**
+     * Uses the same root-relative path for a fetch request and for a sort through that association.
+     * Preserve a valid association path when its first segment also names the root alias, and strip
+     * a qualifying root alias only once.
+     */
+    private String normalizeFetchPath(String property) {
+        String rootAlias = criteria != null ? criteria.getAlias() : detachedCriteria != null ? detachedCriteria.getAlias() : null;
+        return GrailsHibernateUtil.stripRootAlias(entity, rootAlias, property);
     }
 
     @Override
@@ -1184,6 +1310,7 @@ public abstract class AbstractHibernateQuery extends Query {
         if (keepNullRows) {
             criteria.setResultTransformer(CriteriaSpecification.ROOT_ENTITY);
         }
+        collectionsLoadedAfterQuery.addAll(GrailsHibernateUtil.deferSortedCollectionFetches(criteria));
         List results = criteria.list();
         if (keepNullRows) {
             Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1196,6 +1323,7 @@ public abstract class AbstractHibernateQuery extends Query {
             results = distinct;
         }
 
+        GrailsHibernateUtil.initializeCollections(entity, results, collectionsLoadedAfterQuery);
         if (publisher != null) {
             publisher.publishEvent(new PostQueryEvent(datastore, this, results));
         }
@@ -1280,6 +1408,7 @@ public abstract class AbstractHibernateQuery extends Query {
         }
         applyDeferredJoins();
 
+        collectionsLoadedAfterQuery.addAll(GrailsHibernateUtil.deferSortedCollectionFetches(criteria));
         Object result;
         if (hasJoins) {
             try {
@@ -1291,7 +1420,7 @@ public abstract class AbstractHibernateQuery extends Query {
         else {
             result = singleResultViaListCall();
         }
-
+        GrailsHibernateUtil.initializeCollections(entity, Collections.singletonList(result), collectionsLoadedAfterQuery);
         if (publisher != null) {
             publisher.publishEvent(new PostQueryEvent(datastore, this, Collections.singletonList(result)));
         }
@@ -1313,6 +1442,61 @@ public abstract class AbstractHibernateQuery extends Query {
     @Override
     protected List executeQuery(PersistentEntity entity, Junction criteria) {
         return list();
+    }
+
+    /**
+     * The join of an association block that is a branch of an or: a left join, so that an entity without the association
+     * is still found by the other branches. A join that already exists for the path is reused; one that
+     * criteria already require stays what it was.
+     */
+    String handleOrBranchAssociationQuery(Association<?> association) {
+        String associationName = calculatePropertyName(association.getName());
+        CriteriaAndAlias earlier = joinsByPath.get(getAssociationPath(associationName));
+        // a join that only a projection made does not require the association yet
+        boolean required = earlier != null && earlier.usedByCriteria;
+        CriteriaAndAlias block = getOrCreateAlias(associationName, generateAlias(associationName));
+        if (!required) {
+            leftBlockAliases.put(block.alias, getAssociationPath(associationName));
+            PersistentEntity associated = association.getAssociatedEntity();
+            PersistentProperty identity = associated != null ? associated.getIdentity() : null;
+            PersistentProperty[] composite = associated != null ? associated.getCompositeIdentity() : null;
+            if (identity == null && composite != null && composite.length > 0) {
+                // an entity with a composite identifier is present when its first identifier property is
+                identity = composite[0];
+            }
+            leftBlockIdentifiers.put(block.alias, identity != null ? identity.getName() : "id");
+        }
+        return block.alias;
+    }
+
+    /**
+     * Whether an association block that is added now is a branch of an or that keeps the instances without the
+     * association, which the <code>grails.gorm.leftJoinAssociationInOr</code> setting requests.
+     */
+    boolean isInDisjunction() {
+        return disjunctionDepth > 0 && getEntity().getMappingContext() instanceof HibernateMappingContext &&
+                ((HibernateMappingContext) getEntity().getMappingContext()).isLeftJoinAssociationInOr();
+    }
+
+    boolean isLeftBlockAlias(String alias) {
+        return leftBlockAliases.containsKey(alias);
+    }
+
+    /** What a block that uses the left join of a block in an or requires of the whole query or of its branch. */
+    org.hibernate.criterion.Criterion requirementOf(String alias) {
+        AssociationRequirement requirement = new AssociationRequirement(leftBlockAliases.get(alias), alias, leftBlockIdentifiers.get(alias));
+        associationRequirements.add(requirement);
+        return requirement;
+    }
+
+    /** Adds a criterion to the query itself, whatever junction or association block is being added. */
+    void addToRootCriteria(org.hibernate.criterion.Criterion criterion) {
+        if (criteria != null) {
+            criteria.add(criterion);
+        }
+        else if (detachedCriteria != null) {
+            detachedCriteria.add(criterion);
+        }
     }
 
     String handleAssociationQuery(Association<?> association, List<Criterion> criteriaList) {
