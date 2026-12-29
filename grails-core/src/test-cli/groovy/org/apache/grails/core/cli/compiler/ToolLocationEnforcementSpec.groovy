@@ -136,6 +136,32 @@ class ToolLocationEnforcementSpec extends Specification {
         STANDALONE  | 'src/standalone/groovy'
     }
 
+    @Unroll
+    def "a tool in a folder the compiler sees that is no source set compiles as either kind, and is held to the rules of a tool: #type in #folder"() {
+        when:
+        Compiled compiled = compile("${folder}/example/RenderTool.groovy", "class RenderTool implements ${type} { ${HANDLE} }")
+
+        then:
+        compiled.errors.isEmpty()
+        compiled.registered == ['example.RenderTool']
+        compiled.described
+
+        when: 'it breaks a rule of a tool'
+        Compiled refused = compile("${folder}/example/RenderTool.groovy", "class RenderTool implements ${type} { ${HANDLE}\n" +
+                "@org.apache.grails.core.cli.ToolOption(names = ['since']) String since }")
+
+        then:
+        refused.errors == ['@ToolOption on RenderTool.since has a name that is neither a long name (two hyphens, a lower-case letter, then letters, ' +
+                                   'digits and single hyphens, at most 32 characters, as --since) nor a short name (a hyphen and one letter, as -s).']
+
+        where: 'the last two are of a project kept in a directory under one named src, as ~/src/work/app'
+        type        | folder
+        APPLICATION | 'grails-tests'
+        STANDALONE  | 'grails-tests'
+        APPLICATION | 'src/work/app/grails-tests'
+        STANDALONE  | 'src/work/app/grails-tests'
+    }
+
     def "a class that is not a tool itself, abstract or an adapter, is not held to the rules of a tool"() {
         expect:
         compile('src/standalone/groovy/example/RenderTool.groovy', "abstract class RenderTool implements ${APPLICATION} { }").errors.isEmpty()
