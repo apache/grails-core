@@ -69,16 +69,20 @@ class MutableRoleHierarchy implements RoleHierarchy {
     }
 
     /**
-     * Returns what {@link RoleHierarchyImpl} returns when no role inherits another: a new modifiable
-     * list with the first authority of each name, and every distinct authority that has no name.
+     * Like {@link RoleHierarchyImpl}, record each non-null name before checking authority equality.
+     * An equal authority still marks its name as processed.
      */
     private static List<GrantedAuthority> distinctAuthorities(Collection<? extends GrantedAuthority> authorities) {
         int size = authorities.size()
         List<GrantedAuthority> distinct = new ArrayList<>(size)
-        Set<String> names = size > 1 ? new HashSet<String>() : null
+        Set<String> seenNames = size > 1 ? new HashSet<String>() : null
+        Set<GrantedAuthority> seenAuthorities = size > 1 ? new HashSet<GrantedAuthority>() : null
         for (GrantedAuthority authority : authorities) {
             String name = authority.getAuthority()
-            if (names == null || (name == null ? !distinct.contains(authority) : names.add(name))) {
+            if (size > 1 && name != null && !seenNames.add(name)) {
+                continue
+            }
+            if (size == 1 || seenAuthorities.add(authority)) {
                 distinct.add(authority)
             }
         }

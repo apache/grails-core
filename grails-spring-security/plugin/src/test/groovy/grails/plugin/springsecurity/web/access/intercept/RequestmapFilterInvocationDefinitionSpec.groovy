@@ -95,6 +95,46 @@ class RequestmapFilterInvocationDefinitionSpec extends AbstractUnitSpec {
         RequestmapRow.rows = []
     }
 
+    void 'a custom URL is resolved for each request and rule reload clears hits and misses'() {
+        given:
+        def source = new AliasedRules()
+        def service = new SpringSecurityService(objectDefinitionSource: source)
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+        request.requestURI = '/alias'
+        request.method = 'GET'
+        request.setAttribute('route', '/books')
+
+        expect:
+        source.getAttributes(invocation)*.attribute == ['ROLE_READ']
+        source.getAttributes(invocation)*.attribute == ['ROLE_READ']
+
+        when:
+        request.method = 'POST'
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_WRITE']
+
+        when:
+        request.method = 'GET'
+        request.setAttribute('route', '/archive')
+
+        then:
+        source.getAttributes(invocation) == null
+
+        when:
+        source.path = '/archive'
+        service.clearCachedRequestmaps()
+
+        then:
+        source.getAttributes(invocation)*.attribute == ['ROLE_READ']
+
+        when:
+        request.setAttribute('route', '/books')
+
+        then:
+        source.getAttributes(invocation) == null
+    }
+
     void 'split'() {
         expect:
         ['ROLE_1', 'ROLE_2', 'ROLE_3', 'ROLE_4', 'ROLE_5'] == fid.split('ROLE_1, ROLE_2,,,ROLE_3 ,ROLE_4,ROLE_5')
@@ -202,6 +242,21 @@ class RequestmapFilterInvocationDefinitionSpec extends AbstractUnitSpec {
     void 'supports'() {
         expect:
         fid.supports FilterInvocation
+    }
+
+    static class AliasedRules extends RequestmapFilterInvocationDefinition {
+        String path = '/books'
+
+        @Override
+        protected String determineUrl(FilterInvocation invocation) {
+            invocation.request.getAttribute('route') as String
+        }
+
+        @Override
+        protected List<InterceptedUrl> loadRequestmaps() {
+            [new InterceptedUrl(path, ['ROLE_READ'], HttpMethod.GET),
+             new InterceptedUrl(path, ['ROLE_WRITE'], HttpMethod.POST)]
+        }
     }
 }
 

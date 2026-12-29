@@ -18,6 +18,8 @@
  */
 package grails.plugin.springsecurity
 
+import groovy.transform.EqualsAndHashCode
+
 import spock.lang.Issue
 import spock.lang.Unroll
 
@@ -100,6 +102,23 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
 
         where:
         state << ['first use', 'cleared to empty']
+    }
+
+    @Unroll
+    void 'an empty hierarchy processes names before comparing authorities by ID for ADMIN IDs #adminIds'() {
+        given:
+        def authorities = [new PersistentAuthority(id: 1, authority: 'USER')]
+        adminIds.each { id -> authorities.add(new PersistentAuthority(id: id, authority: 'ADMIN')) }
+
+        when:
+        def reachable = new MutableRoleHierarchy().getReachableGrantedAuthorities(authorities)
+
+        then:
+        reachable*.authority == ['USER']
+        reachable*.authority == RoleHierarchyImpl.fromHierarchy('').getReachableGrantedAuthorities(authorities)*.authority
+
+        where:
+        adminIds << [[1], [1, 2]]
     }
 
     @Unroll
@@ -204,6 +223,12 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
         ['>ROLE_USER']                                  || ['ROLE_ADMIN']
         []                                              || ['ROLE_ADMIN']
     }
+}
+
+@EqualsAndHashCode(includes = 'id')
+class PersistentAuthority implements GrantedAuthority {
+    Long id
+    String authority
 }
 
 class NamedAuthority implements GrantedAuthority {
