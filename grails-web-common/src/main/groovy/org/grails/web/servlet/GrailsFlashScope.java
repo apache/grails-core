@@ -18,6 +18,9 @@
  */
 package org.grails.web.servlet;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -55,7 +58,7 @@ public class GrailsFlashScope implements FlashScope {
 
     /**
      * Whether a caller may hold a reference through which it can still write to {@link #current}.
-     * Not serialized, as nothing refers to the map of a flash scope that was just deserialized.
+     * Not serialized, but assumed after deserialization, as another object of the same graph may refer to the map.
      */
     private transient boolean currentExposed;
 
@@ -65,6 +68,13 @@ public class GrailsFlashScope implements FlashScope {
 
     public GrailsFlashScope(boolean registerWithSession) {
         this.registerWithSession = registerWithSession;
+    }
+
+    @Serial
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        // Whatever was serialized along with this scope may still refer to the current map
+        currentExposed = true;
     }
 
     public void next() {

@@ -22,6 +22,7 @@ import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.mock.web.MockHttpSession
 import org.springframework.mock.web.MockServletContext
+import org.springframework.validation.MapBindingResult
 import org.springframework.web.context.request.RequestContextHolder
 import spock.lang.Specification
 
@@ -96,6 +97,46 @@ class FlashScopeRequestIsolationSpec extends Specification {
         then:
         flashB.isEmpty()
         flashB.note == null
+    }
+
+    void 'a retained now map cannot write into the redirected request after passivation with queued=#queued'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        Map original = flash.now
+        original.failure = new IllegalArgumentException('local')
+        def errors = new MapBindingResult([title: ''], 'book')
+        errors.rejectValue('title', 'required')
+        original.errors = errors
+        if (queued) {
+            flash.notice = 'saved'
+        }
+
+        when:
+        def bytes = new ByteArrayOutputStream()
+        bytes.withObjectOutputStream { it.writeObject([flash, original]) }
+        def state = new ByteArrayInputStream(bytes.toByteArray()).withObjectInputStream(GrailsFlashScope.classLoader) {
+            it.readObject()
+        }
+        GrailsFlashScope restored = state[0]
+        Map earlier = state[1]
+        restored.next()
+        restored.now.status = 'current'
+        earlier.status = 'late'
+
+        then:
+        restored.status == 'current'
+        restored.failure == null
+        restored.errors == null
+        restored.notice == (queued ? 'saved' : null)
+
+        when:
+        restored.next()
+
+        then:
+        restored.isEmpty()
+
+        where:
+        queued << [false, true]
     }
 
     /**
