@@ -62,6 +62,8 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 Grails 10.0 changes the three JSON defaults together. Check custom marshallers used by `respond`, validation errors returned as `application/problem+json`, date and byte array output, and request bodies that rely on lenient parsing. Remove `grails.converters.json.date: javascript` when switching to Jackson.
 
+With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
+
 Verify these before touching application code:
 
 - The application is on the last Grails 9 release, builds, and passes its tests there.

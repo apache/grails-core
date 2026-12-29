@@ -104,3 +104,22 @@ The following settings are still at their Grails 9 defaults.
 |===
 
 The Grails 9 guide also announces that the web starter and `grails-web-boot` stop bringing `org.apache.grails:grails-xml` in Grails 10, and that `@Resource` then defaults to JSON only. An application that serves or reads XML declares the module itself.
+
+==== 4. Open Hibernate Sessions on Demand (Optional)
+
+With Hibernate 7, Open Session in View (OSIV) still opens a session for each datasource at the start of request handling by default.
+If many requests use only some datasources or serve cached responses, you can defer opening each session until the request first needs it.
+
+[source,yaml]
+.application.yml
+----
+hibernate:
+    osiv:
+        lazy: true
+----
+
+An action and its view still share the same session for each datasource they use.
+Starting a transaction can open a session even if the transaction executes no SQL.
+With lazy opening, session setup and any errors it raises occur on first access.
+Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
+The setting has no effect when `hibernate.osiv.enabled` is `false`.
