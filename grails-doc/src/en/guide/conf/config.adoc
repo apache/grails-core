@@ -147,11 +147,17 @@ class MyService {
 
 Some settings have a key that itself contains dots, such as `mail.smtp.auth` inside `grails.mail.props`. Write such a key in the same way in every file that sets it, so that the block holds it once.
 
-In `application.groovy`, write it as a key of a map:
+In `application.groovy`, write it in a closure block, with `delegate.` before the quoted name:
 
 [source,groovy]
 ----
-grails.mail.props = ['mail.smtp.auth': 'true']
+grails {
+    mail {
+        props {
+            delegate.'mail.smtp.auth' = true
+        }
+    }
+}
 ----
 
 In `application.yml`, write it in brackets:
