@@ -26,7 +26,10 @@ import org.springframework.validation.Errors
 
 import grails.gorm.DetachedCriteria
 import org.grails.datastore.gorm.GormEnhancer
+import org.grails.datastore.gorm.internal.ConnectionApis
+import org.grails.datastore.gorm.internal.ValidationConnection
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
+import org.grails.datastore.mapping.core.connections.ConnectionSourcesSupport
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -79,6 +82,7 @@ class UniqueConstraint extends AbstractConstraint {
         MappingContext mappingContext = detachedCriteria.getPersistentEntity()
                                                         .getMappingContext()
         PersistentEntity targetEntity = mappingContext.getPersistentEntity(mappingContext.getProxyHandler().getProxiedClass(target).getName())
+        PersistentEntity validatedEntity = targetEntity
 
         // Determine the GORM class that actually defines this field
         Class<?> constraintClass = constraintOwningClass
@@ -95,6 +99,12 @@ class UniqueConstraint extends AbstractConstraint {
 
         // Re-create the detached criteria based on the new constraint class
         detachedCriteria = new DetachedCriteria(constraintClass)
+        String connection = validatedEntity == null ? null : ValidationConnection.ofCheck(target) { String name ->
+            ConnectionSourcesSupport.usesConnectionSource(validatedEntity, name)
+        }
+        if (connection != null && ConnectionApis.queries(constraintClass, connection)) {
+            detachedCriteria = detachedCriteria.withConnection(connection)
+        }
 
         if (targetEntity == null) {
             throw new IllegalStateException("Cannot validate object [$target]. It is not a persistent entity")

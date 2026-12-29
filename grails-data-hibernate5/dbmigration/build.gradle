@@ -69,7 +69,6 @@ dependencies {
     compileOnly 'org.apache.groovy:groovy-sql'
     compileOnly 'org.apache.groovy:groovy-xml'
 
-    testImplementation 'org.springframework.boot:spring-boot-starter-tomcat'
     testImplementation project(':grails-data-hibernate5')
     testImplementation project(':grails-core')
     testImplementation project(':grails-testing-support-datamapping')
@@ -83,10 +82,6 @@ dependencies {
 
 tasks.named('test', Test) {
     systemProperty("java.util.logging.config.file", "src/test/resources/logging.properties")
-}
-
-tasks.named('jar', Jar) {
-    exclude('testapp/**/**')
 }
 
 apply {
