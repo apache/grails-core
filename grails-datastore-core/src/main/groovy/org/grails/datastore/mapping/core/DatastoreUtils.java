@@ -14,6 +14,7 @@
  */
 package org.grails.datastore.mapping.core;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -28,7 +29,6 @@ import java.util.Set;
 import groovy.lang.Closure;
 import groovy.util.ConfigObject;
 import groovy.util.ConfigSlurper;
-import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +36,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.NamedThreadLocal;
 import org.springframework.core.convert.ConversionException;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.env.CompositePropertySource;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.MapPropertySource;
@@ -479,19 +480,24 @@ public abstract class DatastoreUtils {
         else if (propertyResolver instanceof ConfigurableEnvironment) {
             // Spring Boot Environment config
             ConfigurableEnvironment env = (ConfigurableEnvironment) propertyResolver;
-            List<PropertySource<?>> propertySources = DefaultGroovyMethods.asList(env.getPropertySources());
-            Collections.reverse(propertySources);
+            List<EnumerablePropertySource<?>> enumerableSources = new ArrayList<>();
+            for (PropertySource<?> propertySource : env.getPropertySources()) {
+                collectEnumerablePropertySources(propertySource, enumerableSources);
+            }
+            Collections.reverse(enumerableSources);
             Map<String, Object> configuration = new LinkedHashMap<>();
-            for (PropertySource<?> propertySource : propertySources) {
-                if (propertySource instanceof EnumerablePropertySource) {
-                    EnumerablePropertySource eps = (EnumerablePropertySource) propertySource;
-                    String[] propertyNames = eps.getPropertyNames();
-                    for (String propertyName : propertyNames) {
-                        for (String keyPrefix : keyPrefixes) {
-                            if (propertyName.startsWith(keyPrefix)) {
-                                configuration.put(propertyName, eps.getProperty(propertyName));
-                                break;
-                            }
+            for (EnumerablePropertySource<?> eps : enumerableSources) {
+                String[] propertyNames;
+                try {
+                    propertyNames = eps.getPropertyNames();
+                } catch (UnsupportedOperationException | IllegalStateException ignored) {
+                    continue;
+                }
+                for (String propertyName : propertyNames) {
+                    for (String keyPrefix : keyPrefixes) {
+                        if (propertyName.startsWith(keyPrefix)) {
+                            configuration.put(propertyName, eps.getProperty(propertyName));
+                            break;
                         }
                     }
                 }
@@ -500,6 +506,19 @@ public abstract class DatastoreUtils {
         }
         else {
             return propertyResolver;
+        }
+    }
+
+    private static void collectEnumerablePropertySources(
+            PropertySource<?> propertySource,
+            List<EnumerablePropertySource<?>> target) {
+        if (propertySource instanceof CompositePropertySource composite) {
+            for (PropertySource<?> nested : composite.getPropertySources()) {
+                collectEnumerablePropertySources(nested, target);
+            }
+        }
+        else if (propertySource instanceof EnumerablePropertySource<?> enumerable) {
+            target.add(enumerable);
         }
     }
 

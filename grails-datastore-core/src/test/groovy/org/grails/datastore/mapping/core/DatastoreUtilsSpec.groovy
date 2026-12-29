@@ -21,8 +21,10 @@ package org.grails.datastore.mapping.core
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
+import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.PropertyResolver
+import org.springframework.core.env.PropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.transaction.support.TransactionSynchronizationManager
 
@@ -45,6 +47,29 @@ class DatastoreUtilsSpec extends Specification {
         expect:
         env != null
         resolver.getProperty('grails.foo', String) == 'baz'
+    }
+
+    void "test prepare property source unwraps CompositePropertySource with a non-enumerable child"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        CompositePropertySource composite = new CompositePropertySource('composite')
+        composite.addPropertySource(new PropertySource<Map<String, Object>>('nonEnumerable', ['grails.secret': 'hidden']) {
+            @Override
+            Object getProperty(String name) {
+                getSource().get(name)
+            }
+        })
+        composite.addPropertySource(new MapPropertySource('high', ['grails.foo': 'high', 'grails.onlyHigh': 'yes']))
+        composite.addPropertySource(new MapPropertySource('low', ['grails.foo': 'low', 'grails.onlyLow': 'yes']))
+        env.propertySources.addFirst(composite)
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env)
+
+        then:
+        resolver.getProperty('grails.foo', String) == 'high'
+        resolver.getProperty('grails.onlyHigh', String) == 'yes'
+        resolver.getProperty('grails.onlyLow', String) == 'yes'
     }
 
     void "deferred close lifecycle is isolated on a virtual thread"() {

@@ -32,6 +32,7 @@ import groovy.util.logging.Slf4j
 
 import org.springframework.core.convert.ConversionFailedException
 import org.springframework.core.convert.ConverterNotFoundException
+import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.PropertyResolver
@@ -440,12 +441,19 @@ abstract class ConfigurationBuilder<B, C> {
         Set<Map<String, Object>> containers = Collections.newSetFromMap(new IdentityHashMap<Map<String, Object>, Boolean>())
         containers.add(result)
         boolean stored = false
+        List<EnumerablePropertySource<?>> enumerableSources = []
         for (PropertySource<?> propertySource : environment.propertySources) {
-            if (!(propertySource instanceof EnumerablePropertySource)) {
+            collectEnumerablePropertySources(propertySource, enumerableSources)
+        }
+        for (EnumerablePropertySource<?> enumerableSource : enumerableSources) {
+            String[] propertyNames
+            try {
+                propertyNames = enumerableSource.propertyNames
+            } catch (UnsupportedOperationException | IllegalStateException ignored) {
                 continue
             }
             Set<List<Object>> builtLists = Collections.newSetFromMap(new IdentityHashMap<List<Object>, Boolean>())
-            for (String name : ((EnumerablePropertySource<?>) propertySource).propertyNames) {
+            for (String name : propertyNames) {
                 if (name == null || !name.startsWith(prefix)) {
                     continue
                 }
@@ -466,6 +474,19 @@ abstract class ConfigurationBuilder<B, C> {
             return readDirectMap(propertyPath, fallBackValue)
         }
         return result
+    }
+
+    private static void collectEnumerablePropertySources(
+            PropertySource<?> propertySource,
+            List<EnumerablePropertySource<?>> target) {
+        if (propertySource instanceof CompositePropertySource) {
+            for (PropertySource<?> nested : ((CompositePropertySource) propertySource).propertySources) {
+                collectEnumerablePropertySources(nested, target)
+            }
+        }
+        else if (propertySource instanceof EnumerablePropertySource) {
+            target.add((EnumerablePropertySource<?>) propertySource)
+        }
     }
 
     /**

@@ -31,6 +31,7 @@ import org.springframework.core.convert.ConverterNotFoundException
 import org.springframework.core.convert.TypeDescriptor
 import org.grails.datastore.mapping.multitenancy.TenantResolver
 import org.grails.datastore.mapping.multitenancy.resolvers.FixedTenantResolver
+import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.PropertyResolver
 import org.springframework.core.env.PropertySource
 import org.springframework.core.env.MapPropertySource
@@ -91,6 +92,31 @@ class ConfigurationBuilderSpec extends Specification {
         configuration.properties.connectionInitSqls.is(values.connectionInitSqls)
         configuration.properties.options.is(values.options)
         values.maximumPoolSize == '${pool.size}'
+    }
+
+    void "Test CompositePropertySource with a non-enumerable child still resolves sibling dotted map properties"() {
+        given:
+        def environment = new StandardEnvironment()
+        def composite = new CompositePropertySource('composite')
+        composite.addPropertySource(new PropertySource<Map>('nonEnumerable', [
+                'dataSource.properties.maximumPoolSize': 42
+        ]) {
+            @Override
+            Object getProperty(String name) {
+                getSource().get(name)
+            }
+        })
+        composite.addPropertySource(new MapPropertySource('enumerableSibling', [
+                'dataSource.properties.maximumPoolSize': 10,
+                'dataSource.properties.minimumIdle': 4
+        ]))
+        environment.propertySources.addFirst(composite)
+
+        when:
+        def configuration = new MapConfigurationBuilder(environment).build()
+
+        then:
+        configuration.properties == [maximumPoolSize: 42, minimumIdle: 4]
     }
 
     void "Test existing maps preserve literal dotted keys at #propertyPath"() {
