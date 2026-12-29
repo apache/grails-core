@@ -37,23 +37,38 @@ import spock.lang.IgnoreIf
  * <b>nesting</b> is the top level, {@code not}, {@code or} and {@code and} of one or two criteria, and a group of groups.
  * The <b>entry point</b> is a criteria builder and a detached criteria.</p>
  *
- * <p>The reference evaluator follows SQL three-valued logic: a condition on a value that is not there is unknown, an unknown
- * that is negated is still unknown, and only a row for which the whole criteria is true is returned. The three association
- * kinds mean the same thing to it, and so do the two ways to write a property of an association; a store that answers
- * them differently is resolving the property name differently, which is what the grid is there to show.</p>
+ * <p>The reference evaluator follows SQL three-valued logic, and is the same for every store: a condition on a value that is
+ * not there is unknown, an unknown that is negated is still unknown, and only a row for which the whole criteria is true is
+ * returned. A store that returns the null rows for {@code ne} therefore differs from it, and lists those cells. The three
+ * association kinds mean the same thing to it, and so do the two ways to write a property of an association; a store that
+ * answers them differently is resolving the property name differently, which is what the grid is there to show.</p>
  *
  * <p>A cell is one criteria through one entry point. A store lists, in {@code criteria-grid-differences.txt} on its test
- * classpath, the cells whose answer is not the evaluator's, and why: {@code on-purpose} when the store keeps the answer on
- * purpose, and {@code accident} with the issue when it is a defect. A group that is answered as its own criteria are, with
- * the answers the store gives them, is explained by those criteria, which are listed, and is not listed again; a group that
- * is not is a difference in how the store combines criteria, and is listed. The spec fails for a cell that differs and is not
- * listed, and for a listed cell that now agrees, so the list is always the exact set of differences. The answer of every
- * cell is written to {@code build/criteria-grid/<store>.tsv} so that stores can be compared with each other.</p>
+ * classpath, the cells whose answer is not the evaluator's, one per line: the cell, the answer of the store, and how that
+ * answer compares with Hibernate 5 ({@code hibernate5-reference} in the file of Hibernate 5 itself,
+ * {@code same-as-hibernate5} or {@code differs-from-hibernate5} elsewhere). The answer is the positions of the members that
+ * are returned, or {@code THROWS} and the type of the error. A group that is answered as its own criteria are, with the
+ * answers the store gives them, is explained by those criteria, which are listed, and is not listed again; a group that is
+ * not is a difference in how the store combines criteria, and is listed. The spec fails for a cell that differs and is not
+ * listed, for a listed cell that now agrees, and for a listed cell that gives another answer than the one listed.</p>
+ *
+ * <p>The answer of every cell is written to {@code build/criteria-grid/<store>.tsv} so that stores can be compared with each
+ * other, and the list as it should be now to {@code build/criteria-grid/<store>-differences.txt}. A cell that is new to that
+ * list is marked {@code unclassified}, which the spec does not accept: whoever adds it compares it with Hibernate 5.</p>
  */
 @IgnoreIf({ !CriteriaGridSpec.hasDifferencesFile() })
 class CriteriaGridSpec extends GrailsDataTckSpec {
 
     static final String DIFFERENCES = 'criteria-grid-differences.txt'
+
+    static final List<String> CLASSES = ['hibernate5-reference', 'same-as-hibernate5', 'differs-from-hibernate5']
+
+    private static final String HEADER = '''\
+        # The cells of CriteriaGridSpec whose answer is not the one of the reference evaluator (SQL three-valued logic), and
+        # the groups that a store does not answer as its own criteria are answered. One cell per line, separated by tabs:
+        # the cell, the answer of this store, and how it compares with Hibernate 5. The spec writes the list as it should be
+        # now to build/criteria-grid/.
+        '''.stripIndent()
 
     /** name, age, team, city: every member has a name, and a null is a value that is not there */
     static final List<List> MEMBERS = [
@@ -71,9 +86,10 @@ class CriteriaGridSpec extends GrailsDataTckSpec {
         ['age', 'eq', 30], ['age', 'ne', 30], ['age', 'isNull', null], ['age', 'isNotNull', null],
         ['id', 'eq', 2], ['id', 'ne', 2], ['id', 'inList', [1, 2]],
         ['team', 'eq', 'red'], ['team', 'ne', 'red'], ['team', 'inList', ['red']], ['team', 'isNull', null], ['team', 'isNotNull', null],
-        ['teamId', 'eq', 'red'], ['teamId', 'ne', 'red'], ['teamId', 'inList', ['red']],
+        ['teamId', 'eq', 'red'], ['teamId', 'ne', 'red'], ['teamId', 'inList', ['red']], ['teamId', 'isNull', null], ['teamId', 'isNotNull', null],
         ['teamName', 'eq', 'red'], ['teamName', 'ne', 'red'], ['teamName', 'inList', ['red']], ['teamName', 'isNull', null],
-        ['city', 'eq', 'Paris'], ['city', 'ne', 'Paris'], ['city', 'inList', ['Paris']], ['city', 'isNull', null]
+        ['teamName', 'isNotNull', null],
+        ['city', 'eq', 'Paris'], ['city', 'ne', 'Paris'], ['city', 'inList', ['Paris']], ['city', 'isNull', null], ['city', 'isNotNull', null]
     ]
 
     /** the leaves that the groups of two are built from: one of each kind and criterion that matter */
@@ -117,17 +133,52 @@ class CriteriaGridSpec extends GrailsDataTckSpec {
             }
         }
         cells.each { String cell, Map result -> result.explained = !result.same && composes(result, cells) }
-        write(cells)
-        Map<String, String> listed = listed()
-        Set<String> differing = cells.findAll { !it.value.same && !it.value.explained }.keySet()
-        List<String> unlisted = (differing - listed.keySet()).sort().collect { "${it}: got ${cells[it].actual}, expected ${cells[it].expected}".toString() }
-        List<String> stale = (listed.keySet() - differing).sort()
+        Map<String, List<String>> listed = listed()
+        Map<String, String> differing = cells.findAll { !it.value.same && !it.value.explained }
+                .collectEntries { [(it.key): answer(it.value.actual)] }
+        write(cells, differing, listed)
+        Map<String, List<String>> report = compare(differing, listed)
 
-        then: 'every cell that differs is listed with its reason'
-        unlisted.take(40) == []
+        then: 'every cell that differs is listed'
+        report.unlisted.take(40) == []
 
         and: 'every listed cell still differs'
-        stale.take(40) == []
+        report.stale.take(40) == []
+
+        and: 'every listed cell still gives the listed answer'
+        report.changed.take(40) == []
+
+        and: 'every listed cell is compared with Hibernate 5'
+        listed.findAll { !(it.value[1] in CLASSES) }.keySet().take(40) as List == []
+    }
+
+    void 'a listed cell that gives another answer is reported'() {
+        given:
+        Map<String, List<String>> listed = [kept: ['[1]', 'hibernate5-reference'], other: ['[1, 2]', 'hibernate5-reference'],
+                                            threw: ['THROWS IllegalStateException', 'hibernate5-reference']]
+
+        when:
+        Map<String, List<String>> report = compare([kept: '[1]', other: '[2]', threw: answer('THROWS NullPointerException: null')], listed)
+
+        then:
+        report.unlisted == []
+        report.stale == []
+        report.changed == ['other: listed [1, 2], got [2]', 'threw: listed THROWS IllegalStateException, got THROWS NullPointerException']
+    }
+
+    /** the answer of a cell as the list pins it: the rows, or the type of the error, whose message may change between runs */
+    static String answer(Object actual) {
+        actual instanceof String ? actual.tokenize(':').first() : actual.toString()
+    }
+
+    static Map<String, List<String>> compare(Map<String, String> differing, Map<String, List<String>> listed) {
+        [
+            unlisted: (differing.keySet() - listed.keySet()).sort().collect { "${it}: got ${differing[it]}".toString() },
+            stale: (listed.keySet() - differing.keySet()).sort() as List<String>,
+            changed: differing.keySet().intersect(listed.keySet()).sort()
+                    .findAll { differing[it] != listed[it][0] }
+                    .collect { "${it}: listed ${listed[it][0]}, got ${differing[it]}".toString() }
+        ]
     }
 
     /**
@@ -136,7 +187,7 @@ class CriteriaGridSpec extends GrailsDataTckSpec {
      * evaluator says is true and the store leaves out is unknown, as a member that a join drops is. A group is composed when
      * the evaluator, given those answers in place of its own, returns what the store returned for the group: the group then
      * adds nothing, and the criteria that differ are the ones to look at. A group with a criterion that throws on its own
-     * is composed when it throws.
+     * is composed when it throws the same type of error as that criterion.
      */
     private boolean composes(Map result, Map<String, Map> cells) {
         List query = result.query
@@ -148,8 +199,9 @@ class CriteriaGridSpec extends GrailsDataTckSpec {
             Map leafResult = cells["${result.entry} ${result.block && BLOCKS.containsKey(leaf[0]) ? 'block' : 'dotted'} ${describe(leaf)}".toString()]
             own[describe(leaf)] = leafResult
         }
-        if (own.values().any { it.actual instanceof String }) {
-            return result.actual instanceof String
+        List<String> errors = own.values().findAll { it.actual instanceof String }.collect { answer(it.actual) }
+        if (errors) {
+            return answer(result.actual) in errors
         }
         if (result.actual instanceof String) {
             return false
@@ -317,7 +369,7 @@ class CriteriaGridSpec extends GrailsDataTckSpec {
                     return value != null
                 }
                 if (value == null) {
-                    return query[1] == 'ne' && manager.notEqualMatchesNullRows() ? true : null
+                    return null
                 }
                 switch (query[1]) {
                     case 'eq': return value == query[2]
@@ -336,27 +388,32 @@ class CriteriaGridSpec extends GrailsDataTckSpec {
         }
     }
 
-    /** the cells the store lists as different, from the file on its test classpath, with the reason of each */
-    private Map<String, String> listed() {
+    /** the cells the store lists, from the file on its test classpath: the answer and the comparison with Hibernate 5 */
+    private Map<String, List<String>> listed() {
         InputStream stream = CriteriaGridSpec.classLoader.getResourceAsStream(DIFFERENCES)
-        Map<String, String> listed = [:]
+        Map<String, List<String>> listed = [:]
         stream?.withCloseable { InputStream input ->
             input.eachLine('UTF-8') { String line ->
                 if (line && !line.startsWith('#')) {
-                    List<String> parts = line.split('\t', 2) as List
-                    listed[parts[0]] = parts.size() > 1 ? parts[1] : ''
+                    List<String> parts = line.split('\t', 3) as List<String>
+                    listed[parts[0]] = [parts[1], parts[2]]
                 }
             }
         }
         listed
     }
 
-    /** the answer of every cell, one line each, where a run can read it and another store can be compared with it */
-    private void write(Map<String, Map> cells) {
+    /** the answer of every cell, and the list as it should be now, where a run can read them */
+    private void write(Map<String, Map> cells, Map<String, String> differing, Map<String, List<String>> listed) {
         File directory = new File(System.getProperty('criteria.grid.directory', 'build/criteria-grid'))
         directory.mkdirs()
-        new File(directory, "${manager.getClass().simpleName}.tsv").withWriter('UTF-8') { Writer out ->
+        String store = manager.getClass().simpleName
+        new File(directory, "${store}.tsv").withWriter('UTF-8') { Writer out ->
             cells.each { String cell, Map result -> out.write("${cell}\t${result.same ? 'same' : result.explained ? 'explained' : 'differs'}\t${result.actual}\t${result.expected}\n") }
+        }
+        new File(directory, "${store}-differences.txt").withWriter('UTF-8') { Writer out ->
+            out.write(HEADER)
+            differing.sort().each { String cell, String answer -> out.write("${cell}\t${answer}\t${listed[cell]?.getAt(1) ?: 'unclassified'}\n") }
         }
     }
 }
