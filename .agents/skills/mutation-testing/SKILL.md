@@ -11,7 +11,7 @@ Licensed to the Apache Software Foundation (ASF) under one or more contributor l
 
 ## What I Do
 
-- Guide targeted bytecode mutation testing on Java and `@CompileStatic` Groovy classes using PITest (`GrailsCodeAnalysisPlugin`).
+- Guide targeted bytecode mutation testing on Java and `@CompileStatic` Groovy classes using PITest (`GrailsPitestPlugin`).
 - Provide a structured **Java & Groovy Semantic Mutation Checklist** for catching high-risk Groovy/Java behavioral regressions that line coverage (JaCoCo) and bytecode mutators miss.
 - Enforce assertion depth in Spock specifications so surviving mutants caused by smoke-only assertions (e.g. `result != null`, `predicates.length == 1`) are eliminated before committing.
 
@@ -27,45 +27,50 @@ Activate this skill when:
 
 ## Tier 1: Targeted PITest Execution (Bytecode Mutation)
 
-`GrailsCodeAnalysisPlugin` integrates `info.solidsoft.pitest` as an opt-in analysis tool with Groovy synthetic bytecode exclusions pre-configured.
+`GrailsPitestPlugin` integrates `info.solidsoft.pitest` as an opt-in tool with Groovy synthetic bytecode exclusions pre-configured.
 
 > [!IMPORTANT]
-> Always scope PITest runs to the specific class(es) and test spec(s) you touched using `-Pgrails.code-analysis.pitest.targetClasses` and `-Pgrails.code-analysis.pitest.targetTests`. Running unscoped mutation testing across an entire module can take tens of minutes.
+> Always scope PITest runs to the specific class(es) and test spec(s) you touched using `-Pgrails.pitest.targetClasses` and `-Pgrails.pitest.targetTests`. Running unscoped mutation testing across an entire module can take tens of minutes.
 
 ### Quick Commands
 
 ```bash
-# Run PITest on a single class (requesting :pitest auto-enables the plugin for that module; targetTests defaults to *)
+# Run PITest on a single class of a module that applies the plugin (targetTests defaults to *).
+# The other modules named below need the plugin line first.
 ./gradlew :grails-data-hibernate7-core:pitest \
-  -Pgrails.code-analysis.pitest.targetClasses=org.grails.orm.hibernate.query.PredicateGenerator \
-  -Pgrails.code-analysis.pitest.targetTests=grails.gorm.tests.hibernatequery.PredicateGeneratorSpec
+  -Pgrails.pitest.targetClasses=org.grails.orm.hibernate.query.PredicateGenerator \
+  -Pgrails.pitest.targetTests=grails.gorm.tests.hibernatequery.PredicateGeneratorSpec
 
 # Run PITest on multiple classes/wildcards and multiple specs
 ./gradlew :grails-data-hibernate7-core:pitest \
-  -Pgrails.code-analysis.pitest.targetClasses="org.grails.orm.hibernate.query.PredicateGenerator*" \
-  -Pgrails.code-analysis.pitest.targetTests="grails.gorm.tests.hibernatequery.PredicateGeneratorSpec,grails.orm.HibernateCriteriaBuilderDirectSpec"
+  -Pgrails.pitest.targetClasses="org.grails.orm.hibernate.query.PredicateGenerator*" \
+  -Pgrails.pitest.targetTests="grails.gorm.tests.hibernatequery.PredicateGeneratorSpec,grails.orm.HibernateCriteriaBuilderDirectSpec"
 
 # Override mutator group (e.g. STRONGER, DEFAULTS, ALL) or thread count
 ./gradlew :grails-core:pitest \
-  -Pgrails.code-analysis.pitest.targetClasses="grails.core.DefaultGrailsApplication" \
-  -Pgrails.code-analysis.pitest.targetTests="grails.core.DefaultGrailsApplicationSpec" \
-  -Pgrails.code-analysis.pitest.mutators=STRONGER \
-  -Pgrails.code-analysis.pitest.threads=4
+  -Pgrails.pitest.targetClasses="grails.core.DefaultGrailsApplication" \
+  -Pgrails.pitest.targetTests="grails.core.DefaultGrailsApplicationSpec" \
+  -Pgrails.pitest.mutators=STRONGER \
+  -Pgrails.pitest.threads=4
 
 # Mutate a class of another module with the specs of this one (the class and its specs are often in different modules)
 ./gradlew :grails-datamapping-core-test:pitest \
-  -Pgrails.code-analysis.pitest.mutableProjects=:grails-datastore-core \
-  -Pgrails.code-analysis.pitest.targetClasses="org.grails.datastore.mapping.query.jpa.JpaQueryBuilder" \
-  -Pgrails.code-analysis.pitest.targetTests="grails.gorm.tests.JpaQueryBuilderSpec"
+  -Pgrails.pitest.mutableProjects=:grails-datastore-core \
+  -Pgrails.pitest.targetClasses="org.grails.datastore.mapping.query.jpa.JpaQueryBuilder" \
+  -Pgrails.pitest.targetTests="grails.gorm.tests.JpaQueryBuilderSpec"
 ```
 
 ### Opting In from a Module `build.gradle`
 
-A module can also opt in permanently via the `grailsCodeAnalysis` extension:
+A module applies the plugin in its `build.gradle`. Asking for its `pitest` task is then enough, or it can opt in permanently with the `grailsPitest` extension:
 
 ```groovy
-grailsCodeAnalysis {
-    enablePitest()
+plugins {
+    id 'org.apache.grails.gradle.grails-pitest'
+}
+
+grailsPitest {
+    enable()
 }
 ```
 
@@ -73,13 +78,13 @@ grailsCodeAnalysis {
 
 | Property | Default | Description |
 |----------|---------|-------------|
-| `grails.code-analysis.enabled.pitest` | `false` (auto-enabled when `:pitest` task is requested) | Enable/disable PITest across all projects |
-| `grails.code-analysis.enabled.pitest.projects` | *(empty)* | Comma-separated project paths (e.g. `:grails-core`) |
-| `grails.code-analysis.pitest.targetClasses` | `org.apache.grails.*,org.grails.*,grails.*,${project.group}.*` | Comma-separated class globs to mutate |
-| `grails.code-analysis.pitest.targetTests` | `*` (all tests in module) | Comma-separated test class globs to run |
-| `grails.code-analysis.pitest.mutableProjects` | *(empty)* | Comma-separated project paths whose compiled main classes are also mutated, so the specs of this module can test a class that lives in another module. A path that does not exist fails the build. |
-| `grails.code-analysis.pitest.threads` | `2` | Number of concurrent mutation threads |
-| `grails.code-analysis.pitest.mutators` | PITest `DEFAULTS` | Comma-separated mutator names or group (`DEFAULTS`, `STRONGER`) |
+| `grails.pitest.enabled` | `false` (auto-enabled when `:pitest` task is requested) | Enable/disable PITest across all projects |
+| `grails.pitest.enabled.projects` | *(empty)* | Comma-separated project paths (e.g. `:grails-core`) |
+| `grails.pitest.targetClasses` | `org.apache.grails.*,org.grails.*,grails.*,${project.group}.*` | Comma-separated class globs to mutate |
+| `grails.pitest.targetTests` | `*` (all tests in module) | Comma-separated test class globs to run |
+| `grails.pitest.mutableProjects` | *(empty)* | Comma-separated project paths whose compiled main classes are also mutated, so the specs of this module can test a class that lives in another module. A path that does not exist fails the build. |
+| `grails.pitest.threads` | `2` | Number of concurrent mutation threads |
+| `grails.pitest.mutators` | PITest `DEFAULTS` | Comma-separated mutator names or group (`DEFAULTS`, `STRONGER`) |
 
 A module that runs the shared TCK (the data modules: Hibernate 5 and 7, MongoDB, Neo4j and the datamapping test module) extracts the TCK specs from the `tck` configuration for its `Test` tasks. A mutation run extracts them again into `build/pitest-tck-classes` (task `extractTckForPitest`) and puts that directory on the mutation classpath, so `targetTests` can name a TCK spec such as `org.apache.grails.data.testing.tck.tests.RangeQuerySpec`. Without it a TCK spec is not found and every mutant reports no coverage.
 
@@ -88,7 +93,7 @@ A module that runs the shared TCK (the data modules: Hibernate 5 and 7, MongoDB,
 PITest writes both XML and HTML reports (with `timestampedReports = false`) to:
 
 ```text
-build/reports/code-analysis/pitest/<module-name>/
+build/reports/pitest/<module-name>/
 ├── index.html
 └── mutations.xml
 ```
@@ -96,14 +101,14 @@ build/reports/code-analysis/pitest/<module-name>/
 Inspect surviving mutants from the command line with:
 
 ```bash
-grep "status='SURVIVED'" build/reports/code-analysis/pitest/<module-name>/mutations.xml
+grep "status='SURVIVED'" build/reports/pitest/<module-name>/mutations.xml
 ```
 
 ### Pre-Configured Groovy Bytecode Exclusions
 
-By default, upstream PITest enables its `FGROOVY` feature (`GroovyFilter`), which drops all mutations in every class implementing `GroovyObject`. `GrailsCodeAnalysisPlugin` disables that blanket filter (`features = ['-FGROOVY']`) so `@CompileStatic` Groovy classes are mutated alongside Java classes.
+By default, upstream PITest enables its `FGROOVY` feature (`GroovyFilter`), which drops all mutations in every class implementing `GroovyObject`. `GrailsPitestPlugin` disables that blanket filter (`features = ['-FGROOVY']`) so `@CompileStatic` Groovy classes are mutated alongside Java classes.
 
-Compiler-generated methods annotated with `@groovy.transform.Generated` (such as `getMetaClass`, `setMetaClass`, `invokeMethod`, `getProperty`, and `setProperty`) remain filtered out by PITest's `@Generated` bytecode filter while preserving mutation coverage for handwritten methods with those names. In addition, `GrailsCodeAnalysisPlugin` excludes synthetic Groovy compiler helpers and closure classes that produce unkillable junk mutants:
+Compiler-generated methods annotated with `@groovy.transform.Generated` (such as `getMetaClass`, `setMetaClass`, `invokeMethod`, `getProperty`, and `setProperty`) remain filtered out by PITest's `@Generated` bytecode filter while preserving mutation coverage for handwritten methods with those names. In addition, `GrailsPitestPlugin` excludes synthetic Groovy compiler helpers and closure classes that produce unkillable junk mutants:
 
 - **Synthetic methods**: `$getStaticMetaClass`, `$getLookup`, `pfget$*`, `pfset$*`, `super$*`, `this$*`
 - **Synthetic classes**: `*$_closure*`, `*$_*`

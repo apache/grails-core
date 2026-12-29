@@ -111,6 +111,10 @@ gradlePlugin {
             id = 'org.apache.grails.gradle.grails-code-style'
             implementationClass = 'org.apache.grails.buildsrc.GrailsCodeStylePlugin'
         }
+        register('grailsPitest') {
+            id = 'org.apache.grails.gradle.grails-pitest'
+            implementationClass = 'org.apache.grails.buildsrc.GrailsPitestPlugin'
+        }
         register('grailsCodeAnalysis') {
             id = 'org.apache.grails.gradle.grails-code-analysis'
             implementationClass = 'org.apache.grails.buildsrc.GrailsCodeAnalysisPlugin'
