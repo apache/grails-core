@@ -38,7 +38,9 @@ import grails.web.mime.MimeTypeResolver
 import org.grails.web.errors.GrailsWrappedRuntimeException
 import org.grails.web.mapping.DefaultUrlMappingData
 import org.grails.web.mapping.DefaultUrlMappingInfo
+import org.grails.web.mapping.DefaultUrlMappingsHolder
 import org.grails.web.mapping.ForwardUrlMappingInfo
+import org.grails.web.mime.DefaultMimeTypeResolver
 import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.web.util.WebUtils
 import org.springframework.http.server.observation.ServerRequestObservationContext
@@ -866,6 +868,37 @@ class UrlMappingsHandlerMappingSpec extends AbstractUrlMappingsSpec {
         then:
         0 * resolver._
         chain.handler.actionName == 'bar'
+    }
+
+    void 'a custom holder receives the Accept media type version for unversioned mappings (wrapped: #wrapped)'() {
+        given:
+        def holder = new DefaultUrlMappingsHolder([]) {
+            String matchedVersion
+
+            @Override
+            UrlMappingInfo[] matchAll(String uri, String httpMethod, String version) {
+                matchedVersion = version
+                super.matchAll(uri, httpMethod, version)
+            }
+        }
+        holder.addMappings {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        def handler = wrapped ? fooHandlerMapping(holder) : new UrlMappingsHandlerMapping(holder)
+        handler.markHandledRequests = false
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/bar'
+        request.addHeader('Accept', 'application/json;v=2.0')
+
+        when:
+        handler.getHandler(request)
+
+        then:
+        holder.matchedVersion == '2.0'
+
+        where:
+        wrapped << [false, true]
     }
 
     void 'the response MIME type is negotiated while matching #reason'() {

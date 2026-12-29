@@ -45,6 +45,7 @@ import grails.web.mime.MimeType
 import grails.web.mime.MimeTypeResolver
 import org.grails.exceptions.ExceptionUtils
 import org.grails.web.errors.GrailsWrappedRuntimeException
+import org.grails.web.mapping.DefaultUrlMappingsHolder
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.web.util.HiddenHttpMethod
@@ -323,13 +324,13 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
 
     /**
      * Whether matching negotiates the response MIME type of the request, which reads its {@code Accept} header and
-     * builds its parameters. Its only use to matching is the version it may carry, which selects between mappings only
-     * where one declares a version, so otherwise it is left until something asks for it. A format the request names is
+     * builds its parameters. The default holder only needs the version it may carry where a mapping declares one,
+     * so otherwise negotiation is left until something asks for it. A format the request names is
      * still resolved here, ahead of the mapping adding parameters of its own, and so is every request with
      * {@code grails.mime.negotiation.spring}.
      */
     private boolean resolvesMimeTypeWhileMatching(GrailsWebRequest webRequest) {
-        if (markHandledRequests || hasVersionedMappings()) {
+        if (markHandledRequests || mayMatchByVersion()) {
             return true
         }
         HttpServletRequest request = webRequest.request
@@ -337,10 +338,18 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
                 WebUtils.readParameter(request, 'format') != null
     }
 
-    private boolean hasVersionedMappings() {
-        UrlMapping[] mappings = urlMappingsHolder.urlMappings
+    private boolean mayMatchByVersion() {
+        // A custom holder, including a subclass or a controller mapping's delegate, can use the version
+        // in matchAll even when none of the mappings it exposes declares one.
+        UrlMappingsHolder holder = urlMappingsHolder
+        if (holder.getClass().is(GrailsControllerUrlMappings)) {
+            holder = ((GrailsControllerUrlMappings) holder).urlMappingsHolderDelegate
+        }
+        if (!holder.getClass().is(DefaultUrlMappingsHolder)) {
+            return true
+        }
+        UrlMapping[] mappings = holder.urlMappings
         if (mappings == null || mappings.length == 0) {
-            // nothing to tell from, as with a holder that does not expose its mappings
             return true
         }
         // Mappings that are added or reloaded come as a new array
