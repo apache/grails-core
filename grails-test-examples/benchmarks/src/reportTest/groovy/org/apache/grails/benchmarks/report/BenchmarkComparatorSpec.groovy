@@ -50,6 +50,24 @@ class BenchmarkComparatorSpec extends Specification {
     def "mode changes are not comparable"() { expect: compare(item(100D, 'ns/op', [99D, 101D], 1D, null, 'sample'), item(100D)).malformed == 1 }
     def "matching mode and unit compare"() { expect: compare(item(120D, 'ns/op', [119D, 121D]), item(100D, 'ns/op', [99D, 101D])).rows[0].verdict == 'REGRESSED' }
     def "ruler benchmarks are excluded from verdicts"() { expect: compare(item(80D, 'ns/op', [79D, 81D], 1D, null, 'avgt', 'org.apache.grails.benchmarks.ruler.Cpu.run'), item(100D, 'ns/op', [99D, 101D], 1D, null, 'avgt', 'org.apache.grails.benchmarks.ruler.Cpu.run')).rows[0].verdict == 'ruler - excluded' }
+    def "zero allocation baseline reports absolute changes without a percentage for #head B/op"() {
+        when:
+        def row = compare(item(100D, 'ns/op', [99D, 101D], 1D, head),
+                item(100D, 'ns/op', [99D, 101D], 1D, 0D)).rows[0]
+
+        then:
+        row.allocationDelta == head
+        row.allocationPercent == null
+        row.allocationCandidate == candidate
+        ReportRenderer.allocation(row) == rendered
+
+        where:
+        head | candidate | rendered
+        0D   | false     | '~0 B/op'
+        16D  | false     | '+16 B/op'
+        17D  | true      | '+17 B/op **candidate**'
+    }
+
     def "group uses class name for two-component identities"() {
         expect:
         BenchmarkComparator.group('Class.method') == 'Class'
