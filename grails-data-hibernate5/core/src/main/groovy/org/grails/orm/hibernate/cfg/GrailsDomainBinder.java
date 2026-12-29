@@ -2090,7 +2090,9 @@ public class GrailsDomainBinder implements MetadataContributor {
             }
             else if (currentGrailsProp.getType().isEnum()) {
                 value = new SimpleValue(metadataBuildingContext, table);
-                bindEnumType(currentGrailsProp, (SimpleValue) value, EMPTY_PATH, sessionFactoryBeanName);
+                if (!bindEnumFormula(currentGrailsProp, (SimpleValue) value)) {
+                    bindEnumType(currentGrailsProp, (SimpleValue) value, EMPTY_PATH, sessionFactoryBeanName);
+                }
             }
             else if (currentGrailsProp instanceof Association) {
                 Association association = (Association) currentGrailsProp;
@@ -2245,19 +2247,7 @@ public class GrailsDomainBinder implements MetadataContributor {
         return identityName != null && identityName.equals(currentGrailsProp.getName());
     }
 
-    protected void bindEnumType(PersistentProperty property, SimpleValue simpleValue,
-                                String path, String sessionFactoryBeanName) {
-        String columnName = getColumnNameForPropertyAndPath(property, path, null, sessionFactoryBeanName);
-        bindEnumType(property, property.getType(), simpleValue, columnName);
-
-        PropertyConfig propertyConfig = getPropertyConfig(property);
-        if (propertyConfig != null && propertyConfig.isUnique() && propertyConfig.isUniqueWithinGroup()) {
-            createKeyForProps(property, path, simpleValue.getTable(), columnName,
-                    propertyConfig.getUniquenessGroup(), sessionFactoryBeanName);
-        }
-    }
-
-    protected void bindEnumType(PersistentProperty property, Class<?> propertyType, SimpleValue simpleValue, String columnName) {
+    private void bindEnumTypeName(PersistentProperty property, Class<?> propertyType, SimpleValue simpleValue) {
 
         PropertyConfig pc = getPropertyConfig(property);
         final PersistentEntity owner = property.getOwner();
@@ -2284,17 +2274,44 @@ public class GrailsDomainBinder implements MetadataContributor {
         else {
             simpleValue.setTypeName(typeName);
         }
+    }
 
-        if (pc != null && pc.isDerived() && !(property instanceof TenantId) && !(property instanceof Association) &&
-                !isKeyMember(owner, property.getName())) {
-            // the value of a derived enum property is read from its formula, as the value of any other property is, and
-            // there is no column of its own to hold it
-            // (the enum elements of a collection are stored in their column, as those of any association are)
-            Formula formula = new Formula();
-            formula.setFormula(pc.getFormula());
-            simpleValue.addFormula(formula);
-            return;
+    /**
+     * Binds an ordinary enum property that has a formula. Its value is read from the formula, as the value of any other
+     * property is, and there is no column of its own to hold it. An enum element of a collection and an enum of an
+     * embedded object keep their column.
+     */
+    private boolean bindEnumFormula(PersistentProperty property, SimpleValue simpleValue) {
+        PropertyConfig pc = getPropertyConfig(property);
+        if (pc == null || !pc.isDerived() || property instanceof TenantId ||
+                isKeyMember(property.getOwner(), property.getName())) {
+            return false;
         }
+        bindEnumTypeName(property, property.getType(), simpleValue);
+        Formula formula = new Formula();
+        formula.setFormula(pc.getFormula());
+        simpleValue.addFormula(formula);
+        return true;
+    }
+
+    protected void bindEnumType(PersistentProperty property, SimpleValue simpleValue,
+                                String path, String sessionFactoryBeanName) {
+        String columnName = getColumnNameForPropertyAndPath(property, path, null, sessionFactoryBeanName);
+        bindEnumType(property, property.getType(), simpleValue, columnName);
+
+        PropertyConfig propertyConfig = getPropertyConfig(property);
+        if (propertyConfig != null && propertyConfig.isUnique() && propertyConfig.isUniqueWithinGroup()) {
+            createKeyForProps(property, path, simpleValue.getTable(), columnName,
+                    propertyConfig.getUniquenessGroup(), sessionFactoryBeanName);
+        }
+    }
+
+    protected void bindEnumType(PersistentProperty property, Class<?> propertyType, SimpleValue simpleValue, String columnName) {
+
+        PropertyConfig pc = getPropertyConfig(property);
+        final PersistentEntity owner = property.getOwner();
+        String typeName = getTypeName(property, pc, getMapping(owner));
+        bindEnumTypeName(property, propertyType, simpleValue);
 
         Table t = simpleValue.getTable();
         Column column = new Column();

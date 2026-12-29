@@ -131,6 +131,40 @@ class JoinedSubclassFormulaSpec extends Specification {
     }
 
     @Unroll
+    void 'an enum with a formula keeps its column in an #presence embedded object of #hierarchy'() {
+        given: 'the embedded class is also a domain class, bound before the class that embeds it'
+        HibernateDatastore embedded = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'hibernate.hbm2ddl.halt_on_error': true,
+                'dataSource.url': "jdbc:h2:mem:${entity.simpleName};LOCK_TIMEOUT=10000"),
+                classes as Class[])
+
+        when:
+        Long id = entity.withNewTransaction {
+            entity.newInstance((field): value()).save(flush: true, failOnError: true).id
+        }
+
+        then:
+        entity.withNewSession { read(entity.get(id)) } == FormulaState.DONE
+
+        cleanup:
+        embedded?.close()
+
+        where:
+        presence | hierarchy     | entity                        | classes                                                | field                                                                 | value                                                                           | read
+        'optional'| 'a root class'| FormulaEmbeddedOptionalRoot   | [FormulaPart, FormulaEmbeddedOptionalRoot]             | 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'optional'| 'single-table'| FormulaEmbeddedOptionalSingle | [FormulaPart, FormulaStatesBase, FormulaEmbeddedOptionalSingle]| 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'optional'| 'joined'      | FormulaEmbeddedOptionalJoined | [FormulaPart, FormulaRoot, FormulaEmbeddedOptionalJoined]| 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'optional'| 'union'       | FormulaEmbeddedOptionalUnion  | [FormulaPart, FormulaUnionRoot, FormulaEmbeddedOptionalUnion]| 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'optional'| 'nested'      | FormulaEmbeddedOptionalNested | [FormulaPart, FormulaEmbeddedOptionalNested]           | 'holder'                                                              | { new FormulaPartHolderOptional(part: new FormulaPart(state: FormulaState.DONE)) }| { it.holder.part.state }
+        'required'| 'a root class'| FormulaEmbeddedRequiredRoot   | [FormulaPart, FormulaEmbeddedRequiredRoot]             | 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'required'| 'single-table'| FormulaEmbeddedRequiredSingle | [FormulaPart, FormulaStatesBase, FormulaEmbeddedRequiredSingle]| 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'required'| 'joined'      | FormulaEmbeddedRequiredJoined | [FormulaPart, FormulaRoot, FormulaEmbeddedRequiredJoined]| 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'required'| 'union'       | FormulaEmbeddedRequiredUnion  | [FormulaPart, FormulaUnionRoot, FormulaEmbeddedRequiredUnion]| 'part'                                                                | { new FormulaPart(state: FormulaState.DONE) }                                   | { it.part.state }
+        'required'| 'nested'      | FormulaEmbeddedRequiredNested | [FormulaPart, FormulaEmbeddedRequiredNested]           | 'holder'                                                              | { new FormulaPartHolderRequired(part: new FormulaPart(state: FormulaState.DONE)) }| { it.holder.part.state }
+    }
+
+    @Unroll
     void 'an enum with a formula in a #kind class is read from the formula'() {
         given:
         HibernateDatastore enums = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
@@ -503,5 +537,138 @@ class FormulaStatesUnion extends FormulaUnionRoot {
 
     static mapping = {
         states formula: "'ACTIVE'", joinTable: [name: 'STATES_UNION', key: 'OWNER_ID', column: 'STATE_NAME']
+    }
+}
+
+@Entity
+class FormulaPart {
+    FormulaState state
+    String note
+
+    static constraints = {
+        state nullable: true
+        note nullable: true
+    }
+
+    static mapping = {
+        state formula: "'ACTIVE'"
+    }
+}
+
+class FormulaPartHolderOptional {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaEmbeddedOptionalRoot {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaEmbeddedOptionalSingle extends FormulaStatesBase {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaEmbeddedOptionalJoined extends FormulaRoot {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaEmbeddedOptionalUnion extends FormulaUnionRoot {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaEmbeddedOptionalNested {
+    FormulaPartHolderOptional holder
+    static embedded = ['holder']
+
+    static constraints = {
+        holder nullable: true
+    }
+}
+
+class FormulaPartHolderRequired {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
+    }
+}
+
+@Entity
+class FormulaEmbeddedRequiredRoot {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
+    }
+}
+
+@Entity
+class FormulaEmbeddedRequiredSingle extends FormulaStatesBase {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
+    }
+}
+
+@Entity
+class FormulaEmbeddedRequiredJoined extends FormulaRoot {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
+    }
+}
+
+@Entity
+class FormulaEmbeddedRequiredUnion extends FormulaUnionRoot {
+    FormulaPart part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
+    }
+}
+
+@Entity
+class FormulaEmbeddedRequiredNested {
+    FormulaPartHolderRequired holder
+    static embedded = ['holder']
+
+    static constraints = {
+        holder nullable: false
     }
 }
