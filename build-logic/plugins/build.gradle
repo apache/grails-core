@@ -77,6 +77,8 @@ tasks.named('test') {
     systemProperty 'grails.test.checkstyleVersion', gradleProperties.checkstyleVersion
     systemProperty 'grails.test.pmdVersion', gradleProperties.pmdVersion
     systemProperty 'grails.test.codenarcVersion', gradleProperties.codenarcVersion
+    systemProperty 'grails.test.pitestVersion', gradleProperties.pitestVersion
+    systemProperty 'grails.test.pitestJunit5PluginVersion', gradleProperties.pitestJunit5PluginVersion
     // ConfigurationMetadataPluginSpec compiles its fixtures against the versions the framework ships with
     systemProperty('fixture.groovy.version', bomDependencyVersions['groovy.version'])
     systemProperty('fixture.spring-boot.version', gradleBomDependencyVersions['spring-boot.version'])

@@ -132,10 +132,10 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
 
     def "PITest auto-enables on requested task, evaluates late group in targetClasses, defaults targetTests to *, and kills mutants in Spock with configuration cache"() {
         given:
-        testProjectDir.resolve('gradle.properties').toFile().text = '''
-            pitestVersion=1.19.6
-            pitestJunit5PluginVersion=1.2.2
-        '''
+        testProjectDir.resolve('gradle.properties').toFile().text = """
+            pitestVersion=${System.getProperty('grails.test.pitestVersion')}
+            pitestJunit5PluginVersion=${System.getProperty('grails.test.pitestJunit5PluginVersion')}
+        """
         testProjectDir.resolve('settings.gradle').toFile().text = "include 'selected'"
         def selectedDir = testProjectDir.resolve('selected')
         selectedDir.toFile().mkdirs()
@@ -248,10 +248,10 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
 
     def "PITest mutates classes of the projects named in mutableProjects, and only those, with the specs of the module it runs in"() {
         given:
-        testProjectDir.resolve('gradle.properties').toFile().text = '''
-            pitestVersion=1.19.6
-            pitestJunit5PluginVersion=1.2.2
-        '''
+        testProjectDir.resolve('gradle.properties').toFile().text = """
+            pitestVersion=${System.getProperty('grails.test.pitestVersion')}
+            pitestJunit5PluginVersion=${System.getProperty('grails.test.pitestJunit5PluginVersion')}
+        """
         testProjectDir.resolve('settings.gradle').toFile().text = "include 'lib', 'selected'"
         def libDir = testProjectDir.resolve('lib')
         libDir.toFile().mkdirs()
@@ -341,10 +341,10 @@ class GrailsCodeAnalysisPluginSpec extends Specification {
 
     def "PITest sees the specs that a module extracts from its tck jar, which no test directory of the module holds"() {
         given: 'a module that runs the specs of a shared tck project, as the data modules do'
-        testProjectDir.resolve('gradle.properties').toFile().text = '''
-            pitestVersion=1.19.6
-            pitestJunit5PluginVersion=1.2.2
-        '''
+        testProjectDir.resolve('gradle.properties').toFile().text = """
+            pitestVersion=${System.getProperty('grails.test.pitestVersion')}
+            pitestJunit5PluginVersion=${System.getProperty('grails.test.pitestJunit5PluginVersion')}
+        """
         testProjectDir.resolve('settings.gradle').toFile().text = "include 'tckjar', 'selected'"
         def tckDir = testProjectDir.resolve('tckjar')
         tckDir.toFile().mkdirs()

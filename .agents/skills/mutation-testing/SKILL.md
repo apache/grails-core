@@ -56,7 +56,7 @@ Activate this skill when:
 ./gradlew :grails-datamapping-core-test:pitest \
   -Pgrails.code-analysis.pitest.mutableProjects=:grails-datastore-core \
   -Pgrails.code-analysis.pitest.targetClasses="org.grails.datastore.mapping.query.jpa.JpaQueryBuilder" \
-  -Pgrails.code-analysis.pitest.targetTests="grails.gorm.tests.JpaQueryBuilderSpec,grails.gorm.tests.JpaQueryBuilderBulkWriteSpec"
+  -Pgrails.code-analysis.pitest.targetTests="grails.gorm.tests.JpaQueryBuilderSpec"
 ```
 
 ### Opting In from a Module `build.gradle`
@@ -78,7 +78,7 @@ grailsCodeAnalysis {
 | `grails.code-analysis.pitest.targetClasses` | `org.apache.grails.*,org.grails.*,grails.*,${project.group}.*` | Comma-separated class globs to mutate |
 | `grails.code-analysis.pitest.targetTests` | `*` (all tests in module) | Comma-separated test class globs to run |
 | `grails.code-analysis.pitest.mutableProjects` | *(empty)* | Comma-separated project paths whose compiled main classes are also mutated, so the specs of this module can test a class that lives in another module. A path that does not exist fails the build. |
-| `grails.code-analysis.pitest.threads` | `4` | Number of concurrent mutation threads |
+| `grails.code-analysis.pitest.threads` | `2` | Number of concurrent mutation threads |
 | `grails.code-analysis.pitest.mutators` | PITest `DEFAULTS` | Comma-separated mutator names or group (`DEFAULTS`, `STRONGER`) |
 
 A module that runs the shared TCK (the data modules: Hibernate 5 and 7, MongoDB, Neo4j and the datamapping test module) extracts the TCK specs from the `tck` configuration for its `Test` tasks. A mutation run extracts them again into `build/pitest-tck-classes` (task `extractTckForPitest`) and puts that directory on the mutation classpath, so `targetTests` can name a TCK spec such as `org.apache.grails.data.testing.tck.tests.RangeQuerySpec`. Without it a TCK spec is not found and every mutant reports no coverage.

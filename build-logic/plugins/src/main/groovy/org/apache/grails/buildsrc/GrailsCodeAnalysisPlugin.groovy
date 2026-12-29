@@ -304,7 +304,7 @@ class GrailsCodeAnalysisPlugin implements Plugin<Project> {
                 pitest.outputFormats.set(['XML', 'HTML'] as Set<String>)
                 pitest.timestampedReports.set(false)
                 pitest.failWhenNoMutations.set(false)
-                pitest.threads.set(threadsProp.map { Integer.parseInt(it.trim()) }.orElse(4))
+                pitest.threads.set(threadsProp.map { Integer.parseInt(it.trim()) }.orElse(2))
                 pitest.excludedMethods.set(GROOVY_EXCLUDED_METHODS)
                 pitest.excludedClasses.set(GROOVY_EXCLUDED_CLASSES)
                 pitest.avoidCallsTo.set(GROOVY_AVOID_CALLS_TO)
