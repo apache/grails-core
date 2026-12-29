@@ -28,6 +28,8 @@ import groovy.json.JsonGenerator
 
 import spock.lang.Specification
 
+import grails.plugin.json.converters.InstantJsonConverter
+
 /**
  * The generator of JSON views writes the same JSON as Groovy's own generator with the same options.
  */
@@ -123,6 +125,44 @@ class JsonViewGeneratorSpec extends Specification {
         Date       | new Date(0)
     }
 
+    void 'a converter that starts to handle #type.simpleName after the generator is created is applied to it'() {
+        given:
+        ToggleableJsonConverter converter = new ToggleableJsonConverter(type: type)
+        JsonGenerator.Options options = new JsonGenerator.Options()
+                .addConverter(new InstantJsonConverter())
+                .addConverter(converter)
+        JsonGenerator expected = options.build()
+        JsonGenerator generator = new JsonViewGenerator(options)
+        Map nested = [a: value, b: [value, [c: value]]]
+
+        expect:
+        generator.toJson(value) == expected.toJson(value)
+        generator.toJson(nested) == expected.toJson(nested)
+
+        when:
+        converter.enabled = true
+
+        then:
+        generator.toJson(value) == '"converted"'
+        generator.toJson(value) == expected.toJson(value)
+        generator.toJson(nested) == '{"a":"converted","b":["converted",{"c":"converted"}]}'
+        generator.toJson(nested) == expected.toJson(nested)
+
+        when:
+        converter.enabled = false
+
+        then:
+        generator.toJson(value) == expected.toJson(value)
+        generator.toJson(nested) == expected.toJson(nested)
+
+        where:
+        type    | value
+        Date    | new Date(0)
+        String  | 'Ada'
+        Integer | 42
+        Boolean | true
+    }
+
     void 'the excluded types, names and nulls of the options are left out'() {
         given:
         JsonGenerator.Options options = new JsonGenerator.Options()
@@ -165,5 +205,21 @@ class JsonViewGeneratorSpec extends Specification {
 
         cleanup:
         threads.shutdownNow()
+    }
+}
+
+class ToggleableJsonConverter implements JsonGenerator.Converter {
+
+    Class<?> type
+    boolean enabled
+
+    @Override
+    boolean handles(Class<?> type) {
+        enabled && this.type == type
+    }
+
+    @Override
+    Object convert(Object value, String key) {
+        'converted'
     }
 }

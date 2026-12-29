@@ -33,6 +33,16 @@ import groovy.json.DefaultJsonGenerator;
 import groovy.json.JsonGenerator;
 import org.apache.groovy.json.internal.CharBuf;
 
+import grails.plugin.json.converters.InstantJsonConverter;
+import grails.plugin.json.converters.LocalDateJsonConverter;
+import grails.plugin.json.converters.LocalDateTimeJsonConverter;
+import grails.plugin.json.converters.LocalTimeJsonConverter;
+import grails.plugin.json.converters.OffsetDateTimeJsonConverter;
+import grails.plugin.json.converters.OffsetTimeJsonConverter;
+import grails.plugin.json.converters.PeriodJsonConverter;
+import grails.plugin.json.converters.ZonedDateTimeJsonConverter;
+import org.apache.grails.views.gson.internal.converters.SimpleTypeJsonConverter;
+
 /**
  * A {@link JsonGenerator} that writes the same JSON as {@link DefaultJsonGenerator} for the same options, without the
  * garbage that class creates for each value.
@@ -53,6 +63,15 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
     private static final int LAST_ASCII_PRINTABLE = 126;
 
     /**
+     * The converters of JSON views, which always give the same answer for a type. The answer of any other converter,
+     * including a subclass of one of these, may change from one value to the next.
+     */
+    private static final Set<Class<?>> FIXED_CONVERTERS = Set.of(InstantJsonConverter.class,
+            LocalDateJsonConverter.class, LocalDateTimeJsonConverter.class, LocalTimeJsonConverter.class,
+            OffsetDateTimeJsonConverter.class, OffsetTimeJsonConverter.class, PeriodJsonConverter.class,
+            ZonedDateTimeJsonConverter.class, SimpleTypeJsonConverter.class);
+
+    /**
      * Writes the same JSON as the generator that {@code StreamingJsonDelegate} uses when it is given none.
      */
     public static final JsonGenerator DEFAULT = new LeanJsonGenerator(new JsonGenerator.Options());
@@ -60,7 +79,8 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
     private final Converter[] converterArray;
 
     /**
-     * The scalar types that no converter handles and that are not excluded.
+     * The scalar types that no converter handles and that are not excluded. Empty if any converter is not one of
+     * {@link #FIXED_CONVERTERS}, so that the converters are asked for each value.
      */
     private final Set<Class<?>> directTypes = new HashSet<>();
 
@@ -75,9 +95,11 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
     public LeanJsonGenerator(JsonGenerator.Options options) {
         super(options);
         this.converterArray = converters.toArray(new Converter[0]);
-        for (Class<?> type : SCALAR_TYPES) {
-            if (findConverter(type) == null && !shouldExcludeType(type)) {
-                directTypes.add(type);
+        if (converters.stream().allMatch(converter -> FIXED_CONVERTERS.contains(converter.getClass()))) {
+            for (Class<?> type : SCALAR_TYPES) {
+                if (findConverter(type) == null && !shouldExcludeType(type)) {
+                    directTypes.add(type);
+                }
             }
         }
     }
