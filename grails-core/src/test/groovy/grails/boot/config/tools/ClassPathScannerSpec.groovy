@@ -19,7 +19,13 @@
 
 package grails.boot.config.tools
 
+import java.nio.file.Files
+import java.nio.file.Path
+
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import spock.lang.Specification
+import spock.lang.TempDir
 
 import grails.persistence.Entity
 import org.grails.core.InvisibleMarker
@@ -40,6 +46,42 @@ class ClassPathScannerSpec extends Specification {
         scanner.scan(MarkedType, InvisibleMarker).empty
         scanner.scan(Application, Entity) == [Foo] as Set
         scanner.scan(MarkedType) { String name -> name == ScanMarker.name } == [MarkedType] as Set
+    }
+
+    void 'a runtime marker supplied only at compile time does not make a controller discoverable'(@TempDir Path classes) {
+        given:
+        def unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: classes.toFile()))
+        unit.addSource('Marker.groovy', '''
+            package grails.optional
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Marker {}
+        ''')
+        unit.addSource('BookController.groovy', '''
+            package bookstore
+            @grails.optional.Marker
+            class BookController {}
+        ''')
+        unit.compile()
+        def scanner = new ClassPathScanner()
+        def urls = [classes.toUri().toURL()] as URL[]
+
+        and: 'the controller is discovered when the marker is available'
+        new URLClassLoader(urls, getClass().classLoader).withCloseable { loader ->
+            def controller = loader.loadClass('bookstore.BookController')
+            assert scanner.scan(controller) == [controller] as Set
+        }
+
+        when: 'a fresh application class loader can load the controller but lacks the marker'
+        Files.delete(classes.resolve('grails/optional/Marker.class'))
+        def discovered = new URLClassLoader(urls, getClass().classLoader).withCloseable { loader ->
+            scanner.scan(loader.loadClass('bookstore.BookController'))
+        }
+
+        then:
+        discovered.empty
     }
 
     void 'the same immutable package list can be reused across startup phases'() {

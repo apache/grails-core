@@ -137,6 +137,7 @@ class ClassPathScanner {
      */
     Set<Class> scan(ClassLoader classLoader, ResourcePatternResolver resourcePatternResolver, Collection<String> packageNames, Closure<Boolean> annotationFilter = { String annotation -> annotation.startsWith('grails.') }) {
         Set<Class> classes = []
+        def visitor = new ClassAnnotationVisitor(classLoader, annotationFilter)
         for (String pkg in packageNames.unique(false)) {
             if (pkg == null) continue
             if (ignoredRootPackages().contains(pkg)) {
@@ -147,13 +148,13 @@ class ClassPathScanner {
                 // try the default package in case of a script without recursing into subpackages
                 log.warn('The application defines a Groovy source using the default package. Please move all Groovy sources into a package.')
                 String pattern = ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + '*.class'
-                scanUsingPattern(resourcePatternResolver, pattern, classLoader, annotationFilter, classes)
+                scanUsingPattern(resourcePatternResolver, pattern, classLoader, visitor, classes)
             }
             else {
                 String pattern = ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX +
                         ClassUtils.convertClassNameToResourcePath(pkg) + Settings.CLASS_RESOURCE_PATTERN
 
-                scanUsingPattern(resourcePatternResolver, pattern, classLoader, annotationFilter, classes)
+                scanUsingPattern(resourcePatternResolver, pattern, classLoader, visitor, classes)
             }
         }
         return classes
@@ -177,10 +178,9 @@ class ClassPathScanner {
         DEFAULT_IGNORED_ROOT_PACKAGES
     }
 
-    private void scanUsingPattern(ResourcePatternResolver resourcePatternResolver, String pattern, ClassLoader classLoader, Closure<Boolean> annotationFilter, Set<Class> classes) {
+    private void scanUsingPattern(ResourcePatternResolver resourcePatternResolver, String pattern, ClassLoader classLoader, ClassAnnotationVisitor visitor, Set<Class> classes) {
         def resources = resourcePatternResolver.getResources(pattern)
 
-        def visitor = new ClassAnnotationVisitor(annotationFilter)
         for (Resource res in resources) {
             // ignore closures / inner classes
             if (!isExcluded(res)) {
@@ -196,12 +196,15 @@ class ClassPathScanner {
 
     private static class ClassAnnotationVisitor extends ClassVisitor {
 
+        private final ClassLoader classLoader
         private final Closure<Boolean> annotationFilter
+        private final Map<String, Boolean> resolvableAnnotations = new HashMap<>()
         String className
         boolean matched
 
-        ClassAnnotationVisitor(Closure<Boolean> annotationFilter) {
+        ClassAnnotationVisitor(ClassLoader classLoader, Closure<Boolean> annotationFilter) {
             super(Opcodes.ASM9)
+            this.classLoader = classLoader
             this.annotationFilter = annotationFilter
         }
 
@@ -213,11 +216,27 @@ class ClassPathScanner {
 
         @Override
         AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-            if (visible && !matched && annotationFilter.call(Type.getType(descriptor).className)) {
-                matched = true
+            if (visible && !matched) {
+                String name = Type.getType(descriptor).className
+                matched = annotationFilter.call(name) && isResolvable(name)
             }
-            // Only the annotation name matters. Leave values and all member visitors to ASM to skip.
+            // Leave annotation values and all member visitors to ASM to skip.
             return null
+        }
+
+        private boolean isResolvable(String name) {
+            Boolean resolvable = resolvableAnnotations.get(name)
+            if (resolvable == null) {
+                // Runtime-visible annotations may come from compile-only dependencies.
+                try {
+                    classLoader.loadClass(name)
+                    resolvable = true
+                } catch (ClassNotFoundException | LinkageError | TypeNotPresentException ignored) {
+                    resolvable = false
+                }
+                resolvableAnnotations.put(name, resolvable)
+            }
+            return resolvable
         }
     }
 
