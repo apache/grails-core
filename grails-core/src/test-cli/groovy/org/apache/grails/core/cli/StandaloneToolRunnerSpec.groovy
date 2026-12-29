@@ -118,6 +118,25 @@ class StandaloneToolRunnerSpec extends Specification {
         'run by the build without the application'    | 'runner-spec-gradle'
         'run with the application'                    | 'runner-spec-application'
         'written with a name of Grails 8'             | 'runner-spec-old'
+        'a standalone tool as well'                   | 'runner-spec-both-kinds'
+    }
+
+    @Unroll
+    def "a command a provider of the deprecated registry contributes as an adapter is run as the tool it adapts: #what"() {
+        when: 'a provider registers adapters, whose targets are registered nowhere'
+        Map result = runWithFactories("${ApplicationCommandProvider.name}=${RunnerSpecAdaptingProvider.name}\n", [], name, *arguments)
+
+        then:
+        result.ended
+        result.exit == exit
+        result.out.readLines() == out
+        result.err.readLines() == err
+
+        where:
+        what                                                          | name                              | arguments        || exit | out                 | err
+        'a standalone tool, given what it declares on its fields'      | 'runner-spec-provided-standalone'  | ['--count', '3'] || 0    | ['ADAPTED count=3'] | []
+        'a standalone tool, held to what it declares'                 | 'runner-spec-provided-standalone'  | ['--nope']       || 2    | []                  | ['| Error runner-spec-provided-standalone: --nope is not one of its options. grails help runner-spec-provided-standalone shows its options']
+        'an application tool, which is not run as a process of its own' | 'runner-spec-provided-application' | []               || 1    | []                  | ['The tool runner-spec-provided-application is not a StandaloneTool, so it is not run as a process of its own. The build of the project runs it: grails run-tool runner-spec-provided-application']
     }
 
     @Unroll
@@ -213,6 +232,34 @@ class StandaloneToolRunnerSpec extends Specification {
         none.err.readLines() == ['Missing the name of the command']
     }
 
+    def "a name that no command has is said with each plugin of Grails 7 on the class path, whose commands are not run"() {
+        given: 'a directory of the class path with the commands of Grails 7, as a plugin compiled for Grails 7 registers them'
+        File plugin = new File(dir, 'registrations')
+        new File(plugin, 'META-INF').mkdirs()
+        new File(plugin, 'META-INF/grails.factories').text = 'grails.dev.commands.ApplicationCommand=example.ReportCommand\n'
+
+        when:
+        Map result = run('runner-spec-no-such-command')
+
+        then:
+        result.ended
+        result.exit == 1
+        result.err.readLines() == ['Command not found for name: runner-spec-no-such-command',
+                                   "${plugin.canonicalPath} has commands of Grails 7, which Grails 10 does not run: use a version of the plugin for Grails 10".toString()]
+    }
+
+    def "the stack trace of what a standalone command threw follows the line that says so when the JVM is started for stack traces"() {
+        when:
+        Map result = runWith(['-Dgrails.full.stacktrace=true'], 'runner-spec-throws')
+        List<String> lines = result.err.readLines()
+
+        then:
+        result.ended
+        result.exit == 1
+        lines[0..1] == ['Command execution error: this command fails on purpose', 'java.lang.IllegalStateException: this command fails on purpose']
+        lines[2].startsWith("\tat ${RunnerSpecThrowsCommand.name}.handle(")
+    }
+
     @Unroll
     def "a name the catalog lists for one tool and another tool gives itself runs the one that gives it itself, and the runner says so: #name"() {
         when: 'two tools without descriptors, one listed by the name the other gives itself'
@@ -273,22 +320,31 @@ class StandaloneToolRunnerSpec extends Specification {
 
     private Map runWith(List<String> jvmArguments, String... arguments) {
         runWithTools([RunnerSpecSucceedsCommand, RunnerSpecReturnsFalseCommand, RunnerSpecThrowsCommand, RunnerSpecGradleCommand, RunnerSpecApplicationCommand,
-                      RunnerSpecOldCommand, RunnerSpecEnvironmentCommand, RunnerSpecDeclaringTool, RunnerSpecBrokenTool], jvmArguments, arguments)
+                      RunnerSpecOldCommand, RunnerSpecEnvironmentCommand, RunnerSpecDeclaringTool, RunnerSpecBrokenTool, RunnerSpecBothKindsTool], jvmArguments, arguments)
     }
 
-    // The tools of the class path are these, which are all made when the registry is. The JVM has a home of its
-    // own: the console of Grails, which a tool can make, keeps its history there, and neither reads nor writes
-    // the one of whoever runs the specification, whose state would then decide what the JVM writes. It is the
-    // Java of this JVM, started with the options the grails command line starts a standalone tool with.
     private Map runWithTools(List<Class> tools, List<String> jvmArguments, String... arguments) {
+        runWithFactories("${GrailsTool.name}=" + tools*.name.join(',') + '\n', jvmArguments, arguments)
+    }
+
+    // The tools of the class path are those the factories register, which are all made when the registry is. The
+    // JVM has a home of its own: the console of Grails, which a tool can make, keeps its history there, and neither
+    // reads nor writes the one of whoever runs the specification, whose state would then decide what the JVM writes.
+    // It is the Java of this JVM, started with the options the grails command line starts a standalone tool with.
+    private Map runWithFactories(String factories, List<String> jvmArguments, String... arguments) {
         File registrations = new File(dir, 'registrations')
         new File(registrations, 'META-INF').mkdirs()
-        new File(registrations, 'META-INF/grails-cli.factories').text = "${GrailsTool.name}=" + tools*.name.join(',') + '\n'
+        new File(registrations, 'META-INF/grails-cli.factories').text = factories
         home.mkdirs()
         List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path]
         command.addAll(JvmOptions.of(Runtime.version().feature()))
         command.addAll(['-cp', registrations.path + File.pathSeparator + System.getProperty('java.class.path'),
                         "-Dbase.dir=${dir.path}".toString(), "-Duser.home=${home.path}".toString()])
+        // the JVM that is started is counted as tested: the build says how (the grails-jacoco convention plugin)
+        String coverage = System.getProperty('grails.test.fork.jacoco')
+        if (coverage) {
+            command.add(coverage.replace('@fork@', UUID.randomUUID().toString()))
+        }
         command.addAll(jvmArguments)
         command.add(StandaloneToolRunner.name)
         command.addAll(arguments.toList())
@@ -469,6 +525,72 @@ class RunnerSpecRunsAsClassGivenTool implements StandaloneTool {
     @Override
     boolean handle(ExecutionContext executionContext) {
         println "RAN=${getClass().simpleName}"
+        true
+    }
+}
+
+class RunnerSpecBothKindsTool implements StandaloneTool, ApplicationTool {
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        println "COMMAND=${name}"
+        true
+    }
+}
+
+// contributes adapters, as the compatibility layer of Grails 8 and 9 did for the commands of Grails 7
+class RunnerSpecAdaptingProvider implements ApplicationCommandProvider {
+
+    @Override
+    void contributeCommands(ClassLoader registryClassLoader, ClassLoader contextClassLoader, ApplicationCommandRegistrar registrar) {
+        registrar.register(new RunnerSpecAdapter('runner-spec-provided-standalone', new RunnerSpecAdaptedStandaloneTool()))
+        registrar.register(new RunnerSpecAdapter('runner-spec-provided-application', new RunnerSpecAdaptedApplicationTool()))
+    }
+}
+
+class RunnerSpecAdapter implements ApplicationCommand, ApplicationCommandTargetAware {
+
+    private final String adaptedName
+    private final GrailsTool adapted
+
+    RunnerSpecAdapter(String adaptedName, GrailsTool adapted) {
+        this.adaptedName = adaptedName
+        this.adapted = adapted
+    }
+
+    @Override
+    String getName() {
+        adaptedName
+    }
+
+    @Override
+    Object getTarget() {
+        adapted
+    }
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        adapted.handle(executionContext)
+    }
+}
+
+class RunnerSpecAdaptedStandaloneTool implements StandaloneTool {
+
+    @ToolOption(names = ['--count'], description = 'How many')
+    int count
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        println "ADAPTED count=${count}"
+        true
+    }
+}
+
+class RunnerSpecAdaptedApplicationTool implements ApplicationTool {
+
+    @Override
+    boolean handle(ExecutionContext executionContext) {
+        println 'ADAPTED APPLICATION TOOL RAN'
         true
     }
 }
