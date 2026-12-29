@@ -103,6 +103,19 @@ import org.gradle.work.DisableCachingByDefault
  * }
  * </pre>
  *
+ * <p>Such a request may also name further {@code headers}, for what answers only a client that sends them, and the
+ * {@code status} it is expected to be answered with, for an error the application answers on purpose. Without a
+ * status, one that is answered with an error fails the trace.</p>
+ *
+ * <pre>
+ * grails {
+ *     nativeMetadata {
+ *         requests = [[method: 'GET', path: '/api/books', headers: [Authorization: 'Bearer a-token']],
+ *                     [method: 'GET', path: '/api/books/0', accept: 'application/json', status: 404]]
+ *     }
+ * }
+ * </pre>
+ *
  * <p>Written to the application's sources rather than to the build directory: what an image was
  * built from should be reviewable, and a trace is only as good as the paths someone thought of.</p>
  *
@@ -113,7 +126,14 @@ import org.gradle.work.DisableCachingByDefault
 abstract class TraceNativeMetadataTask extends DefaultTask {
 
     /** What a request in {@link #getRequests()} may name, so that a misspelt one is not silently left out. */
-    private static final Set<String> REQUEST_KEYS = ['method', 'path', 'contentType', 'body', 'accept'] as Set
+    private static final Set<String> REQUEST_KEYS = ['method', 'path', 'contentType', 'body', 'accept', 'headers', 'status'] as Set
+
+    /** The statuses that name another address to ask, and how many of them in a row are followed. */
+    private static final Set<Integer> REDIRECTS = [301, 302, 303, 307, 308] as Set
+    private static final int MAX_REDIRECTS = 5
+
+    /** The keys that name a header of their own, which {@code headers} may not name as well. */
+    private static final Map<String, String> HEADER_KEYS = [accept: 'Accept', contentType: 'Content-Type']
 
     /** How the agent is asked for, and the only way its output can be merged with what is there. */
     private static final String AGENT = 'native-image-agent'
@@ -151,7 +171,10 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * authenticates worth submitting: the pages that follow it are only reachable once it has been.
      *
      * <p>Its own cookie store rather than the JVM's, so two traces at once cannot share a session
-     * and none of it is global to the daemon.</p>
+     * and none of it is global to the daemon. Redirects are followed by {@link #follow} rather than
+     * by the client itself, so headers named by the build are dropped when a redirect leaves the
+     * origin, the destination after up to {@link #MAX_REDIRECTS} redirects is inspected, and a
+     * redirect past the limit fails the trace.</p>
      *
      * <p>Built for the run and closed when it ends. The client owns a selector thread and an
      * executor, which do not stop being owned when the build does -- so it is closed rather than
@@ -193,7 +216,7 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * @since 9.0
      */
     @Input
-    abstract ListProperty<Map<String, String>> getRequests()
+    abstract ListProperty<Map<String, ?>> getRequests()
 
     @Input
     abstract Property<Integer> getPort()
@@ -240,7 +263,7 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
 
         client = HttpClient.newBuilder()
                 .cookieHandler(new CookieManager())
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(Duration.ofSeconds(10))
                 .build()
 
@@ -252,16 +275,17 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             // the login form, and what the agent records is the login page under the name of the
             // page that was wanted. The session the form establishes is carried by this client.
             forms.get().each { String path -> answered << submit(path) }
-            requests.get().each { Map<String, String> request -> answered << send(request) }
+            requests.get().each { Map<String, ?> request -> answered << send(request) }
             paths.get().each { String path -> answered << ask(path) }
         }
         finally {
-            stop(process)
-            // Closed with the run that needed it. The client owns a selector thread and an executor,
-            // and the daemon outlives the build -- so a client left open is a set of threads left
-            // running, and another set for every later build that traces again.
-            client.close()
-            client = null
+            try {
+                stop(process)
+            }
+            finally {
+                client.close()
+                client = null
+            }
         }
 
         answered.each { Answer answer -> logger.lifecycle('  {}', answer.line) }
@@ -334,16 +358,84 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * started and the rest traced, which for a misspelt key is the whole wait for an answer known before it began.
      */
     private void refuseRequestsThatCannotBeMade() {
-        List<String> refused = requests.get().findAll { Map<String, String> request ->
-            Map declared = request
-            (declared.keySet() - REQUEST_KEYS) || !declared.method || !declared.path
-        }.collect { Map<String, String> request ->
-            "REQUEST ${request} -> a request names its method and path, and may name ${REQUEST_KEYS - ['method', 'path']}".toString()
+        List<String> refused = []
+        requests.get().each { Map<String, ?> request ->
+            String reason = reasonToRefuse(request)
+            if (reason) {
+                refused << "REQUEST ${withoutHeaderValues(request)} -> ${reason}".toString()
+            }
         }
         if (refused) {
             throw new GradleException('grails.nativeMetadata.requests names a request that cannot be made, so the ' +
                     "application was not started:\n  ${refused.join('\n  ')}")
         }
+    }
+
+    /** Why a request cannot be made as it is declared, or null where it can be. */
+    private static String reasonToRefuse(Map<String, ?> request) {
+        if ((request.keySet() - REQUEST_KEYS) || !request.method || !request.path) {
+            return "a request names its method and path, and may name ${REQUEST_KEYS - ['method', 'path']}"
+        }
+        if (request.status != null && !(request.status.toString() ==~ /[2-5]\d\d/)) {
+            return "its status is ${request.status}, which is not one a request is answered with"
+        }
+        if (request.headers == null) {
+            return null
+        }
+        if (!(request.headers instanceof Map)) {
+            return 'its headers are not a map of a name to a value'
+        }
+        Set<String> named = new TreeSet<>(String.CASE_INSENSITIVE_ORDER)
+        ((Map<?, ?>) request.headers).findResult { name, value ->
+            if (!name) {
+                return 'one of its headers has no name'
+            }
+            named.add(name.toString()) ? reasonToRefuseHeader(request, name.toString(), value) :
+                    "it names its header ${name} more than once"
+        }
+    }
+
+    /**
+     * Why a header cannot be sent, asked of the client that would send it: it sets some, such as {@code Host} and
+     * {@code Content-Length}, itself and refuses them from anyone else. The value is not repeated, because the one
+     * that authenticates a request is a secret and what fails a build is printed.
+     */
+    private static String reasonToRefuseHeader(Map<String, ?> request, String name, Object value) {
+        String key = HEADER_KEYS.find { String key, String header -> request[key] && header.equalsIgnoreCase(name) }?.key
+        if (key) {
+            return "it names ${name} both as ${key} and in its headers"
+        }
+        if (value == null) {
+            return "its header ${name} has no value"
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+        try {
+            builder.setHeader(name, '')
+        }
+        catch (IllegalArgumentException ignored) {
+            return "its header ${name} is not one a request can be given: it is either not a header name, or one the " +
+                    'HTTP client sets itself'
+        }
+        try {
+            builder.setHeader(name, value.toString())
+        }
+        catch (IllegalArgumentException ignored) {
+            return "the value of its header ${name} is not one a header can have"
+        }
+        null
+    }
+
+    /**
+     * The request as it is reported: with the names of its headers, but not what they are sent with. A key a request
+     * cannot have is treated the same way, since it may be a misspelt {@code headers}.
+     */
+    private static Map<String, Object> withoutHeaderValues(Map<String, ?> request) {
+        Map<String, Object> reported = [:]
+        request.each { String key, Object value ->
+            boolean printed = key in REQUEST_KEYS && key != 'headers'
+            reported[key] = printed ? value : value instanceof Map ? ((Map<?, ?>) value).keySet() : '...'
+        }
+        reported
     }
 
     /**
@@ -371,12 +463,15 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * wrong thing under the right name, and only saying where it landed tells the two apart.</p>
      */
     private Answer ask(String path) {
-        HttpResponse<String> response = client.send(
-                requestTo(path).GET().build(), HttpResponse.BodyHandlers.ofString())
+        HttpResponse<String> response = follow(requestTo(path).GET().build())
         String asked = uriOf(path).path
         String landed = response.uri().path
         boolean elsewhere = landed != asked
         String where = elsewhere ? "  (landed on ${landed})" : ''
+        if (redirectTarget(response.uri(), response) != null) {
+            return new Answer("GET  ${path} -> ${response.statusCode()}, redirected more than ${MAX_REDIRECTS} times${where}".toString(),
+                    false)
+        }
         new Answer("GET  ${path} -> ${response.statusCode()}${where}".toString(),
                 response.statusCode() < 400, elsewhere)
     }
@@ -386,24 +481,101 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
      * reports where it was answered from as {@link #ask} does: a request that needs a login and has not got one is
      * sent on to the login page, which records that page under the name of this one.
      */
-    private Answer send(Map<String, String> request) {
-        Map declared = request
-        String method = declared.method.toString().toUpperCase(Locale.ROOT)
-        String path = declared.path.toString()
+    private Answer send(Map<String, ?> request) {
+        String method = request.method.toString().toUpperCase(Locale.ROOT)
+        String path = request.path.toString()
         HttpRequest.Builder builder = requestTo(path)
-        if (declared.accept) {
-            builder.setHeader('Accept', declared.accept.toString())
+        if (request.accept) {
+            builder.setHeader('Accept', request.accept.toString())
         }
-        if (declared.contentType) {
-            builder.header('Content-Type', declared.contentType.toString())
+        if (request.contentType) {
+            builder.header('Content-Type', request.contentType.toString())
         }
-        builder.method(method, declared.body == null ? HttpRequest.BodyPublishers.noBody() :
-                HttpRequest.BodyPublishers.ofString(declared.body.toString()))
-        HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        Map<?, ?> headers = (Map<?, ?>) request.headers
+        headers?.each { name, value -> builder.setHeader(name.toString(), value.toString()) }
+        builder.method(method, request.body == null ? HttpRequest.BodyPublishers.noBody() :
+                HttpRequest.BodyPublishers.ofString(request.body.toString()))
+        Collection<String> headerNames = headers ? headers.keySet()*.toString() : Collections.<String>emptyList()
+        HttpResponse<String> response = follow(builder.build(), headerNames)
         String landed = response.uri().path
         boolean elsewhere = landed != uriOf(path).path
         String where = elsewhere ? "  (landed on ${landed})" : ''
-        new Answer("${method} ${path} -> ${response.statusCode()}${where}".toString(), response.statusCode() < 400, elsewhere)
+        int status = response.statusCode()
+        if (redirectTarget(response.uri(), response) != null) {
+            return new Answer("${method} ${path} -> ${status}, redirected more than ${MAX_REDIRECTS} times${where}".toString(),
+                    false)
+        }
+        Integer expected = request.status == null ? null : Integer.valueOf(request.status.toString())
+        boolean recorded = expected == null ? status < 400 : status == expected
+        String instead = expected == null || recorded ? '' : ", where ${expected} was expected"
+        new Answer("${method} ${path} -> ${status}${instead}${where}".toString(), recorded, elsewhere)
+    }
+
+    /**
+     * Sends a request and follows up to {@link #MAX_REDIRECTS} redirects, dropping the headers the build named (and
+     * {@code Authorization}) once a redirect leaves the origin.
+     *
+     * <p>The final request after {@link #MAX_REDIRECTS} hops is sent so its response is inspected rather than returning
+     * the last redirect. When that response is still a redirect, callers detect it with {@link #redirectTarget} and
+     * fail the trace rather than counting the redirect as success.</p>
+     */
+    private HttpResponse<String> follow(HttpRequest first, Collection<String> headers = Collections.emptyList()) {
+        HttpRequest request = first
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        for (int hop = 0; hop < MAX_REDIRECTS; hop++) {
+            URI target = redirectTarget(request.uri(), response)
+            if (target == null) {
+                return response
+            }
+            request = redirected(request, response.statusCode(), target, headers)
+            response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        }
+        response
+    }
+
+    private static HttpRequest redirected(HttpRequest request, int status, URI target, Collection<String> headers) {
+        boolean within = sameOrigin(request.uri(), target)
+        HttpRequest.Builder next = HttpRequest.newBuilder(request) { String name, String value ->
+            within || (!name.equalsIgnoreCase('Authorization') &&
+                    !headers.any { String header -> header.equalsIgnoreCase(name) })
+        }.uri(target)
+        boolean posted = request.method() == 'POST' && status in [301, 302]
+        if (posted || status == 303) {
+            next.method('GET', HttpRequest.BodyPublishers.noBody())
+        }
+        next.build()
+    }
+
+    private static URI redirectTarget(URI from, HttpResponse<String> response) {
+        if (!(response.statusCode() in REDIRECTS)) {
+            return null
+        }
+        String location = response.headers().firstValue('Location').orElse(null)?.trim()
+        if (!location) {
+            return null
+        }
+        URI target = from.resolve(location)
+        canRedirect(from, target) ? target : null
+    }
+
+    private static boolean canRedirect(URI from, URI to) {
+        String scheme = to.scheme
+        to.host != null && scheme != null && (scheme.equalsIgnoreCase('https') ||
+                (scheme.equalsIgnoreCase('http') && from.scheme?.equalsIgnoreCase('http')))
+    }
+
+    private static boolean sameOrigin(URI from, URI to) {
+        from.scheme?.equalsIgnoreCase(to.scheme) &&
+                from.host != null && from.host.equalsIgnoreCase(to.host) &&
+                effectivePort(from) == effectivePort(to) &&
+                from.rawUserInfo == to.rawUserInfo
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.port != -1) {
+            return uri.port
+        }
+        'https'.equalsIgnoreCase(uri.scheme) ? 443 : 'http'.equalsIgnoreCase(uri.scheme) ? 80 : -1
     }
 
     /**
@@ -435,8 +607,10 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             }
         }
 
-        HttpResponse<String> page = client.send(
-                requestTo(path).GET().build(), HttpResponse.BodyHandlers.ofString())
+        HttpResponse<String> page = follow(requestTo(path).GET().build())
+        if (redirectTarget(page.uri(), page) != null) {
+            return new Answer("FORM ${path} -> ${page.statusCode()}, redirected more than ${MAX_REDIRECTS} times asking for the page".toString(), false)
+        }
         if (page.statusCode() >= 400) {
             return new Answer("FORM ${path} -> ${page.statusCode()} asking for the page".toString(), false)
         }
@@ -495,16 +669,19 @@ abstract class TraceNativeMetadataTask extends DefaultTask {
             "${URLEncoder.encode(name, 'UTF-8')}=${URLEncoder.encode(value, 'UTF-8')}"
         }.join('&')
 
-        HttpResponse<String> posted = client.send(
+        HttpResponse<String> posted = follow(
                 requestTo(target)
                         .header('Content-Type', 'application/x-www-form-urlencoded')
                         .POST(HttpRequest.BodyPublishers.ofString(encoded))
-                        .build(),
-                HttpResponse.BodyHandlers.ofString())
+                        .build())
         // Which form was submitted is said out loud. A page can carry more than one -- a layout's
         // search or sign-out beside the one that was meant -- and submitting the wrong one records
         // nothing of the binding it was listed for while reporting that it did.
         String which = describeChoice(markups, markup, named)
+        if (redirectTarget(posted.uri(), posted) != null) {
+            return new Answer("POST ${target} -> ${posted.statusCode()}, redirected more than ${MAX_REDIRECTS} times  " +
+                    "(${fields.size()} fields, from ${path}${which})".toString(), false)
+        }
         new Answer("POST ${target} -> ${posted.statusCode()}  " +
                 "(${fields.size()} fields, from ${path}${which})".toString(),
                 posted.statusCode() < 400)

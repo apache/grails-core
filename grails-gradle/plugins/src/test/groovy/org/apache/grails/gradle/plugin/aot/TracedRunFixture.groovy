@@ -185,6 +185,87 @@ class TracedRunFixture {
                 status = 500
                 response = 'no'
             }
+            else if (path == '/missing') {
+                if (exchange.requestHeaders.getFirst('X-Api-Key') != null) {
+                    requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
+                }
+                status = 404
+                response = '{"error":"no such book"}'
+            }
+            else if (path == '/token') {
+                status = exchange.requestHeaders.getFirst('Authorization') == 'Bearer a-token' ? 200 : 401
+            }
+            else if (path == '/cover') {
+                status = exchange.requestHeaders.getFirst('Range') == 'bytes=0-9' ? 206 : 200
+            }
+            else if (path in ['/nearby', '/elsewhere']) {
+                // The other name of this machine is another origin
+                String origin = path == '/nearby' ? '' : "http://127.0.0.1:${port}"
+                exchange.responseHeaders.add('Location', "${origin}/arrived")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path ==~ /\/redirect\/(301|302|303|307|308)\/(nearby|elsewhere)/) {
+                String[] parts = path.substring('/redirect/'.length()).split('/', 2)
+                int code = Integer.parseInt(parts[0])
+                String origin = parts[1] == 'nearby' ? '' : "http://127.0.0.1:${port}"
+                exchange.responseHeaders.add('Location', "${origin}/arrived")
+                exchange.sendResponseHeaders(code, -1)
+                exchange.close()
+                return
+            }
+            else if (path ==~ /\/hop\/\d+\/.+/) {
+                String[] parts = path.substring('/hop/'.length()).split('/', 2)
+                int remaining = Integer.parseInt(parts[0])
+                String next = remaining > 1 ? "/hop/${remaining - 1}/${parts[1]}" : "/${parts[1]}"
+                requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
+                exchange.responseHeaders.add('Location', next)
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path ==~ /\/elsewhere-hop\/\d+\/.+/) {
+                String[] parts = path.substring('/elsewhere-hop/'.length()).split('/', 2)
+                int remaining = Integer.parseInt(parts[0])
+                String next = remaining > 0 ? "/hop/${remaining}/${parts[1]}" : "/${parts[1]}"
+                exchange.responseHeaders.add('Location', "http://127.0.0.1:${port}${next}")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/elsewhere-bounce') {
+                exchange.responseHeaders.add('Location', "http://127.0.0.1:${port}/bounce-back")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/bounce-back') {
+                exchange.responseHeaders.add('Location', "http://localhost:${port}/arrived")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/elsewhere-loop') {
+                exchange.responseHeaders.add('Location', "http://127.0.0.1:${port}/loop")
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/loop') {
+                exchange.responseHeaders.add('Location', '/loop')
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/redirect-without-location') {
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
+            }
+            else if (path == '/arrived') {
+                requested << "KEY ${exchange.requestHeaders.getFirst('X-Api-Key')}\n"
+            }
             else if (path == '/create') {
                 response = TWO_FORMS
             }
@@ -233,6 +314,12 @@ class TracedRunFixture {
             else if (path == '/save' && behaviour == 'save-fails') {
                 status = 500
                 response = 'no'
+            }
+            else if (path == '/save' && behaviour == 'save-loops') {
+                exchange.responseHeaders.add('Location', '/loop')
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+                return
             }
 
             byte[] bytes = response.bytes

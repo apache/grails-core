@@ -682,6 +682,327 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \$p
             request << [[path: '/book/search'], [method: 'QUERY'], [method: 'QUERY', path: '/book/search', bodyy: '{}']]
     }
 
+    void 'a request is made with the headers it names'() {
+        given: 'one that answers 401 without the header, and one that answers 200 rather than 206'
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: '/token', headers: [Authorization: "Bearer ${'a-token'}"]],
+                               [method: 'GET', path: '/cover', headers: [Range: 'bytes=0-9'], status: 206]])
+
+        when:
+            task.trace()
+
+        then:
+            noExceptionThrown()
+            requested.containsAll(['GET /token', 'GET /cover'])
+    }
+
+    void 'a trace that #outcome leaves no client of its own running in the daemon'() {
+        given:
+            TraceNativeMetadataTask task = task([path], [])
+            Set<Thread> before = clientThreads()
+
+        when:
+            try {
+                task.trace()
+            }
+            catch (GradleException ignored) {
+                assert path == '/broken'
+            }
+
+        then:
+            requested.contains("GET ${path}".toString())
+            (clientThreads() - before).empty
+
+        where:
+            path      | outcome
+            '/'       | 'succeeds'
+            '/broken' | 'fails'
+    }
+
+    /** The thread each open HTTP client has. */
+    private static Set<Thread> clientThreads() {
+        Thread.allStackTraces.keySet().findAll { it.name ==~ /HttpClient-\d+-SelectorManager/ }
+    }
+
+    void 'the headers a request names follow a redirect #where'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: method, path: path, headers: ['x-api-key': 's3cret'], status: 200]])
+
+        when:
+            task.trace()
+
+        then:
+            requested.containsAll(["${method} ${path}".toString(), 'GET /arrived', arrived])
+            arrived != 'KEY null' || !requested.contains('KEY s3cret')
+
+        where:
+            method | path                | arrived      | where
+            'GET'  | '/nearby'           | 'KEY s3cret' | 'within the application'
+            'POST' | '/nearby'           | 'KEY s3cret' | 'within the application after a post'
+            'GET'  | '/elsewhere'        | 'KEY null'   | 'but not out of it'
+            'GET'  | '/elsewhere-bounce' | 'KEY null'   | 'and stay dropped if redirected back'
+    }
+
+    void 'a redirect preserves or converts the method and body according to its status (#code #where)'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'POST', path: "/redirect/${code}/${where}".toString(),
+                                contentType: 'application/json', body: '{"title":"Grails"}',
+                                headers: ['x-api-key': 's3cret'], status: 200]])
+
+        when:
+            task.trace()
+
+        then:
+            requested.contains(arrivedRequest)
+            requested.contains(arrivedKey)
+
+        where:
+            code | where       | arrivedRequest                     | arrivedKey
+            302  | 'nearby'    | 'GET /arrived'                     | 'KEY s3cret'
+            303  | 'nearby'    | 'GET /arrived'                     | 'KEY s3cret'
+            307  | 'nearby'    | 'POST /arrived {"title":"Grails"}' | 'KEY s3cret'
+            308  | 'nearby'    | 'POST /arrived {"title":"Grails"}' | 'KEY s3cret'
+            307  | 'elsewhere' | 'POST /arrived {"title":"Grails"}' | 'KEY null'
+    }
+
+    void 'five same-origin redirects to a 200 succeed and carry custom headers on every hop (#label)'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            Map<String, Object> request = [method: 'GET', path: '/hop/5/arrived']
+            if (headers) {
+                request.headers = headers
+            }
+            task.requests.set([request])
+
+        when:
+            task.trace()
+
+        then:
+            noExceptionThrown()
+            requested.containsAll(['GET /hop/5/arrived', 'GET /hop/4/arrived', 'GET /hop/3/arrived',
+                                   'GET /hop/2/arrived', 'GET /hop/1/arrived', 'GET /arrived'])
+            requested.count(expectedKey) == 6
+
+        where:
+            label             | headers                   | expectedKey
+            'with headers'    | ['x-api-key': 's3cret']   | 'KEY s3cret'
+            'without headers' | null                      | 'KEY null'
+    }
+
+    void 'five same-origin redirects to a 404 fail when no status is configured (#label)'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            Map<String, Object> request = [method: 'GET', path: '/hop/5/missing']
+            if (headers) {
+                request.headers = headers
+            }
+            task.requests.set([request])
+
+        when:
+            task.trace()
+
+        then: 'the final destination is requested and its 404 fails the trace rather than returning the fifth 302'
+            GradleException e = thrown()
+            e.message.contains('GET /hop/5/missing -> 404  (landed on /missing)')
+            requested.contains('GET /missing')
+            !headers || requested.count('KEY s3cret') == 6
+
+        where:
+            label             | headers
+            'with headers'    | ['x-api-key': 's3cret']
+            'without headers' | null
+    }
+
+    void 'five same-origin redirects to an expected 404 succeed when status matches'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: '/hop/5/missing',
+                                headers: ['x-api-key': 's3cret'], status: 404]])
+
+        when:
+            task.trace()
+
+        then:
+            noExceptionThrown()
+            requested.contains('GET /missing')
+            requested.count('KEY s3cret') == 6
+    }
+
+    void 'five redirects crossing origins succeed and drop custom headers after leaving the origin'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: '/elsewhere-hop/4/arrived',
+                                headers: ['x-api-key': 's3cret']]])
+
+        when:
+            task.trace()
+
+        then:
+            noExceptionThrown()
+            requested.contains('GET /arrived')
+            !requested.contains('KEY s3cret')
+            requested.count('KEY null') == 5
+    }
+
+    void 'more than five redirects or a redirect loop fail explicitly (#label)'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            Map<String, Object> request = [method: 'GET', path: path]
+            if (headers) {
+                request.headers = headers
+            }
+            if (expectedStatus != null) {
+                request.status = expectedStatus
+            }
+            task.requests.set([request])
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains("GET ${path} -> 302, redirected more than 5 times")
+            !requested.contains('GET /arrived')
+
+        where:
+            label                                      | path                       | headers                 | expectedStatus
+            'six hops with headers'                    | '/hop/6/arrived'           | ['x-api-key': 's3cret'] | null
+            'six hops without headers'                 | '/hop/6/arrived'           | null                    | null
+            'six hops with headers and status 302'     | '/hop/6/arrived'           | ['x-api-key': 's3cret'] | 302
+            'redirect loop with headers'               | '/loop'                    | ['x-api-key': 's3cret'] | null
+            'redirect loop without headers'            | '/loop'                    | null                    | null
+            'six hops across origins with headers'     | '/elsewhere-hop/5/arrived' | ['x-api-key': 's3cret'] | null
+            'redirect loop across origins with header' | '/elsewhere-loop'          | ['x-api-key': 's3cret'] | null
+    }
+
+    void 'a path in a redirect loop fails explicitly'() {
+        given:
+            TraceNativeMetadataTask task = task(['/loop'], [])
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains('GET  /loop -> 302, redirected more than 5 times')
+    }
+
+    void 'a form whose page or submission loops in redirects fails explicitly'() {
+        given:
+            TraceNativeMetadataTask task = task([], [form], behaviour)
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains(expectedMessage)
+
+        where:
+            form      | behaviour    | expectedMessage
+            '/loop'   | 'ok'         | 'FORM /loop -> 302, redirected more than 5 times asking for the page'
+            '/create' | 'save-loops' | 'POST /save -> 302, redirected more than 5 times'
+    }
+
+    void 'a 302 without a Location header is not followed and is checked as the final status'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: '/redirect-without-location',
+                                headers: ['x-api-key': 's3cret'], status: 302]])
+
+        when:
+            task.trace()
+
+        then:
+            noExceptionThrown()
+            requested.count('GET /redirect-without-location') == 1
+    }
+
+    void 'an Accept header given with the others replaces the one a request is made with'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'QUERY', path: '/book/search',
+                                headers: [accept: 'application/hal+json', 'content-type': 'application/xml'], body: '<book/>']])
+
+        when:
+            task.trace()
+
+        then:
+            requested.contains('HEADERS application/xml application/hal+json')
+    }
+
+    void 'a request answered with the error it names is traced'() {
+        given:
+            TraceNativeMetadataTask task = task(['/after'], [])
+            task.requests.set([[method: 'GET', path: '/missing', status: status]])
+
+        when:
+            task.trace()
+
+        then:
+            requested.containsAll(['GET /missing', 'GET /after'])
+
+        where:
+            status << [404, '404']
+    }
+
+    void 'a request answered with another status than the one it names fails the trace'() {
+        given:
+            TraceNativeMetadataTask task = task([], [])
+            task.requests.set([[method: 'GET', path: path, status: 404]])
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains("GET ${path} -> ${answered}, where 404 was expected")
+
+        where: 'a success is as much another status as another error is'
+            path      | answered
+            '/served' | 200
+            '/broken' | 500
+    }
+
+    void 'a request whose headers or status cannot be used is refused before the application is started'() {
+        given:
+            TraceNativeMetadataTask task = task(['/'], [])
+            task.requests.set([[method: 'GET', path: '/token'] + declared])
+
+        when:
+            task.trace()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains('GET')
+            e.message.contains(reason)
+
+        and: 'without printing what a header was to be sent with'
+            !e.message.contains('s3cret')
+
+        and:
+            requested.isEmpty()
+            !new File(task.temporaryDir, 'trace.log').exists()
+
+        where:
+            declared                                                              | reason
+            [headers: [Host: 's3cret']]                                           | 'its header Host is not one a request can be given'
+            [headers: ['Content-Length': '1']]                                    | 'its header Content-Length is not one a request can be given'
+            [headers: ['Not a name': 's3cret']]                                   | 'its header Not a name is not one a request can be given'
+            [headers: [Authorization: 's3cret\n']]                                | 'the value of its header Authorization is not one'
+            [headers: [Authorization: null]]                                      | 'its header Authorization has no value'
+            [headers: [(null): 's3cret']]                                         | 'one of its headers has no name'
+            [headers: [Range: 's3cret', range: 's3cret']]                         | 'it names its header range more than once'
+            [headers: 'Authorization: s3cret']                                    | 'its headers are not a map'
+            [headers: [ACCEPT: 'text/plain'], accept: 'text/html']                | 'it names ACCEPT both as accept and in its headers'
+            [headers: ['Content-Type': 'text/plain'], contentType: 'text/html']   | 'it names Content-Type both as contentType and in its headers'
+            [header: [Authorization: 's3cret']]                                   | 'header:[Authorization]'
+            [status: 'not found']                                                 | 'its status is not found'
+            [status: 99]                                                          | 'its status is 99'
+    }
+
     void 'the cookie handler the build had is put back after a trace'() {
         given: 'a daemon outlives the build, so what this sets is handed to every task after it'
             CookieHandler inherited = new CookieManager()
