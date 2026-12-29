@@ -41,7 +41,9 @@ Find the Grails version the application is on, the `grailsVersion` in its `gradl
 
 Each change is listed under the release that first carried it. A change that adds a configuration setting names the setting and its default. Where there is a way to keep the previous result, the entry gives it.
 
-No Grails 10 release has changed anything after 10.0.0 yet.
+### 10.0.0
+
+- **`g:link` and `LinkGenerator` static dispatch**: `g:link` invokes `createLink` statically on `ApplicationTagLib` (subclass overrides continue to work; runtime `ApplicationTagLib.metaClass.createLink` replacement no longer intercepts `g:link`). Cached link generation resolves `ident()` from declared class methods rather than runtime metaclass overrides; declare `ident()` on the class or pass an explicit `id` attribute instead.
 
 ## Primary Sources
 

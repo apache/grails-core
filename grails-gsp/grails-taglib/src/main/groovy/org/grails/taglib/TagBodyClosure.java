@@ -101,7 +101,14 @@ public class TagBodyClosure extends Closure {
         }
 
         StreamCharBuffer.ContentMark mark = buffer.markContent();
-        Object bodyResult = executeInBinding(null, false);
+        Object bodyResult;
+        try {
+            bodyResult = executeInBinding(null, false);
+        }
+        catch (Throwable t) {
+            buffer.truncateTo(mark);
+            throw t;
+        }
         // A body that writes nothing can return its output instead, as in link(action: 'show') { 'Show' }
         if (bodyResult != null && !(bodyResult instanceof Writer) && !buffer.hasContentSince(mark)) {
             TagOutput.writeResult(out, bodyResult);

@@ -294,6 +294,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     int readerCount = 0;
     boolean hasReaders = false;
     int bufferChangesCounter = 0;
+    private int resetCounter = 0;
 
     boolean notifyParentBuffersEnabled = true;
     boolean subBuffersEnabled = true;
@@ -351,6 +352,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      * @param resetChunkSize
      */
     public final void reset(boolean resetChunkSize) {
+        resetCounter++;
         markBufferChanged();
         firstChunk = null;
         lastChunk = null;
@@ -919,13 +921,59 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     /**
      * Marks the end of the content appended so far, for {@link #hasContentSince} to tell whether any was
-     * appended after it. The buffer must not be connected to another writer, as that empties it.
+     * appended after it, and for {@link #truncateTo} to discard content appended after it. The buffer must
+     * not be connected to another writer, as that empties it.
      *
      * @return the mark
      * @since 10.0
      */
     public ContentMark markContent() {
-        return new ContentMark(lastChunk, totalCharsInList + allocBuffer.charsUsed());
+        return new ContentMark(
+                lastChunk,
+                totalCharsInList + allocBuffer.charsUsed(),
+                totalCharsInList,
+                allocBuffer,
+                allocBuffer.used,
+                allocBuffer.chunkStart,
+                allocBuffer.encodingState,
+                allocBuffer.nextEncoders,
+                resetCounter);
+    }
+
+    /**
+     * Discards all content appended to this buffer since {@code mark} was taken. Does nothing if the buffer
+     * has been connected to another writer, reset, or read since the mark was taken.
+     *
+     * @param mark a mark taken from this buffer
+     * @since 10.0
+     */
+    public void truncateTo(ContentMark mark) {
+        if (mark == null || isConnectedMode() || hasReaders || mark.resetCounter != resetCounter) {
+            return;
+        }
+        AbstractChunk dropped = mark.lastChunk != null ? mark.lastChunk.next : firstChunk;
+        while (dropped != null) {
+            if (dropped instanceof StreamCharBufferSubChunk subChunk && dynamicChunkMap != null) {
+                dynamicChunkMap.remove(subChunk.getSourceBuffer().bufferKey);
+            }
+            dropped = dropped.next;
+        }
+        if (mark.lastChunk != null) {
+            mark.lastChunk.next = null;
+        }
+        else {
+            firstChunk = null;
+        }
+        lastChunk = mark.lastChunk;
+        totalCharsInList = mark.totalCharsInList;
+        totalCharsInDynamicChunks = -1;
+        sizeAtLeast = -1;
+        allocBuffer = mark.allocBuffer;
+        allocBuffer.used = mark.allocUsed;
+        allocBuffer.chunkStart = mark.allocChunkStart;
+        allocBuffer.encodingState = mark.allocEncodingState;
+        allocBuffer.nextEncoders = mark.allocNextEncoders;
+        markBufferChanged();
     }
 
     /**
@@ -958,10 +1006,27 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     public static final class ContentMark {
         private final AbstractChunk lastChunk;
         private final int charCount;
+        private final int totalCharsInList;
+        private final AllocatedBuffer allocBuffer;
+        private final int allocUsed;
+        private final int allocChunkStart;
+        private final EncodingState allocEncodingState;
+        private final EncodingState allocNextEncoders;
+        private final int resetCounter;
 
-        private ContentMark(AbstractChunk lastChunk, int charCount) {
+        private ContentMark(AbstractChunk lastChunk, int charCount, int totalCharsInList,
+                            AllocatedBuffer allocBuffer, int allocUsed, int allocChunkStart,
+                            EncodingState allocEncodingState, EncodingState allocNextEncoders,
+                            int resetCounter) {
             this.lastChunk = lastChunk;
             this.charCount = charCount;
+            this.totalCharsInList = totalCharsInList;
+            this.allocBuffer = allocBuffer;
+            this.allocUsed = allocUsed;
+            this.allocChunkStart = allocChunkStart;
+            this.allocEncodingState = allocEncodingState;
+            this.allocNextEncoders = allocNextEncoders;
+            this.resetCounter = resetCounter;
         }
     }
 

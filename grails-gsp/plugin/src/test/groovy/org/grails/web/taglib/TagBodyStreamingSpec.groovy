@@ -25,6 +25,7 @@ import grails.artefact.Artefact
 import grails.testing.web.UrlMappingsUnitTest
 import org.grails.plugins.web.taglib.ApplicationTagLib
 import org.grails.plugins.web.taglib.FormTagLib
+import org.grails.taglib.TagOutput
 import org.grails.taglib.encoder.OutputEncodingStack
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
@@ -161,6 +162,19 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         null                                        || ''
     }
 
+    void 'a buffered tag body that writes before throwing discards its partial output when caught'() {
+        given:
+        String longPrefix = 'p' * 2000
+
+        expect: 'a caller tag that catches around the whole tag sees only its fallback'
+        applyTemplate('<b:capture><b:catchFallback><g:link controller="book" action="list">prefix<b:fail/></g:link></b:catchFallback></b:capture>') == 'fallback'
+
+        and: 'a caller catching around a streamed body sees no partial body output written before the exception'
+        applyTemplate('<b:capture><b:catchBody>prefix<b:fail/></b:catchBody></b:capture>') == 'fallback'
+        applyTemplate('<b:capture>before|<b:catchBody>${longPrefix}<g:link controller="book" action="list">nested</g:link><b:fail/></b:catchBody>|after</b:capture>', [longPrefix: longPrefix]) == 'before|fallback|after'
+        applyTemplate('<b:capture><% try { %><g:link controller="book" action="list">prefix<b:fail/></g:link><% } catch (RuntimeException ignored) { %>fallback<% } %></b:capture>') == '<a href="/book/list">fallback'
+    }
+
     private static List<String> targets(String output) {
         output.findAll(/#\d+/)
     }
@@ -173,6 +187,28 @@ class BodyStreamingTagLib {
 
     Closure capture = { attrs, body ->
         out << body()
+    }
+
+    Closure catchFallback = { attrs, body ->
+        try {
+            out << body()
+        }
+        catch (RuntimeException ignored) {
+            out << 'fallback'
+        }
+    }
+
+    Closure catchBody = { attrs, body ->
+        try {
+            TagOutput.writeBody(out, body)
+        }
+        catch (RuntimeException ignored) {
+            out << 'fallback'
+        }
+    }
+
+    Closure fail = { attrs ->
+        throw new IllegalStateException('boom')
     }
 
     Closure target = { attrs ->
