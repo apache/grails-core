@@ -53,6 +53,12 @@ public class GrailsFlashScope implements FlashScope {
 
     private final boolean registerWithSession;
 
+    /**
+     * Whether a caller may hold a reference through which it can still write to {@link #current}.
+     * Not serialized, as nothing refers to the map of a flash scope that was just deserialized.
+     */
+    private transient boolean currentExposed;
+
     public GrailsFlashScope() {
         this(true);
     }
@@ -65,14 +71,21 @@ public class GrailsFlashScope implements FlashScope {
         current.clear();
         // Nearly every request has nothing flashed, and then there is nothing to carry over
         if (next.isEmpty()) {
+            // The map can only be reused where the previous request has no way left to write to it
+            if (currentExposed) {
+                currentExposed = false;
+                current = new ConcurrentHashMap();
+            }
             return;
         }
+        currentExposed = false;
         current = new ConcurrentHashMap(next);
         next.clear();
         reassociateObjectsWithErrors(current);
     }
 
     public Map getNow() {
+        currentExposed = true;
         return current;
     }
 
@@ -141,7 +154,11 @@ public class GrailsFlashScope implements FlashScope {
 
     public Set<Map.Entry<String, Object>> entrySet() {
         Set entrySet = new HashSet();
-        entrySet.addAll(current.entrySet());
+        if (!current.isEmpty()) {
+            // The set is a copy, but Map.Entry.setValue writes through to the map
+            currentExposed = true;
+            entrySet.addAll(current.entrySet());
+        }
         entrySet.addAll(next.entrySet());
         return entrySet;
     }
