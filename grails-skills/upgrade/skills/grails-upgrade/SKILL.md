@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development. Read the upgrade guide of the target version for the changes that apply to the application.
 
 Verify these before touching application code:
 
@@ -99,6 +99,12 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
   ```
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
+
+## Hibernate 7 Query Event Listeners
+
+- Review `PreQueryEvent` and `PostQueryEvent` listeners for HQL operations such as `executeQuery`, `count`, `list` and `executeUpdate`. Both events now carry the query that runs. In Grails 9, each event carried a separate query.
+- Check pagination in existing `PreQueryEvent` listeners. With two matching books, `event.query.max(1)` now makes `Book.executeQuery('from Book b order by b.title')` return only the first book. Explicit `max` and `offset` arguments to `executeQuery` take precedence over the corresponding listener settings.
+- Remove pagination calls from listeners that only observe queries. For intentional limits, test the returned rows with and without explicit pagination.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 

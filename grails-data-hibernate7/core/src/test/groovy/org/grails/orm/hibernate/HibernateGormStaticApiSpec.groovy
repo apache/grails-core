@@ -23,6 +23,7 @@ package org.grails.orm.hibernate
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import grails.gorm.annotation.Entity
 import grails.gorm.tests.entities.Club
+import org.apache.grails.data.testing.tck.domains.Book
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.query.event.AbstractQueryEvent
 import org.grails.datastore.mapping.query.event.PostQueryEvent
@@ -35,7 +36,7 @@ import org.springframework.context.ApplicationListener
 class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(HibernateGormStaticApiEntity, HibernateGormStaticApiMappedPropertyEntity, Club, HibernateGormStaticApiMultiTenantEntity)
+        manager.registerDomainClasses(HibernateGormStaticApiEntity, HibernateGormStaticApiMappedPropertyEntity, Book, Club, HibernateGormStaticApiMultiTenantEntity)
     }
 
     void "Test that HibernateGormStaticApi uses the shared template from the datastore"() {
@@ -673,6 +674,32 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         'count'         | [1L]      | { HibernateGormStaticApiEntity.count() }
         'list'          | []        | { HibernateGormStaticApiEntity.list(offset: 1) }
         'executeUpdate' | [1]       | { HibernateGormStaticApiEntity.executeUpdate("update HibernateGormStaticApiEntity set name = 'test2'") }
+    }
+
+    void "executeQuery applies a PreQueryEvent listener's limit unless the caller supplies max"() {
+        given:
+        new Book(title: 'Emma', author: 'Jane Austen').save(failOnError: true)
+        new Book(title: 'Persuasion', author: 'Jane Austen').save(flush: true, failOnError: true)
+        String hql = 'from Book b order by b.title'
+        boolean listening = true
+
+        expect:
+        Book.executeQuery(hql)*.title == ['Emma', 'Persuasion']
+
+        when:
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof PreQueryEvent && event.query.entity.javaClass == Book) {
+                event.query.max(1)
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        then:
+        Book.executeQuery(hql)*.title == ['Emma']
+        Book.executeQuery(hql, [:], [offset: 1])*.title == ['Persuasion']
+        Book.executeQuery(hql, [:], [max: 2])*.title == ['Emma', 'Persuasion']
+
+        cleanup:
+        listening = false
     }
 
     void "Test findAll with positional parameters"() {
