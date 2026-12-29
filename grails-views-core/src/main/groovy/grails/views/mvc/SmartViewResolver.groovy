@@ -25,6 +25,7 @@ import jakarta.servlet.http.HttpServletResponse
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
+import com.github.benmanes.caffeine.cache.Weigher
 
 import org.springframework.beans.BeanUtils
 import org.springframework.beans.factory.annotation.Autowired
@@ -55,6 +56,14 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     public static final String OBJECT_TEMPLATE_NAME = '/object/_object'
 
+    private static final String[] NO_QUALIFIERS = new String[0]
+
+    /**
+     * The most characters the lookups that found no template keep, as a request gives parts of what is looked up, such
+     * as the version it accepts.
+     */
+    private static final long MAX_MISSING_VIEW_CHARACTERS = 128 * 1024
+
     ResolvableGroovyTemplateEngine templateEngine
 
     Class<? extends GenericGroovyTemplateView> viewClass = GenericGroovyTemplateView
@@ -74,6 +83,15 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     private Cache<String, GenericGroovyTemplateView> viewCache  = Caffeine.newBuilder()
             .maximumSize(150)
+            .build()
+
+    /**
+     * The lookups that found no template, each by URL, language and qualifiers, which decide what the engine finds. They
+     * are apart from the views that were found, so that they do not evict them.
+     */
+    private final Cache<List<String>, Boolean> missingViews = Caffeine.newBuilder()
+            .maximumWeight(MAX_MISSING_VIEW_CHARACTERS)
+            .weigher(new MissingViewWeigher())
             .build()
 
     private GenericGroovyTemplateView getViewCacheWithDefault(String key) {
@@ -112,10 +130,7 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
         View v = viewCache.getIfPresent(url)
         if (v == null) {
-            def template = resolveTemplate(url, locale)
-            if (template != null) {
-                return getViewCacheWithDefault(url)
-            }
+            return findView(url, locale, NO_QUALIFIERS)
         }
         return v
     }
@@ -124,15 +139,49 @@ class SmartViewResolver implements GrailsConfigurationAware {
         String url = "${viewName}${suffix}"
         View v = viewCache.getIfPresent(url)
         if (v == null) {
-
-            def locale = localeResolver?.resolveLocale(request) ?: request.locale
-            List qualifiers = buildQualifiers(request, response)
-            def template = resolveTemplate(url, locale, qualifiers as String[])
-            if (template != null) {
-                return getViewCacheWithDefault(url)
+            Locale locale = localeResolver != null ? localeResolver.resolveLocale(request) : null
+            if (locale == null) {
+                locale = request.locale
             }
+            return findView(url, locale, toNames(buildQualifiers(request, response)))
         }
         return v
+    }
+
+    /**
+     * The view of a URL that is not among the views found so far. Where the engine caches templates and does not reload
+     * them, a lookup that found none is not repeated.
+     */
+    private View findView(String url, Locale locale, String[] qualifiers) {
+        List<String> lookup = null
+        if (templateEngine.shouldCache && !templateEngine.enableReloading) {
+            lookup = new ArrayList<String>(qualifiers.length + 2)
+            lookup.add(url)
+            lookup.add(locale != null ? locale.language : Locale.ENGLISH.language)
+            Collections.addAll(lookup, qualifiers)
+            if (missingViews.getIfPresent(lookup) != null) {
+                return null
+            }
+        }
+        if (resolveTemplate(url, locale, qualifiers) != null) {
+            return getViewCacheWithDefault(url)
+        }
+        if (lookup != null) {
+            missingViews.put(lookup, Boolean.TRUE)
+        }
+        return null
+    }
+
+    private static String[] toNames(List qualifiers) {
+        if (qualifiers.isEmpty()) {
+            return NO_QUALIFIERS
+        }
+        String[] names = new String[qualifiers.size()]
+        int i = 0
+        for (Object qualifier : qualifiers) {
+            names[i++] = qualifier?.toString()
+        }
+        return names
     }
 
     View resolveView(Class type, HttpServletRequest request, HttpServletResponse response) {
@@ -151,11 +200,21 @@ class SmartViewResolver implements GrailsConfigurationAware {
         return v != null ? v : objectView
     }
 
+    /**
+     * The qualifiers that scope the view of a request: the extension of the response's MIME type and the version the
+     * request accepts.
+     *
+     * @return the qualifiers, an unmodifiable empty list where there are none
+     */
     protected List buildQualifiers(HttpServletRequest request, HttpServletResponse response) {
-        def qualifiers = []
-        def version = request.getHeader(HttpHeaders.ACCEPT_VERSION)
+        String version = request.getHeader(HttpHeaders.ACCEPT_VERSION)
         MimeType mimeType = response.getMimeType()
-        if (mimeType != null && mimeType != MimeType.ALL) {
+        boolean hasMimeType = mimeType != null && mimeType != MimeType.ALL
+        if (!hasMimeType && version == null) {
+            return Collections.emptyList()
+        }
+        List<String> qualifiers = new ArrayList<String>(2)
+        if (hasMimeType) {
             qualifiers.add(mimeType.extension)
         }
         if (version != null) {
@@ -178,5 +237,19 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     void setTemplateResolver(TemplateResolver templateResolver) {
         templateEngine.setTemplateResolver(templateResolver)
+        missingViews.invalidateAll()
+    }
+
+    @CompileStatic
+    private static final class MissingViewWeigher implements Weigher<List<String>, Boolean> {
+
+        @Override
+        int weigh(List<String> lookup, Boolean missing) {
+            int characters = 0
+            for (String part : lookup) {
+                characters += part != null ? part.length() : 0
+            }
+            return characters
+        }
     }
 }

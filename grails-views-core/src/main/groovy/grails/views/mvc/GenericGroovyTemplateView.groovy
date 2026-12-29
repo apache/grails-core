@@ -67,7 +67,7 @@ class GenericGroovyTemplateView extends AbstractUrlBasedView {
     @Override
     protected void renderMergedOutputModel(Map<String, Object> map, HttpServletRequest httpServletRequest, HttpServletResponse httpServletResponse) throws Exception {
         def locale = localeResolver?.resolveLocale(httpServletRequest) ?: Locale.ENGLISH
-        def qualifiers = []
+        List<String> qualifiers = new ArrayList<String>(2)
         def v = httpServletRequest.getHeader(HttpHeaders.ACCEPT_VERSION)
         MimeType mimeType = GrailsWebRequest.lookup(httpServletRequest) != null ? httpServletResponse.mimeType : null
         if (mimeType != null && mimeType != MimeType.ALL) {
@@ -76,7 +76,8 @@ class GenericGroovyTemplateView extends AbstractUrlBasedView {
         if (v != null) {
             qualifiers.add(v)
         }
-        Template template = templateEngine.resolveTemplate(url, locale, qualifiers as String[])
+        // toArray rather than a cast, which Groovy first tries as a constructor call that throws
+        Template template = templateEngine.resolveTemplate(url, locale, qualifiers.toArray(new String[0]))
         if (template != null) {
 
             if (!httpServletResponse.contentType) {

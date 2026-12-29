@@ -41,9 +41,10 @@ public class SimpleEnumMarshaller implements ObjectMarshaller<XML> {
 
     public void marshalObject(Object en, XML xml) throws ConverterException {
         try {
-            Method nameMethod = BeanUtils.findDeclaredMethod(en.getClass(), "name");
+            // an enum's name is read directly: looking up a name method by reflection throws for each class that lacks it
+            Method nameMethod = en instanceof Enum<?> ? null : BeanUtils.findDeclaredMethod(en.getClass(), "name");
             try {
-                xml.chars(nameMethod.invoke(en).toString());
+                xml.chars(en instanceof Enum<?> value ? value.name() : nameMethod.invoke(en).toString());
             }
             catch (Exception e) {
                 // ignored

@@ -63,6 +63,11 @@ class GrailsMapperJsonConverter extends JacksonJsonHttpMessageConverter {
         this.projection = projection
     }
 
+    /** Whether this converter has the projection of one response, and so writes only that response. */
+    boolean isProjected() {
+        projection != null
+    }
+
     /** The writer of one write, which has the projection and finds a repeated object wherever the write writes it. */
     @Override
     protected ObjectWriter customizeWriter(ObjectWriter writer, JavaType javaType, MediaType contentType) {

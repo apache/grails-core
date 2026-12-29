@@ -587,6 +587,30 @@ class InterceptorSpec extends Specification {
         request.removeAttribute(i.getClass().name + InterceptorArtefactHandler.MATCH_SUFFIX)
     }
 
+    @Unroll
+    void "the path of a request is resolved only where a matcher reads it: #description"() {
+        given:
+        def interceptor = new TestInterceptor()
+        configure.call(interceptor)
+        def request = new PathCountingRequest()
+        request.requestURI = '/demo/index'
+        request.setAttribute(UrlMappingsHandlerMapping.MATCHED_REQUEST, new ForwardUrlMappingInfo(controllerName: 'demo'))
+
+        expect:
+        interceptor.doesMatch(request)
+        request.uriReads == reads
+
+        where:
+        description                       | configure                                                         || reads
+        'a controller matcher'            | { it.match(controller: 'demo') }                                  || 0
+        'matchAll'                        | { it.matchAll().excludes(controller: 'other') }                   || 0
+        'a URI matcher'                   | { it.match(uri: '/demo/**') }                                     || 1
+        'a URI exclude'                   | { it.matchAll().excludes(uri: '/other/**') }                      || 1
+        'two URI matchers'                | { it.match(uri: '/other/**'); it.match(uri: '/demo/**') }         || 1
+        'a controller then a URI matcher' | { it.match(controller: 'other'); it.match(uri: '/demo/**') }      || 1
+        'a custom matcher'                | { it.matchers << new PathMatcherStub(expected: '/demo/index') }   || 1
+    }
+
     void "test that all Interceptor trait methods are marked as Generated"() {
         expect: "all Interceptor methods are marked as Generated on implementation class"
         Interceptor.getMethods().each { Method traitMethod ->
@@ -767,4 +791,64 @@ class TestExcludeUriWithContextPathInterceptor implements Interceptor {
 
 class TestGeneratedAnnotations implements Interceptor {
 
+}
+
+class PathCountingRequest extends MockHttpServletRequest {
+
+    int uriReads
+
+    PathCountingRequest() {
+        super(new MockServletContext())
+    }
+
+    @Override
+    String getRequestURI() {
+        uriReads++
+        super.getRequestURI()
+    }
+}
+
+class PathMatcherStub implements Matcher {
+
+    String expected
+
+    @Override
+    boolean doesMatch(String uri, UrlMappingInfo info) {
+        uri == expected
+    }
+
+    @Override
+    boolean doesMatch(String uri, UrlMappingInfo info, String method) {
+        doesMatch(uri, info)
+    }
+
+    @Override
+    Matcher matches(Map arguments) {
+        this
+    }
+
+    @Override
+    Matcher matchAll() {
+        this
+    }
+
+    @Override
+    Matcher excludes(Map arguments) {
+        this
+    }
+
+    @Override
+    Matcher excludes(Closure<Boolean> condition) {
+        this
+    }
+
+    @Override
+    Matcher except(Map arguments) {
+        this
+    }
+
+    @Override
+    boolean isExclude() {
+        false
+    }
 }

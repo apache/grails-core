@@ -46,6 +46,12 @@ class UrlMappingMatcher implements Matcher {
 
     public static Pattern WILD_CARD_PATTERN = ~/.*/
 
+    /** The wildcard an unspecified criterion has, which matches any value, so no value is read or matched for it. */
+    private static final Pattern MATCH_ANY = WILD_CARD_PATTERN
+
+    /** The characters that give a regular expression a meaning other than its own text. */
+    private static final String REGEX_METACHARACTERS = '\\^$.|?*+()[]{}'
+
     protected Pattern controllerRegex = WILD_CARD_PATTERN
     protected Pattern actionRegex = WILD_CARD_PATTERN
     protected Pattern namespaceRegex = WILD_CARD_PATTERN
@@ -84,7 +90,7 @@ class UrlMappingMatcher implements Matcher {
                         return true
                     }
                 }
-            } else if (info) {
+            } else if (info != null) {
                 if (doesMatchInternal(info, method)) {
                     return true
                 }
@@ -93,17 +99,29 @@ class UrlMappingMatcher implements Matcher {
         return false
     }
 
+    /**
+     * Whether matching reads the path of the request: where it does not, as for a matcher of controllers and actions,
+     * the path need not be resolved. A subclass may read it in any case.
+     *
+     * @return whether {@link #doesMatch(String, UrlMappingInfo, String, String)} reads its {@code uri}
+     */
+    boolean isUriRequired() {
+        return getClass() != UrlMappingMatcher || !uriPatterns.isEmpty() || !uriExcludePatterns.isEmpty()
+    }
+
     protected boolean isExcluded(String uri, UrlMappingInfo info) {
         isExcluded(uri, info, null)
     }
 
     protected boolean isExcluded(String uri, UrlMappingInfo info, String contextPath) {
-        for (pattern in uriExcludePatterns) {
-            if (matchesPattern(pattern, uri, contextPath)) {
-                return true
+        if (!uriExcludePatterns.isEmpty()) {
+            for (pattern in uriExcludePatterns) {
+                if (matchesPattern(pattern, uri, contextPath)) {
+                    return true
+                }
             }
         }
-        if (info) {
+        if (info != null && !excludes.isEmpty()) {
             for (exclude in excludes) {
                 if (exclude.isExcluded(info)) {
                     return true
@@ -131,10 +149,34 @@ class UrlMappingMatcher implements Matcher {
 
     protected boolean doesMatchInternal(UrlMappingInfo info, String method) {
         (info != null &&
-            ((info.controllerName ?: '') ==~ controllerRegex) &&
-            ((info.actionName ?: '') ==~ actionRegex) &&
-            ((info.namespace ?: '') ==~ namespaceRegex) &&
-            ((method  ?: info.httpMethod ?: '') ==~ methodRegex))
+            (controllerRegex.is(MATCH_ANY) || matchesValue(controllerRegex, info.controllerName)) &&
+            (actionRegex.is(MATCH_ANY) || matchesValue(actionRegex, info.actionName)) &&
+            (namespaceRegex.is(MATCH_ANY) || matchesValue(namespaceRegex, info.namespace)) &&
+            (methodRegex.is(MATCH_ANY) || matchesValue(methodRegex, method != null && !method.isEmpty() ? method : info.httpMethod)))
+    }
+
+    /**
+     * Whether a criterion matches a value, as {@code ==~} does, with {@code null} matched as the empty string. A
+     * criterion that is only the text it matches, as a name is, is compared with the value without a matcher.
+     */
+    private static boolean matchesValue(Pattern regex, String value) {
+        String candidate = value != null ? value : ''
+        return isLiteral(regex) ? regex.pattern().equals(candidate) : regex.matcher(candidate).matches()
+    }
+
+    private static boolean isLiteral(Pattern regex) {
+        // flags, such as CASE_INSENSITIVE, change what the text of an expression matches
+        if (regex.flags() != 0) {
+            return false
+        }
+        String expression = regex.pattern()
+        int length = expression.length()
+        for (int i = 0; i < length; i++) {
+            if (REGEX_METACHARACTERS.indexOf((int) expression.charAt(i)) >= 0) {
+                return false
+            }
+        }
+        return true
     }
 
     @Override
@@ -219,7 +261,7 @@ class UrlMappingMatcher implements Matcher {
 
         @Override
         boolean isExcluded(UrlMappingInfo info) {
-            if (callable) {
+            if (callable != null) {
                 callable.delegate = interceptor
                 return callable.call()
             }
@@ -234,15 +276,10 @@ class UrlMappingMatcher implements Matcher {
         Pattern methodExcludesRegex
         @Override
         boolean isExcluded(UrlMappingInfo info) {
-            boolean controllerExclude = controllerExcludesRegex == null || ((info.controllerName ?: '') ==~ controllerExcludesRegex)
-            boolean actionExclude = actionExcludesRegex == null  || ((info.actionName ?: '') ==~ actionExcludesRegex)
-            boolean namespaceExclude = namespaceExcludesRegex == null || ((info.namespace ?: '') ==~ namespaceExcludesRegex)
-            boolean methodExclude = methodExcludesRegex == null || ((info.httpMethod ?: '') ==~ methodExcludesRegex)
-
-            controllerExclude &&
-                    actionExclude &&
-                    namespaceExclude &&
-                    methodExclude
+            (controllerExcludesRegex == null || matchesValue(controllerExcludesRegex, info.controllerName)) &&
+                    (actionExcludesRegex == null || matchesValue(actionExcludesRegex, info.actionName)) &&
+                    (namespaceExcludesRegex == null || matchesValue(namespaceExcludesRegex, info.namespace)) &&
+                    (methodExcludesRegex == null || matchesValue(methodExcludesRegex, info.httpMethod))
         }
     }
 

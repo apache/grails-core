@@ -18,6 +18,9 @@
  */
 package org.grails.plugins.web.rest.render
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
+
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.ObjectProvider
@@ -26,14 +29,21 @@ import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 import org.springframework.core.MethodParameter
+import org.springframework.http.MediaType
 import org.springframework.http.converter.HttpMessageConverter
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter
+import org.springframework.util.ConcurrentReferenceHashMap
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.FixedContentNegotiationStrategy
 import org.springframework.web.method.ControllerAdviceBean
 import org.springframework.web.method.support.HandlerMethodReturnValueHandler
 import org.springframework.web.servlet.mvc.method.annotation.HttpEntityMethodProcessor
 import org.springframework.web.servlet.mvc.method.annotation.JsonViewResponseBodyAdvice
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter
+import org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
+
+import org.grails.plugins.web.rest.render.json.GrailsMapperJsonConverter
 
 /**
  * Resolves the message converters Spring MVC ends up configured with at response time.
@@ -51,9 +61,26 @@ class SpringMessageConverters implements ApplicationContextAware {
     /** The response body advice Spring MVC adds where Jackson is present, as its configuration adds it to the adapter. */
     static final List<Object> DEFAULT_RESPONSE_BODY_ADVICE = List.<Object>of(new JsonViewResponseBodyAdvice())
 
-    @Autowired(required = false)
-    @Qualifier('requestMappingHandlerAdapter')
-    ObjectProvider<RequestMappingHandlerAdapter> handlerAdapter
+    /** How many converters, and types of each, are kept; a response beyond that builds what it writes with. */
+    private static final int MAX_CACHED = 64
+
+    /** The holder of each context, weakly referenced, so that a response does not look it up in the bean factory. */
+    private static final Map<ApplicationContext, SpringMessageConverters> HOLDERS =
+            new ConcurrentReferenceHashMap<ApplicationContext, SpringMessageConverters>(
+                    16, ConcurrentReferenceHashMap.ReferenceType.WEAK)
+
+    private ObjectProvider<RequestMappingHandlerAdapter> handlerAdapter
+
+    /** The adapter once the provider has one: until then, as before MVC is initialized, the provider is asked again. */
+    private volatile RequestMappingHandlerAdapter resolvedHandlerAdapter
+
+    private volatile AdapterConverters adapterConverters
+
+    private final ConcurrentMap<HttpMessageConverter<?>, ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor>> responseBodyHandlers =
+            new ConcurrentHashMap<>()
+
+    private final ConcurrentMap<JacksonJsonHttpMessageConverter, GrailsMapperJsonConverter> grailsConverters =
+            new ConcurrentHashMap<>()
 
     /** The manager a slice without the handler adapter negotiates with, which a web unit test registers. */
     @Autowired(required = false)
@@ -67,6 +94,37 @@ class SpringMessageConverters implements ApplicationContextAware {
     private ApplicationContext applicationContext
 
     private volatile List<Object> responseBodyAdvice
+
+    ObjectProvider<RequestMappingHandlerAdapter> getHandlerAdapter() {
+        return handlerAdapter
+    }
+
+    @Autowired(required = false)
+    void setHandlerAdapter(@Qualifier('requestMappingHandlerAdapter') ObjectProvider<RequestMappingHandlerAdapter> handlerAdapter) {
+        this.handlerAdapter = handlerAdapter
+        this.resolvedHandlerAdapter = null
+        this.adapterConverters = null
+    }
+
+    /**
+     * The holder a context declares, looked up once for the context.
+     *
+     * @param context the context, which may be {@code null}
+     * @return the holder, or {@code null} where the context has none
+     */
+    static SpringMessageConverters findIn(ApplicationContext context) {
+        if (context == null) {
+            return null
+        }
+        SpringMessageConverters holder = HOLDERS.get(context)
+        if (holder == null) {
+            holder = context.getBeanProvider(SpringMessageConverters).getIfAvailable()
+            if (holder != null) {
+                HOLDERS.put(context, holder)
+            }
+        }
+        return holder
+    }
 
     @Override
     void setApplicationContext(ApplicationContext applicationContext) {
@@ -104,6 +162,10 @@ class SpringMessageConverters implements ApplicationContextAware {
         // here; production always uses the handler adapter's final list when it is available.
         this.converters = Collections.unmodifiableList(converters)
         this.sliceEntityHandler = null
+        this.resolvedHandlerAdapter = null
+        this.adapterConverters = null
+        this.responseBodyHandlers.clear()
+        this.grailsConverters.clear()
     }
 
     /**
@@ -111,8 +173,78 @@ class SpringMessageConverters implements ApplicationContextAware {
      * when a response is written so that every configurer's contribution is included
      */
     List<HttpMessageConverter<?>> getConverters() {
-        RequestMappingHandlerAdapter adapter = handlerAdapter?.getIfAvailable()
-        return adapter == null ? converters : Collections.unmodifiableList(adapter.messageConverters)
+        RequestMappingHandlerAdapter adapter = resolveHandlerAdapter()
+        if (adapter == null) {
+            return converters
+        }
+        // the view follows changes to the adapter's list, so a new one is needed only where the list is replaced
+        List<HttpMessageConverter<?>> source = adapter.messageConverters
+        AdapterConverters cached = adapterConverters
+        if (cached == null || !cached.source.is(source)) {
+            cached = new AdapterConverters(source)
+            adapterConverters = cached
+        }
+        return cached.unmodifiable
+    }
+
+    /**
+     * The handler that writes a value with a converter, in a type, with the response body advice of the application. It
+     * keeps no state of a response, so it is shared by the responses the converter writes in the type, as Spring MVC's
+     * handler adapter shares its own.
+     *
+     * @param converter the converter, which is not one made for a single response
+     * @param type the type
+     * @return the handler
+     */
+    RequestResponseBodyMethodProcessor responseBodyHandler(HttpMessageConverter<?> converter, MediaType type) {
+        ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor> byType = responseBodyHandlers.get(converter)
+        RequestResponseBodyMethodProcessor handler = byType != null ? byType.get(type) : null
+        if (handler == null) {
+            handler = newResponseBodyHandler(converter, type, getResponseBodyAdvice())
+            if (byType == null && responseBodyHandlers.size() < MAX_CACHED) {
+                responseBodyHandlers.putIfAbsent(converter,
+                        new ConcurrentHashMap<MediaType, RequestResponseBodyMethodProcessor>())
+                byType = responseBodyHandlers.get(converter)
+            }
+            if (byType != null && byType.size() < MAX_CACHED) {
+                byType.put(type, handler)
+            }
+        }
+        return handler
+    }
+
+    /**
+     * @param converter the converter
+     * @param type the type it writes in
+     * @param advice the response body advice
+     * @return a new handler that writes a value with the converter, in the type
+     */
+    static RequestResponseBodyMethodProcessor newResponseBodyHandler(HttpMessageConverter<?> converter, MediaType type,
+                                                                     List<Object> advice) {
+        List<HttpMessageConverter<?>> writers = new ArrayList<HttpMessageConverter<?>>(1)
+        writers.add(converter)
+        return new RequestResponseBodyMethodProcessor(
+                writers, new ContentNegotiationManager(new FixedContentNegotiationStrategy(type)), advice)
+    }
+
+    /**
+     * @param source an application's converter
+     * @return the converter kept for it that writes with the Grails mapper, without a projection, or {@code null}
+     */
+    GrailsMapperJsonConverter getGrailsConverter(JacksonJsonHttpMessageConverter source) {
+        return grailsConverters.get(source)
+    }
+
+    /**
+     * Keeps the converter that writes with the Grails mapper derived from that of an application's converter.
+     *
+     * @param source the application's converter
+     * @param derived the converter derived from it, without a projection
+     */
+    void keepGrailsConverter(JacksonJsonHttpMessageConverter source, GrailsMapperJsonConverter derived) {
+        if (grailsConverters.size() < MAX_CACHED || grailsConverters.containsKey(source)) {
+            grailsConverters.put(source, derived)
+        }
     }
 
     /**
@@ -125,7 +257,7 @@ class SpringMessageConverters implements ApplicationContextAware {
      * @return the handler, or {@code null} where there are no converters
      */
     HandlerMethodReturnValueHandler entityHandler(MethodParameter returnType) {
-        List<HandlerMethodReturnValueHandler> handlers = handlerAdapter?.getIfAvailable()?.returnValueHandlers
+        List<HandlerMethodReturnValueHandler> handlers = resolveHandlerAdapter()?.returnValueHandlers
         if (handlers != null) {
             return handlers.find { HandlerMethodReturnValueHandler handler -> handler.supportsReturnType(returnType) }
         }
@@ -148,5 +280,27 @@ class SpringMessageConverters implements ApplicationContextAware {
     static HttpEntityMethodProcessor entityHandler(List<HttpMessageConverter<?>> converters,
                                                    ContentNegotiationManager contentNegotiationManager) {
         return new HttpEntityMethodProcessor(converters, contentNegotiationManager)
+    }
+
+    private RequestMappingHandlerAdapter resolveHandlerAdapter() {
+        RequestMappingHandlerAdapter adapter = resolvedHandlerAdapter
+        if (adapter == null) {
+            adapter = handlerAdapter?.getIfAvailable()
+            resolvedHandlerAdapter = adapter
+        }
+        return adapter
+    }
+
+    @CompileStatic
+    private static final class AdapterConverters {
+
+        final List<HttpMessageConverter<?>> source
+
+        final List<HttpMessageConverter<?>> unmodifiable
+
+        AdapterConverters(List<HttpMessageConverter<?>> source) {
+            this.source = source
+            this.unmodifiable = Collections.unmodifiableList(source)
+        }
     }
 }
