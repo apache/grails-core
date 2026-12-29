@@ -21,6 +21,7 @@ package org.apache.grails.gradle.model.cli
 import java.nio.file.Files
 
 import spock.lang.IgnoreIf
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -95,6 +96,28 @@ class ProjectFactsSpec extends Specification {
         'the directory has no record'           | { File dir -> dir }
         'the record is a directory'             | { File dir -> new File(dir, '.grails/forge.lock.yml').mkdirs(); dir }
         'the directory is a file'               | { File dir -> File file = new File(dir, 'file'); file.text = RECORD; file }
+        'the directory cannot be a path'        | { File dir -> new File(dir, 'a' + ((char) 0) + 'b') }
+    }
+
+    @Requires({ !os.windows && System.getProperty('user.name') != 'root' })
+    def "a record the user cannot read is no record, and nothing is thrown"() {
+        given:
+        File project = project(RECORD)
+        File record = new File(project, ProjectFacts.RECORD)
+        assert record.setReadable(false, false)
+        assert !record.canRead()
+
+        expect:
+        ProjectFacts.read(project).is(ProjectFacts.NONE)
+
+        cleanup:
+        record.setReadable(true, false)
+    }
+
+    def "nothing given is no record, and no name of a feature"() {
+        expect:
+        ProjectFacts.parse(null).is(ProjectFacts.NONE)
+        !ProjectFacts.isFeatureName(null)
     }
 
     @Unroll
