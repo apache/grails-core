@@ -22,14 +22,19 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Map;
 
+import groovy.lang.ExpandoMetaClass;
+import groovy.lang.GroovyInterceptable;
+import groovy.lang.MetaClass;
+import groovy.lang.MetaClassImpl;
+import org.codehaus.groovy.reflection.CachedMethod;
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
+import org.codehaus.groovy.runtime.InvokerHelper;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 
 import org.springframework.util.ReflectionUtils;
 
-import grails.util.GrailsMetaClassUtils;
 import grails.web.mapping.LinkGenerator;
 import grails.web.mapping.UrlMapping;
 import grails.web.servlet.mvc.GrailsParameterMap;
@@ -170,8 +175,12 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
         Object idValue = null;
         if (!(o instanceof CharSequence) && !(o instanceof Class)) {
             Method ident = IDENT_METHOD.get(o.getClass());
-            idValue = ident != null ? ReflectionUtils.invokeMethod(ident, o) :
-                    GrailsMetaClassUtils.invokeMethodIfExists(o, "ident");
+            MetaClass metaClass = InvokerHelper.getMetaClass(o);
+            if (ident != null && usesDeclaredIdent(o, metaClass)) {
+                idValue = ReflectionUtils.invokeMethod(ident, o);
+            } else if (ident != null || metaClass.getMetaMethod("ident", InvokerHelper.EMPTY_ARGS) != null) {
+                idValue = InvokerHelper.invokeMethod(o, "ident", InvokerHelper.EMPTY_ARGS);
+            }
         }
         if (idValue != null) {
             builder.append(idValue.toString());
@@ -179,6 +188,20 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
             builder.append(o);
         }
         return builder.toString();
+    }
+
+    // The URL calls ident() through Groovy. Check the instance on every lookup, as a metaclass
+    // can change after the Java method has been cached, including on just one instance.
+    private static boolean usesDeclaredIdent(Object resource, MetaClass metaClass) {
+        if (resource instanceof GroovyInterceptable) {
+            return false;
+        }
+        if (metaClass.getClass() == MetaClassImpl.class) {
+            return true;
+        }
+        return metaClass.getClass() == ExpandoMetaClass.class &&
+                !((ExpandoMetaClass) metaClass).hasCustomInvokeMethod() &&
+                metaClass.getMetaMethod("ident", InvokerHelper.EMPTY_ARGS) instanceof CachedMethod;
     }
 
     private boolean appendCommaIfNotFirst(StringBuilder buffer, boolean first) {

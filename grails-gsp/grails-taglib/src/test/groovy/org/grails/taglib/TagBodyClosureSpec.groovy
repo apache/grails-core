@@ -108,6 +108,19 @@ class TagBodyClosureSpec extends Specification {
         'the current writer of a request' | [autoSync: true]                     || '<a><b>&lt;x&gt;</b></a>'
     }
 
+    void 'a previously read buffer receives the body only after it succeeds'() {
+        when:
+        def written = render({ stack -> stack.taglibWriter << 'body' }) { Writer out, Closure tagBody ->
+            def target = out.outputStack.currentOriginalWriter
+            target.buffer.reader.withCloseable { assert it.read() == (int) '<' }
+            TagOutput.writeBody(out, tagBody)
+        }
+
+        then:
+        written.captured
+        written.output == '<a>body</a>'
+    }
+
     void 'a body keeps the encoding state of its output, for an encoder that is applied to it later'() {
         given:
         def body = { stack ->
@@ -150,7 +163,7 @@ class TagBodyClosureSpec extends Specification {
         }.output
 
         then:
-        output.endsWith('failed</a>')
+        output == '<a>failed</a>'
     }
 
     void 'a body that is not a TagBodyClosure is written as "out << body()" writes it'() {

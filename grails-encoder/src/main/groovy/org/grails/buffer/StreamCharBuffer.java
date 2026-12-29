@@ -295,6 +295,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     boolean hasReaders = false;
     int bufferChangesCounter = 0;
     private int resetCounter = 0;
+    private ContentMark pendingAppend;
 
     boolean notifyParentBuffersEnabled = true;
     boolean subBuffersEnabled = true;
@@ -566,9 +567,33 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      * @return the Reader
      */
     public Reader getReader(boolean removeAfterReading) {
+        // Do not expose tentative writes or let a reader retain chunks that may be discarded.
+        if (pendingAppend != null) {
+            return copyBefore(pendingAppend).getReader(removeAfterReading);
+        }
         readerCount++;
         hasReaders = true;
         return new StreamCharBufferReader(removeAfterReading);
+    }
+
+    private StreamCharBuffer copyBefore(ContentMark mark) {
+        StreamCharBuffer copy = new StreamCharBuffer();
+        copy.setAllowSubBuffers(false);
+        try {
+            if (mark.lastChunk != null) {
+                for (AbstractChunk chunk = firstChunk; chunk != null; chunk = chunk.next) {
+                    chunk.writeTo(copy.writer);
+                    if (chunk == mark.lastChunk) {
+                        break;
+                    }
+                }
+            }
+            copy.writer.write(mark.allocBuffer.buffer, mark.allocChunkStart, mark.allocUsed - mark.allocChunkStart);
+        }
+        catch (IOException e) {
+            throw new IllegalStateException("Cannot copy buffer content", e);
+        }
+        return copy;
     }
 
     /**
@@ -699,7 +724,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         int initialReaderCount = readerCount;
         MultipartCharBufferChunk chunk = readToSingleChunk();
         MultipartStringChunk stringChunk = (chunk != null) ? chunk.asStringChunk() : null;
-        if (initialReaderCount == 0) {
+        if (initialReaderCount == 0 && pendingAppend == null) {
             // if there are no readers, the result can be cached
             reset();
             if (stringChunk != null) {
@@ -779,7 +804,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
         int initialReaderCount = readerCount;
         MultipartCharBufferChunk chunk = readToSingleChunk();
-        if (initialReaderCount == 0) {
+        if (initialReaderCount == 0 && pendingAppend == null) {
             // if there are no readers, the result can be cached
             reset();
             if (chunk != null) {
@@ -897,7 +922,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      *
      * @param target the writer
      * @return the buffer, or {@code null} when the writer belongs to none, when it encodes what is written to
-     *         it, or when the buffer is connected to another writer and so does not keep its content
+     *         it, or when a connection or previous reader prevents rolling back a partial write
      * @since 10.0
      */
     public static StreamCharBuffer findAppendTarget(Writer target) {
@@ -913,10 +938,12 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
                 bufferWriter = ((StreamCharBufferEncodedAppender) appender).getWriter();
             }
         }
-        if (bufferWriter == null || bufferWriter.getBuffer().isConnectedMode()) {
-            return null;
-        }
-        return bufferWriter.getBuffer();
+        StreamCharBuffer buffer = bufferWriter != null ? bufferWriter.getBuffer() : null;
+        return buffer != null && buffer.canRollback() ? buffer : null;
+    }
+
+    private boolean canRollback() {
+        return !isConnectedMode() && !hasReaders;
     }
 
     /**
@@ -941,6 +968,37 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     /**
+     * Marks the start of a reversible append. Readers opened before the matching {@link #endAppend}
+     * read a snapshot of the content preceding the outermost append.
+     *
+     * @return the mark to pass to {@link #truncateTo} on failure and {@link #endAppend} in either case,
+     *         or {@code null} if the buffer cannot roll back
+     * @since 10.0
+     */
+    public ContentMark beginAppend() {
+        if (!canRollback()) {
+            return null;
+        }
+        ContentMark mark = markContent();
+        if (pendingAppend == null) {
+            pendingAppend = mark;
+        }
+        return mark;
+    }
+
+    /**
+     * Ends an append begun by {@link #beginAppend}, making its remaining content visible to readers.
+     *
+     * @param mark the mark returned by {@link #beginAppend}
+     * @since 10.0
+     */
+    public void endAppend(ContentMark mark) {
+        if (pendingAppend == mark) {
+            pendingAppend = null;
+        }
+    }
+
+    /**
      * Discards all content appended to this buffer since {@code mark} was taken. Does nothing if the buffer
      * has been connected to another writer, reset, or read since the mark was taken.
      *
@@ -948,7 +1006,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      * @since 10.0
      */
     public void truncateTo(ContentMark mark) {
-        if (mark == null || isConnectedMode() || hasReaders || mark.resetCounter != resetCounter) {
+        if (mark == null || !canRollback() || mark.resetCounter != resetCounter) {
             return;
         }
         AbstractChunk dropped = mark.lastChunk != null ? mark.lastChunk.next : firstChunk;

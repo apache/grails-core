@@ -20,6 +20,7 @@ package org.grails.buffer
 
 import spock.lang.Specification
 
+import grails.io.IOUtils
 import org.grails.encoder.impl.HTMLEncoder
 import org.grails.encoder.impl.NoneEncoder
 
@@ -93,6 +94,64 @@ class StreamCharBufferContentMarkSpec extends Specification {
 
         then:
         StreamCharBuffer.findAppendTarget(buffer.writer) == null
+        buffer.beginAppend() == null
+    }
+
+    void 'a writer with a previous reader is no longer a streaming target'() {
+        given:
+        def buffer = bufferOf('header')
+        def reader = buffer.reader
+
+        expect:
+        StreamCharBuffer.findAppendTarget(buffer.writer) == null
+
+        when:
+        reader.close()
+
+        then:
+        StreamCharBuffer.findAppendTarget(buffer.getWriterForEncoder(new NoneEncoder())) == null
+        buffer.beginAppend() == null
+    }
+
+    void 'materializing the buffer during an append does not invalidate rollback'() {
+        given:
+        def buffer = bufferOf('header')
+        def mark = buffer.beginAppend()
+        buffer.writer.write('partial')
+
+        when:
+        buffer.toCharArray()
+        buffer.toString()
+        buffer.truncateTo(mark)
+        buffer.endAppend(mark)
+
+        then:
+        buffer.toString() == 'header'
+    }
+
+    void 'readers opened during nested appends see only the committed prefix'() {
+        given:
+        def buffer = new StreamCharBuffer(16)
+        def prefix = 'h' * 2000 + 'header'
+        buffer.writer.write('h' * 2000)
+        buffer.writer.write('header')
+
+        when:
+        def outer = buffer.beginAppend()
+        buffer.writer.write('partial')
+        def inner = buffer.beginAppend()
+        buffer.writer.write('x' * 2000)
+        def reader = buffer.reader
+        buffer.endAppend(inner)
+        def another = buffer.reader
+        buffer.truncateTo(outer)
+        buffer.endAppend(outer)
+        buffer.writer.write('fallback')
+
+        then:
+        IOUtils.toString(reader) == prefix
+        IOUtils.toString(another) == prefix
+        IOUtils.toString(buffer.reader) == prefix + 'fallback'
     }
 
     private static StreamCharBuffer bufferOf(String content) {

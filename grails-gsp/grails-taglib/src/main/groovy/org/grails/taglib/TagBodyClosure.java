@@ -95,12 +95,12 @@ public class TagBodyClosure extends Closure {
     public void writeTo(Writer out) throws IOException {
         OutputEncodingStack outputStack = OutputEncodingStack.currentStack(outputContext, false);
         StreamCharBuffer buffer = outputStack != null ? outputStack.findPassThroughBuffer(out) : null;
-        if (buffer == null) {
+        StreamCharBuffer.ContentMark mark = buffer != null ? buffer.beginAppend() : null;
+        if (mark == null) {
             TagOutput.writeResult(out, captureClosureOutput(null, false));
             return;
         }
 
-        StreamCharBuffer.ContentMark mark = buffer.markContent();
         Object bodyResult;
         try {
             bodyResult = executeInBinding(null, false);
@@ -108,6 +108,9 @@ public class TagBodyClosure extends Closure {
         catch (Throwable t) {
             buffer.truncateTo(mark);
             throw t;
+        }
+        finally {
+            buffer.endAppend(mark);
         }
         // A body that writes nothing can return its output instead, as in link(action: 'show') { 'Show' }
         if (bodyResult != null && !(bodyResult instanceof Writer) && !buffer.hasContentSince(mark)) {

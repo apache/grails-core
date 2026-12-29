@@ -25,6 +25,7 @@ import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.util.GrailsWebMockUtil
 import grails.web.CamelCaseUrlConverter
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.support.MockApplicationContext
 import org.grails.web.mapping.CachingLinkGenerator
 import org.grails.web.servlet.mvc.DefaultRequestStateLookupStrategy
@@ -211,6 +212,30 @@ class CachingLinkGeneratorSpec extends Specification {
         Resource                        || "java.lang.Class->class ${Resource.name}"
     }
 
+    void 'cached and uncached resource links use the same overridden ident method'() {
+        given:
+        def mapping = new KeyValueMappingContext('')
+        mapping.addPersistentEntity(ReviewResource)
+        def uncached = configured(new DefaultLinkGenerator('http://localhost', ''))
+        def cached = configured(new CachingLinkGenerator('http://localhost', ''))
+        uncached.mappingContext = mapping
+        cached.mappingContext = mapping
+        assert cached.link(controller: 'book', action: 'show', resource: new ReviewResource(id: 1)) == '/book/show/1'
+        ReviewResource.metaClass.ident = { -> delegate.externalId }
+        def resources = [new ReviewResource(id: 1, externalId: 41), new ReviewResource(id: 1, externalId: 42)]
+
+        when:
+        def expected = resources.collect { uncached.link(controller: 'book', action: 'show', resource: it) }
+        def actual = resources.collect { cached.link(controller: 'book', action: 'show', resource: it) }
+
+        then:
+        expected == ['/book/show/41', '/book/show/42']
+        actual == expected
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(ReviewResource)
+    }
+
     void "links to two instances of a resource are cached apart"() {
         given:
         def generator = configured(new CachingLinkGenerator('http://localhost', ''))
@@ -249,7 +274,7 @@ class CachingLinkGeneratorSpec extends Specification {
                 'link[controller=BOOK, action=LIST]target[controller:book, namespace:null, action:list, method:*]'
     }
 
-    private CachingLinkGenerator configured(CachingLinkGenerator generator) {
+    private DefaultLinkGenerator configured(DefaultLinkGenerator generator) {
         def ctx = new MockApplicationContext()
         ctx.registerMockBean(GrailsApplication.APPLICATION_ID, new DefaultGrailsApplication())
         generator.grailsUrlConverter = new CamelCaseUrlConverter()
@@ -307,6 +332,15 @@ class CachingLinkGeneratorSpec extends Specification {
             StringBuilder sb = new StringBuilder(prefix)
             appendMapKey(sb, attrs)
             sb.toString()
+        }
+    }
+
+    static class ReviewResource {
+        Long id
+        Long externalId
+
+        Long ident() {
+            id
         }
     }
 

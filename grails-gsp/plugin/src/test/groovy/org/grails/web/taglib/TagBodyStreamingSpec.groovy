@@ -18,6 +18,8 @@
  */
 package org.grails.web.taglib
 
+import groovy.transform.CompileStatic
+
 import org.springframework.web.context.request.RequestContextHolder
 import spock.lang.Specification
 
@@ -25,6 +27,8 @@ import grails.artefact.Artefact
 import grails.testing.web.UrlMappingsUnitTest
 import org.grails.plugins.web.taglib.ApplicationTagLib
 import org.grails.plugins.web.taglib.FormTagLib
+import org.grails.taglib.GroovyPageTagWriter
+import org.grails.taglib.TagBodyClosure
 import org.grails.taglib.TagOutput
 import org.grails.taglib.encoder.OutputEncodingStack
 import org.grails.web.servlet.mvc.GrailsWebRequest
@@ -162,6 +166,43 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         null                                        || ''
     }
 
+    void 'withTag discards a failed body with a reader opened #readAt'() {
+        given:
+        def tagLib = applicationContext.getBean(ApplicationTagLib.name, ApplicationTagLib)
+        def writer = new GroovyPageTagWriter()
+        writer << 'header'
+        if (readAt == 'before') {
+            writer.buffer.reader.withCloseable { assert it.read() == (int) 'h' }
+        }
+        def previousStack = OutputEncodingStack.currentStack(false)
+        def stack = OutputEncodingStack.currentStack(true, writer, false, true)
+        def body = new TagBodyClosure(this, stack.outputContext, { ->
+            tagLib.out << 'partial'
+            if (readAt == 'during') {
+                writer.buffer.reader.withCloseable { assert it.read() == (int) 'h' }
+            }
+            throw new IllegalStateException('failed')
+        })
+
+        when:
+        try {
+            writeParagraph(tagLib, body)
+        } catch (IllegalStateException e) {
+            assert e.message == 'failed'
+            writer << 'fallback'
+        }
+
+        then:
+        writer.toString() == 'header<p>fallback'
+
+        cleanup:
+        stack?.pop()
+        stack?.outputContext?.currentOutputEncodingStack = previousStack
+
+        where:
+        readAt << ['never', 'before', 'during']
+    }
+
     void 'a buffered tag body that writes before throwing discards its partial output when caught'() {
         given:
         String longPrefix = 'p' * 2000
@@ -173,6 +214,12 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         applyTemplate('<b:capture><b:catchBody>prefix<b:fail/></b:catchBody></b:capture>') == 'fallback'
         applyTemplate('<b:capture>before|<b:catchBody>${longPrefix}<g:link controller="book" action="list">nested</g:link><b:fail/></b:catchBody>|after</b:capture>', [longPrefix: longPrefix]) == 'before|fallback|after'
         applyTemplate('<b:capture><% try { %><g:link controller="book" action="list">prefix<b:fail/></g:link><% } catch (RuntimeException ignored) { %>fallback<% } %></b:capture>') == '<a href="/book/list">fallback'
+    }
+
+    // Invoke the tag itself, bypassing the dynamic tag call that captures the entire element.
+    @CompileStatic
+    private static void writeParagraph(ApplicationTagLib tagLib, Closure body) {
+        tagLib.withTag([name: 'p'], body)
     }
 
     private static List<String> targets(String output) {

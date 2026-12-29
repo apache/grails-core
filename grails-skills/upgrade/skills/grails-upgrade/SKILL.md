@@ -43,7 +43,7 @@ Each change is listed under the release that first carried it. A change that add
 
 ### 10.0.0
 
-- **`g:link` and `LinkGenerator` static dispatch**: `g:link` invokes `createLink` statically on `ApplicationTagLib` (subclass overrides continue to work; runtime `ApplicationTagLib.metaClass.createLink` replacement no longer intercepts `g:link`). Cached link generation resolves `ident()` from declared class methods rather than runtime metaclass overrides; declare `ident()` on the class or pass an explicit `id` attribute instead.
+- **`g:link`** invokes `createLink` statically on `ApplicationTagLib`. Subclass overrides continue to work. Replacing `ApplicationTagLib.metaClass.createLink` at runtime no longer intercepts `g:link`.
 
 ## Primary Sources
 
