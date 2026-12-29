@@ -60,20 +60,15 @@ import org.grails.web.util.GrailsApplicationAttributes;
  *
  * <p>Three shapes are measured:</p>
  * <ul>
- *   <li>{@link #redirectWithoutNamespace()} - a controller declaring no {@code namespace}. Resolving
- *   the namespace reflectively is at its most expensive here, because the field is never found and
- *   the whole class hierarchy is walked.</li>
- *   <li>{@link #redirectWithNamespace()} - a controller declaring {@code static namespace}, where
- *   the reflective lookup terminates on the controller class itself.</li>
+ *   <li>{@link #redirectWithoutNamespace()} - a controller declaring no {@code namespace}.</li>
+ *   <li>{@link #redirectWithNamespace()} - a controller declaring {@code static namespace}.</li>
  *   <li>{@link #renderTemplate()} - {@code render(template: 'summary')} against a view that renders
  *   nothing, so the measurement is the framework's path to the view rather than the cost of
  *   producing markup.</li>
  * </ul>
  *
  * <p>Both redirect benchmarks allocate a fresh argument map per invocation, exactly as a controller
- * writing {@code redirect(action: 'show')} does. That is not cosmetic: {@code redirect} writes the
- * resolved namespace back into the map it is given, so a shared map would skip namespace resolution
- * on every invocation after the first and measure nothing. They also clear the
+ * writing {@code redirect(action: 'show')} does. They also clear the
  * "redirect already issued" request attribute, since a second redirect on one request is an error.
  * Both costs are constant across the states being compared.</p>
  */
@@ -147,9 +142,8 @@ public class ControllerResponseBenchmark {
         this.templateController = newController(grailsApplication, classLoader, TEMPLATE_CONTROLLER_SOURCE, "BenchmarkTemplateController");
 
         this.request = new MockHttpServletRequest(servletContext, "GET", "/benchmark/index");
+        assertFixtureRedirects(applicationContext);
         GrailsWebMockUtil.bindMockWebRequest(applicationContext, this.request, new MockHttpServletResponse());
-
-        assertFixtureRedirects();
         assertFixtureRenders();
     }
 
@@ -187,24 +181,32 @@ public class ControllerResponseBenchmark {
     }
 
     /**
-     * A redirect that resolves no link still returns normally, so setup checks the location header
-     * and the resolved namespace rather than publishing a number measured on a path that did nothing.
+     * The issuing namespace is in scope only during the redirect. Observe it when the response
+     * receives the location header, then use a regular mock response for measurement.
      */
-    private void assertFixtureRedirects() {
-        clearRedirectIssued();
-        Map<String, Object> plainArguments = redirectArguments();
-        this.plainController.redirect(plainArguments);
-        require(plainArguments.get("namespace"), null, "plain controller namespace");
-        if (this.request.getAttribute(GrailsApplicationAttributes.REDIRECT_ISSUED) == null) {
-            throw new IllegalStateException("Expected the redirect to generate a link and mark the request as redirected");
+    private void assertFixtureRedirects(WebApplicationContext context) {
+        class RedirectResponse extends MockHttpServletResponse {
+            private Object namespace;
+
+            @Override
+            public void setHeader(String name, String value) {
+                if ("Location".equalsIgnoreCase(name)) {
+                    namespace = request.getAttribute(GrailsApplicationAttributes.CONTROLLER_NAMESPACE_ATTRIBUTE);
+                }
+                super.setHeader(name, value);
+            }
         }
 
-        clearRedirectIssued();
-        Map<String, Object> namespacedArguments = redirectArguments();
-        this.namespacedController.redirect(namespacedArguments);
-        require(namespacedArguments.get("namespace"), "admin", "namespaced controller namespace");
-
-        clearRedirectIssued();
+        for (Controller controller : new Controller[] {plainController, namespacedController}) {
+            RedirectResponse response = new RedirectResponse();
+            GrailsWebMockUtil.bindMockWebRequest(context, request, response);
+            controller.redirect(redirectArguments());
+            require(response.getHeader("Location"), "http://localhost:8080/catalog/show", "redirect location");
+            require(response.namespace, controller == plainController ? null : "admin", "issuing namespace");
+            require(request.getAttribute(GrailsApplicationAttributes.CONTROLLER_NAMESPACE_ATTRIBUTE), null, "restored namespace");
+            require(request.getAttribute(GrailsApplicationAttributes.REDIRECT_ISSUED), "/catalog/show", "redirect URI");
+            clearRedirectIssued();
+        }
     }
 
     private void assertFixtureRenders() {
