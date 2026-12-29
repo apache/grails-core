@@ -24,7 +24,9 @@ import spock.lang.Specification
 import tools.jackson.databind.json.JsonMapper
 
 import org.springframework.core.MethodParameter
+import org.springframework.http.HttpOutputMessage
 import org.springframework.http.MediaType
+import org.springframework.http.converter.StringHttpMessageConverter
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter
 import org.springframework.http.server.ServerHttpRequest
 import org.springframework.http.server.ServerHttpResponse
@@ -96,6 +98,24 @@ class SpringResponseBodySpec extends Specification {
         returnTypes[5].is(returnTypes[4])
     }
 
+    void 'each response uses the selected converter even when two converters compare equal'() {
+        given:
+        def a = new PrefixingStringConverter('A')
+        def b = new PrefixingStringConverter('B')
+        assert a == b
+        assert !a.is(b)
+
+        when:
+        def responses = [a, b, a].collect { converter ->
+            def webRequest = GrailsWebMockUtil.bindMockWebRequest(context)
+            SpringResponseBody.write('body', new ServletRenderContext(webRequest), converter, MediaType.TEXT_PLAIN)
+            webRequest.response.contentAsString
+        }
+
+        then:
+        responses == ['Abody', 'Bbody', 'Abody']
+    }
+
     void 'the converter derived from an application converter is kept, apart from that of a projected response'() {
         given:
         def holder = context.getBean(SpringMessageConverters)
@@ -142,6 +162,31 @@ class SpringResponseBodySpec extends Specification {
         def text = webRequest.response.contentAsString
         RequestContextHolder.resetRequestAttributes()
         new JsonSlurper().parseText(text)
+    }
+}
+
+class PrefixingStringConverter extends StringHttpMessageConverter {
+
+    private final String prefix
+
+    PrefixingStringConverter(String prefix) {
+        this.prefix = prefix
+        supportedMediaTypes = [MediaType.TEXT_PLAIN]
+    }
+
+    @Override
+    protected void writeInternal(String value, HttpOutputMessage outputMessage) {
+        super.writeInternal(prefix + value, outputMessage)
+    }
+
+    @Override
+    boolean equals(Object other) {
+        other instanceof PrefixingStringConverter && supportedMediaTypes == other.supportedMediaTypes
+    }
+
+    @Override
+    int hashCode() {
+        supportedMediaTypes.hashCode()
     }
 }
 

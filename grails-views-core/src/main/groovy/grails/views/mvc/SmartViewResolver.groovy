@@ -86,7 +86,7 @@ class SmartViewResolver implements GrailsConfigurationAware {
             .build()
 
     /**
-     * The lookups that found no template, each by URL, language and qualifiers, which decide what the engine finds. They
+     * The lookups that found no template, each by URL, locale and qualifiers, which decide what the resolver finds. They
      * are apart from the views that were found, so that they do not evict them.
      */
     private final Cache<List<String>, Boolean> missingViews = Caffeine.newBuilder()
@@ -157,7 +157,7 @@ class SmartViewResolver implements GrailsConfigurationAware {
         if (templateEngine.shouldCache && !templateEngine.enableReloading) {
             lookup = new ArrayList<String>(qualifiers.length + 2)
             lookup.add(url)
-            lookup.add(locale != null ? locale.language : Locale.ENGLISH.language)
+            lookup.add(locale?.toLanguageTag())
             Collections.addAll(lookup, qualifiers)
             if (missingViews.getIfPresent(lookup) != null) {
                 return null

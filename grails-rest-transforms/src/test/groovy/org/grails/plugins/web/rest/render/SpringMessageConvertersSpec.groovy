@@ -160,15 +160,16 @@ class SpringMessageConvertersSpec extends Specification {
         !holder.responseBodyHandler(converter, MediaType.APPLICATION_JSON).is(handler)
     }
 
-    void 'the handlers of no more than a bounded number of converters are kept'() {
+    void 'the handler cache counts distinct converter instances even when they compare equal'() {
         given:
         def holder = new SpringMessageConverters()
-        List<HttpMessageConverter<?>> converters = (1..65).collect { new StringHttpMessageConverter() }
-        def handlers = converters.collect { holder.responseBodyHandler(it, MediaType.APPLICATION_JSON) }
+        List<HttpMessageConverter<?>> converters = (1..65).collect { new PrefixingStringConverter(it.toString()) }
+        def handlers = converters.collect { holder.responseBodyHandler(it, MediaType.TEXT_PLAIN) }
 
         expect:
-        holder.responseBodyHandler(converters.first(), MediaType.APPLICATION_JSON).is(handlers.first())
-        !holder.responseBodyHandler(converters.last(), MediaType.APPLICATION_JSON).is(handlers.last())
+        holder.responseBodyHandler(converters.first(), MediaType.TEXT_PLAIN).is(handlers.first())
+        holder.responseBodyHandler(converters[63], MediaType.TEXT_PLAIN).is(handlers[63])
+        !holder.responseBodyHandler(converters.last(), MediaType.TEXT_PLAIN).is(handlers.last())
     }
 
     private static RequestMappingHandlerAdapter adapterWith(HttpMessageConverter<?> converter) {

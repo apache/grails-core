@@ -76,7 +76,7 @@ class SpringMessageConverters implements ApplicationContextAware {
 
     private volatile AdapterConverters adapterConverters
 
-    private final ConcurrentMap<HttpMessageConverter<?>, ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor>> responseBodyHandlers =
+    private final ConcurrentMap<ConverterKey, ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor>> responseBodyHandlers =
             new ConcurrentHashMap<>()
 
     private final ConcurrentMap<JacksonJsonHttpMessageConverter, GrailsMapperJsonConverter> grailsConverters =
@@ -197,14 +197,15 @@ class SpringMessageConverters implements ApplicationContextAware {
      * @return the handler
      */
     RequestResponseBodyMethodProcessor responseBodyHandler(HttpMessageConverter<?> converter, MediaType type) {
-        ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor> byType = responseBodyHandlers.get(converter)
+        ConverterKey key = new ConverterKey(converter)
+        ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor> byType = responseBodyHandlers.get(key)
         RequestResponseBodyMethodProcessor handler = byType != null ? byType.get(type) : null
         if (handler == null) {
             handler = newResponseBodyHandler(converter, type, getResponseBodyAdvice())
             if (byType == null && responseBodyHandlers.size() < MAX_CACHED) {
-                responseBodyHandlers.putIfAbsent(converter,
+                responseBodyHandlers.putIfAbsent(key,
                         new ConcurrentHashMap<MediaType, RequestResponseBodyMethodProcessor>())
-                byType = responseBodyHandlers.get(converter)
+                byType = responseBodyHandlers.get(key)
             }
             if (byType != null && byType.size() < MAX_CACHED) {
                 byType.put(type, handler)
@@ -289,6 +290,27 @@ class SpringMessageConverters implements ApplicationContextAware {
             resolvedHandlerAdapter = adapter
         }
         return adapter
+    }
+
+    /** A processor retains the exact converter it was built with, even if another converter compares equal. */
+    @CompileStatic
+    private static final class ConverterKey {
+
+        private final HttpMessageConverter<?> converter
+
+        ConverterKey(HttpMessageConverter<?> converter) {
+            this.converter = converter
+        }
+
+        @Override
+        boolean equals(Object other) {
+            other instanceof ConverterKey && converter.is(((ConverterKey) other).converter)
+        }
+
+        @Override
+        int hashCode() {
+            System.identityHashCode(converter)
+        }
     }
 
     @CompileStatic

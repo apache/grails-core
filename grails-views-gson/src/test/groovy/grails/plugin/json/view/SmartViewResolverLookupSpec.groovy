@@ -103,6 +103,28 @@ class SmartViewResolverLookupSpec extends Specification {
         resolver.lookupsOf('/author/show.gson') == [['en', 'json'], ['de', 'json']]
     }
 
+    void 'a US miss does not hide a UK view with the same language when cache is #cacheEnabled'() {
+        given:
+        template('catalog_GB.gson', "json { country 'GB' }")
+        def resolver = new JsonViewResolver(new JsonViewConfiguration(cache: cacheEnabled)) {
+            @Override
+            WritableScriptTemplate resolveTemplate(String path, Locale locale, String... qualifiers) {
+                if (path == '/catalog.gson') {
+                    path = "/catalog_${locale.country}.gson"
+                }
+                super.resolveTemplate(path, locale, qualifiers)
+            }
+        }
+        resolver.templateResolver = new GenericGroovyTemplateResolver(baseDir: views)
+
+        expect:
+        resolver.resolveView('/catalog', Locale.US) == null
+        resolver.resolveView('/catalog', Locale.UK) != null
+
+        where:
+        cacheEnabled << [true, false]
+    }
+
     @Unroll
     void 'a lookup that finds no view is repeated where the engine #description'() {
         given:
