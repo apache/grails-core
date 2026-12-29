@@ -20,13 +20,20 @@ package org.grails.gradle.plugin.core
 
 import java.util.jar.JarFile
 
+import org.gradle.api.Project
+import org.gradle.jvm.tasks.Jar
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.GradleRunner
+import spock.lang.TempDir
 
 /**
  * A plugin that keeps a Forge feature pack under {@code src/main/forge} publishes it in its jar, where
  * Forge looks for it.
  */
 class GrailsPluginGradlePluginForgePackSpec extends GradleSpecification {
+
+    @TempDir
+    File projectDir
 
     def "the feature pack of a plugin is in its jar, and the manifest names it"() {
         given:
@@ -210,6 +217,61 @@ class GrailsPluginGradlePluginForgePackSpec extends GradleSpecification {
             }
         }
         paths
+    }
+
+    def "the manifest names the pack that #descriptor gives"() {
+        given:
+        Project project = pluginWithPack(text)
+
+        expect:
+        project.tasks.named('jar', Jar).get().manifest.attributes['Grails-Forge-Pack'] == name
+
+        where:
+        descriptor                             | text                                  || name
+        'a descriptor with a byte order mark'  | '﻿name: acme-audit\n'            || 'acme-audit'
+        'a name of 200 characters'             | "name: ${'a' * 200}\n"                || 'a' * 200
+    }
+
+    def "a descriptor whose #what does not name the pack fails the build"() {
+        given:
+        Project project = pluginWithPack(text)
+
+        when:
+        project.tasks.named('jar', Jar).get()
+
+        then:
+        Throwable e = thrown()
+        causes(e).any { Throwable cause ->
+            cause.message == "src/main/forge/feature.yml does not name the feature pack: 'name' has to be text of lowercase letters, digits " +
+                    'and single hyphens that starts with a letter'
+        }
+
+        where:
+        what                           | text
+        'document is a list'           | '- name: acme-audit\n'
+        'name is not text'             | 'name:\n  first: acme-audit\n'
+        'name is of 201 characters'    | "name: ${'a' * 201}\n"
+        'name is false'                | 'name: "false"\n'
+        'name is null'                 | 'name: null\n'
+    }
+
+    // a project of the test JVM with the Grails plugin plugin and a pack of this descriptor
+    private Project pluginWithPack(String descriptor) {
+        File pack = new File(projectDir, 'src/main/forge')
+        pack.mkdirs()
+        new File(pack, 'feature.yml').setText(descriptor, 'UTF-8')
+        Project project = ProjectBuilder.builder().withProjectDir(projectDir).build()
+        project.extensions.extraProperties.set('grailsVersion', PROJECT_VERSION)
+        project.pluginManager.apply('org.apache.grails.gradle.grails-plugin')
+        project
+    }
+
+    private static List<Throwable> causes(Throwable failure) {
+        List<Throwable> causes = []
+        for (Throwable each = failure; each != null && !causes.contains(each); each = each.cause) {
+            causes << each
+        }
+        causes
     }
 
     def "a descriptor that does not name the pack fails the build"() {

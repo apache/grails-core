@@ -18,6 +18,7 @@
  */
 package org.grails.gradle.plugin.core
 
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import spock.lang.Specification
@@ -240,5 +241,55 @@ class GrailsExtensionSpec extends Specification {
 
         then:
         !extension.indy.get()
+    }
+
+    def "a fixture of the feature pack test that is only named is a web application with the defaults, and is named once"() {
+        given:
+        Project project = ProjectBuilder.builder().build()
+        GrailsExtension extension = new GrailsExtension(project)
+
+        when:
+        extension.forgePackTest {
+            fixture('plain')
+            fixture('mongo') {
+                applicationType = 'rest-api'
+                options = [data: 'mongodb', jdk: '21']
+                features = ['spring-security']
+            }
+            fixture('plain')
+        }
+
+        then: 'each is the line Forge reads, by name'
+        extension.forgePackTest.fixtureLines() == ['mongo rest-api data=mongodb jdk=21 features=spring-security', 'plain web']
+    }
+
+    def "the name of a fixture of the feature pack test has at most 60 characters"() {
+        given:
+        Project project = ProjectBuilder.builder().build()
+        GrailsExtension extension = new GrailsExtension(project)
+        String longest = 'a' + '-b' * 29 + 'c'
+        String longer = longest + 'd'
+
+        expect:
+        longest.length() == 60
+
+        when:
+        extension.forgePackTest {
+            fixture(longest)
+        }
+
+        then:
+        extension.forgePackTest.fixtureLines() == ["${longest} web".toString()]
+
+        when:
+        extension.forgePackTest {
+            fixture(longer)
+        }
+        extension.forgePackTest.fixtureLines()
+
+        then:
+        GradleException e = thrown()
+        e.message == 'The name of a fixture of forgePackTest is lower case letters, digits and single hyphens, starts with a letter ' +
+                "and has at most 60 characters: '${longer}' is not"
     }
 }
