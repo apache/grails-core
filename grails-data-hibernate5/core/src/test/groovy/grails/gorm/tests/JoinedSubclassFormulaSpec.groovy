@@ -19,6 +19,7 @@
 
 package grails.gorm.tests
 
+import grails.validation.ValidationException
 import grails.gorm.annotation.Entity
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
@@ -165,6 +166,61 @@ class JoinedSubclassFormulaSpec extends Specification {
     }
 
     @Unroll
+    void 'an embedded #part.simpleName keeps the column of its formula property, #presence'() {
+        given: 'the embedded class is also a domain class, bound before the class that embeds it'
+        HibernateDatastore embedded = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'hibernate.hbm2ddl.halt_on_error': true,
+                'dataSource.url': "jdbc:h2:mem:${entity.simpleName}Scalar;LOCK_TIMEOUT=10000"),
+                [root, part, entity] as Class[])
+
+        when:
+        Long id = entity.withNewTransaction {
+            entity.newInstance(part: part.newInstance(values)).save(flush: true, failOnError: true).id
+        }
+
+        then: 'the embedded object reads what was stored'
+        entity.withNewSession { entity.get(id).part."$property" } == values[property]
+
+        and: 'the class itself reads the formula'
+        part.withNewTransaction {
+            Long own = part.newInstance(values).save(flush: true, failOnError: true).id
+            part.withSession { it.clear() }
+            part.get(own)."$property"
+        } == formulaValue
+
+        cleanup:
+        embedded?.close()
+
+        where:
+        presence   | root             | part              | entity                        | property  | values                          | formulaValue
+        'optional' | FormulaRoot      | FormulaJoined     | FormulaHoldsJoinedOptional    | 'label'   | [own: 'x', label: 'stored']     | 'fixed'
+        'required' | FormulaRoot      | FormulaJoined     | FormulaHoldsJoinedRequired    | 'label'   | [own: 'x', label: 'stored']     | 'fixed'
+        'optional' | FormulaUnionRoot | FormulaUnionChild | FormulaHoldsUnionOptional     | 'doubled' | [amount: 2, doubled: 7]         | 4
+        'required' | FormulaUnionRoot | FormulaUnionChild | FormulaHoldsUnionRequired     | 'doubled' | [amount: 2, doubled: 7]         | 4
+    }
+
+    void 'a formula property of an embedded subclass is still required'() {
+        given:
+        HibernateDatastore embedded = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
+                (Settings.SETTING_DB_CREATE): 'create-drop',
+                'dataSource.url': 'jdbc:h2:mem:requiredEmbeddedFormula;LOCK_TIMEOUT=10000'),
+                FormulaUnionRoot, FormulaUnionChild, FormulaHoldsUnionRequired)
+
+        when:
+        FormulaHoldsUnionRequired.withNewTransaction {
+            new FormulaHoldsUnionRequired(part: new FormulaUnionChild(amount: 2)).save(flush: true, failOnError: true)
+        }
+
+        then:
+        ValidationException e = thrown()
+        e.message.contains('part.doubled')
+
+        cleanup:
+        embedded?.close()
+    }
+
+    @Unroll
     void 'an enum with a formula in a #kind class is read from the formula'() {
         given:
         HibernateDatastore enums = new HibernateDatastore(DatastoreUtils.createPropertyResolver(
@@ -299,6 +355,46 @@ class FormulaUnionChild extends FormulaUnionRoot {
 
     static mapping = {
         doubled formula: 'amount * 2'
+    }
+}
+
+@Entity
+class FormulaHoldsJoinedOptional {
+    FormulaJoined part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaHoldsJoinedRequired {
+    FormulaJoined part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
+    }
+}
+
+@Entity
+class FormulaHoldsUnionOptional {
+    FormulaUnionChild part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: true
+    }
+}
+
+@Entity
+class FormulaHoldsUnionRequired {
+    FormulaUnionChild part
+    static embedded = ['part']
+
+    static constraints = {
+        part nullable: false
     }
 }
 

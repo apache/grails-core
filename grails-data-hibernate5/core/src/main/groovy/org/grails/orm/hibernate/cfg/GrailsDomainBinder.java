@@ -24,11 +24,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Types;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -140,6 +143,9 @@ public class GrailsDomainBinder implements MetadataContributor {
     protected static final String CASCADE_SAVE_UPDATE = "save-update";
     protected static final String CASCADE_NONE = "none";
     protected static final String BACKTICK = "`";
+
+    // Formulas of joined and union subclasses. Embedded objects keep the column, also where the mapping is not marked derived
+    private final Set<PropertyConfig> subclassFormulas = Collections.newSetFromMap(new IdentityHashMap<>());
 
     protected static final String ENUM_TYPE_CLASS = "org.hibernate.type.EnumType";
     protected static final String ENUM_CLASS_PROP = "enumClass";
@@ -1876,12 +1882,39 @@ public class GrailsDomainBinder implements MetadataContributor {
         return false;
     }
 
+    /**
+     * Whether an embedded object is of the class or of a subclass of it. Such an object reads the same property mapping
+     * to bind its column and to validate its value, so the mapping of the class cannot be marked derived.
+     */
+    private boolean isEmbedded(PersistentEntity domainClass) {
+        Deque<PersistentEntity> pending = new ArrayDeque<>(domainClass.getMappingContext().getPersistentEntities());
+        Set<Class<?>> seen = new HashSet<>();
+        while (!pending.isEmpty()) {
+            for (PersistentProperty prop : pending.pop().getPersistentProperties()) {
+                if (prop instanceof Embedded) {
+                    PersistentEntity embedded = ((Embedded) prop).getAssociatedEntity();
+                    if (domainClass.getJavaClass().isAssignableFrom(embedded.getJavaClass())) {
+                        return true;
+                    }
+                    if (seen.add(embedded.getJavaClass())) {
+                        pending.push(embedded);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private void configureDerivedValues(PersistentEntity domainClass, Mapping m) {
+        boolean embedded = isEmbedded(domainClass);
         for (PersistentProperty prop : domainClass.getPersistentProperties()) {
             PropertyConfig propertyConfig = m.getPropertyConfig(prop.getName());
             if (!(prop instanceof Association) && propertyConfig != null && propertyConfig.getFormula() != null &&
-                    !isKeyMember(domainClass, prop.getName())) {
-                propertyConfig.setDerived(true);
+                    !isKeyMember(domainClass, prop.getName()) && !propertyConfig.isDerived()) {
+                subclassFormulas.add(propertyConfig);
+                if (!embedded) {
+                    propertyConfig.setDerived(true);
+                }
             }
         }
     }
@@ -2283,7 +2316,7 @@ public class GrailsDomainBinder implements MetadataContributor {
      */
     private boolean bindEnumFormula(PersistentProperty property, SimpleValue simpleValue) {
         PropertyConfig pc = getPropertyConfig(property);
-        if (pc == null || !pc.isDerived() || property instanceof TenantId ||
+        if (pc == null || !(pc.isDerived() || subclassFormulas.contains(pc)) || property instanceof TenantId ||
                 isKeyMember(property.getOwner(), property.getName())) {
             return false;
         }
@@ -3082,7 +3115,8 @@ public class GrailsDomainBinder implements MetadataContributor {
                                    String path, PropertyConfig propertyConfig, String sessionFactoryBeanName) {
         setTypeForPropertyConfig(grailsProp, simpleValue, propertyConfig);
         final PropertyConfig mappedForm = (PropertyConfig) grailsProp.getMapping().getMappedForm();
-        if (mappedForm.isDerived() && !(grailsProp instanceof TenantId)) {
+        boolean subclassFormula = parentProperty == null && subclassFormulas.contains(mappedForm);
+        if ((mappedForm.isDerived() || subclassFormula) && !(grailsProp instanceof TenantId)) {
             Formula formula = new Formula();
             formula.setFormula(propertyConfig.getFormula());
             simpleValue.addFormula(formula);
