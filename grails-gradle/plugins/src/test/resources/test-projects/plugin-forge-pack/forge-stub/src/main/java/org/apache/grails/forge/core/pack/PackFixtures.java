@@ -25,8 +25,10 @@ import java.util.zip.ZipFile;
  * {@code bare} has no wrapper, and one whose name starts with {@code refused} is refused. The wrapper
  * of one whose name starts with {@code slow} does not end, and that of one whose name starts with
  * {@code lingering} ends and leaves a process behind that has its output, whose number it writes to
- * {@code lingering.pid}. Each directory has the
- * repositories the stand-in was given in {@code repositories.txt}, as an application has them in its
+ * {@code lingering.pid}. The wrapper of one whose name starts with {@code unstartable} cannot be
+ * executed; that of one whose name starts with {@code silent} fails without naming a task, and that of
+ * one whose name starts with {@code many} fails six tasks and says at length what went wrong. Each
+ * directory has the repositories the stand-in was given in {@code repositories.txt}, as an application has them in its
  * build file. Without a list there are the four fixtures Forge makes of a pack that names no type of
  * application. A descriptor can tell it to end as a Forge that went
  * wrong does. Of every repository it is given that is a directory it says which jars it has, and what
@@ -126,6 +128,12 @@ public final class PackFixtures {
             if (name.startsWith("failing")) {
                 Files.writeString(application.resolve("says"), "");
             }
+            if (name.startsWith("silent")) {
+                Files.writeString(application.resolve("silent"), "");
+            }
+            if (name.startsWith("many")) {
+                Files.writeString(application.resolve("many"), "");
+            }
             if (!name.startsWith("bare")) {
                 Path wrapper = Files.writeString(application.resolve("gradlew"), String.join("\n",
                         "#!/bin/sh",
@@ -155,6 +163,19 @@ public final class PackFixtures {
                         "  echo 'BUILD FAILED in 1s'",
                         "  exit 1",
                         "fi",
+                        "if [ -f silent ]; then",
+                        "  echo ''",
+                        "  echo 'BUILD FAILED in 1s'",
+                        "  echo ''",
+                        "  exit 1",
+                        "fi",
+                        "if [ -f many ]; then",
+                        "  for task in a b c d e f; do echo \"> Task :$task FAILED\"; done",
+                        "  echo '* What went wrong:'",
+                        "  i=0; while [ $i -lt 40 ]; do echo \"went wrong $i\"; i=$((i+1)); done",
+                        "  echo 'BUILD FAILED in 1s'",
+                        "  exit 1",
+                        "fi",
                         "if [ -f fails ]; then",
                         "  echo '> Task :compileJava'",
                         "  echo '> Task :compileGroovy FAILED'",
@@ -166,7 +187,7 @@ public final class PackFixtures {
                         "fi",
                         "echo 'BUILD SUCCESSFUL in 1s'",
                         ""));
-                wrapper.toFile().setExecutable(true);
+                wrapper.toFile().setExecutable(!name.startsWith("unstartable"));
                 Files.writeString(application.resolve("gradlew.bat"), String.join("\r\n",
                         "@echo off",
                         "echo stand-in wrapper arguments: %*",
