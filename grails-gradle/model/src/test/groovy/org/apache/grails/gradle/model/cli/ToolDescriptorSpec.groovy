@@ -28,6 +28,16 @@ class ToolDescriptorSpec extends Specification {
 
     private static final String CLASS = 'example.GreetCommand'
 
+    private static final String OPTION = 'has declarations that have an option, the 1st, that '
+    private static final String PARAMETER = 'has declarations that have a parameter, the 1st, that '
+    private static final String TOOL = 'has declarations that say that the tool '
+    private static final String LABEL = 'has a label that is not an upper-case letter followed by at most 31 upper-case letters, digits and hyphens, as DATE'
+    private static final String PARAMETER_LABEL = 'has no label that is an upper-case letter followed by at most 31 upper-case letters, digits and hyphens, as OUTPUT'
+    private static final String DEFAULT = 'has a default that is not one line of at most 128 characters that can be shown'
+    private static final String DESCRIPTION = 'has a description that is not one line of at most 512 characters that can be shown'
+    private static final String CHOICES = 'has choices that are not 1 to 64 different names of at most 64 characters, each an ASCII letter, _ or $ followed by ASCII letters, digits, _ and $'
+    private static final String NOT_WHOLE = 'has a default that is not a whole number'
+
     @Unroll
     def "what is written for #title is read back as it was"() {
         when:
@@ -106,6 +116,10 @@ class ToolDescriptorSpec extends Specification {
         ToolDescriptor.FACTORIES_KEYS == [ToolDescriptor.FACTORIES_KEY_TOOL, ToolDescriptor.FACTORIES_KEY_COMMAND]
         ToolDescriptor.DIRECTORY == 'META-INF/grails-tools'
         ToolDescriptor.location('example.GreetCommand') == 'META-INF/grails-tools/example.GreetCommand.json'
+
+        and: 'what is registered that is not the name of a class has no descriptor'
+        ToolDescriptor.location('../example.GreetCommand') == null
+        ToolDescriptor.location(null) == null
     }
 
     @Unroll
@@ -306,6 +320,221 @@ class ToolDescriptorSpec extends Specification {
         'take choices of one case in any case'  | '"options":[{"names":["--a"],"arity":"1","choices":["x","X"],"caseInsensitive":true}]' || 'has declarations that have an option, the 1st, that is case-insensitive and has choices that differ only in case, which it cannot tell apart'
         'say in any case with text'             | '"parameters":[{"label":"A","arity":"1","choices":["x"],"caseInsensitive":"yes"}]'    || 'has declarations that have a parameter, the 1st, that has a caseInsensitive that is neither true nor false'
         'have choices of a whole number'        | '"parameters":[{"label":"A","arity":"1","type":"integer","choices":["x"]}]'          || 'has declarations that have a parameter, the 1st, that has choices and takes no text'
+        'have an option with an empty list of names' | '"options":[{"names":[],"arity":"0"}]'                                          || OPTION + 'has no names'
+        'have an option with a number for a name' | '"options":[{"names":["--a",1],"arity":"0"}]'                                       || OPTION + 'has no names'
+        'have an option with five names'        | '"options":[{"names":["--a","--b","--c","--d","-e"],"arity":"0"}]'                  || OPTION + 'has more than 4 names'
+        'take the name --help'                  | '"options":[{"names":["--help"],"arity":"0"}]'                                       || OPTION + 'takes the name --help, which the command line keeps for itself'
+        'take the name -D'                      | '"options":[{"names":["--define","-D"],"arity":"1"}]'                                || OPTION + 'takes the name -D, which the command line keeps for itself'
+        'give an option one name twice'         | '"options":[{"names":["--a","--a"],"arity":"0"}]'                                    || OPTION + 'has a name twice'
+        'have an option with a short name only' | '"options":[{"names":["-a"],"arity":"0"}]'                                           || OPTION + 'has no long name, as --since'
+        'have an option with two short names'   | '"options":[{"names":["--a","-a","-b"],"arity":"0"}]'                                || OPTION + 'has more than one short name'
+        'have an option that takes a boolean'   | '"options":[{"names":["--a"],"arity":"1","type":"boolean"}]'                         || OPTION + 'has a type its arity does not take: a switch is boolean, and an option that takes a value is string or integer'
+        'have a label in lower case'            | '"options":[{"names":["--a"],"arity":"1","label":"date"}]'                           || OPTION + LABEL
+        'have a number for a label'             | '"options":[{"names":["--a"],"arity":"1","label":7}]'                                || OPTION + LABEL
+        'say required with text'                | '"options":[{"names":["--a"],"arity":"1","required":"yes"}]'                         || OPTION + 'has a required that is neither true nor false'
+        'say repeatable with a number'          | '"options":[{"names":["--a"],"arity":"1","repeatable":1}]'                           || OPTION + 'has a repeatable that is neither true nor false'
+        'have a switch with a label'            | '"options":[{"names":["--a"],"arity":"0","label":"A"}]'                              || OPTION + 'is a switch and has a label: a switch takes no value'
+        'have a switch that is required'        | '"options":[{"names":["--a"],"arity":"0","required":true}]'                          || OPTION + 'is a switch and is required: a switch is given or not'
+        'have a switch that is repeatable'      | '"options":[{"names":["--a"],"arity":"0","repeatable":true}]'                        || OPTION + 'is a switch and is repeatable: a switch is given once or not'
+        'have a switch with a default'          | '"options":[{"names":["--a"],"arity":"0","default":"false"}]'                        || OPTION + 'is a switch and has a default: a switch is false unless it is given'
+        'have a number for a default'           | '"options":[{"names":["--a"],"arity":"1","default":7}]'                              || OPTION + DEFAULT
+        'have a default of 129 characters'      | '"options":[{"names":["--a"],"arity":"1","default":"' + 'x' * 129 + '"}]'            || OPTION + DEFAULT
+        'have a default of two lines'           | '"options":[{"names":["--a"],"arity":"1","default":"a\\nb"}]'                        || OPTION + DEFAULT
+        'have a default and be required'        | '"options":[{"names":["--a"],"arity":"1","required":true,"default":"x"}]'            || OPTION + 'is required and has a default, which it never takes'
+        'have a default and be repeatable'      | '"options":[{"names":["--a"],"arity":"1","repeatable":true,"default":"x"}]'          || OPTION + 'is repeatable and has a default: an option given more than once has the values it is given'
+        'have a word for a whole number'        | '"options":[{"names":["--a"],"arity":"1","type":"integer","default":"ten"}]'         || OPTION + NOT_WHOLE
+        'have 20 digits for a whole number'     | '"options":[{"names":["--a"],"arity":"1","type":"integer","default":"' + '1' * 20 + '"}]' || OPTION + NOT_WHOLE
+        'have a whole number beyond a long'     | '"options":[{"names":["--a"],"arity":"1","type":"integer","default":"9223372036854775808"}]' || OPTION + NOT_WHOLE
+        'have a default none of the choices'    | '"options":[{"names":["--a"],"arity":"1","choices":["x","y"],"default":"z"}]'        || OPTION + 'has a default that is not one of its choices'
+        'have a number for a description'       | '"options":[{"names":["--a"],"arity":"1","description":7}]'                          || OPTION + DESCRIPTION
+        'have a description of 513 characters'  | '"options":[{"names":["--a"],"arity":"1","description":"' + 'x' * 513 + '"}]'        || OPTION + DESCRIPTION
+        'have a description of two lines'       | '"options":[{"names":["--a"],"arity":"1","description":"a\\u2029b"}]'                || OPTION + DESCRIPTION
+        'have a text for the choices'           | '"options":[{"names":["--a"],"arity":"1","choices":"x"}]'                            || OPTION + CHOICES
+        'have no choices'                       | '"options":[{"names":["--a"],"arity":"1","choices":[]}]'                             || OPTION + CHOICES
+        'have 65 choices'                       | '"options":[{"names":["--a"],"arity":"1","choices":[' + (0..64).collect { "\"c${it}\"" }.join(',') + ']}]' || OPTION + CHOICES
+        'have a choice twice'                   | '"options":[{"names":["--a"],"arity":"1","choices":["x","x"]}]'                      || OPTION + CHOICES
+        'have a number for a choice'            | '"options":[{"names":["--a"],"arity":"1","choices":[1]}]'                            || OPTION + CHOICES
+        'have a choice of 65 characters'        | '"options":[{"names":["--a"],"arity":"1","choices":["' + 'c' * 65 + '"]}]'           || OPTION + CHOICES
+        'have a choice that is no name'         | '"options":[{"names":["--a"],"arity":"1","choices":["a-b"]}]'                        || OPTION + CHOICES
+        'have a parameter without a label'      | '"parameters":[{"arity":"1"}]'                                                       || PARAMETER + PARAMETER_LABEL
+        'have a parameter with a label in lower case' | '"parameters":[{"label":"out","arity":"1"}]'                                   || PARAMETER + PARAMETER_LABEL
+        'have a parameter that takes a boolean' | '"parameters":[{"label":"A","arity":"1","type":"boolean"}]'                          || PARAMETER + 'has a type that is neither string nor integer'
+        'have a parameter with a number for a description' | '"parameters":[{"label":"A","arity":"1","description":7}]'                  || PARAMETER + DESCRIPTION
+        'have a repeatable parameter of one value' | '"parameters":[{"label":"A","arity":"1","repeatable":true}]'                       || PARAMETER + 'has a repeatable that its arity does not say'
+        'have a parameter of any number of values that is not repeatable' | '"parameters":[{"label":"A","arity":"0..*","repeatable":false}]' || PARAMETER + 'has a repeatable that its arity does not say'
+        'have something that is no parameter'   | '"parameters":[1]'                                                                   || PARAMETER + 'is not a JSON object'
+        'are no list of parameters'             | '"parameters":{"label":"A","arity":"1"}'                                             || 'has parameters that are not a list'
+        'declare 33 options'                    | '"options":[' + (0..32).collect { "{\"names\":[\"--o${it}\"],\"arity\":\"0\"}" }.join(',') + ']' || TOOL + 'declares more than 32 options'
+        'declare 17 parameters'                 | '"parameters":[' + (0..16).collect { "{\"label\":\"P${it}\",\"arity\":\"0..1\"}" }.join(',') + ']' || TOOL + 'declares more than 16 parameters'
+        'give two parameters one label'         | '"parameters":[{"label":"A","arity":"1"},{"label":"A","arity":"0..1"}]'              || TOOL + 'gives two parameters the label A'
+        'have a parameter to be given after one that can be left out' | '"parameters":[{"label":"A","arity":"0..1"},{"label":"B","arity":"1"}]' || TOOL + 'has a parameter that has to be given, B, after one that can be left out'
+        'lack something given as text'          | '"incomplete":"hints"'                                                               || 'has an incomplete that is not a list of description, arguments, hints'
+    }
+
+    @Unroll
+    def "declarations at the bounds of the rules are read in the form a compiled tool has them: #title"() {
+        when:
+        ToolDescriptor.Described read = ToolDescriptor.read(CLASS, ('{"format":1,"class":"example.GreetCommand","name":"greet",' + members + '}').getBytes('UTF-8'))
+
+        then:
+        read.declarations.options == options
+        read.declarations.parameters == parameters
+        read.declarations.declaring
+
+        where:
+        title                                                 | members                                                                                               || options | parameters
+        'an option with four names, one of them short'        | '"options":[{"names":["--a","--b","--c","-d"],"arity":"0"}]'                                         || [[names: ['--a', '--b', '--c', '-d'], arity: '0', type: 'boolean']] | []
+        'the least whole number for a default'                | '"options":[{"names":["--top"],"arity":"1","type":"integer","default":"-9223372036854775808"}]'     || [[names: ['--top'], arity: '1', type: 'integer', default: '-9223372036854775808']] | []
+        'a required option, and one that is repeatable'       | '"options":[{"names":["--a"],"arity":"1","required":true},{"names":["--b"],"arity":"1","repeatable":true}]' || [[names: ['--a'], arity: '1', type: 'string', required: true], [names: ['--b'], arity: '1', type: 'string', repeatable: true]] | []
+        'parameters that can be left out, then the rest'      | '"parameters":[{"label":"A","arity":"0..1"},{"label":"B","arity":"0..1"},{"label":"C","arity":"0..*","repeatable":true}]' || [] | [[label: 'A', arity: '0..1', type: 'string'], [label: 'B', arity: '0..1', type: 'string'], [label: 'C', arity: '0..*', type: 'string', repeatable: true]]
+        'parameters only'                                     | '"parameters":[{"label":"FILES","arity":"1..*","type":"integer"}]'                                   || [] | [[label: 'FILES', arity: '1..*', type: 'integer', repeatable: true]]
+    }
+
+    def "a tool declares as many options and parameters as the rules let it, each as long as they let it"() {
+        given:
+        List<String> choices = (0..<ToolDescriptor.MAX_CHOICES).collect { int index -> 'c' * 60 + String.format('%04d', index) }
+        List<Map> options = (0..<ToolDescriptor.MAX_OPTIONS).collect { int index ->
+            [names: ["--o${index}".toString()], arity: '1', default: 'd' * ToolDescriptor.MAX_DEFAULT_LENGTH] as Map
+        }
+        options[0] = [names: ['--choice'], arity: '1', choices: choices, default: choices.last()]
+        List<Map> parameters = (0..<ToolDescriptor.MAX_PARAMETERS).collect { int index -> [label: "P${index}".toString(), arity: '0..1'] as Map }
+
+        when:
+        ToolDescriptor.Declarations declarations = new ToolDescriptor.Declarations(options, parameters, null, false, null)
+
+        then:
+        declarations.options.size() == 32
+        declarations.options[0].get('choices') == choices
+        declarations.options[1].get('default') == 'd' * 128
+        declarations.parameters*.label == (0..15).collect { "P${it}".toString() }
+    }
+
+    @Unroll
+    def "the option that breaks a rule is named by its place: the #place#suffix"() {
+        given: 'options that keep the rules before the one that does not'
+        List<Map> options = (1..<place).collect { int index -> [names: ["--o${index}".toString()], arity: '0'] as Map } + [[names: [], arity: '0']]
+
+        when:
+        new ToolDescriptor.Declarations(options, null, null, false, null)
+
+        then:
+        IllegalArgumentException refused = thrown()
+        refused.message == "The declarations have an option, the ${place}${suffix}, that has no names".toString()
+
+        where:
+        place || suffix
+        1     || 'st'
+        2     || 'nd'
+        3     || 'rd'
+        4     || 'th'
+        11    || 'th'
+        12    || 'th'
+        13    || 'th'
+        21    || 'st'
+        22    || 'nd'
+        23    || 'rd'
+    }
+
+    def "a tool declares something when it has an option or a parameter, and hints and input alone are no declarations"() {
+        expect:
+        new ToolDescriptor.Declarations(null, [[label: 'OUTPUT', arity: '1']], null, false, null).declaring
+        new ToolDescriptor.Declarations([[names: ['--force'], arity: '0']], null, null, false, null).declaring
+        !new ToolDescriptor.Declarations(null, null, [readOnlyHint: true], true, ['description']).declaring
+        !ToolDescriptor.Declarations.NONE.declaring
+    }
+
+    def "a descriptor written with no declarations at all is the one written with none declared"() {
+        expect:
+        ToolDescriptor.toJson(CLASS, 'greet', 'Greets someone', 'application', true, [], null) ==
+                ToolDescriptor.toJson(CLASS, 'greet', 'Greets someone', 'application', true, [])
+        ToolDescriptor.describe(CLASS, 'greet', 'Greets someone', 'application', true, [], null) == ToolDescriptor.describe(CLASS, 'greet', 'Greets someone')
+    }
+
+    def "what is said of a tool that is not read from a descriptor is what a descriptor without the members says"() {
+        when:
+        ToolDescriptor.Described plain = new ToolDescriptor.Described('greet', 'Greets someone')
+        ToolDescriptor.Described standalone = new ToolDescriptor.Described('tail', null, 'standalone', true, ['folder', 'type', 'folder'])
+        ToolDescriptor.Described undeclared = new ToolDescriptor.Described('report', null, 'application', false, null, null)
+
+        then: 'a tool that starts the application, with nothing deprecated and nothing declared'
+        plain.name == 'greet'
+        plain.description == 'Greets someone'
+        plain.target == 'application'
+        plain.startsApplication
+        plain.deprecated == []
+        plain.declarations.is(ToolDescriptor.Declarations.NONE)
+
+        and: 'a standalone tool never starts the application, and what is deprecated is in the order of the format, each once'
+        !standalone.startsApplication
+        standalone.deprecated == ['type', 'folder']
+        standalone.declarations.is(ToolDescriptor.Declarations.NONE)
+
+        and: 'no list of what is deprecated is nothing deprecated, and no declarations are none'
+        !undeclared.startsApplication
+        undeclared.deprecated == []
+        undeclared.declarations.is(ToolDescriptor.Declarations.NONE)
+    }
+
+    @Unroll
+    def "#rule takes #shown: #taken"() {
+        expect:
+        ToolDescriptor."${rule}"(value) == taken
+
+        where:
+        rule                | value                                   || taken
+        'isCommandName'     | null                                    || false
+        'isClassName'       | null                                    || false
+        'isClassName'       | 'a.' * 127 + 'b'                        || true
+        'isClassName'       | 'a.' * 127 + 'bc'                       || false
+        'isDescription'     | null                                    || false
+        'isDescription'     | 'x' * 512                               || true
+        'isDescription'     | 'x' * 513                               || false
+        'isDescription'     | 'one \u2029 paragraph'                  || false
+        'isDescription'     | 'one \ue000 of private use'             || false
+        'isDescription'     | 'one \udb80\udc00 of private use'       || false
+        'isDescription'     | 'one \u0378 unassigned'                 || false
+        'isDescription'     | 'one \ud83d\ude00 face'                 || true
+        'isLongOptionName'  | null                                    || false
+        'isLongOptionName'  | '--' + 'a' * 30                         || true
+        'isLongOptionName'  | '--' + 'a' * 31                         || false
+        'isLongOptionName'  | '--dataSource'                          || true
+        'isLongOptionName'  | '--Since'                               || false
+        'isShortOptionName' | null                                    || false
+        'isShortOptionName' | '-s'                                    || true
+        'isShortOptionName' | '-1'                                    || false
+        'isShortOptionName' | '--s'                                   || false
+        'isLabel'           | null                                    || false
+        'isLabel'           | 'D' * 32                                || true
+        'isLabel'           | 'D' * 33                                || false
+        'isLabel'           | 'DOMAIN-CLASS'                          || true
+        'isLabel'           | '1DATE'                                 || false
+        'isWholeNumber'     | null                                    || false
+        'isWholeNumber'     | ''                                      || false
+        'isWholeNumber'     | '+7'                                    || true
+        'isWholeNumber'     | '-9223372036854775808'                  || true
+        'isWholeNumber'     | '9223372036854775807'                   || true
+        'isWholeNumber'     | '9223372036854775808'                   || false
+        'isWholeNumber'     | '-9223372036854775809'                  || false
+        'isWholeNumber'     | '1' * 20                                || false
+        'isWholeNumber'     | '1.0'                                   || false
+        'isWholeNumber'     | '\u0661'                                || false
+
+        shown = value == null ? 'nothing' : value.length() > 40 ? "${value.length()} characters".toString() : value
+    }
+
+    @Unroll
+    def "an option whose declaration gives no label has the label of its first long name: #names"() {
+        expect:
+        ToolDescriptor.defaultLabel(names) == label
+
+        where:
+        names                       || label
+        ['--dataSource', '-d']      || 'DATASOURCE'
+        ['-d', '--since', '--from'] || 'SINCE'
+        ['--dry-run']               || 'DRY-RUN'
+        ['-d']                      || null
+        []                          || null
+        null                        || null
     }
 
     def "an option or a parameter that takes its choices in any case says so after its choices, and only then"() {
