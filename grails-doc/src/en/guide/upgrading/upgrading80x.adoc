@@ -5710,3 +5710,24 @@ Person.createCriteria().get {
     maxResults(1)
 }
 ----
+
+==== Chained transaction manager discovers uninstantiated singleton `FactoryBean` transaction managers
+
+As of Grails 8.0.3, when `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails also discovers uninstantiated singleton-scoped `FactoryBean` definitions that declare a `PlatformTransactionManager` product type (through `FactoryBean.OBJECT_TYPE_ATTRIBUTE` or generic type parameters) and are known to produce singletons without eager instantiation. Previously, uninstantiated `FactoryBean` definitions were skipped during chained transaction manager discovery, so a custom `FactoryBean` that inherits the default `FactoryBean.isSingleton()` (`true`) — and a secondary Hibernate 7 datasource transaction manager — could be left out of `ChainedTransactionManager`.
+
+This change applies to every application with `grails.transaction.chainedTransactionManager.enabled: true`, even when not using Spring AOT:
+
+* An uninstantiated singleton-scoped `FactoryBean` whose bean name matches the chained transaction manager pattern (by default `(?i).*transactionManager(_.+)?`) and whose concrete class inherits `FactoryBean.isSingleton()` now joins `ChainedTransactionManager` and participates in commit and rollback without being eagerly instantiated during bean-definition post-processing.
+* Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (such as `AbstractFactoryBean` subclasses or prototype factories), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions are still left out unless already instantiated as singletons.
+* Additional datasources with `transactional: false` or `readOnly: true`, as well as `JtaTransactionManager` and existing `ChainedTransactionManager` primary beans, continue to be excluded.
+
+Review which transaction managers participate in `ChainedTransactionManager` commit and rollback in applications that enable chaining. To keep a custom transaction manager independent of the chain, exclude its bean name with `grails.transaction.chainedTransactionManager.blacklistPattern`:
+
+[source,yaml]
+----
+grails:
+  transaction:
+    chainedTransactionManager:
+      enabled: true
+      blacklistPattern: 'transactionManager_custom'
+----
