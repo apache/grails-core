@@ -1083,36 +1083,39 @@ class GrailsCliGradlePlugin implements Plugin<Project> {
 
     /**
      * Registers {@code runScript}, which runs a Groovy script file against the application context, as in
-     * Grails 7, 8 and 9. It is deprecated: it runs as before, after a warning that says to write a tool.
+     * Grails 7, 8 and 9, in a project with the {@code java} plugin: a project without it has no main source
+     * set to run a script with. It is deprecated: it runs as before, after a warning that says to write a tool.
      */
     @CompileDynamic
     protected void configureRunScript(Project project) {
-        if (!project.tasks.names.contains('runScript')) {
-            def runTask = project.tasks.register('runScript', ApplicationContextScriptTask)
-            project.afterEvaluate {
-                runTask.configure {
-                    it.group = GRAILS_COMMAND_GROUP
-                    it.description = 'Deprecated: executes a Grails script against the application context; write a tool and run it with runTool'
-                    it.doFirst(new WarnOfDeprecation(RUN_SCRIPT_DEPRECATED))
-                    SourceSet mainSourceSet = SourceSets.findMainSourceSet(project)
-                    it.classpath = mainSourceSet.runtimeClasspath + project.configurations.getByName(GRAILS_CLI_CLASSPATH_CONFIGURATION)
-                    it.systemProperty(Environment.KEY, System.getProperty(Environment.KEY, Environment.DEVELOPMENT.getName()))
+        project.pluginManager.withPlugin('java') {
+            if (!project.tasks.names.contains('runScript')) {
+                def runTask = project.tasks.register('runScript', ApplicationContextScriptTask)
+                project.afterEvaluate {
+                    runTask.configure {
+                        it.group = GRAILS_COMMAND_GROUP
+                        it.description = 'Deprecated: executes a Grails script against the application context; write a tool and run it with runTool'
+                        it.doFirst(new WarnOfDeprecation(RUN_SCRIPT_DEPRECATED))
+                        SourceSet mainSourceSet = SourceSets.findMainSourceSet(project)
+                        it.classpath = mainSourceSet.runtimeClasspath + project.configurations.getByName(GRAILS_CLI_CLASSPATH_CONFIGURATION)
+                        it.systemProperty(Environment.KEY, System.getProperty(Environment.KEY, Environment.DEVELOPMENT.getName()))
 
-                    // devtools' automatic restart mechanism uses a specialized classloader setup, which can interfere
-                    // with Grails' plugin management and bean wiring when running CLI scripts via Gradle
-                    it.systemProperty('spring.devtools.restart.enabled', 'false')
+                        // devtools' automatic restart mechanism uses a specialized classloader setup, which can interfere
+                        // with Grails' plugin management and bean wiring when running CLI scripts via Gradle
+                        it.systemProperty('spring.devtools.restart.enabled', 'false')
 
-                    List<Object> args = []
-                    def otherArgs = project.findProperty('args')
-                    if (otherArgs) {
-                        args.addAll(CommandLineParser.translateCommandline(otherArgs as String))
-                    }
+                        List<Object> args = []
+                        def otherArgs = project.findProperty('args')
+                        if (otherArgs) {
+                            args.addAll(CommandLineParser.translateCommandline(otherArgs as String))
+                        }
 
-                    def appClassProvider = GrailsGradlePlugin.getMainClassProvider(project)
+                        def appClassProvider = GrailsGradlePlugin.getMainClassProvider(project)
 
-                    it.doFirst {
-                        args << GrailsCliGradlePlugin.requireMainClass(appClassProvider, it.name)
-                        it.args(args)
+                        it.doFirst {
+                            args << GrailsCliGradlePlugin.requireMainClass(appClassProvider, it.name)
+                            it.args(args)
+                        }
                     }
                 }
             }

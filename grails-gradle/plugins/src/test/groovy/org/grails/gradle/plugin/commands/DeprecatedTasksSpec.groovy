@@ -107,6 +107,23 @@ class DeprecatedTasksSpec extends CommandProjectSpecification {
         'runScriptCommand' | ['--arg=fail']         | 1    | GrailsCliGradlePlugin.SCRIPT_COMMANDS_DEPRECATED
     }
 
+    def "a project without Java, which has no application to run a script against, has no runScript, and its tasks are listed"() {
+        given:
+        setupCommandProject()
+        projectFile('companion/build.gradle', '''
+            plugins {
+                id 'org.apache.grails.gradle.grails-cli'
+            }
+        ''')
+
+        when:
+        BuildResult result = executeTask(':companion:tasks', ['--all'])
+
+        then:
+        !result.output.contains('runScript')
+        !result.output.contains('runTool')
+    }
+
     def "the texts of the warnings name tools as what to use instead"() {
         expect:
         GrailsCliGradlePlugin.RUN_COMMAND_DEPRECATED == 'runCommand is deprecated: use runTool'
