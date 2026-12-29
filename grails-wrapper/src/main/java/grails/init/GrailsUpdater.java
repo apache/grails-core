@@ -59,9 +59,10 @@ import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
  * start class. The checksum is from the repository the jar is from, so it tells a download that was cut off or
  * damaged, and does not tell a repository that serves another jar.
  * <p>
- * The repositories are asked in their order. One that does not have the jar, whose metadata cannot be read, or
- * that cannot be reached or answers with an error, is passed over. The first one that gives the jar decides: a
- * download that is not whole ends the update, and no other repository is asked.
+ * The repositories are asked in their order. One that does not have the jar, whose metadata cannot be read, that
+ * cannot be reached or answers with an error, or whose download of the jar breaks off before its end, is passed
+ * over. The first one that gives the jar to its end decides: when that jar is not whole, the update ends and no
+ * other repository is asked.
  */
 public class GrailsUpdater {
 
@@ -171,7 +172,7 @@ public class GrailsUpdater {
      *
      * @return true if an update was performed; false if the download was whole and the jar that is installed,
      * which is whole too, could not be replaced by it
-     * @throws GrailsWrapperException if no repository had the command line, the one that gave it gave a download
+     * @throws GrailsWrapperException if no repository gave the command line, the one that gave it gave a jar
      * that is not whole, or the home cannot be written to
      */
     public boolean update() {
@@ -182,7 +183,7 @@ public class GrailsUpdater {
      * Downloads the selected version again, over a jar that is installed and cannot be started.
      *
      * @return true if the jar was replaced
-     * @throws GrailsWrapperException if no repository had the command line, the one that gave it gave a download
+     * @throws GrailsWrapperException if no repository gave the command line, the one that gave it gave a jar
      * that is not whole, or the home cannot be written to
      */
     public boolean repair() {
@@ -279,13 +280,9 @@ public class GrailsUpdater {
                 part = createPart(directory, version);
                 transfer(part, inputStream, contentLength[0]);
             } catch (IOException e) {
-                String reason = "the download failed: " + describe(e);
-                if (part == null) {
-                    // the repository could not be reached, or answered with an error and not with the jar
-                    throw new GrailsDownloadException(reason);
-                }
-                // the repository gave the jar, and it broke off
-                throw notInstalled(repo, reason);
+                // the repository could not be reached, answered with an error and not with the jar, or its
+                // download broke off before the end of the jar: the next repository is asked
+                throw new GrailsDownloadException("the download failed: " + describe(e));
             }
             try {
                 verify(repo, wrapperUrl, part);
@@ -305,9 +302,10 @@ public class GrailsUpdater {
     }
 
     /**
-     * A repository that gave the jar decides: what it gave is installed when it is whole, and otherwise the wrapper
-     * ends. No other repository is asked then, since the command line of that one would run in the place of the
-     * one that was given, and a download that is not whole can be one that was cut off or tampered with.
+     * A repository that gave the jar to its end decides: what it gave is installed when it is whole, and otherwise
+     * the wrapper ends. No other repository is asked then, since the command line of that one would run in the
+     * place of the one that was given, and a jar that came to its end and is not whole can be one that was
+     * tampered with. A download that broke off is another matter: nothing was given, and the next repository is asked.
      */
     private static GrailsWrapperException notInstalled(GrailsWrapperRepo repo, String reason) {
         return new GrailsWrapperException("The Grails CLI that the repository [" + repo.getDisplayUrl() + "] gave is not installed: " + reason + ". " +

@@ -112,10 +112,10 @@ class GrailsUpdaterRemoteRepositoriesSpec extends Specification {
     }
 
     @Unroll
-    def "a download of Maven Central that breaks off when #ending ends the wrapper with status 1, and the ASF repository is not asked"() {
+    def "a download of Maven Central that breaks off when #ending is passed over, and the wrapper starts the release of the ASF repository"() {
         given: 'Maven Central sends the length of the jar and half of it'
         long length = jar(central, RELEASE_JAR, 'the jar of Maven Central').length()
-        jar(asf, RELEASE_JAR, 'the jar of the ASF repository')
+        CliJars.writeChecksums(jar(asf, RELEASE_JAR, 'the jar of the ASF repository'), ['sha1'])
         proxy.serve(RepositoryProxy.CENTRAL, central).serve(RepositoryProxy.ASF, asf)
         if (tlsFails) {
             proxy.breakTls(RepositoryProxy.CENTRAL, RELEASE_JAR)
@@ -126,14 +126,20 @@ class GrailsUpdaterRemoteRepositoriesSpec extends Specification {
         when:
         Map result = runWrapper([PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'])
 
-        then: 'the message is the same whichever layer found the end: the wrapper, the HTTP stream of the JDK, or TLS'
-        result.status == 1
-        result.err.contains("Unable to execute Grails Wrapper: The Grails CLI that the repository [${CENTRAL}] gave is not installed: " +
-                "the download failed: IOException: it was cut off after ${length.intdiv(2)} of ${length} bytes. ${NOT_WHOLE}")
-        result.out.empty
-        new File(home, 'wrapper').list().length == 0
-        proxy.requests == ["${RepositoryProxy.CENTRAL} ${RELEASE_JAR}".toString()]
-        proxy.requestedHosts == [RepositoryProxy.CENTRAL]
+        then: 'the command line of the ASF repository is installed and started'
+        result.status == 0
+        result.out.readLines() == ["${CliJars.STARTED}help".toString()]
+        CliJars.marker(new File(home, 'wrapper/9.0.0/grails-cli-9.0.0-all.jar')) == 'the jar of the ASF repository'
+        new File(home, 'wrapper/9.0.0').list() == ['grails-cli-9.0.0-all.jar']
+
+        and: 'one line names Maven Central, the same whichever layer found the end: the wrapper, the HTTP stream of the JDK, or TLS'
+        result.err.readLines().findAll { String said -> said.contains(CENTRAL) } ==
+                ["The Grails CLI could not be taken from the repository [${CENTRAL}]: the download failed: IOException: it was cut off after ${length.intdiv(2)} of ${length} bytes".toString()]
+        !result.err.contains('\tat ')
+
+        and: 'Maven Central was asked for the jar alone, and the ASF repository after it'
+        proxy.requests.findAll { String request -> request.startsWith(RepositoryProxy.CENTRAL) } == ["${RepositoryProxy.CENTRAL} ${RELEASE_JAR}".toString()]
+        proxy.requests.contains("${RepositoryProxy.ASF} ${RELEASE_JAR}".toString())
 
         where:
         ending                | tlsFails

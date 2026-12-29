@@ -18,8 +18,8 @@ package grails.init;
 
 /**
  * A repository has the command line, or says it has, and it could not be taken from it: its metadata cannot be
- * read, the download failed, or what was downloaded is not whole. Before the repository gave the jar, the next
- * repository is tried; a jar the repository gave that is not whole ends the update instead.
+ * read, the download failed or broke off, or what was downloaded is not whole. Until the repository has given the
+ * jar to its end, the next repository is tried; a jar it gave to its end that is not whole ends the update instead.
  * A repository that simply does not have the command line is a {@link GrailsReleaseNotFoundException}.
  */
 class GrailsDownloadException extends Exception {
