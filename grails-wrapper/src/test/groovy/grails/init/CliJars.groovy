@@ -49,12 +49,20 @@ class CliJars {
     /**
      * @param marker what tells this jar from another; it is stored as it is, so a test finds it in the bytes
      * @param padding bytes of an entry that makes the jar as large as a test needs it
+     * @param directories whether the jar has an entry for each directory of the start class, as the jars of a build have
      */
-    static byte[] jar(String marker, byte[] padding = null) {
+    static byte[] jar(String marker, byte[] padding = null, boolean directories = false) {
         Manifest manifest = new Manifest()
         manifest.mainAttributes.put(Attributes.Name.MANIFEST_VERSION, '1.0')
         ByteArrayOutputStream bytes = new ByteArrayOutputStream()
         JarOutputStream out = new JarOutputStream(bytes, manifest)
+        if (directories) {
+            List<String> names = START_CLASS_ENTRY.split('/').toList()
+            (1..<names.size()).each { int depth ->
+                out.putNextEntry(new JarEntry(names.subList(0, depth).join('/') + '/'))
+                out.closeEntry()
+            }
+        }
         out.putNextEntry(new JarEntry(START_CLASS_ENTRY))
         out.write(compiledStartClass())
         out.closeEntry()

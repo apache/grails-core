@@ -22,6 +22,7 @@ import java.nio.file.Path
 
 import spock.lang.Specification
 import spock.lang.TempDir
+import spock.lang.Unroll
 import uk.org.webcompere.systemstubs.SystemStubs
 
 class GrailsWrapperRepoSpec extends Specification {
@@ -114,6 +115,33 @@ class GrailsWrapperRepoSpec extends Specification {
         then:
         def e = thrown(IllegalArgumentException)
         e.message == 'Grails wrapper remote repository URLs must use HTTPS: HTTP://localhost/releases/'
+    }
+
+    def 'an HTTPS repo override without a host is rejected, and shown as it was given'() {
+        when:
+        GrailsWrapperRepo.createGrailsWrapperRepo('https:///releases')
+
+        then:
+        def e = thrown(IllegalArgumentException)
+        e.message == 'Invalid Grails wrapper remote repository URL, which names no host: https:///releases'
+    }
+
+    @Unroll
+    def 'in a text that #situation the user and the password of each URL are hidden, and the rest is kept as it was'() {
+        expect:
+        GrailsWrapperRepo.textWithoutCredentials(text) == shown
+
+        where:
+        situation                                   | text                                                                                     || shown
+        'is not there'                              | null                                                                                     || null
+        'has no URL'                                | 'the download failed:  IOException\tat the end'                                         || 'the download failed:  IOException\tat the end'
+        'has two URLs among other words'            | 'HTTP 503 for https://deployer:s3cret@one.example/a, then https://two.example/b'         || 'HTTP 503 for https://***@one.example/a, then https://two.example/b'
+        'has an @ right after the quote it opens'   | 'Proxy returns "@repository.example.invalid/releases"'                                  || 'Proxy returns "***@repository.example.invalid/releases"'
+    }
+
+    def 'a URL that is not there is shown as not there'() {
+        expect:
+        GrailsWrapperRepo.withoutCredentials(null) == null
     }
 
     def 'malformed URL-shaped repo override is rejected rather than treated as a local path'() {

@@ -18,6 +18,7 @@
  */
 package grails.init
 
+import java.nio.file.Files
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -25,6 +26,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.jar.JarEntry
+import java.util.jar.JarFile
 
 import spock.lang.AutoCleanup
 import spock.lang.IgnoreIf
@@ -179,9 +182,10 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         when: 'the release is installed'
         Map release = update([named], [GrailsReleaseType.RELEASE], '9.0.0')
 
-        then:
+        then: 'a wrapper of that version, and one without a version, which starts the latest installed one, do not update'
         release.updated
         !needsUpdating([GrailsReleaseType.RELEASE], '9.0.0')
+        !needsUpdating([GrailsReleaseType.RELEASE], null)
 
         when: 'the snapshot is installed, and the repository gets a new build of it'
         Map snapshot = update([named], [GrailsReleaseType.SNAPSHOT], '9.0.1-SNAPSHOT')
@@ -265,10 +269,12 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         'the metadata of a snapshot is empty'            | '9.0.0-SNAPSHOT' | '9.0.0-SNAPSHOT/maven-metadata-local.xml' | ''                                              | 'its maven-metadata-local.xml is not well-formed XML (line 1)'
         'the metadata of a snapshot names no jar'        | '9.0.0-SNAPSHOT' | '9.0.0-SNAPSHOT/maven-metadata-local.xml' | '<metadata/>'                                   | 'its metadata of the snapshot names no jar'
         'the metadata of a snapshot names a path'        | '9.0.0-SNAPSHOT' | '9.0.0-SNAPSHOT/maven-metadata-local.xml' | snapshotMetadata('../../../other/9.0.0')        | 'its metadata of the snapshot names what is no version'
+        'the metadata of a snapshot names two dots'      | '9.0.0-SNAPSHOT' | '9.0.0-SNAPSHOT/maven-metadata-local.xml' | snapshotMetadata('9.0.0..SNAPSHOT')             | 'its metadata of the snapshot names what is no version'
         'the list of versions is cut off'                | null             | 'maven-metadata-local.xml'                | '<metadata><versioning><versions><version>9.0.' | 'its maven-metadata-local.xml is not well-formed XML (line 1)'
         'the list of versions is empty'                  | null             | 'maven-metadata-local.xml'                | ''                                              | 'its maven-metadata-local.xml is not well-formed XML (line 1)'
         'the list of versions has what is not a version' | null             | 'maven-metadata-local.xml'                | rootMetadata(['not-a-version'])                 | 'its maven-metadata-local.xml could not be read: it lists [not-a-version], which is no version'
         'the list of versions has a command'             | null             | 'maven-metadata-local.xml'                | rootMetadata(['9.0.0 $(rm) `x` | y'])           | 'its maven-metadata-local.xml could not be read: it lists [9.0.0???rm???x????y], which is no version'
+        'the list of versions has a long text'           | null             | 'maven-metadata-local.xml'                | rootMetadata(["9.0.0-${'x' * 60}".toString()]) | "its maven-metadata-local.xml could not be read: it lists [9.0.0-${'x' * 34}...], which is no version"
     }
 
     def "a jar that is cut off is not installed, and the wrapper ends with status 1 and why"() {
@@ -297,11 +303,14 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
     }
 
     @IgnoreIf({ os.windows || System.getProperty('user.name') == 'root' })
-    def "a home that cannot be written to is said with the way to name another, and no repository is asked"() {
+    @Unroll
+    def "a home whose #what cannot be written to is said with the way to name another, and no repository is asked"() {
         given:
         File named = repository('named')
         publishRelease(named, '9.0.0', 'the command line')
-        assert home.setWritable(false)
+        File readOnly = new File(dir, unwritable)
+        readOnly.mkdirs()
+        assert readOnly.setWritable(false)
 
         when:
         update([named], [GrailsReleaseType.RELEASE], '9.0.0')
@@ -310,7 +319,7 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         GrailsWrapperException e = thrown()
         e.message == "The Grails wrapper cannot write to [${new File(home.canonicalFile, 'wrapper').absolutePath}], where it keeps the command line it downloads. " +
                 'Make the directory writable, or name another home for the wrapper with the environment variable GRAILS_WRAPPER_HOME.'
-        home.list().length == 0
+        !new File(home, 'wrapper/9.0.0').exists()
         proxy.requestedHosts.empty
 
         when: 'the wrapper is run'
@@ -324,7 +333,12 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         proxy.requestedHosts.empty
 
         cleanup:
-        home.setWritable(true)
+        readOnly?.setWritable(true)
+
+        where:
+        what                | unwritable
+        'directory itself'  | 'home'
+        'wrapper directory' | 'home/wrapper'
     }
 
     @IgnoreIf({ os.windows || System.getProperty('user.name') == 'root' })
@@ -410,6 +424,24 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         'refused'   | 'the checksum of another file'                         | [sha256: WRONG]                                                         | 'the download does not match the SHA-256 checksum of the repository: it was cut off or is corrupt'
         'refused'   | 'a checksum file that holds a page and no checksum'    | [sha1: { File f -> '<html><body>Not here</body></html>' }]              | 'its .sha1 checksum file does not hold a checksum'
         'refused'   | 'an empty checksum file'                               | [sha512: { File f -> '' }]                                              | 'its .sha512 checksum file does not hold a checksum'
+        'refused'   | 'a checksum file of the length of one that is no number' | [sha1: { File f -> 'z' * 40 }]                                        | 'its .sha1 checksum file does not hold a checksum'
+    }
+
+    def "without a checksum file a whole jar with an entry for each of its directories is installed"() {
+        given: 'a jar as a build makes it, with entries for the directories of its classes'
+        File named = repository('named')
+        File jar = new File(cliDirectory(named), '9.0.0/grails-cli-9.0.0-all.jar')
+        jar.parentFile.mkdirs()
+        jar.bytes = CliJars.jar('the command line', null, true)
+        assert new JarFile(jar).withCloseable { JarFile file -> file.entries().toList().any { JarEntry entry -> entry.directory } }
+
+        when:
+        Map result = update([named], [GrailsReleaseType.RELEASE], '9.0.0')
+
+        then: 'every entry that has content was read and matches its CRC'
+        result.updated
+        installed('9.0.0').bytes == jar.bytes
+        proxy.requestedHosts.empty
     }
 
     def "without a checksum file a jar with a damaged entry is refused, since every entry is read"() {
@@ -473,6 +505,70 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         and: 'the file is as it was, and nothing is beside it'
         installed('9.0.0').text == 'PK the start of a jar and no more'
         installed('9.0.0').parentFile.list() == ['grails-cli-9.0.0-all.jar']
+    }
+
+    def "a directory in the place of the jar is kept, and the wrapper ends with status 1 and names the place"() {
+        given: 'a repository that has the command line, and a home with a directory where its jar goes'
+        File named = repository('named')
+        CliJars.writeChecksums(publishRelease(named, '9.0.0', 'the command line'), ['sha512'])
+        installed('9.0.0').mkdirs()
+
+        when:
+        Map result = runWrapper([GRAILS_REPO_URL: named.path, PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'])
+
+        then: 'the directory is said to be no command line, and the download does not take its place'
+        result.status == 1
+        result.err.contains("The installed Grails command line at [${installed('9.0.0').canonicalPath}] cannot be started (it is not a file). Downloading it again.")
+        result.err.contains("Unable to execute Grails Wrapper: The Grails wrapper cannot write to [${installed('9.0.0').canonicalFile.parentFile.path}], where it keeps the command line it downloads (")
+        !result.err.contains('Updated wrapper to version')
+        result.out.empty
+        proxy.requestedHosts.empty
+
+        and: 'the directory is as it was, and nothing of the download is beside it'
+        installed('9.0.0').isDirectory()
+        installed('9.0.0').parentFile.list() == ['grails-cli-9.0.0-all.jar']
+    }
+
+    @IgnoreIf({ os.windows })
+    @Unroll
+    def "a directory of a version that is a link to another directory is kept when #situation"() {
+        given: 'the directory of the version is a link to a directory that the user keeps elsewhere'
+        File named = repository('named')
+        if (published) {
+            publishRelease(named, '9.0.0', 'the command line')
+        }
+        File elsewhere = new File(dir, 'elsewhere/9.0.0')
+        elsewhere.mkdirs()
+        new File(home, 'wrapper').mkdirs()
+        File link = installed('9.0.0').parentFile
+        Files.createSymbolicLink(link.toPath(), elsewhere.toPath())
+
+        when:
+        Map result = attempt([named], [GrailsReleaseType.RELEASE], '9.0.0')
+
+        then:
+        (result.thrown == null) == published
+        Files.isSymbolicLink(link.toPath())
+        elsewhere.list() == (published ? ['grails-cli-9.0.0-all.jar'] : [])
+        !published || CliJars.marker(installed('9.0.0')) == 'the command line'
+
+        where:
+        situation                                               | published
+        'the jar is installed into the directory it links to' | true
+        'no repository has the jar'                            | false
+    }
+
+    def "a repository named by an address that is not HTTPS ends the wrapper with status 1, and nothing is asked of any repository"() {
+        when:
+        Map result = runWrapper([GRAILS_REPO_URL: 'http://repository.example.invalid/releases', PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'])
+
+        then: 'the wrapper says why, and the error, which is none of the wrapper\'s own, is reported with its trace'
+        result.status == 1
+        result.err.contains('Unable to execute Grails Wrapper: Grails wrapper remote repository URLs must use HTTPS: http://repository.example.invalid/releases')
+        result.err.contains('java.lang.IllegalArgumentException: Grails wrapper remote repository URLs must use HTTPS: http://repository.example.invalid/releases')
+        result.out.empty
+        proxy.requestedHosts.empty
+        new File(home, 'wrapper').list().length == 0
     }
 
     def "a directory of a version without its jar, which a failed update of an earlier wrapper left, needs updating"() {
@@ -621,6 +717,8 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         'has a user and no password'                  | 'https://deployer@repository.example.invalid/releases'                    || 'https://***@repository.example.invalid/releases'
         'has a space in the password'                 | 'https://deployer:Xq7 Zk9@repository.example.invalid/releases'            || 'https://***@repository.example.invalid/releases'
         'has a user and a password but no @'          | 'https://deployer:Xq7Zk9/releases'                                        || 'https://***/releases'
+        'has the user and the password before the scheme' | 'deployer:Xq7Zk9@https://repository.example.invalid/releases'        || '***@https://repository.example.invalid/releases'
+        'is in angle brackets and has no scheme'      | '<deployer:Xq7Zk9@repository.example.invalid/releases>'                   || '<***@repository.example.invalid/releases>'
     }
 
     @Unroll

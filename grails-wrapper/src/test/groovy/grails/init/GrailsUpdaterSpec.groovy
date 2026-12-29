@@ -55,6 +55,16 @@ class GrailsUpdaterSpec extends Specification {
         ]
     }
 
+    def "a remote URL that cannot be read as one is refused, and neither the message nor a cause has its user and password"() {
+        when:
+        GrailsUpdater.createSecureRemoteUrl('https://deployer:s3cret@localhost/releases/a b/maven-metadata.xml')
+
+        then:
+        def e = thrown(IOException)
+        e.message == 'Invalid Maven metadata URL: https://***@localhost/releases/a b/maven-metadata.xml'
+        e.cause == null
+    }
+
     def "remote wrapper URL accepts HTTPS"() {
         expect:
         GrailsUpdater.createSecureRemoteUrl(REMOTE_BASE_URL).toString() == REMOTE_BASE_URL
