@@ -38,6 +38,12 @@ import org.grails.datastore.mapping.multitenancy.MultiTenancySettings
 import org.grails.datastore.mapping.multitenancy.resolvers.SystemPropertyTenantResolver
 import org.grails.orm.hibernate.HibernateDatastore
 
+/**
+ * A tenant id equal to the name of the default connection source, which a tenant resolver can return from request
+ * input such as the host {@code default.example.com}, restricts GORM for Hibernate to that tenant. Queries don't return
+ * the instances of every tenant, and a saved instance doesn't keep a tenant id that data binding set on it. Only
+ * {@code withoutId} runs without a tenant.
+ */
 @Rollback
 @RestoreSystemProperties
 class PartitionedMultiTenancyWithoutIdSpec extends Specification {
@@ -62,7 +68,7 @@ class PartitionedMultiTenancyWithoutIdSpec extends Specification {
     }
 
     @Unroll
-    void 'a query for a resolved tenant id #description finds the instances of that tenant only'() {
+    void 'a query for a resolved tenant id #description finds the instances of that tenant only, not those of every tenant'() {
         given:
         final aliceId = save('alice', 'A-1')
         save('bob', 'B-1')

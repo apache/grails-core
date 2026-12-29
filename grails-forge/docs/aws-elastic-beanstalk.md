@@ -16,11 +16,11 @@ limitations under the License.
 
 # AWS Elastic Beanstalk Deployment Runbook
 
-This runbook describes operating the seven Forge API slots on AWS Elastic Beanstalk. Public DNS for `latest.grails.org`, `snapshot.grails.org`, `next.grails.org`, `next-snapshot.grails.org`, `prev.grails.org`, `prev-snapshot.grails.org`, and `older.grails.org` points at the shared ALB. The UI remains at `https://start.grails.org`.
+This runbook describes operating the twelve Forge API slots on AWS Elastic Beanstalk. Public DNS for `latest.grails.org`, `snapshot.grails.org`, `next.grails.org`, `next-snapshot.grails.org`, `prev.grails.org`, `prev-snapshot.grails.org`, `older.grails.org`, `apple.grails.org`, `pear.grails.org`, `banana.grails.org`, `cherry.grails.org`, and `grape.grails.org` points at the shared ALB. The UI remains at `https://start.grails.org`.
 
 ## Architecture
 
-Seven Forge API slots run in separate Elastic Beanstalk environments. One shared application load balancer (ALB) terminates TLS and routes each stable hostname by host header. The Forge UI remains at `https://start.grails.org` and is not part of this migration.
+Twelve Forge API slots run in separate Elastic Beanstalk environments. One shared application load balancer (ALB) terminates TLS and routes each stable hostname by host header. The Forge UI remains at `https://start.grails.org` and is not part of this migration.
 
 The shared CloudFormation stack creates the ALB and listeners, Elastic Beanstalk application, artifact bucket, IAM roles, and security groups. Each environment stack creates exactly one Elastic Beanstalk environment. Elastic Beanstalk owns the environment's target group and shared-listener host rule. Neither template creates an `AWS::ElasticBeanstalk::ApplicationVersion` or sets an environment `VersionLabel`; the deployment workflow creates application versions and updates environments after the stacks exist.
 
@@ -28,7 +28,7 @@ Authoritative DNS remains in Cloudflare for these names.
 
 ## Prerequisites and Defaults
 
-Use `us-east-1` for this migration and the default VPC. DNS is currently authoritative in Cloudflare. Use an ACM wildcard or SAN certificate that covers all seven slot hostnames and is issued in `us-east-1`, the ALB region.
+Use `us-east-1` for this migration and the default VPC. DNS is currently authoritative in Cloudflare. Use an ACM wildcard (`*.grails.org`) or SAN certificate that covers all twelve primary slot hostnames and the six transition alias hostnames (eighteen hostnames total) and is issued in `us-east-1`, the ALB region.
 
 The operator creating or updating infrastructure needs administrator-level credentials appropriate for CloudFormation, IAM, EC2, ACM, Elastic Beanstalk, and S3. This is separate from the restricted GitHub deployment role: routine workflow deployments do not create infrastructure stacks.
 
@@ -73,21 +73,26 @@ aws elasticbeanstalk describe-configuration-options \
 
 ## Slots and Listener Rules
 
-Create one environment stack for each row. The seven listener priorities must remain unique.
+Create one environment stack for each row. The twelve listener priorities must remain unique.
 
-| Slot | HostName | Environment name | ListenerRulePriority |
-| --- | --- | --- | --- |
-| `latest` | `latest.grails.org` | `grails-forge-latest` | 10 |
-| `snapshot` | `snapshot.grails.org` | `grails-forge-snapshot` | 20 |
-| `next` | `next.grails.org` | `grails-forge-next` | 30 |
-| `next-snapshot` | `next-snapshot.grails.org` | `grails-forge-next-snapshot` | 60 |
-| `prev` | `prev.grails.org` | `grails-forge-prev` | 40 |
-| `prev-snapshot` | `prev-snapshot.grails.org` | `grails-forge-prev-snapshot` | 50 |
-| `older` | `older.grails.org` | `grails-forge-older` | 70 |
+| Slot | HostName | AliasHostName | Environment name | ListenerRulePriority |
+| --- | --- | --- | --- | --- |
+| `latest` | `latest.grails.org` | *(none)* | `grails-forge-latest` | 10 |
+| `snapshot` | `snapshot.grails.org` | `orange.grails.org` | `grails-forge-snapshot` | 20 |
+| `next` | `next.grails.org` | `peach.grails.org` | `grails-forge-next` | 30 |
+| `next-snapshot` | `next-snapshot.grails.org` | `mango.grails.org` | `grails-forge-next-snapshot` | 60 |
+| `prev` | `prev.grails.org` | `lemon.grails.org` | `grails-forge-prev` | 40 |
+| `prev-snapshot` | `prev-snapshot.grails.org` | `lime.grails.org` | `grails-forge-prev-snapshot` | 50 |
+| `older` | `older.grails.org` | `plum.grails.org` | `grails-forge-older` | 70 |
+| `apple` | `apple.grails.org` | *(none)* | `grails-forge-apple` | 80 |
+| `pear` | `pear.grails.org` | *(none)* | `grails-forge-pear` | 90 |
+| `banana` | `banana.grails.org` | *(none)* | `grails-forge-banana` | 100 |
+| `cherry` | `cherry.grails.org` | *(none)* | `grails-forge-cherry` | 110 |
+| `grape` | `grape.grails.org` | *(none)* | `grails-forge-grape` | 120 |
 
-`ListenerRulePriority` is the CloudFormation parameter (unique in 1-50000). On the shared ALB, Elastic Beanstalk remaps those values to consecutive HTTPS rule priorities 1-7 in environment-create order. Host-header routing is what matters; do not treat the live 1-7 numbers as the values to pass back into CloudFormation.
+`ListenerRulePriority` is the CloudFormation parameter (unique in 1-50000). On the shared ALB, Elastic Beanstalk remaps those values to consecutive HTTPS rule priorities 1-12 in environment-create order. Host-header routing is what matters; do not treat the live 1-12 numbers as the values to pass back into CloudFormation.
 
-`HostName` supplies both the host-header condition and the application's `HOSTNAME` setting. Do not use a path rule or the listener default rule for a slot. `next-snapshot` currently serves `8.0.0-SNAPSHOT` from `8.0.x`. `older` currently serves `7.0.6` from `7.0.x`.
+`HostName` supplies the primary host-header condition and the application's `HOSTNAME` setting. For newly created environments, `AliasHostName` adds a second hostname on the environment's ALB rule; for already-created environments, Elastic Beanstalk prohibits editing shared ALB listener rules after creation, so the six transition fruit aliases (`orange`, `peach`, `mango`, `lemon`, `lime`, `plum`) are provisioned via the separate `grails-forge/infrastructure/aliases.yaml` stack (`grails-forge-aliases`, priorities 201-206) forwarding directly to each environment's existing target group. If any of those six underlying environments is ever replaced, update the corresponding target group ARN parameter in `grails-forge-aliases` as well. Do not use a path rule or the listener default rule for a slot. Only `latest` carries external semantic meaning (for the IntelliJ Grails plugin and the Forge UI default); the remaining eleven slots are interchangeable and sorted by version in the Forge UI.
 
 The Grails-based API uses `https://<HOSTNAME>` as the base for its response links and plain-text usage URLs, even without an `X-Forwarded-Proto` header. An explicit `grails.forge.url` overrides it. When neither is configured, the API derives the base URL from the request, including forwarded headers.
 
@@ -109,7 +114,7 @@ aws cloudformation deploy \
     ApplicationName=grails-forge
 ```
 
-Deploy seven `environment.yaml` stacks next, using the slot values in the table. The command parameters are `SharedStackName`, `Slot`, `HostName`, `ListenerRulePriority`, `InstanceSubnets`, `PlatformArn`, `InstanceType`, and `Architecture`. `GitHubRedirectUrl` is an optional template parameter that defaults to `https://start.grails.org/`.
+Deploy twelve `environment.yaml` stacks next, using the slot values in the table. The command parameters are `SharedStackName`, `Slot`, `HostName`, optional `AliasHostName`, `ListenerRulePriority`, `InstanceSubnets`, `PlatformArn`, `InstanceType`, and `Architecture`. `GitHubRedirectUrl` is an optional template parameter that defaults to `https://start.grails.org/`. Never rename `Slot` on an existing stack (it sets `EnvironmentName`, which requires replacement), and keep legacy hostnames routed when transitioning so older tags' `/versions` smoke tests continue to pass. When updating an existing stack, pass the environment's current live `PlatformArn` (from `aws elasticbeanstalk describe-environments`) rather than an older template value so managed platform updates are not reverted, and review the CloudFormation change set first.
 
 ```bash
 aws cloudformation deploy \
@@ -127,7 +132,7 @@ aws cloudformation deploy \
     Architecture=<arm64_OR_x86_64>
 ```
 
-Repeat that command for the other six rows. Before the first Forge deployment, require only `Status=Ready` for each environment. With no `VersionLabel`, Elastic Beanstalk may run its Sample Application, which can be unhealthy because it does not provide `/versions`. Dispatch the first deployment workflow next; after it completes, require `Status=Ready` and `Health=Green`. Do not try to pass an application version or version label to CloudFormation.
+Repeat that command for the other eleven rows. Before the first Forge deployment, require only `Status=Ready` for each environment. With no `VersionLabel`, Elastic Beanstalk runs its Sample Application, which may still return HTTP 200 HTML rather than Forge JSON on `/versions`; verify the JSON `versions["grails.version"]` field after dispatching the first deployment workflow, and require `Status=Ready` and `Health=Green`. Do not try to pass an application version or version label to CloudFormation.
 
 ## Artifact Packaging
 
@@ -137,15 +142,15 @@ From `grails-forge`, build the Elastic Beanstalk bundle with the repository task
 ./gradlew grails-forge-web:awsElasticBeanstalk
 ```
 
-The output is `grails-forge-web/build/distributions/grails-forge-web-aws.zip`. Its ZIP root contains the Grails 8 application as an executable Tomcat `bootJar` named `app.jar`, plus `Procfile`, `start.sh`, and `.platform`. Do not create an `application.jar` archive manually. The workflow uploads this ZIP and creates a distinct immutable Elastic Beanstalk application version for the selected slot; it does not require the same artifact to be deployed to all seven slots.
+The output is `grails-forge-web/build/distributions/grails-forge-web-aws.zip`. Its ZIP root contains the Grails 8 application as an executable Tomcat `bootJar` named `app.jar`, plus `Procfile`, `start.sh`, and `.platform`. Do not create an `application.jar` archive manually. The workflow uploads this ZIP and creates a distinct immutable Elastic Beanstalk application version for the selected slot; it does not require the same artifact to be deployed to all twelve slots.
 
 ## GitHub Actions Deployment
 
-GitHub registers `workflow_dispatch` from the default branch. Choose **Use workflow from** as the maintenance line to build, then choose the slot. Region, stack name, and JDK are not inputs. The deploy role trusts `refs/heads/*.x` and `refs/tags/v*` in `apache/grails-core`.
+GitHub registers `workflow_dispatch` from the default branch. Choose **Use workflow from** as the default branch (or any branch with the updated workflow — it auto-detects `grails-forge-web` for `>=8.1.x` and `grails-forge-web-netty` for `<=8.0.x`), leave `slot` set to `auto` (or explicitly pick `latest` or one of the eleven fruit names), and optionally pass a release tag or branch in `ref` to build a ref other than the dispatched branch. With `slot: auto`, the workflow inspects the twelve environments and their live `/versions` endpoints: a GA release on a newer `major.minor` than `latest` automatically backfills the outgoing `latest` version onto a fruit slot (preferring the new line's milestone/RC slot, an empty slot, or the oldest release fruit slot) before deploying to `latest`; otherwise it replaces the matching `major.minor` slot, fills the first empty fruit slot, or evicts the oldest fruit slot of the same kind (`release` vs `snapshot`). The six fruit aliases (`orange`, `peach`, `mango`, `lemon`, `lime`, `plum`) map internally to their existing Elastic Beanstalk environments (`snapshot`, `next`, `next-snapshot`, `prev`, `prev-snapshot`, `older`). Region, stack name, and JDK are not inputs. The deploy role trusts `refs/heads/*.x` and `refs/tags/v*` in `apache/grails-core`.
 
-The workflow reads `AWS_FORGE_DEPLOY_ROLE_ARN` as a repository variable, assumes it with GitHub OIDC, derives `<ApplicationName>-<slot>`, packages the bundle, uploads it to the shared artifact bucket, creates the application version, and waits for that version to be `Processed` before updating the environment.
+The workflow reads `AWS_FORGE_DEPLOY_ROLE_ARN` as a repository variable, assumes it with GitHub OIDC, resolves the target slot and `<ApplicationName>-<env-slot>`, packages the bundle, uploads it to the shared artifact bucket, creates the application version, and immediately requests the environment update.
 
-It then waits for `Ready` and `Green` and smoke-tests `/versions` through the shared ALB. Either failure triggers rollback when a prior real Forge application version exists. Automatic rollback is unavailable only when no prior real Forge version exists, including when the current environment version is the Elastic Beanstalk Sample Application.
+It then waits for `Ready` and `Green` and smoke-tests `/versions` through the shared ALB, asserting a valid JSON response whose `versions["grails.version"]` matches `projectVersion` from `gradle.properties`. Either failure triggers rollback when a prior real Forge application version exists. Automatic rollback is unavailable only when no prior real Forge version exists, including when the current environment version is the Elastic Beanstalk Sample Application.
 
 Verify each environment after its workflow completes:
 
@@ -171,7 +176,7 @@ curl --fail --show-error --silent \
   "https://${SLOT_HOSTNAME}/versions"
 ```
 
-Repeat for all seven hostnames. Success proves certificate selection, SNI, the host rule, and target reachability. Public DNS already CNAMEs these hostnames to the ALB, so the same check works without `--connect-to`.
+Repeat for all twelve primary hostnames and any configured `AliasHostName` hostnames (eighteen hostnames total during the fruit-alias transition). Success proves certificate selection, SNI, the host rule, and target reachability. Once Cloudflare CNAMEs are in place, the same check works without `--connect-to`.
 
 ## API Compatibility
 
@@ -185,7 +190,7 @@ The Grails-based hosted API preserves the contracts used by the Forge UI and exi
 
 ## Cloudflare DNS
 
-Cloudflare is authoritative for the seven API hostnames. Configure each as a DNS-only (grey-cloud, not proxied) CNAME targeting the shared stack `SharedLoadBalancerDnsName` output. Resolve that value with:
+Cloudflare is authoritative for the eighteen Forge API DNS hostnames (twelve primary slot hostnames plus six transition fruit aliases). Configure each as a DNS-only (grey-cloud, not proxied) CNAME targeting the shared stack `SharedLoadBalancerDnsName` output. Resolve that value with:
 
 ```bash
 aws cloudformation list-exports \
@@ -205,8 +210,19 @@ Use that export as every CNAME target. Do not copy a historic ALB DNS name from 
 | `prev.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
 | `prev-snapshot.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
 | `older.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `apple.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `pear.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `banana.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `cherry.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `grape.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `orange.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `peach.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `mango.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `lemon.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `lime.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
+| `plum.grails.org` | CNAME | `<SHARED_LOAD_BALANCER_DNS_NAME>` | DNS only |
 
-Do not proxy these records. `next-snapshot.grails.org` and `older.grails.org` are the two new records that must be added in Cloudflare in the same way as the existing five. Do not create or modify `start.grails.org`. Keep the ACM wildcard certificate for `*.grails.org`; it covers both new hostnames. To reverse traffic, restore the previous CNAME targets. Keep GCP available through the observation window so that reversal remains possible.
+Do not proxy these records. The five new slots (`apple`, `pear`, `banana`, `cherry`, `grape`) and the six transition fruit aliases (`orange`, `peach`, `mango`, `lemon`, `lime`, `plum`) must be added in Cloudflare in the same way as the existing seven. Do not create or modify `start.grails.org`. Keep the ACM wildcard certificate for `*.grails.org`; it covers all slot hostnames and aliases. To reverse traffic, restore the previous CNAME targets. Keep GCP available through the observation window so that reversal remains possible.
 
 ## Routine Deployment and Rollback
 

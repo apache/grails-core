@@ -26,6 +26,7 @@ import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
 import org.grails.orm.hibernate.support.hibernate7.SessionHolder
+import org.springframework.orm.jpa.EntityManagerFactoryUtils
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.context.request.WebRequest
 import spock.lang.AutoCleanup
@@ -45,6 +46,65 @@ class GrailsOpenSessionInViewInterceptorSpec extends Specification {
     ]
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), OsivSpecBook, OsivSpecAuthor)
+
+    void 'lazy OSIV opens only the requested datasource, first accessed during #phase'() {
+        given:
+        def interceptor = new GrailsOpenSessionInViewInterceptor(hibernateDatastore: datastore, lazy: true)
+        WebRequest request = Mock(WebRequest)
+        def secondary = datastore.getDatastoreForConnection('secondary').sessionFactory
+        def used = primary ? datastore.sessionFactory : secondary
+        def unused = primary ? secondary : datastore.sessionFactory
+        [used, unused].each {
+            it.statistics.statisticsEnabled = true
+            it.statistics.clear()
+        }
+
+        when:
+        interceptor.preHandle(request)
+        if (view) {
+            interceptor.postHandle(request, null)
+        }
+
+        then:
+        used.statistics.sessionOpenCount == 0
+        unused.statistics.sessionOpenCount == 0
+
+        when:
+        def entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(used)
+        Session session = used.currentSession
+
+        then:
+        session.is(entityManager)
+        session.hibernateFlushMode == (view ? FlushMode.MANUAL : FlushMode.COMMIT)
+        used.statistics.sessionOpenCount == 1
+
+        when:
+        if (!view) {
+            interceptor.postHandle(request, null)
+        }
+        interceptor.afterCompletion(request, null)
+
+        then:
+        !session.open
+        unused.statistics.sessionOpenCount == 0
+        used.statistics.sessionCloseCount == 1
+        !TransactionSynchronizationManager.hasResource(used)
+        !TransactionSynchronizationManager.hasResource(unused)
+
+        cleanup:
+        [used, unused].each {
+            it.statistics.statisticsEnabled = false
+            TransactionSynchronizationManager.unbindResourceIfPossible(it)
+        }
+
+        where:
+        primary | view
+        true    | false
+        false   | false
+        true    | true
+        false   | true
+        phase = view ? 'view rendering' : 'the action'
+    }
 
     def "test hibernateFlushMode is correctly applied to default session"() {
         given: "An OSIV interceptor"

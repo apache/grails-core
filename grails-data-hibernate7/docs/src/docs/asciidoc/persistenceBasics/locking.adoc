@@ -16,14 +16,12 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[persistenceBasics-locking]]
-== Locking
 
-=== Optimistic Locking
+==== Optimistic Locking
 
-GORM enables optimistic locking by default via a `version` column. See xref:ormdsl-optimisticLockingAndVersioning[Optimistic Locking and Versioning] for full details.
+GORM enables optimistic locking by default via a `version` column. See xref:optimisticLockingAndVersioning[Optimistic Locking and Versioning] for full details.
 
-=== Pessimistic Locking
+==== Pessimistic Locking
 
 Pessimistic locking acquires a database row lock, typically using SQL `SELECT ... FOR UPDATE`. Conflicting writes and lock requests may block; ordinary reads are not necessarily blocked. The exact behavior depends on the database and transaction isolation level.
 
@@ -104,7 +102,7 @@ Book.withTransaction {
 
 The instance method `book.lock()` is unchanged: it acquires a lock without reloading the entity's state. For an already-loaded, versioned entity, Hibernate still checks its version against the database. Another transaction can update the row between `get()` and `lock()`, causing an optimistic locking failure.
 
-==== Refreshing While Locking
+===== Refreshing While Locking
 
 To reload an already-loaded entity's database state and version directly under a pessimistic WRITE lock, pass `lock: true` to the link:../api/org/grails/datastore/gorm/GormEntity.html#refresh(java.util.Map)[refresh(Map)] instance method. The lock is acquired before the state is read, so the reload sees the committed state the lock protects. Unlike calling `lock()` first, the already-loaded version is never checked, and unlike calling `refresh()` first, no competing update can slip in between. The same instance is returned.
 
@@ -136,7 +134,7 @@ Refreshing under a lock is supported by GORM for Hibernate 5 and Hibernate 7. Da
 
 The database and transaction isolation level determine which state is visible to the locked refresh. `refresh(lock: true)` does not override isolation rules or guarantee that every concurrent attempt succeeds. Deadlocks, lock timeouts, and transaction serialization failures remain possible.
 
-==== Holding the Lock for a Block of Work
+===== Holding the Lock for a Block of Work
 
 link:../api/org/grails/datastore/gorm/GormEntity.html#mutex(groovy.lang.Closure)[mutex(Closure)] locks the instance exclusively for the scope of the closure and returns the closure's result:
 
@@ -155,7 +153,7 @@ It reloads the instance's state and version under the lock, so a transaction tha
 
 WARNING: Reloading discards unflushed changes to the instance, exactly as `refresh(lock: true)` does. Make changes *inside* the closure, not before the call. An active transaction and an attached instance are required, as they are for `refresh(lock: true)`.
 
-=== Refresh
+==== Refresh
 
 To reload state from the database without requesting a pessimistic lock (discarding unflushed in-memory changes), use `refresh()`:
 

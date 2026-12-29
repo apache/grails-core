@@ -16,16 +16,14 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-customCascadeBehaviour]]
-== Custom Cascade Behaviour
 
 Hibernate cascades control which persistence operations (save, update, delete, etc.) are automatically propagated from a parent entity to its associated children.
 
-=== Default Cascade Behaviour
+===== Default Cascade Behaviour
 
 By default GORM applies `save-update` cascading on associations — when you save or update an entity, changes to its associated objects are also persisted. Deletions are **not** cascaded by default.
 
-=== Configuring Cascade
+===== Configuring Cascade
 
 Use the `cascade` option in the `mapping` block to override the default:
 
@@ -51,7 +49,7 @@ value,description
 `none`,No cascade
 |===
 
-=== Cascade Delete Example
+===== Cascade Delete Example
 
 [source,groovy]
 ----

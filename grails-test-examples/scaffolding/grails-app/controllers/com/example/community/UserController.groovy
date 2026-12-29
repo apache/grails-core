@@ -24,5 +24,9 @@ import grails.plugin.scaffolding.annotation.Scaffold
 @Scaffold(RestfulServiceController<User>)
 class UserController {
     static namespace = 'community'
+
+    /** Renders summary, which the community namespace has a scaffolded template of. */
+    def summary() {
+    }
 }
 
