@@ -23,11 +23,15 @@ import groovy.transform.InheritConstructors
 import groovy.transform.Memoized
 import groovy.util.logging.Slf4j
 
+import org.springframework.asm.AnnotationVisitor
+import org.springframework.asm.ClassReader
+import org.springframework.asm.ClassVisitor
+import org.springframework.asm.Opcodes
+import org.springframework.asm.Type
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.Resource
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.core.io.support.ResourcePatternResolver
-import org.springframework.core.type.classreading.SimpleMetadataReaderFactory
 import org.springframework.util.ClassUtils
 
 import grails.config.Settings
@@ -133,7 +137,7 @@ class ClassPathScanner {
      */
     Set<Class> scan(ClassLoader classLoader, ResourcePatternResolver resourcePatternResolver, Collection<String> packageNames, Closure<Boolean> annotationFilter = { String annotation -> annotation.startsWith('grails.') }) {
         Set<Class> classes = []
-        for (String pkg in packageNames.unique()) {
+        for (String pkg in packageNames.unique(false)) {
             if (pkg == null) continue
             if (ignoredRootPackages().contains(pkg)) {
                 continue
@@ -176,16 +180,44 @@ class ClassPathScanner {
     private void scanUsingPattern(ResourcePatternResolver resourcePatternResolver, String pattern, ClassLoader classLoader, Closure<Boolean> annotationFilter, Set<Class> classes) {
         def resources = resourcePatternResolver.getResources(pattern)
 
-        def factory = new SimpleMetadataReaderFactory(classLoader)
+        def visitor = new ClassAnnotationVisitor(annotationFilter)
         for (Resource res in resources) {
             // ignore closures / inner classes
             if (!isExcluded(res)) {
-                def reader = factory.getMetadataReader(res)
-                def metadata = reader.annotationMetadata
-                if (metadata.annotationTypes.any(annotationFilter)) {
-                    classes << classLoader.loadClass(reader.classMetadata.className)
+                try (InputStream input = res.inputStream) {
+                    new ClassReader(input).accept(visitor, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+                }
+                if (visitor.matched) {
+                    classes << classLoader.loadClass(ClassUtils.convertResourcePathToClassName(visitor.className))
                 }
             }
+        }
+    }
+
+    private static class ClassAnnotationVisitor extends ClassVisitor {
+
+        private final Closure<Boolean> annotationFilter
+        String className
+        boolean matched
+
+        ClassAnnotationVisitor(Closure<Boolean> annotationFilter) {
+            super(Opcodes.ASM9)
+            this.annotationFilter = annotationFilter
+        }
+
+        @Override
+        void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+            className = name
+            matched = false
+        }
+
+        @Override
+        AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+            if (visible && !matched && annotationFilter.call(Type.getType(descriptor).className)) {
+                matched = true
+            }
+            // Only the annotation name matters. Leave values and all member visitors to ASM to skip.
+            return null
         }
     }
 

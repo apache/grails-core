@@ -24,11 +24,13 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import groovy.lang.GroovyObject;
 
+import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 
 import grails.config.Settings;
@@ -60,6 +62,21 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
     private String defaultActionName;
     private String namespace;
     protected Map<String, String> actionUriToViewName = new HashMap<>();
+
+    // Many controllers share the same trait interfaces. Only Java default methods can
+    // supply an inherited implementation without a corresponding class method.
+    private static final ClassValue<List<Method>> DEFAULT_ACTIONS = new ClassValue<>() {
+        @Override
+        protected List<Method> computeValue(Class<?> type) {
+            List<Method> methods = new ArrayList<>();
+            for (Method method : type.getMethods()) {
+                if (method.isDefault() && isAction(method)) {
+                    methods.add(method);
+                }
+            }
+            return methods;
+        }
+    };
 
     public DefaultGrailsControllerClass(Class<?> clazz) {
         super(clazz, CONTROLLER);
@@ -110,20 +127,34 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
 
     private void methodStrategy(Map<String, MethodHandle> methodNames) {
 
-        Class superClass = getClazz();
         MethodHandles.Lookup lookup = MethodHandles.lookup();
-        while (superClass != Object.class && superClass != GroovyObject.class) {
-            for (Method method : superClass.getMethods()) {
-                if (Modifier.isPublic(method.getModifiers()) && method.getAnnotation(Action.class) != null) {
+        for (Class<?> type = getClazz(); type != null && type != Object.class && type != GroovyObject.class; type = type.getSuperclass()) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (isAction(method) && !methodNames.containsKey(method.getName())) {
                     methodNames.put(method.getName(), actionHandle(lookup, method));
                 }
             }
-            superClass = superClass.getSuperclass();
+            for (Class<?> iface : type.getInterfaces()) {
+                if (iface == GroovyObject.class) {
+                    continue;
+                }
+                for (Method method : DEFAULT_ACTIONS.get(iface)) {
+                    if (!methodNames.containsKey(method.getName()) && method.equals(ClassUtils.getMethodIfAvailable(type, method.getName()))) {
+                        methodNames.put(method.getName(), actionHandle(lookup, method));
+                    }
+                }
+            }
         }
 
-        if (!isActionMethod(defaultActionName) && methodNames.size() == 1 && !isReadableProperty("scaffold")) {
+        if (methodNames.size() == 1 && !methodNames.containsKey(defaultActionName) && !isReadableProperty("scaffold")) {
             defaultActionName = methodNames.keySet().iterator().next();
         }
+    }
+
+    private static boolean isAction(Method method) {
+        // Command object actions also have a generated zero-argument entry point.
+        return method.getParameterCount() == 0 && Modifier.isPublic(method.getModifiers()) &&
+                !method.isSynthetic() && !method.isBridge() && method.isAnnotationPresent(Action.class);
     }
 
     /**

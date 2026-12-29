@@ -62,6 +62,7 @@ class ByteBuddyGroovyProxyFactorySpec extends Specification {
         GormEnhancer.findInstanceApi(proxyClass).is(GormEnhancer.findInstanceApi(GroovyProxyFactoryEntity))
         GormEnhancer.findDatastore(proxyClass).is(datastore)
         GormEnhancer.findEntity(proxyClass).is(GormEnhancer.findEntity(GroovyProxyFactoryEntity))
+        proxy.getMetaClass().theClass == GroovyProxyFactoryEntity
         !Hibernate.isInitialized(proxy)
 
         cleanup:

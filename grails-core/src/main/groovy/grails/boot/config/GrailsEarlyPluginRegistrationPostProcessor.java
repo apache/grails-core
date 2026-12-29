@@ -20,7 +20,11 @@ package grails.boot.config;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -119,6 +123,19 @@ public class GrailsEarlyPluginRegistrationPostProcessor
 
     private final ConfigurableApplicationContext applicationContext;
 
+    // Only the default scan is shared. A custom classes() may add different classes on the
+    // Spring-managed application instance, or mutate the collection returned by super.classes().
+    static final class StartupScans {
+        private record Scan(Class<?> source, boolean limited, List<String> packages) { }
+
+        private final Map<Scan, Collection<Class>> results = new ConcurrentHashMap<>();
+
+        Collection<Class> scan(Class<?> source, boolean limited, Collection<String> packages, Supplier<Collection<Class>> scanner) {
+            Scan key = new Scan(source, limited, new ArrayList<>(packages));
+            return new LinkedHashSet<>(results.computeIfAbsent(key, ignored -> scanner.get()));
+        }
+    }
+
     public GrailsEarlyPluginRegistrationPostProcessor(ConfigurableApplicationContext applicationContext) {
         this.applicationContext = applicationContext;
     }
@@ -172,6 +189,7 @@ public class GrailsEarlyPluginRegistrationPostProcessor
             // register plugin provided classes first, this gives the opportunity
             // for application classes to override those provided by a plugin
             pluginManager.registerProvidedArtefacts(grailsApplication);
+            applicationContext.getBeanFactory().registerSingleton(StartupScans.class.getName(), new StartupScans());
             registerApplicationArtefacts(grailsApplication, applicationSources);
             // the source-classes stash has been consumed; drop it so it does not linger as an
             // autowire-by-type candidate for the life of the context
@@ -335,6 +353,9 @@ public class GrailsEarlyPluginRegistrationPostProcessor
     public void onApplicationEvent(ContextRefreshedEvent event) {
         if (event.getApplicationContext() == applicationContext) {
             Environment.setInitializing(false);
+            if (applicationContext.getBeanFactory() instanceof DefaultSingletonBeanRegistry singletonRegistry) {
+                singletonRegistry.destroySingleton(StartupScans.class.getName());
+            }
         }
     }
 }

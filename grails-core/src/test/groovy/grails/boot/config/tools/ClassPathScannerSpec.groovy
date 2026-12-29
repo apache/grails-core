@@ -19,13 +19,38 @@
 
 package grails.boot.config.tools
 
-import grails.persistence.Entity
 import spock.lang.Specification
+
+import grails.persistence.Entity
+import org.grails.core.InvisibleMarker
+import org.grails.core.MarkedType
+import org.grails.core.ScanMarker
 
 /**
  * Created by graemerocher on 06/10/2016.
  */
 class ClassPathScannerSpec extends Specification {
+
+    void 'only visible type annotations match, independently of annotation values and member annotations'() {
+        given:
+        def scanner = new ClassPathScanner()
+
+        expect:
+        scanner.scan(MarkedType, ScanMarker) == [MarkedType] as Set
+        scanner.scan(MarkedType, InvisibleMarker).empty
+        scanner.scan(Application, Entity) == [Foo] as Set
+        scanner.scan(MarkedType) { String name -> name == ScanMarker.name } == [MarkedType] as Set
+    }
+
+    void 'the same immutable package list can be reused across startup phases'() {
+        given:
+        def packages = List.of(Application.packageName, Application.packageName)
+
+        expect:
+        new ClassPathScanner().scan(Application, packages, Entity) == [Foo] as Set
+        packages.size() == 2
+    }
+
     void "Test classpath scanner with package names"() {
         when:"the classpath is scanned"
         ClassPathScanner scanner = new ClassPathScanner()

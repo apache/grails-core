@@ -50,6 +50,38 @@ import spock.lang.Specification
  */
 class EarlyPluginRegistrationOrderingSpec extends Specification {
 
+    void 'each context scans once while a custom classes override runs in both phases (context #iteration)'() {
+        given:
+            def ctx = new AnnotationConfigApplicationContext()
+            def loader = new ScanCountingLoader(getClass().classLoader)
+            ctx.classLoader = loader
+            promoteDiscovery(ctx, earlyOrderingPluginClass)
+            ctx.register(ScanCountingApplication)
+            new GrailsPluginLifecycleInitializer().initialize(ctx)
+
+        when:
+            ctx.refresh()
+
+        then: 'the late instance has its own mutable result and sees the scanned artefact'
+            loader.scans == 1
+            loader.calls == 2
+            ctx.getBean(GrailsApplicationPostProcessor).classes.contains(grails.boot.config.tools.Foo)
+
+        when: 'the application requests a fresh scan after startup'
+            ctx.getBean(ScanCountingApplication).classes()
+
+        then:
+            loader.scans == 2
+
+        cleanup:
+            ctx.close()
+            Holders.clear()
+            Environment.setInitializing(false)
+
+        where:
+            iteration << [1, 2]
+    }
+
     void 'a plugin doWithSpring bean registered early makes a @ConditionalOnMissingBean auto-config bean defer'() {
         given: 'a context whose configuration would, by itself, register a conditional myResolver'
             def ctx = new AnnotationConfigApplicationContext()
@@ -424,6 +456,42 @@ class EarlyOrderingGrailsPlugin {
 
 /** Stands in for the application class of a Grails application, which is what GrailsApp stashes. */
 class EarlyOrderingApplication extends GrailsAutoConfiguration {
+}
+
+class ScanCountingLoader extends ClassLoader {
+    int scans
+    int calls
+
+    ScanCountingLoader(ClassLoader parent) {
+        super(parent)
+    }
+
+    @Override
+    Enumeration<URL> getResources(String name) {
+        if (name == 'grails/boot/config/tools/') {
+            scans++
+        }
+        super.getResources(name)
+    }
+}
+
+@Configuration
+class ScanCountingApplication extends GrailsAutoConfiguration {
+    @Override
+    protected boolean limitScanningToApplication() { false }
+
+    @Override
+    Collection<String> packageNames() { List.of('grails.boot.config.tools') }
+
+    @Override
+    Collection<Class> classes() {
+        def classes = super.classes()
+        def loader = (ScanCountingLoader) applicationContext.classLoader
+        if (++loader.calls == 1) {
+            classes.clear()
+        }
+        classes
+    }
 }
 
 class EarlyOrderingBootDefaultResolver {

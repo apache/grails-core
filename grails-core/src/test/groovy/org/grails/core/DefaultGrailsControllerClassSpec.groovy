@@ -144,6 +144,32 @@ class DefaultGrailsControllerClassSpec extends Specification {
         controllerClass.invoke(controller, 'inherited') == 'inherited from the superclass'
     }
 
+    void 'the nearest static action wins and inherited default and trait actions remain callable'() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(MixedActionsController)
+        def controller = new MixedActionsController()
+
+        expect:
+        controllerClass.actions == ['model', 'fromInterface', 'fromTrait', 'inherited', 'overridden'] as Set
+        controllerClass.invoke(controller, 'model') == 'child'
+        controllerClass.invoke(controller, 'fromInterface') == 'default'
+        controllerClass.invoke(controller, 'fromTrait') == 'trait'
+        controllerClass.invoke(controller, 'overridden') == 'overridden by the subclass'
+    }
+
+    static class StaticActionsController extends OverridingController {
+        @Action
+        static String model() { 'parent' }
+
+        @Action
+        protected String hidden() { 'hidden' }
+    }
+
+    static class MixedActionsController extends StaticActionsController implements DefaultActionProvider, TraitActionProvider {
+        @Action
+        static String model() { 'child' }
+    }
+
     class NotSpecifiedController {
     }
 
@@ -207,4 +233,9 @@ class DefaultGrailsControllerClassSpec extends Specification {
             'overridden by the subclass'
         }
     }
+}
+
+trait TraitActionProvider {
+    @Action
+    String fromTrait() { 'trait' }
 }
