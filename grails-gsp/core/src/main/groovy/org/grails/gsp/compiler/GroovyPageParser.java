@@ -1036,8 +1036,11 @@ public class GroovyPageParser implements Tokens {
                 out.println("}");
             }
 
+            // Call the setter rather than assigning by name. The field is private to GroovyPage, so an assignment in
+            // a dynamically compiled page goes to Script.setProperty, which finds the setter by reflecting over
+            // the declared methods of the page's class hierarchy every time the page is instantiated.
             out.println("protected void init() {");
-            out.println("\tthis.jspTags = " + CONSTANT_NAME_JSP_TAGS);
+            out.println("\tsetJspTags(" + CONSTANT_NAME_JSP_TAGS + ")");
             out.println("}");
 
             out.println("public static final String " +

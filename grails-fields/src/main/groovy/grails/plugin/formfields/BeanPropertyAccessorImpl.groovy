@@ -18,6 +18,8 @@
  */
 package grails.plugin.formfields
 
+import java.util.regex.Pattern
+
 import groovy.transform.Canonical
 import groovy.transform.CompileStatic
 import groovy.transform.MapConstructor
@@ -60,6 +62,8 @@ import org.grails.scaffolding.model.property.Constrained
 @MapConstructor
 class BeanPropertyAccessorImpl implements BeanPropertyAccessor {
 
+    private static final Pattern INDEX_PATTERN = Pattern.compile(/\[(.+)\]/)
+
     Object rootBean
     Class rootBeanType
     Class beanType
@@ -100,15 +104,29 @@ class BeanPropertyAccessorImpl implements BeanPropertyAccessor {
     }
 
     List<String> getLabelKeys() {
-        List<String> labelKeys = []
+        List<String> labelKeys = new ArrayList<>(3)
 
-        labelKeys << "${GrailsNameUtils.getPropertyName(rootBeanType.simpleName)}.${pathFromRoot}.label".replaceAll(/\[(.+)\]/, '')
+        addLabelKey(labelKeys, stripIndexes(GrailsNameUtils.getPropertyName(rootBeanType.simpleName) + '.' + pathFromRoot + '.label'))
         if (addPathFromRoot) {
-            labelKeys << "${pathFromRoot}.label".replaceAll(/\[(.+)\]/, '')
+            addLabelKey(labelKeys, stripIndexes(pathFromRoot + '.label'))
         }
-        labelKeys << "${GrailsNameUtils.getPropertyName(beanType.simpleName)}.${propertyName}.label".toString()
+        addLabelKey(labelKeys, GrailsNameUtils.getPropertyName(beanType.simpleName) + '.' + propertyName + '.label')
 
-        return labelKeys.unique() as List<String>
+        return labelKeys
+    }
+
+    /**
+     * Removes the indexes of a label key built from a property path, such as {@code [0]}.
+     */
+    protected static String stripIndexes(String labelKey) {
+        // Few paths are indexed, and matching one that is not still allocates
+        labelKey.indexOf('[') < 0 ? labelKey : INDEX_PATTERN.matcher(labelKey).replaceAll('')
+    }
+
+    protected static void addLabelKey(List<String> labelKeys, String labelKey) {
+        if (!labelKeys.contains(labelKey)) {
+            labelKeys.add(labelKey)
+        }
     }
 
     String getDefaultLabel() {

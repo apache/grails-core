@@ -91,10 +91,16 @@ trait TagLibrary implements WebAttributes, ServletAttributes, TagLibraryInvoker 
     }
 
     String getTaglibNamespace() {
-        if (hasProperty('namespace')) {
-            return ((GroovyObject) this).getProperty('namespace')
+        MetaProperty namespaceProperty = InvokerHelper.getMetaClass((Object) this).hasProperty(this, 'namespace')
+        if (namespaceProperty == null) {
+            return TagOutput.DEFAULT_NAMESPACE
         }
-        return TagOutput.DEFAULT_NAMESPACE
+        // Read on every unqualified tag call. GroovyObject.getProperty allocates on each read, so a
+        // getter is invoked through the property that was just looked up instead.
+        if (namespaceProperty instanceof MetaBeanProperty && ((MetaBeanProperty) namespaceProperty).getter != null) {
+            return namespaceProperty.getProperty(this)
+        }
+        return ((GroovyObject) this).getProperty('namespace')
     }
 
     /**
