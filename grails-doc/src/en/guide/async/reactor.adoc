@@ -1,0 +1,59 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+Grails integrates https://projectreactor.io[Project Reactor] at three points. The first two are separate modules that an application adds to `build.gradle`, and the Grails BOM manages the Reactor version they use, the one Spring Boot manages.
+
+==== Promises on Reactor
+
+`grails-async-reactor` provides a `grails.async.PromiseFactory` backed by Reactor, so every `Promise` the application creates is a subscription to a Reactor `Mono`:
+
+[source,groovy]
+.build.gradle
+----
+runtimeOnly 'org.apache.grails.async:grails-async-reactor'
+----
+
+A task starts when its promise is created and runs once, however many callbacks are chained to it. Tasks run on link:{reactordocs}/reactor/core/scheduler/Schedulers.html#boundedElastic()[Schedulers.boundedElastic()], the scheduler Reactor provides for work that may block, so a task can call GORM or another blocking API. Like every service-loaded factory, it does not use Boot's `applicationTaskExecutor`; the size of the scheduler is set with Reactor's `reactor.schedulers.defaultBoundedElasticSize` and `reactor.schedulers.defaultBoundedElasticQueueSize` system properties.
+
+The factory keeps to the following contract:
+
+* `get()`, with or without a timeout, throws the failure of the task itself, not an `ExecutionException` that wraps it.
+* An `onError` callback observes the failure; the promise `onError` returns stays failed.
+* A cancelled promise is done, and `get()` on it throws a `java.util.concurrent.CancellationException`.
+* A promise that holds `null` resolves to `null`, as with every other factory, although a Reactor stream cannot carry `null` itself.
+
+Add only one promise factory module to an application: the first `PromiseFactory` found on the classpath is used. See <<asyncPromises,Promises>>.
+
+==== Events on Reactor
+
+`grails-events-reactor` provides an `EventBus` that delivers events through Reactor sinks and schedulers:
+
+[source,groovy]
+.build.gradle
+----
+runtimeOnly 'org.apache.grails.events:grails-events-reactor'
+----
+
+Subscribers are called on `Schedulers.boundedElastic()`, off the publishing thread. Each subscriber receives the events of an id one at a time, in the order they were published, and events published from several threads at once are all delivered. A subscriber that is slower than the publishers queues the events it has not handled yet, without a bound, so no event is dropped. A subscriber that throws stays subscribed and receives the events that follow; the failure goes to the reply of a `sendAndReceive` that accepts a `Throwable`, and is logged otherwise.
+
+See <<events,Events>>.
+
+==== Reactor Results from Controllers
+
+A Reactor `Flux` is a Reactive Streams `Publisher`, so an action can return one and Grails streams every item it emits to the client as a server-sent event, while a `Mono` is resolved and its value is the result of the action. Neither needs one of the modules above. See <<asyncStreaming,Streaming Responses>>.

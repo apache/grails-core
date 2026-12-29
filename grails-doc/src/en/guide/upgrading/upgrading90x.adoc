@@ -1436,15 +1436,21 @@ A datastore implementation of RxGORM built for Grails 8 or earlier, such as the 
 The `RxEntity` domain model has had no datastore implementation for several releases and its removal is under discussion for Grails 9, so an application that implements `RxEntity` should plan to move to `GormEntity` with the RxJava data services, which work on every GORM datastore. The import and blocking-call changes above apply to both.
 The `rx-mongodb` profile feature is removed, because the `org.grails.plugins:rx-mongodb` plugin it added has had no release since GORM 6.1 and has never been published to Maven Central, so an application generated with it could not resolve its dependencies.
 
-==== RxJava 1 and RxJava 2 Async and Events Modules Are Deprecated
+==== RxJava 1 and RxJava 2 Async and Events Modules Are Removed
 
-The RxJava 1 and RxJava 2 implementations of the Grails promise and event bus APIs, `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2`, are deprecated for removal.
-They keep working in Grails 9 and log a warning when their promise factory or event bus is created.
+The RxJava 1 and RxJava 2 implementations of the Grails promise and event bus APIs, `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2`, are removed, and the Grails BOM no longer manages a version of `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava`.
+A build that still declares one of the four modules fails to resolve it.
 Replace either dependency with the RxJava 3 module, `grails-async-rxjava3` or `grails-events-rxjava3`; the `Promise` and `EventBus` APIs an application uses are the same.
-See <<asyncPromises,Promises>> and <<events,Events>>.
+An application that would rather use Project Reactor can replace them with the new `grails-async-reactor` and `grails-events-reactor` modules instead.
+See <<asyncPromises,Promises>>, <<events,Events>> and <<reactor,Reactor Support>>.
 
-`grails-async-rxjava3` carries a `null` value as the RxJava 1 factory and every other promise factory do: `createPromise()` and `createPromise(Class)` give a promise whose `get()` returns `null`, a task that returns `null` resolves to `null`, and a `null` value keeps its place in the list that `onComplete`, `onError` and `waitAll` deliver.
-`grails-async-rxjava2` does not: there `createPromise()` and `onComplete` over a list holding a bound promise of `null` fail with a `NullPointerException`, and a task that returns `null` resolves to the `java.lang.Void` class.
+An application that only uses the Grails APIs needs no code change.
+Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types in the table of the RxGORM section above, and the classes move with the modules: `org.grails.async.factory.rxjava.RxPromiseFactory` and `org.grails.async.factory.rxjava2.RxPromiseFactory` become `org.grails.async.factory.rxjava3.RxPromiseFactory`, and `org.grails.events.rxjava.RxEventBus` and `org.grails.events.rxjava2.RxEventBus` become `org.grails.events.rxjava3.RxEventBus`.
+RxJava 3 scheduling is configured through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`.
+An application that uses RxJava 1 or RxJava 2 in its own code, apart from the Grails modules, now declares the version of that dependency itself.
+
+`grails-async-rxjava3` and `grails-async-reactor` carry a `null` value as the RxJava 1 factory and every other promise factory do: `createPromise()` and `createPromise(Class)` give a promise whose `get()` returns `null`, a task that returns `null` resolves to `null`, and a `null` value keeps its place in the list that `onComplete`, `onError` and `waitAll` deliver.
+`grails-async-rxjava2` did not: there `createPromise()` and `onComplete` over a list holding a bound promise of `null` failed with a `NullPointerException`, and a task that returns `null` resolved to the `java.lang.Void` class.
 
 ==== Spring Boot Registers the Character Encoding Filter
 

@@ -284,6 +284,7 @@ async:
   rxjava:
     title: RxJava Support
     asyncRxGorm: RxGORM
+  reactor: Reactor Support
   asyncRequests: Asynchronous Request Handling
   asyncStreaming: Streaming Responses
   asyncServletApi: Servlet 3.0 Async

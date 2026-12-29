@@ -1,0 +1,284 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+package org.grails.async.factory.reactor
+
+import grails.async.Promise
+import grails.async.Promises
+import grails.async.decorator.PromiseDecorator
+import spock.lang.Specification
+import spock.util.concurrent.PollingConditions
+
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+
+import reactor.core.scheduler.Schedulers
+
+import org.grails.async.factory.SynchronousPromise
+
+class ReactorPromiseSpec extends Specification {
+
+    void 'Test that the promise factory is of the correct type'() {
+        expect: 'the promise factory to be a ReactorPromiseFactory'
+            Promises.promiseFactory instanceof ReactorPromiseFactory
+    }
+
+    void 'Test add promise decorator'() {
+
+        when: 'a decorator is added'
+            def decorator = { Closure c -> return { "*${c.call(*it)}*" } } as PromiseDecorator
+            def p = Promises.createPromise( { 10 }, [decorator])
+            def result = p.get()
+
+        then: 'the result is decorate'
+        result == '*10*'
+
+    }
+
+    void 'Test promise timeout handling'() {
+
+        when: 'a promise that takes a while is created'
+            def p = Promises.createPromise {
+                sleep 1000
+                println 'completed op'
+            }
+            p.get(100, TimeUnit.MILLISECONDS)
+
+        then: 'a timeout error occurs'
+            thrown TimeoutException
+
+    }
+
+    void 'Test promise null handling'() {
+
+        when: 'a null promise result is created'
+        def promise = Promises.createPromise {
+            return null
+        }
+        def result = promise.get()
+
+        then: 'the result is null, as with every other promise factory'
+        result == null
+    }
+
+    void 'Test promise map handling'() {
+
+        when: 'a promise map is created'
+            def map = Promises.createPromise(one: { 1 }, two: { 1 + 1 }, four: { 2 * 2 })
+            def result = map.get()
+
+        then: 'the map is valid'
+            result == [one: 1, two: 2, four: 4]
+    }
+
+    void 'Test promise list handling'() {
+
+        when: 'a promise list is created from two promises'
+            def p1 = Promises.createPromise { 1 + 1 }
+            def p2 = Promises.createPromise { 2 + 2 }
+            def list = Promises.createPromise(p1, p2)
+            def result =  null
+            list.onComplete { result = it }
+
+        then: 'the result is correct'
+            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+                assert result == [2,4]
+            }
+
+        when: 'a promise list is created from two closures'
+            list = Promises.createPromise({ 2 + 2 }, { 4 + 4 })
+            list.onComplete { result = it }
+
+        then: 'the result is correct'
+            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+                assert result == [4,8]
+            }
+    }
+
+    void 'Test promise onComplete handling'() {
+
+        when: 'a promise is executed with an onComplete handler'
+            def promise = Promises.createPromise { 1 + 1 }
+            def result = null
+            def hasError = false
+            promise.onComplete { result = it }
+            promise.onError { hasError = true }
+
+        then: 'the onComplete handler is invoked and the onError handler is ignored'
+            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+                assert result == 2
+                assert hasError == false
+            }
+    }
+
+    void 'Test promise onError handling'() {
+
+        when: 'a promise is executed with an onComplete handler'
+            def promise = Promises.createPromise { throw new RuntimeException('bad') }
+            def result = null
+            Throwable error = null
+            promise.onComplete { result = it }
+            promise.onError { error = it }
+
+        then: 'the onComplete handler is ignored and the onError handler is invoked'
+            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+                assert !result
+                assert error
+                assert error.message == 'bad'
+            }
+    }
+
+    void 'Test promise chaining'() {
+
+        when: 'a promise is chained'
+            def promise = Promises.createPromise { 1 + 1 }
+            promise = promise
+                .then { it * 2 }
+                .then { it + 6 }
+            def value = promise.get()
+
+        then: 'the chain is executed'
+            value == 10
+    }
+
+    void 'Test promise chaining with exception'() {
+
+        when: 'a promise is chained'
+            def promise = Promises.createPromise { 1 + 1 }
+            promise = promise.then { it * 2 } then { throw new RuntimeException('bad')} then { it + 6 }
+            def value = promise.get()
+
+        then: 'the chain is executed'
+            thrown RuntimeException
+            !value
+    }
+
+    void 'a promise chained with then is done once it resolves'() {
+        when: 'a task is chained with then'
+            Promise<Integer> chained = Promises.createPromise { 1 }.then { it + 1 }
+
+        then: 'it resolves and reports done'
+            chained.get(5, TimeUnit.SECONDS) == 2
+            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+                assert chained.done
+            }
+    }
+
+    void 'the factory runs its tasks on the scheduler Reactor provides for work that may block'() {
+        when:
+            String threadName = Promises.createPromise { Thread.currentThread().name }.get(30, TimeUnit.SECONDS)
+
+        then:
+            ((ReactorPromiseFactory) Promises.promiseFactory).scheduler.is(Schedulers.boundedElastic())
+            threadName.startsWith('boundedElastic')
+    }
+
+    void 'a factory runs its tasks on the scheduler it is given'() {
+        given:
+            def scheduler = Schedulers.newSingle('reactor-promise-spec')
+            def factory = new ReactorPromiseFactory(scheduler)
+
+        expect:
+            factory.createPromise { Thread.currentThread().name }.get(30, TimeUnit.SECONDS).startsWith('reactor-promise-spec')
+
+        cleanup:
+            scheduler.dispose()
+    }
+
+    void 'a task starts when its promise is created and runs once for every callback chained to it'() {
+        given: 'a task that counts its runs'
+            def runs = new AtomicInteger()
+            def started = new CountDownLatch(1)
+
+        when: 'the promise is created and nothing reads it'
+            Promise<Integer> promise = Promises.createPromise {
+                started.countDown()
+                runs.incrementAndGet()
+            }
+
+        then: 'the task runs'
+            started.await(30, TimeUnit.SECONDS)
+
+        when: 'callbacks are chained and every promise is read'
+            List<Integer> results = [promise.then { it + 1 }, promise.then { it + 2 }, promise]*.get(30, TimeUnit.SECONDS)
+
+        then: 'the task ran once'
+            results == [2, 3, 1]
+            runs.get() == 1
+    }
+
+    void 'a failure reaches get as the exception the task threw'() {
+        given:
+            def failure = new IllegalStateException('bad')
+            Promise<Object> promise = Promises.createPromise { throw failure }
+
+        when:
+            promise.get(30, TimeUnit.SECONDS)
+
+        then:
+            IllegalStateException e = thrown()
+            e.is(failure)
+            promise.done
+            !promise.cancelled
+    }
+
+    void 'a checked exception reaches get as the exception the task threw'() {
+        given:
+            def failure = new IOException('bad')
+            Promise<Object> promise = Promises.createPromise { throw failure }
+
+        when:
+            promise.get()
+
+        then:
+            IOException e = thrown()
+            e.is(failure)
+    }
+
+    void 'a cancelled promise is done, and reading it fails'() {
+        given: 'a task that does not finish by itself'
+            def release = new CountDownLatch(1)
+            Promise<Object> promise = Promises.createPromise { release.await(60, TimeUnit.SECONDS) }
+            boolean doneBefore = promise.done
+
+        when: 'the promise is cancelled and then read'
+            boolean cancelled = promise.cancel(true)
+            promise.get(30, TimeUnit.SECONDS)
+
+        then:
+            thrown(CancellationException)
+            !doneBefore
+            cancelled
+            promise.cancelled
+            promise.done
+
+        cleanup:
+            release.countDown()
+    }
+
+    void 'onComplete over a list takes the value of a promise another factory created'() {
+        given: 'a promise of this factory next to one that is not'
+            Promise<Integer> foreign = new SynchronousPromise<Integer>({ 2 })
+
+        expect:
+            Promises.onComplete([Promises.createPromise { 1 }, foreign]) { it }.get(30, TimeUnit.SECONDS) == [1, 2]
+    }
+}
