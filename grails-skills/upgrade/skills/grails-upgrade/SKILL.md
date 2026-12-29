@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development. Read the upgrade guide for the target version and check the controller rendering change below.
 
 Verify these before touching application code:
 
@@ -74,6 +74,11 @@ Verify these before touching application code:
 2. Update `grailsVersion` in `gradle.properties`; let the Grails BOM manage dependency versions.
 3. Run `./gradlew clean`, then compile and run the test suite.
 4. Review the published upgrade guide section by section, confirming every item either does not apply or has been handled.
+
+## Controller rendering in Grails 10.0.0
+
+- Check actions that pass an arbitrary object or an unrecognized map to `render`. The fallback writes the same Groovy `inspect()` output with a default media type of `text/plain` instead of `text/html`.
+- Check both the body and the response type in controller tests. Leave string rendering and explicit media types alone. If HTML is intended, render a view or pass trusted markup with `render(text: markup, contentType: 'text/html')`.
 
 ## Defaults Grails 9 Announced for Grails 10
 
