@@ -79,8 +79,8 @@ The following options are available to configure for Grails applications using t
 |Whether the `GraphqlController.browser` action, which by default responds on the `graphql/browser` endpoint, is enabled. The action also needs a `graphiql.html` resource supplied by the application; see <<graphiql-browser>>.
 |`grails.gorm.graphql.documentCache.enabled`
 |Boolean
-|True
-|Whether parsed and validated GraphQL documents are kept for the requests that send them again; see <<document-cache>>.
+|Enabled only with graphql-java's default field visibility
+|Whether the plugin reuses parsed and validated GraphQL documents. See <<document-cache>>.
 |`grails.gorm.graphql.documentCache.maxSize`
 |Integer
 |1024
@@ -92,7 +92,7 @@ The following options are available to configure for Grails applications using t
 
 Before graphql-java executes a request, it parses the document of the request and validates it against the schema. Clients tend to send the same few documents again and again, so the plugin keeps the most recently used ones parsed and validated, and a request that sends one of them again goes straight to its execution. The errors of a document that is not valid are kept in the same way. Nothing is kept of what an execution returns.
 
-A document is recognized by its exact text. Clients get the most out of the cache when they pass the values that change from request to request as variables rather than write them into the document:
+The cache identifies a document by its exact text and the request locale. Clients get the most out of the cache when they pass the values that change from request to request as variables rather than write them into the document:
 
 [source,json]
 ----
@@ -102,7 +102,9 @@ A document is recognized by its exact text. Clients get the most out of the cach
 }
 ----
 
-The cache is on by default. It holds up to `grails.gorm.graphql.documentCache.maxSize` documents, and fewer when they are longer than 4,096 characters on average, so that long documents do not use memory without limit. When it is full, the least recently used documents make room for new ones.
+By default, the plugin caches documents only when the schema uses graphql-java's default field visibility. A custom `GraphqlFieldVisibility` can hide a field from one user and show it to another. Reusing the first user's validation error would prevent the second user from querying the field. If your custom visibility and validation rules are the same for every request, you can explicitly set `grails.gorm.graphql.documentCache.enabled` to `true` to enable caching.
+
+The cache holds up to `grails.gorm.graphql.documentCache.maxSize` documents, and fewer when they are longer than 4,096 characters on average, so that long documents do not use memory without limit. When it is full, the least recently used documents make room for new ones.
 
 [source,yaml]
 .grails-app/conf/application.yml
@@ -114,7 +116,7 @@ grails:
                 maxSize: 256
 ----
 
-NOTE: graphql-java calls the `beginParse`, `beginValidation` and `instrumentDocumentAndVariables` methods of an `Instrumentation` only when it parses a document, so not for one that comes from the cache. Set `grails.gorm.graphql.documentCache.enabled` to `false` if the application relies on one of them for every request, or if whether a document is valid depends on the request, as it does with a `GraphqlFieldVisibility` that hides fields from some users.
+NOTE: graphql-java calls the `beginParse`, `beginValidation` and `instrumentDocumentAndVariables` methods of an `Instrumentation` only when it parses a document, so not for one that comes from the cache. Set `grails.gorm.graphql.documentCache.enabled` to `false` if the application relies on one of them for every request, or if validation depends on the request.
 
 To keep documents in another way, register a bean named "graphQLPreparsedDocumentProvider" that implements the link:https://www.graphql-java.com/documentation/execution/#query-caching[PreparsedDocumentProvider] interface of graphql-java. It is used in place of the cache of the plugin, whatever the settings above are.
 

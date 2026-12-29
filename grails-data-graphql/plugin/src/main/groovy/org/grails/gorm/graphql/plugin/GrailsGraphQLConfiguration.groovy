@@ -69,9 +69,9 @@ class GrailsGraphQLConfiguration {
     static class DocumentCache {
 
         /**
-         * Whether documents are kept
+         * Whether to cache documents. When unset, only schemas with default field visibility use the cache.
          */
-        boolean enabled = true
+        Boolean enabled
 
         /**
          * The number of documents to keep; none is kept with zero or less

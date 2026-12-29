@@ -33,6 +33,7 @@ import graphql.execution.preparsed.NoOpPreparsedDocumentProvider
 import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.GraphQLCodeRegistry
 import graphql.schema.GraphQLSchema
+import graphql.schema.visibility.DefaultGraphqlFieldVisibility
 import org.apache.grails.data.graphql.core.querytail.QueryTailInstrumentation
 import org.apache.grails.datastore.core.querytail.QueryTailSettings
 import org.grails.datastore.mapping.model.MappingContext
@@ -156,7 +157,13 @@ class GormGraphqlGrailsPlugin extends Plugin {
                 it.supplier {
                     GrailsGraphQLConfiguration.DocumentCache documentCache =
                             it.bean('grailsGraphQLConfiguration', GrailsGraphQLConfiguration).documentCache
-                    documentCache.enabled ? new DefaultGraphQLPreparsedDocumentProvider(documentCache.maxSize) :
+                    Boolean enabled = documentCache.enabled
+                    if (enabled == null) {
+                        // Custom field visibility can make validation depend on the current request.
+                        GraphQLSchema schema = it.bean('graphQLSchema', GraphQLSchema)
+                        enabled = schema.codeRegistry.fieldVisibility.is(DefaultGraphqlFieldVisibility.DEFAULT_FIELD_VISIBILITY)
+                    }
+                    enabled ? new DefaultGraphQLPreparsedDocumentProvider(documentCache.maxSize) :
                             NoOpPreparsedDocumentProvider.INSTANCE
                 }
             }
