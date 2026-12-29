@@ -1055,7 +1055,7 @@ A formula property of a joined or union subclass was mapped to a column of its t
 - A value that the application stored is no longer read. Check the column before upgrading.
 - Hibernate `update` leaves the column in place. If it is `NOT NULL` without a default, remove it or drop the constraint, or inserts fail.
 - To keep the earlier result, remove the `formula` from the mapping. There is no setting.
-- An association with a formula in a joined or union subclass, a collection of enums, and a property that a unique group or a natural id names, keep their column as before.
+- An association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object, and a property that a unique group or a natural id names, keep their column as before.
 
 ## A detached MongoDB instance with an assigned id is updated
 
