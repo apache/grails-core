@@ -35,6 +35,7 @@ import org.springframework.web.servlet.ViewResolver
 import spock.lang.Specification
 import spock.lang.Unroll
 
+import grails.artefact.TagLibrary
 import org.grails.encoder.impl.StandaloneCodecLookup
 import org.grails.plugins.sitemesh3.CaptureAwareContentProcessor
 import org.grails.plugins.sitemesh3.Sitemesh3CapturedPage
@@ -160,6 +161,76 @@ class RenderSitemeshTagLibSpec extends Specification {
 
         cleanup:
         RequestContextHolder.resetRequestAttributes()
+    }
+
+    void 'outer applyLayout reads #property from #source in the inner layout'() {
+        given:
+        def request = bindRequest()
+        def capture = new Sitemesh3LayoutTagLib()
+        def generated = new GeneratedMarkupTagLib()
+        def parser = new CaptureAwareContentProcessor()
+        int parses = 0
+        def fallback = { data, context ->
+            parses++
+            parser.build(data, context)
+        } as ContentProcessor
+        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor(fallback))
+        tags.decoratorSelector = { page, context ->
+            ['/layouts/' + request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)] as String[]
+        } as DecoratorSelector
+        tags.viewResolver = { String path, Locale locale ->
+            return { model, req, response ->
+                def stack = OutputEncodingStack.currentStack()
+                stack.push(response.writer)
+                try {
+                    if (path == '/layouts/inner') {
+                        capture.captureHead([:], tagBody {
+                            capture.captureMeta([charset: 'UTF-8'], null)
+                            if (markup == null) {
+                                capture.captureMeta([name: 'author', content: 'Ada'], null)
+                            } else {
+                                generated.writeMarkup([markup: markup])
+                            }
+                        })
+                        capture.captureBody([:]) { 'text' }
+                    } else {
+                        capture.captureBody([:], tagBody {
+                            tags.pageProperty([name: property, default: 'missing'])
+                        })
+                    }
+                } finally {
+                    stack.pop()
+                }
+            } as View
+        } as ViewResolver
+
+        when:
+        tags.applyLayout([name: 'outer'], tagBody {
+            tags.applyLayout([name: 'inner'], tagBody {
+                capture.captureBody([:]) { 'original' }
+            })
+        })
+        tags.out.flush()
+
+        then:
+        GrailsWebRequest.lookup().out.toString() == '<body>Ada</body>'
+        parses == expectedParses
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        source                | markup                               | property      | expectedParses
+        'a captured meta tag' | null                                 | 'meta.author' | 0
+        'a generated tag'     | '<meta name="author" content="Ada">' | 'meta.author' | 1
+        'mixed case markup'   | '<MeTa name="author" content="Ada">' | 'meta.author' | 1
+        'a generated title'   | '<TITLE lang="en">Ada</TITLE>'       | 'title'       | 1
+    }
+
+    private static class GeneratedMarkupTagLib implements TagLibrary {
+        void writeMarkup(Map attrs) {
+            out << attrs.markup
+        }
     }
 
     void 'applyLayout parses uncaptured HTML and honors explicit parsing even with a capture'() {

@@ -58,6 +58,11 @@ class Sitemesh3CapturedPageSpec extends Specification {
         headOf(page) == '<title-x>tools</title-x><meta charset="UTF-8">'
     }
 
+    void 'a self-closing element does not start the captured title block'() {
+        expect:
+        headOf(pageWithHead('<title/><link><title>My Page</title>')) == '<title/><link>'
+    }
+
     void 'the inner title stays separate from its wrapper and the remaining head'() {
         given:
         def page = new Sitemesh3CapturedPage()
@@ -95,15 +100,24 @@ class Sitemesh3CapturedPageSpec extends Specification {
     void 'forwarding a parsed head retains nested meta properties'() {
         given:
         def source = new InMemoryContent()
+        String head = '<meta charset="utf-8"><meta name="author" content="Ada"><META http-equiv="Content-Type" content="text/html">'
+        source.extractedProperties.getChild('head').setValue(head)
         def meta = source.extractedProperties.getChild('meta')
         meta.getChild('author').setValue('Ada')
         meta.getChild('http-equiv').getChild('Content-Type').setValue('text/html')
         def layout = new Sitemesh3CapturedPage()
+        def parent = new Sitemesh3CapturedPage()
+        String output = '<head>' + head + '</head><body>text</body>'
 
         when:
         layout.copyHeadMetadata(source)
+        layout.setHeadBuffer(bufferOf(head))
+        layout.setBodyBuffer(bufferOf('text'))
+        layout.setRenderedContent(output)
+        parent.rememberLayout(layout)
 
         then:
+        parent.captureFor(output).is(layout)
         layout.extractedProperties.getChild('meta').getChild('author').value == 'Ada'
         layout.extractedProperties.getChild('meta').getChild('http-equiv').getChild('Content-Type').value == 'text/html'
     }
@@ -128,6 +142,27 @@ class Sitemesh3CapturedPageSpec extends Specification {
         '\n<body>one</body><body>two</body>'    | false
         'before\n<body>one</body>'              | false
         ''                                      | false
+    }
+
+    void 'nested reuse checks generated sections and named content at tag boundaries'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf(body))
+        String output = before + '<body>' + body + '</body>'
+        nested.setRenderedContent(output)
+        parent.rememberLayout(nested)
+
+        expect:
+        parent.captureFor(output) == (reuse ? nested : null)
+
+        where:
+        before                   | body                                 | reuse
+        '<head><link></head>'    | 'text'                               | false
+        '<body id="one"></body>' | 'text'                               | false
+        ''                       | '<content tag="nav">links</content>' | false
+        ''                       | '<parameter name="x" value="y"/>'    | false
+        ''                       | '<metadata/><title-x/><contentbox/>' | true
     }
 
     void 'outer captures take precedence over an embedded layout'() {

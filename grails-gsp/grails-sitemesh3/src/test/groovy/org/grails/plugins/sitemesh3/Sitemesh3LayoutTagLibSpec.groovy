@@ -27,7 +27,9 @@ import org.springframework.web.context.request.RequestContextHolder
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.GrailsPrintWriter
 import org.grails.encoder.impl.StandaloneCodecLookup
+import org.grails.taglib.TagBodyClosure
 import org.grails.taglib.TagMethodInvoker
+import org.grails.taglib.encoder.OutputContextLookupHelper
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 import spock.lang.Specification
@@ -113,6 +115,37 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         decorating | expected
         false      | 'A & B "sample"'
         true       | 'A &amp; B &quot;sample&quot;'
+    }
+
+    void 'reusing meta tags counts emitted tags independently of aliases and duplicate names'() {
+        given:
+        def tags = new Sitemesh3LayoutTagLib()
+        def page = new Sitemesh3CapturedPage()
+        def request = new MockHttpServletRequest()
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, page)
+        def webRequest = new GrailsWebRequest(request, new MockHttpServletResponse(), request.servletContext)
+        webRequest.out = new StringWriter()
+        RequestContextHolder.setRequestAttributes(webRequest)
+
+        when:
+        tags.captureHead([:], new TagBodyClosure(this, OutputContextLookupHelper.lookupOutputContext(), {
+            tags.captureMeta([name: 'Author', content: 'first'], null)
+            tags.captureMeta([name: 'Author', content: 'second'], null)
+            tags.captureMeta([charset: 'UTF-8'], null)
+        }))
+        tags.captureBody([:]) { 'text' }
+        tags.out.flush()
+        String output = GrailsWebRequest.lookup().out.toString()
+        page.setRenderedContent(output)
+        def parent = new Sitemesh3CapturedPage()
+        parent.rememberLayout(page)
+
+        then:
+        parent.captureFor(output).is(page)
+        page.extractedProperties.getChild('meta').getChild('author').value == 'second'
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
     }
 
     void 'literal capture retains the original string and existing buffers stay reusable'() {

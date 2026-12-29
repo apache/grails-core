@@ -55,6 +55,7 @@ public class Sitemesh3CapturedPage implements Content {
     private CharSequence titleContent;
     private StreamCharBuffer pageBuffer;
     private CharSequence renderedContent;
+    private int capturedMetaTags;
 
     private final Map<String, StreamCharBuffer> contentBuffers = new LinkedHashMap<>();
     private final Map<String, String> pageProperties = new HashMap<>();
@@ -96,10 +97,8 @@ public class Sitemesh3CapturedPage implements Content {
         if (start < 0 || start > extra) {
             return null;
         }
-        for (int i = 0; i < layout.length(); i++) {
-            if (output.charAt(start + i) != layout.charAt(i)) {
-                return null;
-            }
+        if (!nestedLayout.matchesLayout(output, start)) {
+            return null;
         }
         for (int i = start + layout.length(); i < length; i++) {
             if (!Character.isWhitespace(output.charAt(i))) {
@@ -107,6 +106,56 @@ public class Sitemesh3CapturedPage implements Content {
             }
         }
         return nestedLayout;
+    }
+
+    // A tag can write markup directly, bypassing the GSP capture tags.
+    // Check for it during the existing output comparison, so SiteMesh can
+    // extract the missing properties without parsing ordinary layouts.
+    private boolean matchesLayout(CharSequence output, int start) {
+        int meta = capturedMetaTags;
+        int titles = titleCaptured ? 1 : 0;
+        int heads = headBuffer != null ? 1 : 0;
+        int bodies = 1;
+        int length = renderedContent.length();
+        for (int i = 0; i < length; i++) {
+            char c = renderedContent.charAt(i);
+            if (output.charAt(start + i) != c) {
+                return false;
+            }
+            if (c == '<' && i + 1 < length) {
+                boolean uncaptured = switch (Character.toLowerCase(renderedContent.charAt(i + 1))) {
+                    case 'm' -> isOpenTag(renderedContent, i, "<meta") && --meta < 0;
+                    case 't' -> isOpenTag(renderedContent, i, "<title") && --titles < 0;
+                    case 'h' -> isOpenTag(renderedContent, i, "<head") && --heads < 0;
+                    case 'b' -> isOpenTag(renderedContent, i, "<body") && --bodies < 0;
+                    // Captured content and parameters never emit their wrapper tags.
+                    case 'c' -> isOpenTag(renderedContent, i, "<content");
+                    case 'p' -> isOpenTag(renderedContent, i, "<parameter");
+                    default -> false;
+                };
+                if (uncaptured) {
+                    return false;
+                }
+            }
+        }
+        return meta == 0 && titles == 0 && heads == 0 && bodies == 0;
+    }
+
+    private static boolean isOpenTag(CharSequence markup, int start, String prefix) {
+        int end = start + prefix.length();
+        if (end >= markup.length()) {
+            return false;
+        }
+        char boundary = markup.charAt(end);
+        if (boundary != '>' && !Character.isWhitespace(boundary)) {
+            return false;
+        }
+        for (int i = 0; i < prefix.length(); i++) {
+            if (Character.toLowerCase(markup.charAt(start + i)) != prefix.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static int skipWhitespace(CharSequence text) {
@@ -183,8 +232,15 @@ public class Sitemesh3CapturedPage implements Content {
         markUsed();
     }
 
+    // One emitted tag can have several property aliases, none (charset),
+    // or the same name as an earlier tag.
+    void recordMetaTag() {
+        capturedMetaTags++;
+    }
+
     public void copyHeadMetadata(Content source) {
         if (source instanceof Sitemesh3CapturedPage captured) {
+            capturedMetaTags += captured.capturedMetaTags;
             // Only forward captured tags, not overrides supplied through applyLayout params.
             for (Map.Entry<String, String> entry : captured.pageProperties.entrySet()) {
                 if (entry.getKey().startsWith("meta.")) {
@@ -193,6 +249,16 @@ public class Sitemesh3CapturedPage implements Content {
             }
         } else {
             ContentProperty root = source.getExtractedProperties();
+            // A previously parsed head has no capture count. Account for its
+            // markup here so forwarding it doesn't force another parse.
+            if (root.hasChild("head")) {
+                String head = root.getChild("head").getNonNullValue();
+                for (int i = head.indexOf('<'); i >= 0; i = head.indexOf('<', i + 1)) {
+                    if (isOpenTag(head, i, "<meta")) {
+                        capturedMetaTags++;
+                    }
+                }
+            }
             if (root.hasChild("meta")) {
                 copyMetadata(root.getChild("meta"), "meta");
             }
@@ -286,8 +352,6 @@ public class Sitemesh3CapturedPage implements Content {
         }
 
         if (headBuffer != null) {
-            // extractHead() strips the <title> via regex, so it materializes
-            // as String — the other captures pass through as CharSequence.
             root.getChild("head").setValue(extractHead());
         }
         if (bodyBuffer != null) {
@@ -338,28 +402,13 @@ public class Sitemesh3CapturedPage implements Content {
         return sb;
     }
 
-    // Finds the start of a real <title> open tag. A bare "<title" prefix
-    // match is not enough: it would also match elements such as
-    // <titlebar> or <title-x> and mis-slice the head, so the character
-    // following the prefix must terminate the tag name ('>' or
-    // whitespace before attributes).
     private static int indexOfTitleOpenTag(CharSequence head) {
-        int len = head.length();
-        int from = 0;
-        while (true) {
-            int i = indexOfIgnoreCase(head, "<title", from);
-            if (i < 0) {
-                return -1;
+        for (int i = indexOf(head, '<', 0); i >= 0; i = indexOf(head, '<', i + 1)) {
+            if (isOpenTag(head, i, "<title")) {
+                return i;
             }
-            int boundary = i + 6;
-            if (boundary < len) {
-                char c = head.charAt(boundary);
-                if (c == '>' || Character.isWhitespace(c)) {
-                    return i;
-                }
-            }
-            from = i + 1;
         }
+        return -1;
     }
 
     private static int indexOfIgnoreCase(CharSequence seq, String needle, int fromIndex) {

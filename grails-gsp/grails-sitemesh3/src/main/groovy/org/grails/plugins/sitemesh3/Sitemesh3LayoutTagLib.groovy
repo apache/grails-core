@@ -223,6 +223,7 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
     def captureMeta(Map attrs, Closure body) {
         captureTagContent(out, 'meta', attrs, body, true)
         Sitemesh3CapturedPage page = findCapturedPage(request)
+        page?.recordMetaTag()
         Object val = attrs?.content
         if (attrs && page != null && val != null) {
             String valueStr = val.toString()
