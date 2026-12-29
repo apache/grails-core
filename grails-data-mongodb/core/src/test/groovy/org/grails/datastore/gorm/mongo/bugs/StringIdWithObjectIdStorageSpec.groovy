@@ -48,7 +48,8 @@ import org.grails.datastore.mapping.core.OptimisticLockingException
 class StringIdWithObjectIdStorageSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([LegacyVideo, ObjectIdVideo, StoredAsVideo, AssignedNonHexVideo, VersionedStoredAsVideo])
+        manager.domainClasses.addAll([LegacyVideo, ObjectIdVideo, StoredAsVideo, AssignedNonHexVideo, VersionedStoredAsVideo,
+                                      AssignedVersionedStoredAsVideo])
     }
 
     void "scan read decodes a BSON ObjectId _id into a String-typed id field"() {
@@ -212,6 +213,30 @@ class StringIdWithObjectIdStorageSpec extends GrailsDataTckSpec<GrailsDataMongoT
         raw != null
         raw.getString('title') == 'Updated'
         raw.getLong('version') == initialVersion + 1
+    }
+
+    void "with storedAs ObjectId, save updates a versioned instance with an assigned id that the session does not hold"() {
+        given: 'an instance with an assigned hex id, saved, and the session cleared'
+        String hex = new ObjectId().toHexString()
+        AssignedVersionedStoredAsVideo v = new AssignedVersionedStoredAsVideo(title: 'Original')
+        v.id = hex
+        v.save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        when: 'it is changed and saved again'
+        v.title = 'Updated'
+        v.save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        and:
+        Document raw = manager.mongoClient.getDatabase('test')
+                .getCollection('assignedVersionedStoredAsVideo')
+                .find(new Document('_id', new ObjectId(hex))).first()
+
+        then: 'the stored row is found by its ObjectId and updated, not inserted again'
+        AssignedVersionedStoredAsVideo.count() == 1
+        raw.getString('title') == 'Updated'
+        raw.getLong('version') == 1
     }
 
     void "with storedAs ObjectId, batch getAll resolves all ids (coerces each key in the in-list filter)"() {
@@ -428,5 +453,18 @@ class VersionedStoredAsVideo {
 
     static mapping = {
         id storedAs: ObjectId
+    }
+}
+
+// An assigned hex id stored as an ObjectId, with versioning on: saving an
+// instance that the session does not hold looks up its stored row by the
+// ObjectId, as the other lookups of a storedAs id do.
+@Entity
+class AssignedVersionedStoredAsVideo {
+    String id
+    String title
+
+    static mapping = {
+        id generator: 'assigned', storedAs: ObjectId
     }
 }
