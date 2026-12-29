@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.util.logging.Slf4j
 
 import org.springframework.transaction.PlatformTransactionManager
@@ -343,6 +344,25 @@ class GormRegistry {
             }
         }
         return ds
+    }
+
+    /**
+     * The datastore of an entity that is mapped to no other one: the entity has only a default route, or it has no
+     * routes of its own and takes the default datastore.
+     *
+     * @param normalizedClassName The normalized name of the entity
+     * @return The datastore, or {@code null} if the entity has several routes or no datastore
+     */
+    @PackageScope
+    Datastore findOnlyDatastore(String normalizedClassName) {
+        if (normalizedClassName == null) {
+            return null
+        }
+        Map<String, Datastore> mappedDatastores = entityDatastores.get(normalizedClassName)
+        if (mappedDatastores == null) {
+            return getDatastoreDirect(normalizedClassName, ConnectionSource.DEFAULT)
+        }
+        return mappedDatastores.size() == 1 ? mappedDatastores.get(ConnectionSource.DEFAULT) : null
     }
 
     /**

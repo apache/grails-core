@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import groovy.util.ConfigObject;
@@ -65,6 +66,18 @@ public abstract class NavigableMapConfig implements Config {
      * A key in brackets that is not an index and holds no dot, {@code [x]} of {@code routes[x]}.
      */
     private static final Pattern NAMED_SUBSCRIPT = Pattern.compile("\\[([^.\\[\\]]*[^.\\[\\]0-9][^.\\[\\]]*)]");
+
+    /**
+     * How many keys are kept parsed. An application reads a limited set of keys again and again, so this is only reached
+     * when keys are made up at runtime, and then the parsed keys are dropped and the ones still in use are parsed again.
+     */
+    private static final int MAX_PARSED_KEYS = 1024;
+
+    /**
+     * The segments of the dotted keys read before. They depend on the key alone and not on what the config holds, so a
+     * change to the config, to a map or list in it or to the environment never makes them stale.
+     */
+    private final Map<String, String[]> parsedKeys = new ConcurrentHashMap<>();
     protected ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
     protected ConfigurableConversionService conversionService = new DefaultConversionService();
     private volatile SystemEnvironmentIndex systemEnvironment = new SystemEnvironmentIndex(System.getenv());
@@ -521,20 +534,17 @@ public abstract class NavigableMapConfig implements Config {
             return null;
         }
 
-        Object value = null;
-        boolean first = true;
+        String[] segments = segmentsOf(key);
+        if (segments.length == 0) {
+            return null;
+        }
+        Object value = configMap;
         boolean storedKeyRead = false;
-        int length = key.length();
-        int start = 0;
-        while (start < length) {
-            int end = key.indexOf('.', start);
-            if (end < 0) {
-                end = length;
-            }
-            if (end > start) {
-                String segment = key.substring(start, end);
-                Object parent = first ? configMap : value;
-                first = false;
+        for (String segment : segments) {
+            Object parent = value;
+            // a value a nested map holds is read at once; any other kind of map may create an entry it is asked for
+            value = parent instanceof NavigableMap ? ((NavigableMap) parent).get(segment) : null;
+            if (value == null) {
                 if (parent instanceof Map<?, ?> map && map.containsKey(segment)) {
                     value = map.get(segment);
                 } else {
@@ -548,13 +558,44 @@ public abstract class NavigableMapConfig implements Config {
                         storedKeyRead = true;
                     }
                 }
-                if (value == null) {
-                    return null;
-                }
+            }
+            if (value == null) {
+                return null;
+            }
+        }
+        return value;
+    }
+
+    /**
+     * The parts of the key between its dots, without the empty ones.
+     */
+    private String[] segmentsOf(String key) {
+        String[] segments = parsedKeys.get(key);
+        if (segments == null) {
+            segments = parse(key);
+            if (parsedKeys.size() >= MAX_PARSED_KEYS) {
+                parsedKeys.clear();
+            }
+            parsedKeys.put(key, segments);
+        }
+        return segments;
+    }
+
+    private static String[] parse(String key) {
+        List<String> segments = new ArrayList<>();
+        int length = key.length();
+        int start = 0;
+        while (start < length) {
+            int end = key.indexOf('.', start);
+            if (end < 0) {
+                end = length;
+            }
+            if (end > start) {
+                segments.add(key.substring(start, end));
             }
             start = end + 1;
         }
-        return value;
+        return segments.toArray(new String[0]);
     }
 
     private static Object childOf(Object value, String segment) {

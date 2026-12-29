@@ -144,6 +144,67 @@ class PropertySourcesConfigSpec extends Specification {
         !config.containsProperty('plain.nested.value.deeper')
     }
 
+    void 'a dotted key that has been read gives the value the config holds after it is changed by #description'() {
+        given: 'a config whose keys have been read'
+        def config = new PropertySourcesConfig()
+        config.merge(['app.db': [url: 'before', ports: [1, 2]], 'app.name': 'name'])
+        def keys = ['app.db.url', 'app.db.ports[1]', 'app.db.ports.1', 'app.db.added']
+
+        expect:
+        keys.collect { config.getProperty(it) } == ['before', '2', '2', null]
+
+        when:
+        change.call(config)
+
+        then:
+        keys.collect { config.getProperty(it) } == after
+
+        where:
+        description                 | after                         | change
+        'a merge'                   | ['after', '2', '2', null]     | { it.merge(['app.db.url': 'after']) }
+        'a property of a map in it' | ['after', '2', '2', null]     | { it.app.db.url = 'after' }
+        'a put into a map in it'    | ['after', '2', '2', null]     | { it.navigate('app', 'db').put('url', 'after') }
+        'an entry of a map in it'   | ['after', '2', '2', null]     | { it.navigate('app', 'db').entrySet().find { it.key == 'url' }.value = 'after' }
+        'a key set of a map in it'  | [null, '2', '2', null]        | { it.navigate('app', 'db').keySet().remove('url'); it.remove('app.db.url') }
+        'a key that was missing'    | ['before', '2', '2', 'added'] | { it.navigate('app', 'db').put('added', 'added') }
+        'an element of a list'      | ['before', '9', '9', null]    | { it.navigate('app', 'db', 'ports').set(1, 9) }
+        'a flat indexed key'        | ['before', '7', '2', null]    | { it.put('app.db.ports[1]', 7) }
+        'a plain map in its place'  | ['plain', null, null, null]   | { it.navigate('app').put('db', [url: 'plain']) }
+        'a scalar in its place'     | ['before', null, null, null]  | { it.navigate('app').put('db', 'scalar') }
+        'the removal of its root'   | [null, null, null, null]      | { it.remove('app'); it.keySet().removeIf { it.startsWith('app.') } }
+        'a clear'                   | [null, null, null, null]      | { it.clear() }
+    }
+
+    void 'each of more keys than are kept parsed gives its value, however often it is read'() {
+        given:
+        def config = new PropertySourcesConfig()
+        config.merge([app: (0..<3000).collectEntries { ["k$it".toString(), [value: it]] }])
+
+        expect:
+        2.times {
+            assert (0..<3000).every { config.getProperty("app.k${it}.value", Integer) == it }
+            assert (0..<3000).every { config.getProperty("app.missing${it}.value") == null }
+        }
+    }
+
+    void 'a key that is null in a map below a dotted key is absent, and a map with a default is not asked to create it'() {
+        given:
+        def withDefault = [:].withDefault { 'created' }
+        def config = new PropertySourcesConfig()
+        config.merge(['app.db.url': 'url'])
+        config.navigate('app', 'db').put('empty', null)
+        config.navigate('app', 'db').put('empty[0]', null)
+        config.navigate('app').put('defaults', withDefault)
+
+        expect:
+        config.getProperty('app.db.empty', String, 'default') == 'default'
+        config.getProperty('app.db.empty[0]', String, 'default') == 'default'
+        config.getProperty('app.defaults.missing', String, 'default') == 'default'
+        withDefault.isEmpty()
+        config.getProperty('', String, 'default') == 'default'
+        config.getProperty('.', String, 'default') == 'default'
+    }
+
     void 'a dotted key that runs past a value that is not a map is absent'() {
         given: "a scalar, a list and a closure, the value shapes application.yml and application.groovy produce"
         def constraints = { nullable true }

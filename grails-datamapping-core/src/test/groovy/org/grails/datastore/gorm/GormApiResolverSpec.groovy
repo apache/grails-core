@@ -135,6 +135,193 @@ class GormApiResolverSpec extends Specification {
         TransactionSynchronizationManager.unbindResource(activeDs)
     }
 
+    void "findDatastore answers an entity with a single datastore without asking for a session or a tenant, qualifier #qualifier"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        def datastore = Mock(MixedDatastore)
+        registry.registerDatastore(datastore)
+        if (mapped) {
+            registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, datastore)
+        }
+
+        when:
+        def result = resolver.findDatastore(PlainEntity, qualifier)
+
+        then:
+        result.is(datastore)
+        0 * datastore.hasCurrentSession()
+        0 * datastore.getTenantResolver()
+
+        where:
+        [mapped, qualifier] << [[true, false], [null, ConnectionSource.DEFAULT]].combinations()
+    }
+
+    void "findDatastore keeps an entity with a single datastore on it while a session of another is active"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        def entityDs = Stub(Datastore)
+        def otherDs = Stub(Datastore) {
+            hasCurrentSession() >> true
+        }
+        registry.registerDatastore(entityDs)
+        registry.registerDatastore('other', otherDs)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, entityDs)
+        TransactionSynchronizationManager.bindResource(otherDs, new Object())
+
+        expect:
+        resolver.findDatastore(PlainEntity).is(entityDs)
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResource(otherDs)
+    }
+
+    void "findDatastore follows the active session of an entity mapped to several connections, except in a connection scope"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        boolean active = false
+        def defaultDs = Stub(Datastore)
+        def booksDs = Stub(Datastore) {
+            hasCurrentSession() >> { active }
+        }
+        registry.registerDatastore(defaultDs)
+        registry.registerDatastore('books', booksDs)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, defaultDs)
+        registry.registerEntityDatastore(PlainEntity.name, 'books', booksDs)
+
+        expect:
+        resolver.findDatastore(PlainEntity).is(defaultDs)
+
+        when: 'a session of the other connection becomes active'
+        active = true
+
+        then:
+        resolver.findDatastore(PlainEntity).is(booksDs)
+
+        and: 'a connection scope takes precedence over the active session'
+        GormRegistry.withConnectionScope(PlainEntity, 'books') {
+            resolver.findDatastore(PlainEntity)
+        }.is(defaultDs)
+
+        and: 'a named connection is always the one used'
+        resolver.findDatastore(PlainEntity, 'books').is(booksDs)
+    }
+
+    void "findDatastore follows datastores as they are registered and removed"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        def first = Stub(Datastore)
+        def second = Stub(Datastore) {
+            hasCurrentSession() >> true
+        }
+        registry.registerDatastore(first)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, first)
+
+        expect:
+        resolver.findDatastore(PlainEntity).is(first)
+
+        when: 'the entity gets a second connection, whose session is active'
+        registry.registerDatastore('second', second)
+        registry.registerEntityDatastore(PlainEntity.name, 'second', second)
+
+        then:
+        resolver.findDatastore(PlainEntity).is(second)
+
+        when: 'that connection goes away again'
+        registry.removeDatastore(second)
+
+        then:
+        resolver.findDatastore(PlainEntity).is(first)
+
+        when: 'the entity is routed to a new datastore'
+        def replacement = Stub(Datastore)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, replacement)
+
+        then:
+        resolver.findDatastore(PlainEntity).is(replacement)
+
+        when: 'the last datastores are removed'
+        registry.removeDatastore(replacement)
+        registry.removeDatastore(first)
+        resolver.findDatastore(PlainEntity)
+
+        then:
+        thrown(IllegalStateException)
+    }
+
+    void "findDatastore uses the preferred datastore for an entity with a single datastore that it maps"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        def defaultDs = Stub(Datastore)
+        def preferred = Stub(Datastore) {
+            getMappingContext() >> Stub(MappingContext) {
+                getPersistentEntity(PlainEntity.name) >> Stub(PersistentEntity)
+            }
+        }
+        registry.registerDatastore('preferred', preferred)
+
+        expect: 'nothing else is mapped for the entity, so the preferred datastore serves it'
+        GormEnhancerRegistry.instance.setPreferredDatastore(preferred)
+        resolver.findDatastore(PlainEntity).is(preferred)
+
+        when: 'the entity has a datastore of its own'
+        registry.registerDatastore(defaultDs)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, defaultDs)
+
+        then:
+        resolver.findDatastore(PlainEntity).is(defaultDs)
+    }
+
+    void "findDatastore resolves the tenant of a multi-tenant entity with a single datastore in #mode mode"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        def tenantDs = Stub(Datastore)
+        def defaultDs = Stub(MixedDatastore) {
+            getMultiTenancyMode() >> mode
+            getDatastoreForConnection('tenant1') >> tenantDs
+            getTenantResolver() >> Stub(TenantResolver) {
+                resolveTenantIdentifier() >> { throw new TenantNotFoundException() }
+            }
+        }
+        registry.registerDatastore(defaultDs)
+        registry.registerEntityDatastore(TenantEntity.name, ConnectionSource.DEFAULT, defaultDs)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, defaultDs)
+
+        when: 'a tenant is bound'
+        def bound = CurrentTenantHolder.withTenant(defaultDs, 'tenant1') {
+            [resolver.findDatastore(TenantEntity), resolver.findDatastore(PlainEntity)]
+        }
+
+        then: 'only the multi-tenant entity follows it'
+        bound[0].is(separate ? tenantDs : defaultDs)
+        bound[1].is(defaultDs)
+
+        when: 'no tenant can be resolved'
+        def unbound = null
+        def failure = null
+        try {
+            unbound = resolver.findDatastore(TenantEntity)
+        }
+        catch (TenantNotFoundException e) {
+            failure = e
+        }
+
+        then:
+        separate ? failure != null : unbound.is(defaultDs)
+        resolver.findDatastore(PlainEntity).is(defaultDs)
+
+        where:
+        mode                                                | separate
+        MultiTenancySettings.MultiTenancyMode.DATABASE      | true
+        MultiTenancySettings.MultiTenancyMode.SCHEMA        | true
+        MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR | false
+    }
+
     void "findDatastoreByType returns the exact registered type"() {
         given:
         def registry = new GormRegistry()

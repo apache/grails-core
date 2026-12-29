@@ -22,7 +22,14 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 import groovy.transform.Generated
+import groovyjarjarasm.asm.ClassReader
+import groovyjarjarasm.asm.ClassVisitor
+import groovyjarjarasm.asm.Handle
+import groovyjarjarasm.asm.MethodVisitor
+import groovyjarjarasm.asm.Opcodes
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 
 import spock.lang.Specification
 
@@ -417,6 +424,74 @@ class GormEntityTransformSpec extends Specification{
             }
             throw e
         }
+    }
+
+    void 'the generated setter of a #type property of a domain class makes no dynamic call, #description'() {
+        given:
+        def unit = new CompilationUnit()
+        unit.addSource('Domains.groovy', """
+            import grails.gorm.annotation.Entity
+
+            $source
+        """)
+
+        when:
+        unit.compile(Phases.CLASS_GENERATION)
+        def owner = unit.classes.find { it.name == 'Owner' }
+
+        then:
+        dynamicCallsOf(owner.bytes, 'setItems') == []
+
+        when: 'the setter is used'
+        def loader = new GroovyClassLoader()
+        unit.classes.each { loader.defineClass(it.name, it.bytes) }
+        def instance = loader.loadClass('Owner').getDeclaredConstructor().newInstance()
+        def items = value.asType(Class.forName("java.util.$type"))
+        instance.items = items
+
+        then: 'it stores the value given'
+        instance.items.is(items)
+
+        when: 'the property is changed while changes are tracked'
+        instance.trackChanges()
+        instance.items = null
+
+        then:
+        instance.items == null
+        instance.listDirtyPropertyNames() == ['items']
+        instance.getOriginalValue('items').is(items)
+
+        cleanup:
+        loader.close()
+
+        where:
+        [type, form] << [['Set', 'List', 'Collection', 'SortedSet', 'Map'], ['plain', 'static', 'child']].combinations()
+        value = type == 'Map' ? [a: 'b'] : ['a'] as TreeSet
+        description = [plain: 'as written', static: 'statically compiled', child: 'below a domain class compiled after it'][form]
+        source = [
+            plain : "@Entity class Owner { $type items }",
+            static: "@groovy.transform.CompileStatic @Entity class Owner { $type items }",
+            child : "@Entity class Owner extends Parent { $type items }; @Entity class Parent { String name }"
+        ][form]
+    }
+
+    private static List<String> dynamicCallsOf(byte[] bytecode, String methodName) {
+        List<String> calls = []
+        new ClassReader(bytecode).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                if (name != methodName) {
+                    return null
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    void visitInvokeDynamicInsn(String callName, String callDescriptor, Handle bootstrap, Object... args) {
+                        calls << callName + callDescriptor
+                    }
+                }
+            }
+        }, 0)
+        calls
     }
 
     void 'test that all DirtyCheckingTransformer added methods are marked as Generated'() {

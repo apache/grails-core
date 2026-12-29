@@ -30,6 +30,7 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.Variable
+import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
@@ -60,7 +61,7 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.assignS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.block
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
-import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
+import static org.codehaus.groovy.ast.tools.GeneralUtils.classX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.param
 import static org.codehaus.groovy.ast.tools.GeneralUtils.params
@@ -91,6 +92,7 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
 
     private static final ClassNode VALIDATION_CONSTRAINT_NODE
     public static final String METHOD_NAME_MARK_DIRTY = 'markDirty'
+    private static final String METHOD_NAME_REWRAP = 'rewrap'
     public static final ConstantExpression CONSTANT_NULL = new ConstantExpression(null)
     public static final ClassNode DIRTY_CHECKED_PROPERTY_CLASS_NODE = ClassHelper.make(DirtyCheckedProperty)
     public static final ClassNode DIRTY_CHECK_CLASS_NODE = ClassHelper.make(DirtyCheck)
@@ -385,9 +387,7 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
             // so stores with their own dirty checking (Hibernate) are unaffected.
             Expression assignedValue
             if (REWRAPPABLE_TYPE_NAMES.contains(returnType.name)) {
-                assignedValue = castX(returnType.plainNodeReference, callX(
-                        DIRTY_CHECKING_SUPPORT_CLASS_NODE, 'rewrap',
-                        args(varX('this'), constX(propertyName), propX(varX('this'), fieldName), varX(setterParameter))))
+                assignedValue = createRewrapCall(returnType.plainNodeReference, propertyName, fieldName, setterParameter)
             } else {
                 assignedValue = varX(setterParameter)
             }
@@ -480,6 +480,24 @@ class DirtyCheckingTransformer implements CompilationUnitAware {
         final markDirtyMethodCall = callX(varX('this'), markDirtyMethodNode.name, args)
         markDirtyMethodCall.methodTarget = markDirtyMethodNode
         return markDirtyMethodCall
+    }
+
+    /**
+     * The call to {@link DirtyCheckingSupport#rewrap}, cast to the type of the property. The setter of a domain class
+     * that is not statically compiled would otherwise make both the call and the cast through invokedynamic, whose call
+     * site is guarded by the runtime types of its arguments and is linked again whenever they change, as they do between
+     * a null, a plain and a persistent collection. With the target known the call is a direct one, and the strict cast
+     * is a plain checked cast, which is enough because rewrap returns a value of the type it is given.
+     */
+    private static CastExpression createRewrapCall(ClassNode propertyType, String propertyName, String fieldName, Parameter newValue) {
+        MethodCallExpression rewrapCall = callX(
+                classX(DIRTY_CHECKING_SUPPORT_CLASS_NODE), METHOD_NAME_REWRAP,
+                args(varX('this'), constX(propertyName), propX(varX('this'), fieldName), varX(newValue)))
+        rewrapCall.implicitThis = false
+        rewrapCall.methodTarget = DIRTY_CHECKING_SUPPORT_CLASS_NODE.getMethods(METHOD_NAME_REWRAP).first()
+        CastExpression cast = new CastExpression(propertyType, rewrapCall)
+        cast.strict = true
+        return cast
     }
 
     protected GetterAndSetter getGetterAndSetterForPropertyName(LinkedHashMap<String, GetterAndSetter> gettersAndSetters, String propertyName) {
