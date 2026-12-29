@@ -22,6 +22,7 @@ import groovy.transform.CompileStatic
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl
 import org.springframework.security.core.GrantedAuthority
+import org.springframework.security.core.authority.AuthorityUtils
 
 /**
  * A mutable {@link RoleHierarchy} that allows the hierarchy definition to be replaced
@@ -61,9 +62,26 @@ class MutableRoleHierarchy implements RoleHierarchy {
     @Override
     Collection<? extends GrantedAuthority> getReachableGrantedAuthorities(Collection<? extends GrantedAuthority> authorities) {
         if (authorities == null || authorities.isEmpty()) {
-            return Collections.emptyList()
+            return AuthorityUtils.NO_AUTHORITIES
         }
         RoleHierarchy current = delegate
-        current == null ? authorities : current.getReachableGrantedAuthorities(authorities)
+        current == null ? distinctAuthorities(authorities) : current.getReachableGrantedAuthorities(authorities)
+    }
+
+    /**
+     * Returns what {@link RoleHierarchyImpl} returns when no role inherits another: a new modifiable
+     * list with the first authority of each name, and every distinct authority that has no name.
+     */
+    private static List<GrantedAuthority> distinctAuthorities(Collection<? extends GrantedAuthority> authorities) {
+        int size = authorities.size()
+        List<GrantedAuthority> distinct = new ArrayList<>(size)
+        Set<String> names = size > 1 ? new HashSet<String>() : null
+        for (GrantedAuthority authority : authorities) {
+            String name = authority.getAuthority()
+            if (names == null || (name == null ? !distinct.contains(authority) : names.add(name))) {
+                distinct.add(authority)
+            }
+        }
+        distinct
     }
 }

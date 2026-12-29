@@ -49,31 +49,132 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
         hierarchy.getReachableGrantedAuthorities([new SimpleGrantedAuthority(role)])*.authority as Set<String>
     }
 
-    void 'empty hierarchies reuse the authorities through reloads and handle absent authorities'() {
+    private static MutableRoleHierarchy emptyHierarchy(String state) {
+        MutableRoleHierarchy hierarchy = new MutableRoleHierarchy()
+        if (state != 'first use') {
+            hierarchy.hierarchy = 'ROLE_ADMIN > ROLE_USER'
+            assert hierarchy.getReachableGrantedAuthorities([new SimpleGrantedAuthority('ROLE_ADMIN')]).size() == 2
+            hierarchy.hierarchy = ['cleared to null': null, 'cleared to empty': '', 'cleared to blank': '  '][state]
+        }
+        hierarchy
+    }
+
+    @Unroll
+    void 'an empty hierarchy (#state) returns what Spring Security returns for #roles'() {
         given:
-        def hierarchy = new MutableRoleHierarchy()
-        def authorities = [new SimpleGrantedAuthority('ROLE_ADMIN')]
-
-        expect:
-        hierarchy.getReachableGrantedAuthorities(authorities).is(authorities)
-        hierarchy.getReachableGrantedAuthorities(null).empty
+        def hierarchy = emptyHierarchy(state)
+        def authorities = roles.collect { String role -> new SimpleGrantedAuthority(role) }
 
         when:
-        hierarchy.hierarchy = 'ROLE_ADMIN > ROLE_USER'
+        def reachable = hierarchy.getReachableGrantedAuthorities(authorities)
 
         then:
-        hierarchy.getReachableGrantedAuthorities([]).empty
-        hierarchy.getReachableGrantedAuthorities(null).empty
-        reachable(hierarchy, 'ROLE_ADMIN') == ['ROLE_ADMIN', 'ROLE_USER'] as Set
-
-        when:
-        hierarchy.hierarchy = cleared
-
-        then:
-        hierarchy.getReachableGrantedAuthorities(authorities).is(authorities)
+        reachable*.authority == expected
+        reachable*.authority.sort() == RoleHierarchyImpl.fromHierarchy('').getReachableGrantedAuthorities(authorities)*.authority.sort()
 
         where:
-        cleared << [null, '', '  ']
+        [state, [roles, expected]] << [
+                ['first use', 'cleared to null', 'cleared to empty', 'cleared to blank'],
+                [
+                        [[], []],
+                        [['ROLE_USER'], ['ROLE_USER']],
+                        [['ROLE_USER', 'ROLE_ADMIN'], ['ROLE_USER', 'ROLE_ADMIN']],
+                        [['ROLE_USER', 'ROLE_USER'], ['ROLE_USER']],
+                        [['ROLE_USER', 'ROLE_ADMIN', 'ROLE_USER'], ['ROLE_USER', 'ROLE_ADMIN']]
+                ]
+        ].combinations()
+    }
+
+    @Unroll
+    void 'an empty hierarchy (#state) keeps the first of different authorities with the same name'() {
+        given:
+        def first = new NamedAuthority('ROLE_USER')
+        def second = new NamedAuthority('ROLE_USER')
+
+        when:
+        def reachable = emptyHierarchy(state).getReachableGrantedAuthorities([first, second])
+
+        then:
+        reachable.size() == 1
+        reachable[0].is(first)
+
+        where:
+        state << ['first use', 'cleared to empty']
+    }
+
+    @Unroll
+    void 'the authorities returned for the hierarchy "#definition" are detached from the #roles passed in'() {
+        given:
+        def hierarchy = new MutableRoleHierarchy(hierarchy: definition)
+        def authorities = roles.collect { String role -> new SimpleGrantedAuthority(role) }
+        def added = new SimpleGrantedAuthority('ROLE_ADDED')
+
+        when:
+        def reachable = hierarchy.getReachableGrantedAuthorities(authorities)
+        authorities.clear()
+
+        then:
+        reachable*.authority as Set == roles as Set
+
+        when:
+        reachable.add(added)
+
+        then:
+        authorities.empty
+        reachable.contains(added)
+
+        where:
+        [definition, roles] << [
+                ['', 'ROLE_ADMIN > ROLE_USER'],
+                [['ROLE_USER'], ['ROLE_USER', 'ROLE_GUEST']]
+        ].combinations()
+    }
+
+    @Unroll
+    void 'absent authorities reach nothing with the hierarchy "#definition"'() {
+        given:
+        def hierarchy = new MutableRoleHierarchy(hierarchy: definition)
+
+        expect:
+        hierarchy.getReachableGrantedAuthorities(null).empty
+        hierarchy.getReachableGrantedAuthorities([]).empty
+
+        where:
+        definition << ['', 'ROLE_ADMIN > ROLE_USER']
+    }
+
+    @Unroll
+    void 'authorities without a name and null entries are treated alike with the hierarchy "#definition"'() {
+        given:
+        def hierarchy = new MutableRoleHierarchy(hierarchy: definition)
+        def unnamed = new NamedAuthority(null)
+        def otherUnnamed = new NamedAuthority(null)
+
+        expect:
+        hierarchy.getReachableGrantedAuthorities([unnamed]) == [unnamed]
+        hierarchy.getReachableGrantedAuthorities([unnamed, otherUnnamed, unnamed]) as Set == [unnamed, otherUnnamed] as Set
+        hierarchy.getReachableGrantedAuthorities([unnamed, otherUnnamed, unnamed]).size() == 2
+
+        when:
+        hierarchy.getReachableGrantedAuthorities(withNull)
+
+        then:
+        thrown(NullPointerException)
+
+        where:
+        [definition, withNull] << [
+                ['', 'ROLE_ADMIN > ROLE_USER'],
+                [[null], [new SimpleGrantedAuthority('ROLE_USER'), null]]
+        ].combinations()
+    }
+
+    void 'repeated names reach each role once with a hierarchy'() {
+        given:
+        def hierarchy = new MutableRoleHierarchy(hierarchy: 'ROLE_ADMIN > ROLE_USER')
+        def authorities = ['ROLE_ADMIN', 'ROLE_USER', 'ROLE_ADMIN'].collect { String role -> new SimpleGrantedAuthority(role) }
+
+        expect:
+        hierarchy.getReachableGrantedAuthorities(authorities)*.authority.sort() == ['ROLE_ADMIN', 'ROLE_USER']
     }
 
     @Unroll
@@ -102,6 +203,20 @@ class SpringSecurityServiceRoleHierarchySpec extends AbstractUnitSpec {
         ['ROLE_ADMIN>>>ROLE_USER']                      || ['ROLE_ADMIN']
         ['>ROLE_USER']                                  || ['ROLE_ADMIN']
         []                                              || ['ROLE_ADMIN']
+    }
+}
+
+class NamedAuthority implements GrantedAuthority {
+
+    private final String name
+
+    NamedAuthority(String name) {
+        this.name = name
+    }
+
+    @Override
+    String getAuthority() {
+        name
     }
 }
 
