@@ -56,9 +56,11 @@ class SmartViewResolverLookupSpec extends Specification {
         resolver.resolveView('/missing/show', webRequest.request, webRequest.response) == null
         resolver.resolveView('/missing/show', Locale.ENGLISH) == null
         resolver.resolveView('/missing/show', Locale.ENGLISH) == null
+        resolver.resolveView('/missing/show', null) == null
+        resolver.resolveView('/missing/show', null) == null
 
-        and: 'each set of qualifiers is looked up once'
-        resolver.lookupsOf('/missing/show.gson') == [['en', 'json'], ['en']]
+        and: 'each locale and qualifier combination is looked up once'
+        resolver.lookupsOf('/missing/show.gson') == [['en', 'json'], ['en'], [null]]
     }
 
     void 'a lookup that found no view is made again for another accepted version'() {
@@ -101,6 +103,21 @@ class SmartViewResolverLookupSpec extends Specification {
         then:
         resolver.resolveView('/author/show', german.request, german.response) != null
         resolver.lookupsOf('/author/show.gson') == [['en', 'json'], ['de', 'json']]
+    }
+
+    void 'a miss does not hide a view for a different language with the same language tag'() {
+        given:
+        template('catalog_nn.gson', "json { language 'nn' }")
+        def configuration = new JsonViewConfiguration(cache: true, enableReloading: false)
+        def resolver = resolver(new LookupRecordingViewResolver(configuration))
+        def legacy = new Locale('no', 'NO', 'NY')
+        def nynorsk = Locale.forLanguageTag('nn-NO')
+
+        expect:
+        legacy.toLanguageTag() == nynorsk.toLanguageTag()
+        resolver.resolveView('/catalog', legacy) == null
+        resolver.resolveView('/catalog', nynorsk) != null
+        resolver.lookupsOf('/catalog.gson') == [['no'], ['nn']]
     }
 
     void 'a US miss does not hide a UK view with the same language when cache is #cacheEnabled'() {
@@ -248,7 +265,7 @@ class LookupRecordingViewResolver extends JsonViewResolver {
         if (lookups == null) {
             lookups = []
         }
-        lookups << ([path, locale.language] + (qualifiers as List))
+        lookups << ([path, locale?.language] + (qualifiers as List))
         super.resolveTemplate(path, locale, qualifiers)
     }
 

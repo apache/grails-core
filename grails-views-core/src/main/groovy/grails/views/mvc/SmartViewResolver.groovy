@@ -89,7 +89,7 @@ class SmartViewResolver implements GrailsConfigurationAware {
      * The lookups that found no template, each by URL, locale and qualifiers, which decide what the resolver finds. They
      * are apart from the views that were found, so that they do not evict them.
      */
-    private final Cache<List<String>, Boolean> missingViews = Caffeine.newBuilder()
+    private final Cache<List<Object>, Boolean> missingViews = Caffeine.newBuilder()
             .maximumWeight(MAX_MISSING_VIEW_CHARACTERS)
             .weigher(new MissingViewWeigher())
             .build()
@@ -153,11 +153,12 @@ class SmartViewResolver implements GrailsConfigurationAware {
      * them, a lookup that found none is not repeated.
      */
     private View findView(String url, Locale locale, String[] qualifiers) {
-        List<String> lookup = null
+        List<Object> lookup = null
         if (templateEngine.shouldCache && !templateEngine.enableReloading) {
-            lookup = new ArrayList<String>(qualifiers.length + 2)
+            lookup = new ArrayList<Object>(qualifiers.length + 2)
             lookup.add(url)
-            lookup.add(locale?.toLanguageTag())
+            // Locales with the same language tag can have different template filenames.
+            lookup.add(locale)
             Collections.addAll(lookup, qualifiers)
             if (missingViews.getIfPresent(lookup) != null) {
                 return null
@@ -242,13 +243,14 @@ class SmartViewResolver implements GrailsConfigurationAware {
     }
 
     @CompileStatic
-    private static final class MissingViewWeigher implements Weigher<List<String>, Boolean> {
+    private static final class MissingViewWeigher implements Weigher<List<Object>, Boolean> {
 
         @Override
-        int weigh(List<String> lookup, Boolean missing) {
+        int weigh(List<Object> lookup, Boolean missing) {
             int characters = 0
-            for (String part : lookup) {
-                characters += part != null ? part.length() : 0
+            for (Object part : lookup) {
+                String value = part instanceof Locale ? part.toLanguageTag() : (String) part
+                characters += value != null ? value.length() : 0
             }
             return characters
         }
