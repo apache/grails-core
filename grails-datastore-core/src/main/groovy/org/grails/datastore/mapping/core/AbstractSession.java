@@ -100,7 +100,7 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
             };
     private static final String NULL = "null";
 
-    protected Map<Class, Persister> persisters;
+    protected Map<Class, Persister> persisters = new ConcurrentHashMap<>(2);
     protected boolean isSynchronizedWithTransaction = false;
     private MappingContext mappingContext;
     protected ConcurrentLinkedQueue lockedObjects = new ConcurrentLinkedQueue();
@@ -108,8 +108,8 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
     private Datastore datastore;
     private FlushModeType flushMode = FlushModeType.AUTO;
     protected Map<Class, Map<Serializable, Object>> firstLevelCache = new ConcurrentHashMap<>(2);
-    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCache;
-    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCacheDirtyCheck;
+    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCache = new ConcurrentHashMap<>(2);
+    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCacheDirtyCheck = new ConcurrentHashMap<>(2);
     protected Map<CollectionKey, Collection> firstLevelCollectionCache = new ConcurrentHashMap<>();
 
     protected TPCacheAdapterRepository cacheAdapterRepository;
@@ -228,7 +228,7 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
         }
 
         Map<Class, Map<Serializable, Object>> caches = forDirtyCheck ? firstLevelEntryCacheDirtyCheck : firstLevelEntryCache;
-        Map<Serializable, Object> entries = caches == null ? null : caches.get(entity.getJavaClass());
+        Map<Serializable, Object> entries = caches.get(entity.getJavaClass());
         return entries == null ? null : entries.get(key);
     }
 
@@ -482,7 +482,7 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
         clearMaps(firstLevelEntryCacheDirtyCheck);
         firstLevelCollectionCache.clear();
         clearPendingOperations();
-        clearAttributes();
+        attributes.clear();
         exceptionOccurred = false;
     }
 
@@ -503,7 +503,7 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
     }
 
     private void clearMaps(Map<Class, Map<Serializable, Object>> mapOfMaps) {
-        if (mapOfMaps == null || mapOfMaps.isEmpty()) {
+        if (mapOfMaps.isEmpty()) {
             return;
         }
         for (Map<Serializable, Object> cache : mapOfMaps.values()) {
@@ -520,9 +520,6 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
             cls = ((PersistentEntity) o).getJavaClass();
         } else {
             cls = o.getClass();
-        }
-        if (persisters == null) {
-            persisters = new ConcurrentHashMap<>(2);
         }
         Persister p = persisters.get(cls);
         if (p == null) {
@@ -941,14 +938,6 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
 
     private Map<Serializable, Object> getEntryCache(Class c, boolean forDirtyCheck) {
         Map<Class, Map<Serializable, Object>> caches = forDirtyCheck ? firstLevelEntryCacheDirtyCheck : firstLevelEntryCache;
-        if (caches == null) {
-            caches = new ConcurrentHashMap<>(2);
-            if (forDirtyCheck) {
-                firstLevelEntryCacheDirtyCheck = caches;
-            } else {
-                firstLevelEntryCache = caches;
-            }
-        }
         Map<Serializable, Object> cache = caches.get(c);
         if (cache == null) {
             cache = new ConcurrentHashMap<>();

@@ -63,6 +63,27 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         session.requestedCaches == []
     }
 
+    void 'a subclass can clean up every protected collection before the first lookup'() {
+        when:
+        session.releaseProtectedState()
+
+        then:
+        noExceptionThrown()
+        !session.hasPendingOperations()
+        session.requestedCaches == []
+
+        when: 'the session is used after the cleanup'
+        session.cacheEntry(entity, 1L, 'entry')
+        session.setAttribute(entity, 'name', 'value')
+        session.setSessionProperty('key', 'property')
+
+        then:
+        session.getPersister(String).is(persister)
+        session.getCachedEntry(entity, 1L) == 'entry'
+        session.getAttribute(entity, 'name') == 'value'
+        session.getSessionProperty('key') == 'property'
+    }
+
     void 'each kind of pending operation opens only its own cache and flushes once'() {
         given:
         def operation = Mock(operationType) {
@@ -164,6 +185,18 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         TestSession(Datastore datastore, MappingContext context, Persister persister) {
             super(datastore, context, null)
             this.persister = persister
+        }
+
+        void releaseProtectedState() {
+            persisters.clear()
+            firstLevelCache.clear()
+            firstLevelEntryCache.clear()
+            firstLevelEntryCacheDirtyCheck.clear()
+            firstLevelCollectionCache.clear()
+            lockedObjects.clear()
+            postFlushOperations.clear()
+            attributes.clear()
+            sessionPropertyMap.clear()
         }
 
         @Override
