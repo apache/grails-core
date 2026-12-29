@@ -81,10 +81,58 @@ class ExactVersionPackageResolverSpec extends Specification {
         'Amazon Linux 2023 (newer)' | '7.0.35' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.0.35.tgz'
     }
 
+    @Unroll
+    void 'unlisted release line #version retains historical #label archive identifiers'() {
+        given: 'an earlier or neighbouring cataloged template with the release-era platform identifier'
+        Package expectedTemplate = catalog.packageFor(Distribution.of(templateVersion, platform))
+
+        when:
+        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+
+        then:
+        resolved.url() == expectedUrl
+        resolved.archiveType() == expectedTemplate.archiveType()
+        resolved.fileSet() == expectedTemplate.fileSet()
+
+        where:
+        label                      | version | templateVersion               | platform                                                      || expectedUrl
+        'RHEL 8 x86_64'            | '7.2.0' | ProcessVersion.of('7.1.1')    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-7.2.0.tgz'
+        'RHEL 8 ARM64'             | '7.2.0' | ProcessVersion.of('7.1.1')    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-7.2.0.tgz'
+        'Amazon Linux 2023 x86_64' | '7.2.0' | ProcessVersion.of('7.1.1')    | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.2.0.tgz'
+        'Amazon Linux 2023 ARM64'  | '7.2.0' | ProcessVersion.of('7.1.1')    | amazonLinux2023(CommonArchitecture.ARM_64)                    || '/linux/mongodb-linux-aarch64-amazon2023-7.2.0.tgz'
+        'Ubuntu 24.04 x86_64'      | '7.2.0' | ProcessVersion.of('7.1.1')    | ubuntu(UbuntuVersion.Ubuntu_24_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2204-7.2.0.tgz'
+        'RHEL 8 x86_64'            | '6.1.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-6.1.0.tgz'
+        'RHEL 8 ARM64'             | '6.1.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-6.1.0.tgz'
+        'RHEL 8 x86_64'            | '6.2.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-6.2.0.tgz'
+        'RHEL 8 ARM64'             | '6.2.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-6.2.0.tgz'
+    }
+
+    @Unroll
+    void 'published Amazon Linux 2023 MongoDB #version on #label resolves amazon2023 instead of generic Linux or failing'() {
+        given: 'Flapdoodle catalogs Amazon Linux 2023 starting at 7.0.0 even though MongoDB published 6.0.15+'
+        Package reference = catalog.packageFor(Distribution.of(Version.V7_0_0, platform))
+
+        when:
+        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+
+        then:
+        resolved.url() == expectedUrl
+        resolved.archiveType() == reference.archiveType()
+        resolved.fileSet() == reference.fileSet()
+        resolved.hint() == reference.hint()
+
+        where:
+        label    | version  | platform                                   || expectedUrl
+        'x86_64' | '6.0.28' | amazonLinux2023(CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-amazon2023-6.0.28.tgz'
+        'ARM64'  | '6.0.28' | amazonLinux2023(CommonArchitecture.ARM_64) || '/linux/mongodb-linux-aarch64-amazon2023-6.0.28.tgz'
+        'x86_64' | '6.0.15' | amazonLinux2023(CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-amazon2023-6.0.15.tgz'
+        'ARM64'  | '6.0.15' | amazonLinux2023(CommonArchitecture.ARM_64) || '/linux/mongodb-linux-aarch64-amazon2023-6.0.15.tgz'
+    }
+
     void 'falls back to the closest earlier line when the requested major/minor line has no template for the platform'() {
-        given: 'Debian 11 has a 7.0 template in Flapdoodle but no 8.0 template'
+        given: 'Debian 11 has 7.x templates in Flapdoodle but no 8.0 template'
         Platform platform = debian(DebianVersion.DEBIAN_11)
-        Package earlierTemplate = catalog.packageFor(Distribution.of(Version.Main.V7_0, platform))
+        Package earlierTemplate = catalog.packageFor(Distribution.of(ProcessVersion.of('7.3.3'), platform))
 
         when:
         Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of('8.0.22'), platform))
@@ -150,21 +198,26 @@ class ExactVersionPackageResolverSpec extends Specification {
         'Windows x86_64'           | '9.0.9' | windows()                                                     || '/windows/mongodb-windows-x86_64-9.0.9.zip'          | ArchiveType.ZIP
     }
 
-    void 'an exact version older than any template supported on a platform does not fall forward to a newer line'() {
-        given: 'Amazon Linux 2023 ARM64 has MongoDB packages starting at 7.0, none for 6.0 or earlier'
-        Platform platform = amazonLinux2023(CommonArchitecture.ARM_64)
-
+    @Unroll
+    void 'unavailable Amazon Linux 2023 #label MongoDB #version remains unresolved instead of using a generic or newer template'() {
         when:
-        resolver.packageFor(Distribution.of(ProcessVersion.of('6.0.0'), platform))
+        resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
 
         then:
         ExactVersionPackageResolver.UnresolvedPackageException ex =
                 thrown(ExactVersionPackageResolver.UnresolvedPackageException)
-        ex.distribution().version().asInDownloadPath() == '6.0.0'
+        ex.distribution().version().asInDownloadPath() == version
         ex.distribution().platform() == platform
-        ex.message.contains('6.0.0')
+        ex.message.contains(version)
         ex.message.contains('AmazonLinux2023')
         ex.cause instanceof IllegalArgumentException
+
+        where:
+        label    | version  | platform
+        'ARM64'  | '6.0.0'  | amazonLinux2023(CommonArchitecture.ARM_64)
+        'x86_64' | '6.0.0'  | amazonLinux2023(CommonArchitecture.X86_64)
+        'ARM64'  | '6.0.14' | amazonLinux2023(CommonArchitecture.ARM_64)
+        'x86_64' | '6.0.14' | amazonLinux2023(CommonArchitecture.X86_64)
     }
 
     private static Platform amazonLinux2023(Architecture architecture) {

@@ -617,6 +617,45 @@ class EmbeddedMongoInitializerSpec extends Specification {
         server?.stop(0)
     }
 
+    void 'a failed MongoDB 9.0.9 HTTP download on Ubuntu 20.04 keeps the ubuntu2004 URL through the initializer'() {
+        given: 'Ubuntu 20.04 has no published MongoDB 9.0.9 archive, returning HTTP 403'
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        String baseUrl = "http://127.0.0.1:${server.address.port}"
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
+        System.setProperty('de.flapdoodle.os.override', 'Linux|X86_64|Ubuntu|Ubuntu_20_04')
+        String expectedUrl = baseUrl + '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '9.0.9',
+                'grails.mongodb.url'              : 'mongodb://embedded:27961',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then:
+        IllegalStateException e = thrown()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.9 could not be downloaded")
+        e.message.contains(expectedUrl)
+        !e.message.contains('something else may already be using')
+        e.cause != null
+
+        and:
+        !listening(27961)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        server?.stop(0)
+    }
+
     void 'a port held by another process still reports a possible port conflict for flapdoodle'() {
         given: 'an unrelated listener holding the port requested for flapdoodle'
         ServerSocket intruder = new ServerSocket(27962, 1, InetAddress.getByName('localhost'))

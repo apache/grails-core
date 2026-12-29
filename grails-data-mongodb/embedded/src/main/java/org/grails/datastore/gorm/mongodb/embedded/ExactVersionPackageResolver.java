@@ -19,11 +19,14 @@
 package org.grails.datastore.gorm.mongodb.embedded;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import de.flapdoodle.embed.mongo.distribution.Version;
 import de.flapdoodle.embed.mongo.packageresolver.Command;
@@ -33,21 +36,27 @@ import de.flapdoodle.embed.process.config.store.ImmutablePackage;
 import de.flapdoodle.embed.process.config.store.Package;
 import de.flapdoodle.embed.process.distribution.Distribution;
 import de.flapdoodle.embed.process.distribution.PackageResolver;
+import de.flapdoodle.os.CommonOS;
+import de.flapdoodle.os.Platform;
+import de.flapdoodle.os.linux.AmazonVersion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Finds the download of an exact MongoDB version, including omitted patches and versions newer than
- * the flapdoodle library on the class path.
+ * Finds the download of an exact MongoDB version, including omitted patches, release lines absent
+ * from {@link Version.Main}, published platform archives missing from Flapdoodle's catalog, and
+ * versions newer than the flapdoodle library on the class path.
  *
- * <p>Flapdoodle lists every release it can download, so an omitted patch or a release that came out
- * later has no catalog entry. MongoDB names the downloads of a platform the same way across
- * neighbouring patches, with only the version changing, so the platform-specific template is taken
- * first from the closest cataloged patch in the requested major/minor release line (preserving
+ * <p>Flapdoodle lists every release it can download, so an omitted patch, an unlisted release line,
+ * or a release that came out later has no catalog entry. MongoDB names the downloads of a platform
+ * consistently across neighbouring patches, with only the version changing, so the resolver first
+ * looks for the closest cataloged patch in the requested major/minor release line (preserving
  * mid-line platform identifier changes such as RHEL 8's move from {@code rhel80}/{@code rhel82}
- * to {@code rhel8}), then from the requested line's {@link Version.Main} representative, and
- * finally from the closest earlier release line flapdoodle has a download of for this platform.
- * Flapdoodle still recognises the platform, and downloads, caches and runs the server.
+ * to {@code rhel8}), then handles published platform-specific ranges missing from Flapdoodle's
+ * catalog (such as Amazon Linux 2023 on MongoDB {@code 6.0.15+}), and finally falls back across
+ * all earlier release lines present in Flapdoodle's platform catalog while disambiguating mid-line
+ * archive identifier renames against later cataloged lines. Flapdoodle still recognises the
+ * platform, and downloads, caches and runs the server.
  *
  * @since 9.0
  */
@@ -57,18 +66,21 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private static final String LATEST_DOWNLOAD_PATH = "latest";
 
-    private static final Comparator<Version.Main> EARLIER_LINE_ORDER =
-            Comparator.comparingInt((Version.Main line) -> numeric(line).major()).reversed()
-                    .thenComparing(Comparator.comparingInt((Version.Main line) -> numeric(line).minor()).reversed())
-                    .thenComparing(line -> numeric(line).build().isPresent())
-                    .thenComparing(Comparator.comparingInt((Version.Main line) -> numeric(line).patch()).reversed())
-                    .thenComparing(Comparator.comparing(
-                            (Version.Main line) -> numeric(line).build().orElse("")).reversed());
+    private static final Pattern CATALOG_VERSION = Pattern.compile("\\b(\\d+\\.\\d+\\.\\d+(?:-rc\\d+)?)\\b");
+
+    private static final int AMAZON_LINUX_2023_MIN_6_0_PATCH = 15;
+
+    private static final Comparator<NumericVersion> ASCENDING_PATCH =
+            Comparator.comparingInt(NumericVersion::patch);
 
     private final PackageResolver known;
 
+    private final NavigableMap<MajorMinor, List<NumericVersion>> catalogByLine;
+
     ExactVersionPackageResolver(Command command) {
-        this.known = new PlatformPackageResolver(command);
+        PlatformPackageResolver catalog = new PlatformPackageResolver(command);
+        this.known = catalog;
+        this.catalogByLine = indexCatalogVersions(catalog);
     }
 
     @Override
@@ -82,107 +94,260 @@ final class ExactVersionPackageResolver implements PackageResolver {
     }
 
     private Package packageFromTemplate(Distribution distribution, IllegalArgumentException notListed) {
-        String wanted = distribution.version().asInDownloadPath();
-        for (de.flapdoodle.embed.process.distribution.Version candidate : templateVersionsFor(wanted)) {
-            Package template;
-            try {
-                template = this.known.packageFor(Distribution.of(candidate, distribution.platform()));
-            }
-            catch (IllegalArgumentException notForThisPlatform) {
-                continue;
-            }
-            String templateVersion = candidate.asInDownloadPath();
-            if (!template.url().contains(templateVersion)) {
-                continue;
-            }
-            String url = template.url().replace(templateVersion, wanted);
-            log.info("Flapdoodle does not list MongoDB {}, so it is downloaded from {}, named after {}", wanted, url,
-                    templateVersion);
-            return ImmutablePackage.copyOf(template).withUrl(url);
+        String wantedPath = distribution.version().asInDownloadPath();
+        NumericVersion wanted = NumericVersion.of(wantedPath);
+        Platform platform = distribution.platform();
+
+        Package resolved = resolveFromSameLine(wanted, wantedPath, platform);
+        if (resolved != null) {
+            return resolved;
+        }
+        resolved = resolvePublishedMissingRange(wanted, wantedPath, platform);
+        if (resolved != null) {
+            return resolved;
+        }
+        resolved = resolveFromEarlierLines(wanted, wantedPath, platform);
+        if (resolved != null) {
+            return resolved;
         }
         throw new UnresolvedPackageException(distribution, notListed);
     }
 
     /**
-     * Candidate template versions in preference order: nearby cataloged patch releases within the
-     * requested major/minor line first (closest patch distance, preferring older patches on ties
-     * and matching GA vs. pre-release build kind), then any remaining same-line
-     * {@link Version.Main} representative, followed by earlier release lines from newest to oldest.
+     * Resolves a template from GA catalog entries in the requested major/minor line, ordered by
+     * closest patch distance (older patch first on ties). Only GA candidates are probed because
+     * Flapdoodle's {@code VersionRange.match} omits the lower-bound check for pre-release builds
+     * and can match them against unrelated platform rules.
      */
-    private static List<de.flapdoodle.embed.process.distribution.Version> templateVersionsFor(String wanted) {
-        NumericVersion version = NumericVersion.of(wanted);
-        List<de.flapdoodle.embed.process.distribution.Version> sameLine = sameLineCandidates(version);
-        List<Version.Main> earlierLines = Arrays.stream(Version.Main.values())
-                .filter(line -> !LATEST_DOWNLOAD_PATH.equals(line.asInDownloadPath()))
-                .filter(line -> compareMajorMinor(numeric(line), version) < 0)
-                .sorted(EARLIER_LINE_ORDER)
-                .toList();
-        List<de.flapdoodle.embed.process.distribution.Version> unique =
-                new ArrayList<>(sameLine.size() + earlierLines.size());
+    private Package resolveFromSameLine(NumericVersion wanted, String wantedPath, Platform platform) {
+        List<NumericVersion> candidates = new ArrayList<>();
+        if (wanted.build().isPresent()) {
+            candidates.add(NumericVersion.of(wanted.major(), wanted.minor(), wanted.patch()));
+        }
+        if (wanted.patch() > 0) {
+            candidates.add(NumericVersion.of(wanted.major(), wanted.minor(), wanted.patch() - 1));
+        }
+        if (wanted.patch() < Integer.MAX_VALUE) {
+            candidates.add(NumericVersion.of(wanted.major(), wanted.minor(), wanted.patch() + 1));
+        }
+        candidates.addAll(this.catalogByLine.getOrDefault(MajorMinor.of(wanted), List.of()));
+        candidates.sort(sameLineOrder(wanted));
         Set<String> seen = new HashSet<>();
-        seen.add(wanted);
-        for (de.flapdoodle.embed.process.distribution.Version candidate : sameLine) {
-            if (seen.add(candidate.asInDownloadPath())) {
-                unique.add(candidate);
+        seen.add(wantedPath);
+        for (NumericVersion candidate : candidates) {
+            String candidatePath = candidate.asString();
+            if (!seen.add(candidatePath)) {
+                continue;
+            }
+            Package template = tryResolveUsable(candidatePath, platform, wanted);
+            if (template != null) {
+                return substituteVersion(template, candidatePath, wantedPath);
             }
         }
-        for (Version.Main line : earlierLines) {
-            if (seen.add(line.asInDownloadPath())) {
-                unique.add(line);
-            }
-        }
-        return unique;
+        return null;
     }
 
-    private static List<de.flapdoodle.embed.process.distribution.Version> sameLineCandidates(NumericVersion wanted) {
-        List<de.flapdoodle.embed.process.distribution.Version> candidates = new ArrayList<>();
-        if (wanted.build().isEmpty()) {
-            if (wanted.patch() > 0) {
-                candidates.add(exactVersion(wanted.major(), wanted.minor(), wanted.patch() - 1));
-            }
-            if (wanted.patch() < Integer.MAX_VALUE) {
-                candidates.add(exactVersion(wanted.major(), wanted.minor(), wanted.patch() + 1));
+    /**
+     * Resolves published platform-specific archive ranges that MongoDB distributes but Flapdoodle's
+     * catalog omits, before falling back to earlier lines or exhausting resolution.
+     *
+     * <p>MongoDB began publishing Amazon Linux 2023 archives on the {@code 6.0} line at
+     * {@code 6.0.15} (x86_64 and ARM64), whereas Flapdoodle's catalog only lists Amazon Linux 2023
+     * starting at {@code 7.0.0}. Earlier {@code 6.0} patches such as {@code 6.0.0}–{@code 6.0.14}
+     * were never published for Amazon Linux 2023 and remain unresolved.
+     */
+    private Package resolvePublishedMissingRange(NumericVersion wanted, String wantedPath, Platform platform) {
+        if (isAmazonLinux2023(platform) && isPublishedAmazonLinux2023V60(wanted)) {
+            String templateVersion = Version.V7_0_0.asInDownloadPath();
+            Package template = tryResolveUsable(templateVersion, platform, wanted);
+            if (template != null) {
+                return substituteVersion(template, templateVersion, wantedPath);
             }
         }
-        for (Version candidate : Version.values()) {
-            if (!LATEST_DOWNLOAD_PATH.equals(candidate.asInDownloadPath()) &&
-                    compareMajorMinor(numeric(candidate), wanted) == 0) {
-                candidates.add(candidate);
+        return null;
+    }
+
+    private Package resolveFromEarlierLines(NumericVersion wanted, String wantedPath, Platform platform) {
+        MajorMinor wantedLine = MajorMinor.of(wanted);
+        for (MajorMinor earlierLine : this.catalogByLine.headMap(wantedLine, false).descendingKeySet()) {
+            List<NumericVersion> lineVersions = this.catalogByLine.getOrDefault(earlierLine, List.of());
+            if (lineVersions.isEmpty()) {
+                continue;
+            }
+            ResolvedTemplate latest = resolveLastUsable(lineVersions, platform, wanted);
+            if (latest == null) {
+                continue;
+            }
+            ResolvedTemplate earliest = resolveFirstUsable(lineVersions, platform, wanted);
+            if (earliest != null && !latest.pattern().equals(earliest.pattern())) {
+                String laterPattern = closestLaterLinePattern(wantedLine, platform, wanted);
+                if (laterPattern != null && !laterPattern.equals(latest.pattern())) {
+                    ResolvedTemplate historical = resolveLastMatchingPattern(lineVersions, platform, wanted,
+                            laterPattern);
+                    if (historical != null) {
+                        return substituteVersion(historical.pkg(), historical.version(), wantedPath);
+                    }
+                }
+            }
+            return substituteVersion(latest.pkg(), latest.version(), wantedPath);
+        }
+        return null;
+    }
+
+    private String closestLaterLinePattern(MajorMinor wantedLine, Platform platform, NumericVersion wanted) {
+        for (MajorMinor laterLine : this.catalogByLine.tailMap(wantedLine, false).keySet()) {
+            List<NumericVersion> lineVersions = this.catalogByLine.getOrDefault(laterLine, List.of());
+            ResolvedTemplate earliest = resolveFirstUsable(lineVersions, platform, wanted);
+            if (earliest != null) {
+                return earliest.pattern();
+            }
+        }
+        return null;
+    }
+
+    private ResolvedTemplate resolveFirstUsable(List<NumericVersion> ascending, Platform platform,
+            NumericVersion wanted) {
+        for (NumericVersion candidate : ascending) {
+            String version = candidate.asString();
+            Package template = tryResolveUsable(version, platform, wanted);
+            if (template != null) {
+                return new ResolvedTemplate(template, version, templatePattern(template, version));
+            }
+        }
+        return null;
+    }
+
+    private ResolvedTemplate resolveLastUsable(List<NumericVersion> ascending, Platform platform,
+            NumericVersion wanted) {
+        for (int i = ascending.size() - 1; i >= 0; i--) {
+            String version = ascending.get(i).asString();
+            Package template = tryResolveUsable(version, platform, wanted);
+            if (template != null) {
+                return new ResolvedTemplate(template, version, templatePattern(template, version));
+            }
+        }
+        return null;
+    }
+
+    private ResolvedTemplate resolveLastMatchingPattern(List<NumericVersion> ascending, Platform platform,
+            NumericVersion wanted, String expectedPattern) {
+        for (int i = ascending.size() - 1; i >= 0; i--) {
+            String version = ascending.get(i).asString();
+            Package template = tryResolveUsable(version, platform, wanted);
+            if (template != null && expectedPattern.equals(templatePattern(template, version))) {
+                return new ResolvedTemplate(template, version, expectedPattern);
+            }
+        }
+        return null;
+    }
+
+    private Package tryResolveUsable(String candidateVersion, Platform platform, NumericVersion wanted) {
+        Package template;
+        try {
+            template = this.known.packageFor(Distribution.of(
+                    de.flapdoodle.embed.process.distribution.Version.of(candidateVersion), platform));
+        }
+        catch (IllegalArgumentException notForThisPlatform) {
+            return null;
+        }
+        if (!template.url().contains(candidateVersion)) {
+            return null;
+        }
+        if (requiresPlatformSpecificLinuxArchive(wanted) &&
+                isLegacyGenericLinuxTemplate(template, candidateVersion)) {
+            return null;
+        }
+        return template;
+    }
+
+    private static Package substituteVersion(Package template, String templateVersion, String wantedPath) {
+        String url = template.url().replace(templateVersion, wantedPath);
+        log.info("Flapdoodle does not list MongoDB {}, so it is downloaded from {}, named after {}", wantedPath, url,
+                templateVersion);
+        return ImmutablePackage.copyOf(template).withUrl(url);
+    }
+
+    private static String templatePattern(Package template, String templateVersion) {
+        return template.url().replace(templateVersion, "{version}");
+    }
+
+    /**
+     * MongoDB stopped publishing generic distro-less Linux archives after 4.0; 4.2 and later
+     * always require a distribution-specific build.
+     */
+    private static boolean requiresPlatformSpecificLinuxArchive(NumericVersion wanted) {
+        return wanted.major() > 4 || (wanted.major() == 4 && wanted.minor() >= 2);
+    }
+
+    private static boolean isLegacyGenericLinuxTemplate(Package template, String templateVersion) {
+        String url = template.url();
+        return url.equals("/linux/mongodb-linux-x86_64-" + templateVersion + ".tgz") ||
+                url.equals("/linux/mongodb-linux-i686-" + templateVersion + ".tgz");
+    }
+
+    private static boolean isAmazonLinux2023(Platform platform) {
+        return platform.operatingSystem() == CommonOS.Linux &&
+                platform.version().map(AmazonVersion.AmazonLinux2023::equals).orElse(false);
+    }
+
+    private static boolean isPublishedAmazonLinux2023V60(NumericVersion wanted) {
+        return wanted.major() == 6 && wanted.minor() == 0 &&
+                (wanted.patch() > AMAZON_LINUX_2023_MIN_6_0_PATCH ||
+                        (wanted.patch() == AMAZON_LINUX_2023_MIN_6_0_PATCH && wanted.build().isEmpty()));
+    }
+
+    private static Comparator<NumericVersion> sameLineOrder(NumericVersion wanted) {
+        return Comparator
+                .comparingLong((NumericVersion candidate) -> Math.abs((long) candidate.patch() - wanted.patch()))
+                .thenComparing(candidate -> candidate.patch() > wanted.patch());
+    }
+
+    private static NavigableMap<MajorMinor, List<NumericVersion>> indexCatalogVersions(
+            PlatformPackageResolver catalog) {
+        Set<String> rawVersions = new HashSet<>();
+        Matcher matcher = CATALOG_VERSION.matcher(catalog.explain());
+        while (matcher.find()) {
+            rawVersions.add(matcher.group(1));
+        }
+        for (Version version : Version.values()) {
+            if (!LATEST_DOWNLOAD_PATH.equals(version.asInDownloadPath())) {
+                rawVersions.add(version.asInDownloadPath());
             }
         }
         for (Version.Main line : Version.Main.values()) {
-            if (!LATEST_DOWNLOAD_PATH.equals(line.asInDownloadPath()) &&
-                    compareMajorMinor(numeric(line), wanted) == 0) {
-                candidates.add(line);
+            if (!LATEST_DOWNLOAD_PATH.equals(line.asInDownloadPath())) {
+                rawVersions.add(line.asInDownloadPath());
             }
         }
-        candidates.sort(sameLineOrder(wanted));
-        return candidates;
+        NavigableMap<MajorMinor, List<NumericVersion>> byLine = new TreeMap<>();
+        for (String raw : rawVersions) {
+            NumericVersion parsed = NumericVersion.of(raw);
+            if (parsed.build().isEmpty()) {
+                byLine.computeIfAbsent(MajorMinor.of(parsed), key -> new ArrayList<>()).add(parsed);
+            }
+        }
+        for (List<NumericVersion> versions : byLine.values()) {
+            versions.sort(ASCENDING_PATCH);
+        }
+        return byLine;
     }
 
-    private static de.flapdoodle.embed.process.distribution.Version exactVersion(int major, int minor, int patch) {
-        return de.flapdoodle.embed.process.distribution.Version.of(major + "." + minor + "." + patch);
+    private record MajorMinor(int major, int minor) implements Comparable<MajorMinor> {
+
+        private static MajorMinor of(NumericVersion version) {
+            return new MajorMinor(version.major(), version.minor());
+        }
+
+        @Override
+        public int compareTo(MajorMinor other) {
+            int byMajor = Integer.compare(this.major, other.major);
+            return byMajor != 0 ? byMajor : Integer.compare(this.minor, other.minor);
+        }
+
     }
 
-    private static Comparator<de.flapdoodle.embed.process.distribution.Version> sameLineOrder(NumericVersion wanted) {
-        boolean wantedHasBuild = wanted.build().isPresent();
-        return Comparator
-                .comparing((de.flapdoodle.embed.process.distribution.Version candidate) ->
-                        numeric(candidate).build().isPresent() != wantedHasBuild)
-                .thenComparingLong(candidate -> Math.abs((long) numeric(candidate).patch() - wanted.patch()))
-                .thenComparing(candidate -> numeric(candidate).patch() > wanted.patch())
-                .thenComparing(Comparator.comparing(
-                        (de.flapdoodle.embed.process.distribution.Version candidate) ->
-                                numeric(candidate).build().orElse("")).reversed());
-    }
+    private record ResolvedTemplate(Package pkg, String version, String pattern) {
 
-    private static int compareMajorMinor(NumericVersion left, NumericVersion right) {
-        int major = Integer.compare(left.major(), right.major());
-        return major != 0 ? major : Integer.compare(left.minor(), right.minor());
-    }
-
-    private static NumericVersion numeric(de.flapdoodle.embed.process.distribution.Version version) {
-        return NumericVersion.of(version.asInDownloadPath());
     }
 
     /**
