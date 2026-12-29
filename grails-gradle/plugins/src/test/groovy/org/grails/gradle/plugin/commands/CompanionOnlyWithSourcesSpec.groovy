@@ -20,8 +20,14 @@ package org.grails.gradle.plugin.commands
 
 import java.util.jar.JarFile
 
+import org.gradle.api.Project
+import org.gradle.api.artifacts.DependencySet
+import org.gradle.api.artifacts.ExternalDependency
+import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.GradleRunner
+import spock.lang.TempDir
 
 import org.grails.gradle.plugin.core.GradleSpecification
 
@@ -35,6 +41,9 @@ import org.grails.gradle.plugin.core.GradleSpecification
  * configuration cache entry is not reused once that changes.
  */
 class CompanionOnlyWithSourcesSpec extends GradleSpecification {
+
+    @TempDir
+    File projectDir
 
     private static final String BUILD = '''
         plugins {
@@ -174,6 +183,64 @@ class CompanionOnlyWithSourcesSpec extends GradleSpecification {
         then:
         !deleted.output.contains('Configuration cache entry reused')
         said(deleted).COMPONENTS == 'java'
+    }
+
+    def "a Grails plugin that publishes with maven-publish and not with the Grails publish plugin is told that its #companions are not published by itself"() {
+        given:
+        GradleRunner runner = setupTestResourceProject('plugin-companions')
+        file(runner, 'build.gradle', '''
+            plugins {
+                id 'org.apache.grails.gradle.grails-plugin'
+                id 'maven-publish'
+            }
+
+            grails {
+                bom = null
+                cliAutoProvision = false
+            }
+        ''')
+        sources.each { String path -> file(runner, path, "package example;\npublic class ${new File(path).name - '.java'} {\n}\n") }
+
+        when:
+        BuildResult result = executeTask('help')
+
+        then:
+        result.output.contains('Project plugin-companions publishes the companions of its tools but does not apply the Grails publish plugin ' +
+                '(org.apache.grails.gradle.grails-publish). Apply it to publish them automatically, or configure publications for the `cli` and ' +
+                '`cliStandalone` components manually.') == told
+
+        where:
+        companions               | sources                                         || told
+        'companion -cli'         | ['src/cli/java/example/ReportTool.java']        || true
+        'companions'             | ['src/standalone/java/example/CopyTool.java']   || true
+        'nothing, having none,'  | []                                              || false
+    }
+
+    def "the companion -cli of a plugin is compiled against the plugin and the tool API, and against its own -cli-standalone #where"() {
+        given:
+        Project project = ProjectBuilder.builder().withProjectDir(projectDir).withName('audit').build()
+        project.group = 'org.example'
+        project.pluginManager.apply('java')
+        sources.each { String path ->
+            File source = new File(projectDir, path)
+            source.parentFile.mkdirs()
+            source.text = "package example;\npublic class ${source.name - '.java'} {\n}\n"
+        }
+        project.pluginManager.apply(GrailsCliArtifactGradlePlugin)
+
+        when:
+        DependencySet declared = project.configurations.getByName('cliCompileClasspath').incoming.dependencies
+
+        then:
+        declared.findAll { it instanceof ExternalDependency }.collect { "${it.group}:${it.name}".toString() } == ['org.apache.grails:grails-core-cli']
+        declared.findAll { it instanceof ProjectDependency }.collect { ProjectDependency each ->
+            each.requestedCapabilities.collect { "${it.group}:${it.name}".toString() }
+        } == capabilities
+
+        where:
+        where                    | sources                                                                                 || capabilities
+        'when it has one'        | ['src/cli/java/example/ReportTool.java', 'src/standalone/java/example/CopyTool.java']  || [[], ['org.example:audit-cli-standalone']]
+        'and not when it has none' | ['src/cli/java/example/ReportTool.java']                                              || [[]]
     }
 
     private GradleRunner plugin(boolean explicit) {
