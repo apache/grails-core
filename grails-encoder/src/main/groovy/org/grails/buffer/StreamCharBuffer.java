@@ -30,10 +30,13 @@ import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
 import java.lang.ref.SoftReference;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -610,6 +613,68 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             return;
         }
         writeToImpl(target, flushTarget, emptyAfter);
+    }
+
+    /**
+     * Returns a buffer with the content of this buffer that can be linked as a sub-buffer of the
+     * buffer targeted by the given writer without creating a reference cycle.
+     *
+     * @param target the writer the returned buffer is going to be written to
+     * @return this buffer, or an independent snapshot that retains the encoding states when this
+     * buffer is, or directly or transitively contains, the buffer targeted by the writer
+     */
+    StreamCharBuffer detachedFrom(Writer target) {
+        StreamCharBuffer targetBuffer = findTargetBuffer(target);
+        if (targetBuffer == null || !refersTo(targetBuffer)) {
+            return this;
+        }
+        // Buffers containing the target cache its size. Invalidate the sizes before reading the
+        // snapshot, since the target might have unflushed changes, and again afterwards, since
+        // reading caches the sizes that the pending write is about to change.
+        targetBuffer.notifyBufferChange();
+        StreamCharBuffer snapshot = clone();
+        targetBuffer.notifyBufferChange();
+        return snapshot;
+    }
+
+    private static StreamCharBuffer findTargetBuffer(Writer target) {
+        if (target instanceof StreamCharBufferWriter bufferWriter) {
+            return bufferWriter.getBuffer();
+        }
+        if (target instanceof EncodedAppenderWriter appenderWriter &&
+                appenderWriter.getEncodedAppender() instanceof StreamCharBufferEncodedAppender bufferAppender) {
+            return bufferAppender.getWriter().getBuffer();
+        }
+        return null;
+    }
+
+    /**
+     * Checks if this buffer is the other buffer or contains it at any sub-buffer depth.
+     */
+    private boolean refersTo(StreamCharBuffer other) {
+        if (this == other) {
+            return true;
+        }
+        if (dynamicChunkMap.isEmpty()) {
+            return false;
+        }
+        // compare by identity since equals and hashCode are based on the content of the buffer
+        Set<StreamCharBuffer> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<StreamCharBuffer> pending = new ArrayDeque<>();
+        visited.add(this);
+        pending.add(this);
+        while (!pending.isEmpty()) {
+            for (StreamCharBufferSubChunk subChunk : pending.remove().dynamicChunkMap.values()) {
+                StreamCharBuffer subBuffer = subChunk.getSourceBuffer();
+                if (subBuffer == other) {
+                    return true;
+                }
+                if (visited.add(subBuffer)) {
+                    pending.add(subBuffer);
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean writeToEncodedAppender(StreamCharBuffer source, Writer target, EncodedAppender notAllowedAppender, boolean flush) throws IOException {

@@ -166,21 +166,112 @@ public class StreamCharBufferTests {
     }
 
     @Test
-    public void appendableSnapshotsSelfAppendForOptedInBuffer() throws IOException {
-        StreamCharBuffer buffer = new StreamCharBuffer();
-        buffer.getWriter().write("x");
-        buffer.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        Appendable out = new GrailsPrintWriter(buffer.getWriter());
-        out.append(buffer);
-        assertEquals("xx", buffer.toString());
+    public void appendableSnapshotsSelfAppendThroughDirectWriter() throws IOException {
+        StreamCharBuffer x = subChunkBuffer("X");
+        appendTo(x).append(x);
+        assertEquals("XX", x.toString());
+    }
 
-        StreamCharBuffer encodedBuffer = new StreamCharBuffer();
-        HTMLEncoder html = new HTMLEncoder();
-        encodedBuffer.getWriterForEncoder(html, null).write("<a>");
-        encodedBuffer.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        Appendable encodedOut = new GrailsPrintWriter(encodedBuffer.getWriterForEncoder(html, null));
-        encodedOut.append(encodedBuffer);
-        assertEquals("&lt;a&gt;&lt;a&gt;", encodedBuffer.toString());
+    @Test
+    public void appendableSnapshotsSelfAppendThroughEncodedAppenderWriter() throws IOException {
+        StreamCharBuffer x = subChunkBuffer("X");
+        encodedAppendTo(x).append(x);
+        assertEquals("XX", x.toString());
+    }
+
+    @Test
+    public void appendableRetainsEncodingInSelfAppendSnapshot() throws IOException {
+        StreamCharBuffer buffer = subChunkBuffer("");
+        Writer encodingWriter = buffer.getWriterForEncoder(new HTMLEncoder(), null);
+        encodingWriter.write("<a>");
+        new GrailsPrintWriter(encodingWriter).append((CharSequence) buffer);
+        assertEquals("&lt;a&gt;&lt;a&gt;", buffer.toString());
+    }
+
+    @Test
+    public void appendableSnapshotsLargeSelfAppend() throws IOException {
+        String text = "0123456789".repeat(200);
+        StreamCharBuffer direct = subChunkBuffer(text);
+        appendTo(direct).append(direct);
+        assertEquals(text + text, direct.toString());
+
+        StreamCharBuffer encoded = subChunkBuffer(text);
+        encodedAppendTo(encoded).append(encoded);
+        assertEquals(text + text, encoded.toString());
+    }
+
+    @Test
+    public void appendableSnapshotsBufferContainingTheDestination() throws IOException {
+        StreamCharBuffer x = subChunkBuffer("X");
+        StreamCharBuffer y = subChunkBuffer("Y");
+        appendTo(y).append(x);
+        appendTo(x).append(y);
+        assertEquals("XYX", x.toString());
+        // y still contains x as a live sub-buffer
+        assertEquals("YXYX", y.toString());
+    }
+
+    @Test
+    public void appendableSnapshotsBufferContainingTheDestinationThroughEncodedAppenderWriter() throws IOException {
+        StreamCharBuffer x = subChunkBuffer("X");
+        StreamCharBuffer y = subChunkBuffer("Y");
+        encodedAppendTo(y).append(x);
+        encodedAppendTo(x).append(y);
+        assertEquals("XYX", x.toString());
+        assertEquals("YXYX", y.toString());
+    }
+
+    @Test
+    public void appendableSnapshotIncludesUnflushedDestinationContent() throws IOException {
+        StreamCharBuffer x = subChunkBuffer("X");
+        StreamCharBuffer y = subChunkBuffer("Y");
+        appendTo(y).append(x);
+        appendTo(x).append("1").append(y);
+        assertEquals("X1YX1", x.toString());
+    }
+
+    @Test
+    public void appendableSnapshotsLongerChainContainingTheDestination() throws IOException {
+        StreamCharBuffer x = subChunkBuffer("X");
+        StreamCharBuffer y = subChunkBuffer("Y");
+        StreamCharBuffer z = subChunkBuffer("Z");
+        appendTo(y).append(x);
+        appendTo(z).append(y);
+        appendTo(x).append(z);
+        assertEquals("XZYX", x.toString());
+        assertEquals("YXZYX", y.toString());
+        assertEquals("ZYXZYX", z.toString());
+    }
+
+    @Test
+    public void appendableWritesToSeparateDestinationExactlyOnce() throws IOException {
+        StreamCharBuffer source = subChunkBuffer("Y");
+        appendTo(source).append(subChunkBuffer("X"));
+
+        StreamCharBuffer direct = new StreamCharBuffer();
+        appendTo(direct).append(source);
+        assertEquals("YX", direct.toString());
+
+        StreamCharBuffer encoded = new StreamCharBuffer();
+        encodedAppendTo(encoded).append(source);
+        assertEquals("YX", encoded.toString());
+
+        assertEquals("YX", source.toString());
+    }
+
+    private static StreamCharBuffer subChunkBuffer(String content) throws IOException {
+        StreamCharBuffer buffer = new StreamCharBuffer();
+        buffer.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        buffer.getWriter().write(content);
+        return buffer;
+    }
+
+    private static Appendable appendTo(StreamCharBuffer buffer) {
+        return new GrailsPrintWriter(buffer.getWriter());
+    }
+
+    private static Appendable encodedAppendTo(StreamCharBuffer buffer) {
+        return new GrailsPrintWriter(buffer.getWriterForEncoder(null, null));
     }
 
     @Test

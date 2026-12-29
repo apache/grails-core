@@ -462,13 +462,12 @@ public class GrailsPrintWriter extends Writer implements GrailsWrappedWriter, En
     @Override
     public GrailsPrintWriter append(final CharSequence csq) {
         // Layout engines append captured buffers through Appendable. Keep their
-        // chunks and encoding states when composing another buffered result,
-        // while preserving the snapshot path for self-appends.
+        // chunks and encoding states when composing another buffered result, but
+        // write a snapshot when the buffer already contains the destination.
         if (!trouble && csq instanceof StreamCharBuffer buffer && buffer.isPreferSubChunkWhenWritingToOtherBuffer()) {
             Writer currentOut = getOut();
-            if ((currentOut instanceof EncodedAppenderWriter || currentOut instanceof StreamCharBuffer.StreamCharBufferWriter) &&
-                    !isSameStreamCharBuffer(findStreamCharBufferTarget(false), buffer)) {
-                write(buffer);
+            if (currentOut instanceof EncodedAppenderWriter || currentOut instanceof StreamCharBuffer.StreamCharBufferWriter) {
+                write(buffer.detachedFrom(currentOut));
                 return this;
             }
         }
@@ -483,19 +482,6 @@ public class GrailsPrintWriter extends Writer implements GrailsWrappedWriter, En
             handleIOException(e);
         }
         return this;
-    }
-
-    private static boolean isSameStreamCharBuffer(Writer target, StreamCharBuffer buffer) {
-        if (target instanceof StreamCharBuffer.StreamCharBufferWriter bufferWriter) {
-            return bufferWriter.getBuffer() == buffer;
-        }
-        if (target instanceof EncodedAppenderWriter appenderWriter) {
-            var appender = appenderWriter.getEncodedAppender();
-            if (appender instanceof StreamCharBuffer.StreamCharBufferEncodedAppender bufferAppender) {
-                return bufferAppender.getWriter().getBuffer() == buffer;
-            }
-        }
-        return false;
     }
 
     public GrailsPrintWriter append(final Object obj) {
