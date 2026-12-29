@@ -207,6 +207,31 @@ class ViewsDirectoryFunctionalSpec extends GradleSpecification {
         of << KINDS
     }
 
+    @Unroll
+    def "the #of.kind compile task that the build gives views of another directory, and no views directory, compiles nothing"() {
+        given: 'views that the build adds to the sources of the task, which the compiler does not look for'
+        project(of)
+        File other = new File(checkout, "other-views/book/index.${of.extension}")
+        other.parentFile.mkdirs()
+        other.text = 'title "The Stand"'
+        new File(checkout, 'build.gradle') << """
+            tasks.named('${of.task}') {
+                source('other-views')
+            }
+        """
+
+        when:
+        BuildResult result = executeTask(of.task, ['--configuration-cache'])
+
+        then:
+        result.task(":${of.task}").outcome == TaskOutcome.SUCCESS
+        !recorded(of).exists()
+        !new File(checkout, 'grails-app/views').exists()
+
+        where:
+        of << KINDS
+    }
+
     private void project(Map<String, String> of) {
         runner = setupTestResourceProject(of.project)
         checkout = runner.projectDir
