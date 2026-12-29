@@ -112,6 +112,7 @@ class DomainFieldModifierSourcesSpec extends Specification {
                 ['a property after a method', 'class Book {\n    String label() {\n        title\n    }\n\n    String title\n}\n', 'class Book {\n    String label() {\n        title\n    }\n\n    String title\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n}\n'],
                 ['a method on the line after the last property', 'class Book {\n    String title\n    String label() {\n        title\n    }\n}\n', 'class Book {\n    String title\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n\n    String label() {\n        title\n    }\n}\n'],
                 ['a constructor only', 'class Book {\n    Book() {\n    }\n}\n', 'class Book {\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n\n    Book() {\n    }\n}\n'],
+                ['fields named with the prefixes of synthetic and of trait fields, after the property', 'class Book {\n    String title\n    private String $cache\n    private String __room\n}\n', 'class Book {\n    String title\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n\n    private String $cache\n    private String __room\n}\n'],
         ]
     }
 
@@ -142,6 +143,7 @@ class DomainFieldModifierSourcesSpec extends Specification {
                 ['the line endings of Windows, a class on one line', 'nullable', 'class Book {}\r\n', 'class Book {\r\n    String isbn\r\n\r\n    static constraints = {\r\n        isbn nullable: true\r\n    }\r\n}\r\n'],
                 ['the line endings of Windows, imports at the beginning of the file', 'jakarta', 'class Book {\r\n}\r\n', 'import jakarta.validation.constraints.NotNull\r\nimport jakarta.validation.constraints.NotBlank\r\nimport jakarta.validation.constraints.Size\r\n\r\nclass Book {\r\n    @NotNull\r\n    @NotBlank\r\n    @Size(min = 10, max = 13)\r\n    String isbn\r\n}\r\n'],
                 ['the line endings of Windows, a block on one line', 'nullable', 'class Book {\r\n    String title\r\n    static constraints = { title blank: false }\r\n}\r\n', 'class Book {\r\n    String title\r\n    String isbn\r\n    static constraints = {\r\n        title blank: false\r\n        isbn nullable: true\r\n    }\r\n}\r\n'],
+                ['a carriage return alone at the end of each line', 'nullable', 'class Book {\r    String title\r}\r', 'class Book {\r    String title\r    String isbn\r\r    static constraints = {\r        isbn nullable: true\r    }\r}\r'],
                 ['no line ending at the end, a class without anything', 'nullable', 'class Book {\n}', 'class Book {\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n}'],
                 ['no line ending at all', 'nullable', 'class Book {}', 'class Book {\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n}'],
                 ['no line ending at all, a space between the braces', 'nullable', 'class Book { }', 'class Book {\n    String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n}'],
@@ -188,6 +190,7 @@ class DomainFieldModifierSourcesSpec extends Specification {
                 ['annotations only: the block is left alone', 'jakarta', 'class Book {\n    String title\n\n    static constraints = {\n    }\n}\n', 'import jakarta.validation.constraints.NotNull\nimport jakarta.validation.constraints.NotBlank\nimport jakarta.validation.constraints.Size\n\nclass Book {\n    String title\n    @NotNull\n    @NotBlank\n    @Size(min = 10, max = 13)\n    String isbn\n\n    static constraints = {\n    }\n}\n'],
                 ['annotations and a constraint: a block is written', 'both', 'package example\n\nclass Book {\n    String title\n}\n', 'package example\n\nimport jakarta.validation.constraints.NotNull\nimport jakarta.validation.constraints.Size\n\nclass Book {\n    String title\n    @NotNull\n    @Size(max = 13)\n    String isbn\n\n    static constraints = {\n        isbn nullable: false, maxSize: 13\n    }\n}\n'],
                 ['a private field with a constraint', 'field', 'class Book {\n}\n', 'class Book {\n    private String isbn\n\n    static constraints = {\n        isbn nullable: true\n    }\n}\n'],
+                ['statements in the block that are no constraints', 'nullable', 'class Book {\n    String title\n\n    static constraints = {\n        def bounded = [maxSize: 20]\n        if (bounded) {\n            title bounded\n        }\n    }\n}\n', 'class Book {\n    String title\n    String isbn\n\n    static constraints = {\n        def bounded = [maxSize: 20]\n        if (bounded) {\n            title bounded\n        }\n        isbn nullable: true\n    }\n}\n'],
         ]
     }
 
@@ -350,6 +353,8 @@ class DomainFieldModifierSourcesSpec extends Specification {
                 String title
                 private int count
                 static String shared
+                private String $cache
+                private String __room
 
                 String getLabel() {
                     String local = title
@@ -369,6 +374,9 @@ class DomainFieldModifierSourcesSpec extends Specification {
         'label'   || false
         'local'   || false
         'Title'   || false
+        // named as the compiler names its synthetic fields, and the fields of a trait
+        '$cache'  || false
+        '__room'  || false
     }
 
     def "no member is one of a file that is not there, of none at all, or of a file without a class"() {
