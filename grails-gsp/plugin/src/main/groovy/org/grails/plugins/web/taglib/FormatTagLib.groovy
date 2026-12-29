@@ -262,50 +262,50 @@ class FormatTagLib implements TagLibrary {
         }
 
         if (attrs.nan) {
-            dcfs.setNaN(attrs.nan.toString())
+            dcfs.naN = attrs.nan.toString()
             decimalFormat.decimalFormatSymbols = dcfs
         }
 
         // ensure formatting accuracy
-        decimalFormat.setParseBigDecimal(true)
+        decimalFormat.parseBigDecimal = true
 
         if (attrs.currencyCode != null) {
             Currency currency = Currency.getInstance(attrs.currencyCode as String)
-            decimalFormat.setCurrency(currency)
+            decimalFormat.currency = currency
         }
         if (attrs.currencySymbol != null) {
-            dcfs = decimalFormat.getDecimalFormatSymbols()
-            dcfs.setCurrencySymbol(attrs.currencySymbol as String)
-            decimalFormat.setDecimalFormatSymbols(dcfs)
+            dcfs = decimalFormat.decimalFormatSymbols
+            dcfs.currencySymbol = attrs.currencySymbol as String
+            decimalFormat.decimalFormatSymbols = dcfs
         }
         if (attrs.groupingUsed != null) {
             if (attrs.groupingUsed instanceof Boolean) {
-                decimalFormat.setGroupingUsed((Boolean) attrs.groupingUsed)
+                decimalFormat.groupingUsed = (Boolean) attrs.groupingUsed
             }
             else {
                 // accept true, y, 1, yes
-                decimalFormat.setGroupingUsed(attrs.groupingUsed.toString().toBoolean() ||
-                    attrs.groupingUsed.toString() == 'yes')
+                decimalFormat.groupingUsed = attrs.groupingUsed.toString().toBoolean() ||
+                    attrs.groupingUsed.toString() == 'yes'
             }
         }
         if (attrs.maxIntegerDigits != null) {
-            decimalFormat.setMaximumIntegerDigits(attrs.maxIntegerDigits as Integer)
+            decimalFormat.maximumIntegerDigits = attrs.maxIntegerDigits as Integer
         }
         if (attrs.minIntegerDigits != null) {
-            decimalFormat.setMinimumIntegerDigits(attrs.minIntegerDigits as Integer)
+            decimalFormat.minimumIntegerDigits = attrs.minIntegerDigits as Integer
         }
         if (attrs.maxFractionDigits != null) {
-            decimalFormat.setMaximumFractionDigits(attrs.maxFractionDigits as Integer)
+            decimalFormat.maximumFractionDigits = attrs.maxFractionDigits as Integer
         }
         if (attrs.minFractionDigits != null) {
-            decimalFormat.setMinimumFractionDigits(attrs.minFractionDigits as Integer)
+            decimalFormat.minimumFractionDigits = attrs.minFractionDigits as Integer
         }
         if (attrs.roundingMode != null) {
             def roundingMode = attrs.roundingMode
             if (!(roundingMode instanceof RoundingMode)) {
                 roundingMode = RoundingMode.valueOf(roundingMode.toString())
             }
-            decimalFormat.setRoundingMode((RoundingMode) roundingMode)
+            decimalFormat.roundingMode = (RoundingMode) roundingMode
         }
 
         if (!(number instanceof Number)) {

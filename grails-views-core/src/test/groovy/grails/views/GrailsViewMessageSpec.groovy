@@ -19,8 +19,12 @@
 package grails.views
 
 import org.springframework.context.MessageSource
+import org.springframework.context.MessageSourceResolvable
+import org.springframework.context.NoSuchMessageException
 import org.springframework.context.support.DefaultMessageSourceResolvable
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.context.support.StaticMessageSource
+import org.springframework.validation.FieldError
 import spock.lang.Specification
 
 class GrailsViewMessageSpec extends Specification {
@@ -67,7 +71,7 @@ class GrailsViewMessageSpec extends Specification {
         view.g.message(code: 'other', default: 'Fallback') == 'Fallback'
     }
 
-    void 'a resolvable without a default supplies a fallback before lookup'() {
+    void 'a source of unknown behavior receives the original resolvable once'() {
         given:
         def source = Mock(MessageSource)
         template.messageSource = source
@@ -77,10 +81,63 @@ class GrailsViewMessageSpec extends Specification {
         def message = view.g.message(error: error)
 
         then:
-        1 * source.getMessage({ it.codes == error.codes && it.defaultMessage == 'specific' }, Locale.FRANCE) >> 'specific'
+        1 * source.getMessage({ it.is(error) }, Locale.FRANCE) >> { throw new NoSuchMessageException('general') }
         0 * source._
         message == 'specific'
-        error.defaultMessage == null
+    }
+
+    void 'a source that translates by field receives the original error #via with the default message #defaultMessage'() {
+        given:
+        def context = via == 'through a context' ? contextWith(source) : null
+        template.messageSource = context ?: source
+
+        expect:
+        view.g.message(error: new FieldError('book', 'title', null, false, ['required'] as String[], null, defaultMessage)) == 'Title is required'
+
+        cleanup:
+        context?.close()
+
+        where:
+        [source, via, defaultMessage] << [
+                [new FieldMessageSource(), new FieldDefaultMessageSource()],
+                ['directly', 'through a context'],
+                [null, 'Default title message']
+        ].combinations()
+    }
+
+    void 'a source that translates by field still falls back for an error it does not know'() {
+        given:
+        template.messageSource = new FieldMessageSource()
+
+        expect:
+        view.g.message(error: new FieldError('book', 'author', null, false, ['required'] as String[], null, defaultMessage)) == expected
+
+        where:
+        defaultMessage           || expected
+        null                     || 'required'
+        'Default author message' || 'Default author message'
+    }
+
+    void 'an error without any message is looked up without an exception'() {
+        given:
+        def messages = new RecordingMessageSource()
+        template.messageSource = messages
+        def codes = ['book.title.required', 'required'] as String[]
+
+        expect:
+        view.g.message(error: new FieldError('book', 'title', null, false, codes, null, null)) == 'book.title.required'
+        messages.missingCodes == ['book.title.required', 'required']
+    }
+
+    void 'an error without codes or a default message has no message'() {
+        given:
+        template.messageSource = new StaticMessageSource()
+
+        expect:
+        view.g.message(error: new DefaultMessageSourceResolvable(codes, null, null)) == null
+
+        where:
+        codes << [null, [] as String[]]
     }
 
     void 'an unresolved nested argument retains the outer error code'() {
@@ -100,5 +157,56 @@ class GrailsViewMessageSpec extends Specification {
 
         @Override
         Writer doWrite(Writer writer) { writer }
+    }
+
+    private static GenericApplicationContext contextWith(MessageSource source) {
+        def context = new GenericApplicationContext()
+        context.beanFactory.registerSingleton('messageSource', source)
+        context.refresh()
+        context
+    }
+
+    /** Translates by the field of an error, which its codes alone do not carry. */
+    private static class FieldMessageSource implements MessageSource {
+
+        @Override
+        String getMessage(String code, Object[] args, String defaultMessage, Locale locale) { defaultMessage }
+
+        @Override
+        String getMessage(String code, Object[] args, Locale locale) { throw new NoSuchMessageException(code, locale) }
+
+        @Override
+        String getMessage(MessageSourceResolvable resolvable, Locale locale) {
+            if (resolvable instanceof FieldError && resolvable.objectName == 'book' && resolvable.field == 'title') {
+                return 'Title is required'
+            }
+            if (resolvable.defaultMessage != null) {
+                return resolvable.defaultMessage
+            }
+            throw new NoSuchMessageException(resolvable.codes[0], locale)
+        }
+    }
+
+    /** Spring declares the lookup of a resolvable final, so its subclasses customize the default message. */
+    private static class FieldDefaultMessageSource extends StaticMessageSource {
+
+        @Override
+        protected String getDefaultMessage(MessageSourceResolvable resolvable, Locale locale) {
+            resolvable instanceof FieldError && resolvable.field == 'title' ?
+                    'Title is required' :
+                    super.getDefaultMessage(resolvable, locale)
+        }
+    }
+
+    /** Records the codes without a message. Spring's own lookup of a resolvable asks for the first one only. */
+    private static class RecordingMessageSource extends StaticMessageSource {
+
+        final List<String> missingCodes = []
+
+        @Override
+        protected String getDefaultMessage(String code) {
+            missingCodes << code
+            super.getDefaultMessage(code)
+        }
     }
 }

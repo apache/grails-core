@@ -19,6 +19,7 @@
 package org.grails.web.errors
 
 import org.springframework.context.MessageSource
+import org.springframework.context.NoSuchMessageException
 import org.springframework.context.i18n.LocaleContextHolder
 import org.springframework.context.support.DefaultMessageSourceResolvable
 import org.springframework.context.support.StaticMessageSource
@@ -31,7 +32,7 @@ class ValidationErrorEntriesSpec extends Specification {
     private final Locale locale = LocaleContextHolder.locale
     private final StaticMessageSource messages = new StaticMessageSource()
 
-    void 'missing codes without a default use only nullable lookups'() {
+    void 'a source of unknown behavior receives the original error once'() {
         given:
         def source = Mock(MessageSource)
         def error = new FieldError('user', 'name', 'bad', false, ['user.invalid', 'invalid'] as String[], null, null)
@@ -40,8 +41,7 @@ class ValidationErrorEntriesSpec extends Specification {
         def entry = ValidationErrorEntries.toEntry(error, true, source)
 
         then:
-        1 * source.getMessage('user.invalid', null, null, locale) >> null
-        1 * source.getMessage('invalid', null, null, locale) >> null
+        1 * source.getMessage({ it.is(error) }, locale) >> { throw new NoSuchMessageException('invalid') }
         0 * source._
         entry == [object: 'user', field: 'name', rejectedValue: 'bad', codes: ['user.invalid', 'invalid'], message: null]
     }

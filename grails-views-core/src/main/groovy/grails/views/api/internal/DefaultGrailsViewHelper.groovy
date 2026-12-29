@@ -22,12 +22,11 @@ package grails.views.api.internal
 import groovy.transform.CompileStatic
 
 import org.springframework.context.MessageSourceResolvable
-import org.springframework.context.NoSuchMessageException
-import org.springframework.context.support.DefaultMessageSourceResolvable
 
 import grails.views.api.GrailsView
 import grails.views.api.GrailsViewHelper
 import grails.web.mapping.LinkGenerator
+import org.grails.web.errors.ErrorMessages
 
 /**
  * Default methods for views, additional methods can be added via traits
@@ -87,22 +86,12 @@ class DefaultGrailsViewHelper implements GrailsViewHelper {
             }
 
             MessageSourceResolvable resolvable = (MessageSourceResolvable) error
+            String text = ErrorMessages.resolve(view.messageSource, resolvable, view.locale)
+            if (text != null) {
+                return text
+            }
             String[] codes = resolvable.codes
-            String fallback = codes ? codes[0] : null
-            if (resolvable.defaultMessage == null) {
-                if (!codes) {
-                    return null
-                }
-                // Spring tries every code before returning the first code verbatim.
-                resolvable = new DefaultMessageSourceResolvable(codes, resolvable.arguments, fallback)
-            }
-            try {
-                return view.messageSource.getMessage(resolvable, view.locale)
-            }
-            catch (NoSuchMessageException ignored) {
-                // A nested MessageSourceResolvable argument can still fail independently.
-                return fallback
-            }
+            return codes ? codes[0] : null
         }
         def args = arguments.args
         def code = arguments.code?.toString()
