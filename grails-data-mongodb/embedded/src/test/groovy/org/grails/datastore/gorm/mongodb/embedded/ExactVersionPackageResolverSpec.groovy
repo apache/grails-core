@@ -33,6 +33,7 @@ import de.flapdoodle.os.Platform
 import de.flapdoodle.os.linux.AmazonVersion
 import de.flapdoodle.os.linux.DebianVersion
 import de.flapdoodle.os.linux.LinuxDistribution
+import de.flapdoodle.os.linux.RedhatVersion
 import de.flapdoodle.os.linux.UbuntuVersion
 
 import spock.lang.Specification
@@ -50,23 +51,32 @@ class ExactVersionPackageResolverSpec extends Specification {
 
     @Unroll
     void 'omitted intermediate patch #version retains the #label same-line platform template'() {
-        given: 'a template from the same major/minor line whose representative patch is newer'
-        Package lineTemplate = catalog.packageFor(Distribution.of(line, platform))
+        given: 'a nearby cataloged template from the same major/minor line'
+        Package expectedTemplate = catalog.packageFor(Distribution.of(templateVersion, platform))
 
         when:
         Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
 
         then: 'only the version segment changes while platform identifier and package metadata stay intact'
         resolved.url() == expectedUrl
-        resolved.archiveType() == lineTemplate.archiveType()
-        resolved.fileSet() == lineTemplate.fileSet()
-        resolved.hint() == lineTemplate.hint()
+        resolved.archiveType() == expectedTemplate.archiveType()
+        resolved.fileSet() == expectedTemplate.fileSet()
+        resolved.hint() == expectedTemplate.hint()
 
         where:
-        label                       | version  | line              | platform                                                      || expectedUrl
+        label                       | version  | templateVersion   | platform                                                      || expectedUrl
         'Amazon Linux 2023 x86_64'  | '7.0.33' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.0.33.tgz'
         'Amazon Linux 2023 ARM64'   | '7.0.33' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.ARM_64)                    || '/linux/mongodb-linux-aarch64-amazon2023-7.0.33.tgz'
         'Debian 12 x86_64'          | '7.0.33' | Version.Main.V7_0 | debian(DebianVersion.DEBIAN_12)                               || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'
+        'RHEL 8 x86_64 (7.0.10)'    | '7.0.10' | Version.V7_0_9    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-7.0.10.tgz'
+        'RHEL 8 ARM64 (7.0.10)'     | '7.0.10' | Version.V7_0_9    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-7.0.10.tgz'
+        'RHEL 8 x86_64 (7.0.13)'    | '7.0.13' | Version.V7_0_12   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-7.0.13.tgz'
+        'RHEL 8 ARM64 (7.0.13)'     | '7.0.13' | Version.V7_0_12   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-7.0.13.tgz'
+        'RHEL 8 x86_64 (7.0.27)'    | '7.0.27' | Version.V7_0_26   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel8-7.0.27.tgz'
+        'RHEL 8 ARM64 (7.0.27)'     | '7.0.27' | Version.V7_0_26   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel8-7.0.27.tgz'
+        'RHEL 8 x86_64 (7.0.33)'    | '7.0.33' | Version.Main.V7_0 | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel8-7.0.33.tgz'
+        'RHEL 8 ARM64 (7.0.33)'     | '7.0.33' | Version.Main.V7_0 | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel8-7.0.33.tgz'
+        'RHEL 9 x86_64 (8.0.2)'     | '8.0.2'  | Version.V8_0_1    | redhat(RedhatVersion.Redhat_9, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel93-8.0.2.tgz'
         'Ubuntu 24.04 x86_64 (8.0)' | '8.0.22' | Version.Main.V8_0 | ubuntu(UbuntuVersion.Ubuntu_24_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.22.tgz'
         'Amazon Linux 2023 (newer)' | '7.0.35' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.0.35.tgz'
     }
@@ -171,6 +181,15 @@ class ExactVersionPackageResolverSpec extends Specification {
                 .operatingSystem(CommonOS.Linux)
                 .architecture(CommonArchitecture.X86_64)
                 .distribution(LinuxDistribution.Debian)
+                .version(version)
+                .build()
+    }
+
+    private static Platform redhat(RedhatVersion version, Architecture architecture) {
+        ImmutablePlatform.builder()
+                .operatingSystem(CommonOS.Linux)
+                .architecture(architecture)
+                .distribution(LinuxDistribution.Redhat)
                 .version(version)
                 .build()
     }

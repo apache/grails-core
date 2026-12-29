@@ -41,11 +41,13 @@ import org.slf4j.LoggerFactory;
  * the flapdoodle library on the class path.
  *
  * <p>Flapdoodle lists every release it can download, so an omitted patch or a release that came out
- * later has no catalog entry. MongoDB names the downloads of a platform the same way across patches
- * and releases, with only the version changing, so the platform-specific template is taken from the
- * requested major/minor release line when available, and otherwise from the closest earlier release
- * line flapdoodle has a download of for this platform. Flapdoodle still recognises the platform,
- * and downloads, caches and runs the server.
+ * later has no catalog entry. MongoDB names the downloads of a platform the same way across
+ * neighbouring patches, with only the version changing, so the platform-specific template is taken
+ * first from the closest cataloged patch in the requested major/minor release line (preserving
+ * mid-line platform identifier changes such as RHEL 8's move from {@code rhel80}/{@code rhel82}
+ * to {@code rhel8}), then from the requested line's {@link Version.Main} representative, and
+ * finally from the closest earlier release line flapdoodle has a download of for this platform.
+ * Flapdoodle still recognises the platform, and downloads, caches and runs the server.
  *
  * @since 9.0
  */
@@ -53,7 +55,9 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private static final Logger log = LoggerFactory.getLogger(ExactVersionPackageResolver.class);
 
-    private static final Comparator<Version.Main> CANDIDATE_ORDER =
+    private static final String LATEST_DOWNLOAD_PATH = "latest";
+
+    private static final Comparator<Version.Main> EARLIER_LINE_ORDER =
             Comparator.comparingInt((Version.Main line) -> numeric(line).major()).reversed()
                     .thenComparing(Comparator.comparingInt((Version.Main line) -> numeric(line).minor()).reversed())
                     .thenComparing(line -> numeric(line).build().isPresent())
@@ -79,15 +83,15 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private Package packageFromTemplate(Distribution distribution, IllegalArgumentException notListed) {
         String wanted = distribution.version().asInDownloadPath();
-        for (Version.Main line : templateLinesFor(wanted)) {
+        for (de.flapdoodle.embed.process.distribution.Version candidate : templateVersionsFor(wanted)) {
             Package template;
             try {
-                template = this.known.packageFor(Distribution.of(line, distribution.platform()));
+                template = this.known.packageFor(Distribution.of(candidate, distribution.platform()));
             }
             catch (IllegalArgumentException notForThisPlatform) {
                 continue;
             }
-            String templateVersion = line.asInDownloadPath();
+            String templateVersion = candidate.asInDownloadPath();
             if (!template.url().contains(templateVersion)) {
                 continue;
             }
@@ -100,20 +104,29 @@ final class ExactVersionPackageResolver implements PackageResolver {
     }
 
     /**
-     * Candidate release lines in preference order: the requested major/minor line first (even when
-     * its representative patch is newer than the requested patch), followed by earlier release
-     * lines from newest to oldest.
+     * Candidate template versions in preference order: nearby cataloged patch releases within the
+     * requested major/minor line first (closest patch distance, preferring older patches on ties
+     * and matching GA vs. pre-release build kind), then any remaining same-line
+     * {@link Version.Main} representative, followed by earlier release lines from newest to oldest.
      */
-    private static List<Version.Main> templateLinesFor(String wanted) {
+    private static List<de.flapdoodle.embed.process.distribution.Version> templateVersionsFor(String wanted) {
         NumericVersion version = NumericVersion.of(wanted);
-        List<Version.Main> matching = Arrays.stream(Version.Main.values())
-                .filter(line -> compareMajorMinor(numeric(line), version) <= 0)
-                .sorted(CANDIDATE_ORDER)
+        List<de.flapdoodle.embed.process.distribution.Version> sameLine = sameLineCandidates(version);
+        List<Version.Main> earlierLines = Arrays.stream(Version.Main.values())
+                .filter(line -> !LATEST_DOWNLOAD_PATH.equals(line.asInDownloadPath()))
+                .filter(line -> compareMajorMinor(numeric(line), version) < 0)
+                .sorted(EARLIER_LINE_ORDER)
                 .toList();
-        List<Version.Main> unique = new ArrayList<>(matching.size());
+        List<de.flapdoodle.embed.process.distribution.Version> unique =
+                new ArrayList<>(sameLine.size() + earlierLines.size());
         Set<String> seen = new HashSet<>();
         seen.add(wanted);
-        for (Version.Main line : matching) {
+        for (de.flapdoodle.embed.process.distribution.Version candidate : sameLine) {
+            if (seen.add(candidate.asInDownloadPath())) {
+                unique.add(candidate);
+            }
+        }
+        for (Version.Main line : earlierLines) {
             if (seen.add(line.asInDownloadPath())) {
                 unique.add(line);
             }
@@ -121,13 +134,55 @@ final class ExactVersionPackageResolver implements PackageResolver {
         return unique;
     }
 
+    private static List<de.flapdoodle.embed.process.distribution.Version> sameLineCandidates(NumericVersion wanted) {
+        List<de.flapdoodle.embed.process.distribution.Version> candidates = new ArrayList<>();
+        if (wanted.build().isEmpty()) {
+            if (wanted.patch() > 0) {
+                candidates.add(exactVersion(wanted.major(), wanted.minor(), wanted.patch() - 1));
+            }
+            if (wanted.patch() < Integer.MAX_VALUE) {
+                candidates.add(exactVersion(wanted.major(), wanted.minor(), wanted.patch() + 1));
+            }
+        }
+        for (Version candidate : Version.values()) {
+            if (!LATEST_DOWNLOAD_PATH.equals(candidate.asInDownloadPath()) &&
+                    compareMajorMinor(numeric(candidate), wanted) == 0) {
+                candidates.add(candidate);
+            }
+        }
+        for (Version.Main line : Version.Main.values()) {
+            if (!LATEST_DOWNLOAD_PATH.equals(line.asInDownloadPath()) &&
+                    compareMajorMinor(numeric(line), wanted) == 0) {
+                candidates.add(line);
+            }
+        }
+        candidates.sort(sameLineOrder(wanted));
+        return candidates;
+    }
+
+    private static de.flapdoodle.embed.process.distribution.Version exactVersion(int major, int minor, int patch) {
+        return de.flapdoodle.embed.process.distribution.Version.of(major + "." + minor + "." + patch);
+    }
+
+    private static Comparator<de.flapdoodle.embed.process.distribution.Version> sameLineOrder(NumericVersion wanted) {
+        boolean wantedHasBuild = wanted.build().isPresent();
+        return Comparator
+                .comparing((de.flapdoodle.embed.process.distribution.Version candidate) ->
+                        numeric(candidate).build().isPresent() != wantedHasBuild)
+                .thenComparingLong(candidate -> Math.abs((long) numeric(candidate).patch() - wanted.patch()))
+                .thenComparing(candidate -> numeric(candidate).patch() > wanted.patch())
+                .thenComparing(Comparator.comparing(
+                        (de.flapdoodle.embed.process.distribution.Version candidate) ->
+                                numeric(candidate).build().orElse("")).reversed());
+    }
+
     private static int compareMajorMinor(NumericVersion left, NumericVersion right) {
         int major = Integer.compare(left.major(), right.major());
         return major != 0 ? major : Integer.compare(left.minor(), right.minor());
     }
 
-    private static NumericVersion numeric(Version.Main line) {
-        return NumericVersion.of(line.asInDownloadPath());
+    private static NumericVersion numeric(de.flapdoodle.embed.process.distribution.Version version) {
+        return NumericVersion.of(version.asInDownloadPath());
     }
 
     /**
