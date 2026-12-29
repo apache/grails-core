@@ -19,14 +19,23 @@
 
 package org.grails.transaction
 
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
+import javax.tools.JavaCompiler
+import javax.tools.StandardJavaFileManager
+import javax.tools.ToolProvider
 
 import grails.spring.BeanBuilder
 import org.grails.config.PropertySourcesConfig
 import org.grails.spring.beans.factory.InstanceFactoryBean
+import org.springframework.aot.generate.ClassNameGenerator
+import org.springframework.aot.generate.DefaultGenerationContext
+import org.springframework.aot.generate.GeneratedFiles
+import org.springframework.aot.generate.InMemoryGeneratedFiles
 import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.SmartFactoryBean
 import org.springframework.beans.factory.config.AbstractFactoryBean
@@ -35,14 +44,21 @@ import org.springframework.beans.factory.config.ConstructorArgumentValues
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.GenericBeanDefinition
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ApplicationContextInitializer
+import org.springframework.context.aot.ApplicationContextAotGenerator
 import org.springframework.context.expression.StandardBeanExpressionResolver
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.ResolvableType
+import org.springframework.javapoet.ClassName
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.jta.JtaTransactionManager
 import spock.lang.Specification
+import spock.lang.TempDir
 
 class ChainedTransactionManagerPostProcessorSpec extends Specification {
+
+    @TempDir
+    Path aotDirectory
     void "transactionManager bean should get replaced when there are multiple transaction manager beans"() {
         given:
         def bb = new BeanBuilder()
@@ -470,6 +486,94 @@ class ChainedTransactionManagerPostProcessorSpec extends Specification {
         executor.shutdownNow()
     }
 
+    void "processes, compiles, and runs ChainedTransactionManager with InstanceFactoryBean secondaries ahead of time"() {
+        given: 'a context with primary and writable/readOnly InstanceFactoryBean secondary transaction managers'
+        def config = new PropertySourcesConfig(['dataSources.readOnly.readOnly': true])
+        def generatingContext = new GenericApplicationContext()
+        def registry = generatingContext.defaultListableBeanFactory
+        registry.registerBeanDefinition('aotFakeDatastore', new RootBeanDefinition(AotFakeDatastore))
+        def primaryTm = new RootBeanDefinition(NamedPlatformTransactionManager)
+        primaryTm.constructorArgumentValues.addGenericArgumentValue('transactionManager')
+        primaryTm.primary = true
+        registry.registerBeanDefinition('transactionManager', primaryTm)
+        registerInstanceFactoryBean(registry, 'transactionManager_secondary', PlatformTransactionManager,
+                '#{aotFakeDatastore.secondaryTransactionManager}', true)
+        registerInstanceFactoryBean(registry, 'transactionManager_tertiary', PlatformTransactionManager,
+                '#{aotFakeDatastore.tertiaryTransactionManager}', true)
+        registerInstanceFactoryBean(registry, 'transactionManager_readOnly', PlatformTransactionManager,
+                '#{aotFakeDatastore.readOnlyTransactionManager}', true)
+        generatingContext.addBeanFactoryPostProcessor(new ChainedTransactionManagerPostProcessor(config))
+
+        AotFakeDatastore.instantiated = false
+        def generatedFiles = new InMemoryGeneratedFiles()
+        def generationContext = new DefaultGenerationContext(
+                new ClassNameGenerator(ClassName.get(getClass().packageName, 'ChainedTxAot')),
+                generatedFiles)
+
+        when: 'Spring AOT processes the context ahead of time'
+        ClassName initializerClassName = new ApplicationContextAotGenerator()
+                .processAheadOfTime(generatingContext, generationContext)
+        generationContext.writeGeneratedContent()
+
+        then: 'AOT processing succeeds without instantiating the datastore or factory beans'
+        !AotFakeDatastore.instantiated
+        !registry.containsSingleton('aotFakeDatastore')
+        !registry.containsSingleton('transactionManager_secondary')
+        !registry.containsSingleton('transactionManager_tertiary')
+        !registry.containsSingleton('transactionManager_readOnly')
+
+        when: 'the generated sources are compiled and used to refresh a fresh context'
+        ClassLoader generatedClassLoader = compileGeneratedSources(generatedFiles)
+        def aotContext = new GenericApplicationContext()
+        aotContext.classLoader = generatedClassLoader
+        Class<?> initializerClass = generatedClassLoader.loadClass(initializerClassName.reflectionName())
+        ((ApplicationContextInitializer) initializerClass.getDeclaredConstructor().newInstance())
+                .initialize(aotContext)
+        aotContext.refresh()
+
+        def transactionManager = aotContext.getBean('transactionManager')
+        def primaryBean = aotContext.getBean('$primaryTransactionManager', PlatformTransactionManager)
+        def secondaryBean = aotContext.getBean('transactionManager_secondary', PlatformTransactionManager)
+        def tertiaryBean = aotContext.getBean('transactionManager_tertiary', PlatformTransactionManager)
+        def readOnlyBean = aotContext.getBean('transactionManager_readOnly', PlatformTransactionManager)
+
+        then: 'the refreshed AOT context wires ChainedTransactionManager with the expected ordered managers'
+        transactionManager instanceof ChainedTransactionManager
+        def chained = (ChainedTransactionManager) transactionManager
+        chained.transactionManagers.size() == 3
+        chained.transactionManagers[0].is(primaryBean)
+        chained.transactionManagers[1].is(secondaryBean)
+        chained.transactionManagers[2].is(tertiaryBean)
+        !chained.transactionManagers.any { it.is(readOnlyBean) }
+
+        cleanup:
+        generatingContext?.close()
+        aotContext?.close()
+        if (generatedClassLoader instanceof URLClassLoader) {
+            generatedClassLoader.close()
+        }
+    }
+
+    private ClassLoader compileGeneratedSources(InMemoryGeneratedFiles generatedFiles) {
+        Path sources = aotDirectory.resolve('sources')
+        Path classes = Files.createDirectories(aotDirectory.resolve('classes'))
+        List<File> written = generatedFiles.getGeneratedFiles(GeneratedFiles.Kind.SOURCE).collect { path, source ->
+            Path file = sources.resolve(path)
+            Files.createDirectories(file.parent)
+            source.inputStream.withCloseable { Files.copy(it, file) }
+            file.toFile()
+        }
+        JavaCompiler compiler = ToolProvider.systemJavaCompiler
+        StandardJavaFileManager fileManager = compiler.getStandardFileManager(null, null, null)
+        StringWriter errors = new StringWriter()
+        boolean compiled = compiler.getTask(errors, fileManager, null,
+                ['-classpath', System.getProperty('java.class.path'), '-d', classes.toString(), '-proc:none'],
+                null, fileManager.getJavaFileObjectsFromFiles(written)).call()
+        fileManager.close()
+        assert compiled: errors.toString()
+        new URLClassLoader([classes.toUri().toURL()] as URL[], getClass().classLoader)
+    }
+
     void "respects readOnly, transactional, blacklist, and whitelist filters for InstanceFactoryBean transaction managers"() {
         given:
         def context = new GenericApplicationContext()
@@ -707,6 +811,26 @@ class ChainedTransactionManagerPostProcessorSpec extends Specification {
         @Override
         boolean isSingleton() {
             true
+        }
+    }
+
+    static class NamedPlatformTransactionManager extends ChainedTransactionManagerTests.TestPlatformTransactionManager {
+        NamedPlatformTransactionManager(String name) {
+            super(name)
+        }
+    }
+
+    static class AotFakeDatastore {
+        static boolean instantiated = false
+        final PlatformTransactionManager secondaryTransactionManager =
+                new NamedPlatformTransactionManager('transactionManager_secondary')
+        final PlatformTransactionManager tertiaryTransactionManager =
+                new NamedPlatformTransactionManager('transactionManager_tertiary')
+        final PlatformTransactionManager readOnlyTransactionManager =
+                new NamedPlatformTransactionManager('transactionManager_readOnly')
+
+        AotFakeDatastore() {
+            instantiated = true
         }
     }
 }

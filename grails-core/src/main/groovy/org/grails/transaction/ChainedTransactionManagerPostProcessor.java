@@ -264,6 +264,10 @@ public class ChainedTransactionManagerPostProcessor implements BeanDefinitionReg
         try {
             if (countChainableTransactionManagerBeans(registry) > 1 && !hasJtaOrChainedTransactionManager(registry)) {
                 BeanDefinition chainedTransactionManagerBeanDefinition = addChainedTransactionManager(registry);
+                if (chainedTransactionManagerBeanDefinition instanceof AbstractBeanDefinition definition &&
+                        ChainedTransactionManager.class.getName().equals(definition.getBeanClassName())) {
+                    definition.setNonPublicAccessAllowed(false);
+                }
                 ManagedList<RuntimeBeanReference> transactionManagerRefs = createTransactionManagerBeanReferences(chainedTransactionManagerBeanDefinition);
                 registerAdditionalTransactionManagers(registry, chainedTransactionManagerBeanDefinition, transactionManagerRefs);
             }
@@ -289,8 +293,9 @@ public class ChainedTransactionManagerPostProcessor implements BeanDefinitionReg
 
     protected BeanDefinition addChainedTransactionManager(BeanDefinitionRegistry registry) {
         renameBean(TRANSACTION_MANAGER, PRIMARY_TRANSACTION_MANAGER, registry);
-        BeanDefinition beanDefinition = new RootBeanDefinition(ChainedTransactionManager.class);
+        RootBeanDefinition beanDefinition = new RootBeanDefinition(ChainedTransactionManager.class);
         beanDefinition.setPrimary(true);
+        beanDefinition.setNonPublicAccessAllowed(false);
         registry.registerBeanDefinition(TRANSACTION_MANAGER, beanDefinition);
         return beanDefinition;
     }
