@@ -190,7 +190,7 @@ class PropertySourcesConfigSpec extends Specification {
     void 'a key that is null in a map below a dotted key is absent, and a map with a default is not asked to create it'() {
         given:
         def withDefault = [:].withDefault { 'created' }
-        def config = new PropertySourcesConfig()
+        def config = new PropertySourcesConfig(new MutablePropertySources())
         config.merge(['app.db.url': 'url'])
         config.navigate('app', 'db').put('empty', null)
         config.navigate('app', 'db').put('empty[0]', null)
