@@ -204,14 +204,15 @@ class SmartViewResolver implements GrailsConfigurationAware {
      * The qualifiers that scope the view of a request: the extension of the response's MIME type and the version the
      * request accepts.
      *
-     * @return the qualifiers, an unmodifiable empty list where there are none
+     * @return the qualifiers, a new list a subclass may add to
      */
     protected List buildQualifiers(HttpServletRequest request, HttpServletResponse response) {
         String version = request.getHeader(HttpHeaders.ACCEPT_VERSION)
         MimeType mimeType = response.getMimeType()
         boolean hasMimeType = mimeType != null && mimeType != MimeType.ALL
         if (!hasMimeType && version == null) {
-            return Collections.emptyList()
+            // a capacity of zero allocates no backing array until a subclass adds to the list
+            return new ArrayList<String>(0)
         }
         List<String> qualifiers = new ArrayList<String>(2)
         if (hasMimeType) {

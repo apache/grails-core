@@ -171,6 +171,26 @@ class SmartViewResolverLookupSpec extends Specification {
         resolver.lookupsOf('/missing/show.gson') == [['en', 'acme']]
     }
 
+    void 'a subclass can add to the inherited qualifiers where there are none'() {
+        given: 'a view that only exists for the tenant'
+        template('book/show_tenant.gson', "json { tenant 'acme' }")
+        def resolver = resolver(new LookupRecordingViewResolver(new JsonViewConfiguration()) {
+            @Override
+            protected List buildQualifiers(HttpServletRequest request, HttpServletResponse response) {
+                def qualifiers = super.buildQualifiers(request, response)
+                qualifiers.add('tenant')
+                qualifiers
+            }
+        })
+
+        and: 'a request that neither negotiates a type nor accepts a version'
+        def webRequest = request(mimeType: MimeType.ALL)
+
+        expect:
+        resolver.resolveView('/book/show', webRequest.request, webRequest.response) != null
+        resolver.lookupsOf('/book/show.gson') == [['en', 'tenant']]
+    }
+
     private LookupRecordingViewResolver resolver(LookupRecordingViewResolver resolver) {
         resolver.templateResolver = new GenericGroovyTemplateResolver(baseDir: views)
         resolver
