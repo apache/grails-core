@@ -549,6 +549,62 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         thrown(ConversionException)
     }
 
+    void "create inherits default proxy and pool settings for a named data source and honors named overrides"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:factoryInheritDefault;DB_CLOSE_DELAY=-1',
+                'dataSource.transactionAware': false,
+                'dataSource.lazy': false,
+                'dataSource.type': HikariDataSource.name,
+                'dataSources.books.url': 'jdbc:h2:mem:factoryInheritBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.txOverride.url': 'jdbc:h2:mem:factoryInheritTxOverride;DB_CLOSE_DELAY=-1',
+                'dataSources.txOverride.transactionAware': true
+        ]))
+
+        when:
+        def books = factory.create('books', environment)
+        def txOverride = factory.create('txOverride', environment)
+
+        then:
+        books.settings.url == 'jdbc:h2:mem:factoryInheritBooks;DB_CLOSE_DELAY=-1'
+        !books.settings.transactionAware
+        !books.settings.lazy
+        books.source instanceof HikariDataSource
+        ((HikariDataSource) books.source).jdbcUrl == 'jdbc:h2:mem:factoryInheritBooks;DB_CLOSE_DELAY=-1'
+        txOverride.settings.transactionAware
+        txOverride.source instanceof TransactionAwareDataSourceProxy
+
+        cleanup:
+        books?.close()
+        txOverride?.close()
+    }
+
+    void "create inherits qualified default data source settings for a named data source"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:factoryQualifiedInheritDefault;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.transactionAware': false,
+                'dataSources.books.url': 'jdbc:h2:mem:factoryQualifiedInheritBooks;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        def books = factory.create('books', environment)
+
+        then:
+        books.settings.url == 'jdbc:h2:mem:factoryQualifiedInheritBooks;DB_CLOSE_DELAY=-1'
+        !books.settings.transactionAware
+        books.settings.lazy
+        books.source instanceof LazyConnectionDataSourceProxy
+        !(books.source instanceof TransactionAwareDataSourceProxy)
+
+        cleanup:
+        books?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

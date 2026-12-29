@@ -50,8 +50,28 @@ public class DataSourceConnectionSourceFactory extends AbstractConnectionSourceF
     protected <F extends ConnectionSourceSettings> DataSourceSettings buildSettings(String name, PropertyResolver configuration, F fallbackSettings, boolean isDefaultDataSource) {
         String configurationPrefix = DataSourceConnectionConfiguration.resolveConfigurationPrefix(
                 name, configuration, isDefaultDataSource);
-        DataSourceSettingsBuilder builder = new DataSourceSettingsBuilder(configuration, configurationPrefix);
+        DataSourceSettings dsFallback = resolveFallbackSettings(
+                configuration, fallbackSettings, isDefaultDataSource, configurationPrefix);
+        DataSourceSettingsBuilder builder = new DataSourceSettingsBuilder(configuration, configurationPrefix, dsFallback);
         return builder.build();
+    }
+
+    private <F extends ConnectionSourceSettings> DataSourceSettings resolveFallbackSettings(
+            PropertyResolver configuration,
+            F fallbackSettings,
+            boolean isDefaultDataSource,
+            String configurationPrefix) {
+        if (fallbackSettings instanceof DataSourceSettings dataSourceSettings) {
+            return dataSourceSettings;
+        }
+        if (!isDefaultDataSource) {
+            String defaultPrefix = DataSourceConnectionConfiguration.resolveConfigurationPrefix(
+                    ConnectionSource.DEFAULT, configuration, true);
+            if (!configurationPrefix.equals(defaultPrefix)) {
+                return new DataSourceSettingsBuilder(configuration, defaultPrefix).build();
+            }
+        }
+        return null;
     }
 
     public ConnectionSource<DataSource, DataSourceSettings> create(String name, DataSourceSettings settings) {

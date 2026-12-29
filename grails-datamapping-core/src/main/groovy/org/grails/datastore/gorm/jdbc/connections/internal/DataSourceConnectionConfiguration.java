@@ -133,13 +133,20 @@ public final class DataSourceConnectionConfiguration {
         }
         boolean isDefaultDataSource = ConnectionSource.DEFAULT.equals(dataSourceName);
         String prefix;
+        String fallbackPrefix = null;
         try {
             prefix = resolveConfigurationPrefix(dataSourceName, configuration, isDefaultDataSource);
+            if (!isDefaultDataSource) {
+                String defaultPrefix = resolveConfigurationPrefix(ConnectionSource.DEFAULT, configuration, true);
+                if (!prefix.equals(defaultPrefix)) {
+                    fallbackPrefix = defaultPrefix;
+                }
+            }
         } catch (RuntimeException ignored) {
             return DataSource.class;
         }
 
-        Boolean transactionAware = readBooleanProperty(configuration, prefix + ".transactionAware", true);
+        Boolean transactionAware = readBooleanProperty(configuration, prefix, fallbackPrefix, "transactionAware", true);
         if (transactionAware == null) {
             return DataSource.class;
         }
@@ -147,7 +154,7 @@ public final class DataSourceConnectionConfiguration {
             return TransactionAwareDataSourceProxy.class;
         }
 
-        Boolean lazy = readBooleanProperty(configuration, prefix + ".lazy", true);
+        Boolean lazy = readBooleanProperty(configuration, prefix, fallbackPrefix, "lazy", true);
         if (lazy == null) {
             return DataSource.class;
         }
@@ -157,7 +164,7 @@ public final class DataSourceConnectionConfiguration {
 
         String jndiName;
         try {
-            jndiName = configuration.getProperty(prefix + ".jndiName", String.class);
+            jndiName = readStringProperty(configuration, prefix, fallbackPrefix, "jndiName");
         } catch (RuntimeException ignored) {
             return DataSource.class;
         }
@@ -170,13 +177,14 @@ public final class DataSourceConnectionConfiguration {
                 DataSourceBuilder.class.getClassLoader();
         Class<? extends DataSource> configuredType;
         try {
-            configuredType = resolveConfiguredDataSourceType(configuration, prefix + ".type", effectiveClassLoader);
+            configuredType = resolveConfiguredDataSourceType(
+                    configuration, prefix, fallbackPrefix, effectiveClassLoader);
         } catch (RuntimeException ignored) {
             return DataSource.class;
         }
 
-        Boolean pooled = readBooleanProperty(configuration, prefix + ".pooled", true);
-        Boolean readOnly = readBooleanProperty(configuration, prefix + ".readOnly", false);
+        Boolean pooled = readBooleanProperty(configuration, prefix, fallbackPrefix, "pooled", true);
+        Boolean readOnly = readBooleanProperty(configuration, prefix, fallbackPrefix, "readOnly", false);
         if (pooled == null || readOnly == null) {
             return DataSource.class;
         }
@@ -269,14 +277,55 @@ public final class DataSourceConnectionConfiguration {
     @Nullable
     private static Boolean readBooleanProperty(
             PropertyResolver configuration,
-            String propertyName,
+            String prefix,
+            @Nullable String fallbackPrefix,
+            String settingName,
             boolean defaultValue) {
         try {
-            Boolean value = configuration.getProperty(propertyName, Boolean.class);
-            return value != null ? value : defaultValue;
+            Boolean value = configuration.getProperty(prefix + '.' + settingName, Boolean.class);
+            if (value != null) {
+                return value;
+            }
+            if (fallbackPrefix != null) {
+                Boolean fallbackValue = configuration.getProperty(fallbackPrefix + '.' + settingName, Boolean.class);
+                if (fallbackValue != null) {
+                    return fallbackValue;
+                }
+            }
+            return defaultValue;
         } catch (RuntimeException ignored) {
             return null;
         }
+    }
+
+    @Nullable
+    private static String readStringProperty(
+            PropertyResolver configuration,
+            String prefix,
+            @Nullable String fallbackPrefix,
+            String settingName) {
+        String value = configuration.getProperty(prefix + '.' + settingName, String.class);
+        if (value != null) {
+            return value;
+        }
+        if (fallbackPrefix != null) {
+            return configuration.getProperty(fallbackPrefix + '.' + settingName, String.class);
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Class<? extends DataSource> resolveConfiguredDataSourceType(
+            PropertyResolver configuration,
+            String prefix,
+            @Nullable String fallbackPrefix,
+            ClassLoader classLoader) {
+        Class<? extends DataSource> primary =
+                resolveConfiguredDataSourceType(configuration, prefix + ".type", classLoader);
+        if (primary != null || fallbackPrefix == null) {
+            return primary;
+        }
+        return resolveConfiguredDataSourceType(configuration, fallbackPrefix + ".type", classLoader);
     }
 
     @Nullable
