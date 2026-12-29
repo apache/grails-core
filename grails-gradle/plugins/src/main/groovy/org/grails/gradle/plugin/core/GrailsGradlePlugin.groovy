@@ -1274,7 +1274,7 @@ ${importStatements}
             TaskProvider<?> bootJar = project.tasks.named('bootJar')
             Provider<JavaLauncher> launcher = trainingLauncher(project)
 
-            project.tasks.register('traceNativeMetadata', TraceNativeMetadataTask) { TraceNativeMetadataTask task ->
+            TaskProvider<TraceNativeMetadataTask> trace = project.tasks.register('traceNativeMetadata', TraceNativeMetadataTask) { TraceNativeMetadataTask task ->
                 task.group = BasePlugin.BUILD_GROUP
                 task.description = 'Runs the application under the tracing agent and records the reflection it does'
                 task.dependsOn(bootJar)
@@ -1291,7 +1291,73 @@ ${importStatements}
                 task.startTimeoutSeconds.set(extension.startTimeoutSeconds)
                 task.outputDirectory.set(extension.outputDirectory)
             }
+            project.pluginManager.withPlugin(NATIVE_IMAGE_PLUGIN) {
+                runImageTasksAfterTrace(project, trace)
+            }
         }
+    }
+
+    /**
+     * Has the tasks that read the classpath of an image wait for the trace when both are asked for in one build.
+     * Gradle would otherwise build the image first or at the same time, with the metadata of the trace before, as the
+     * two share no declared input.
+     *
+     * <p>An order rather than a dependency: an image is also built from what was recorded earlier.</p>
+     */
+    private static void runImageTasksAfterTrace(Project project, TaskProvider<TraceNativeMetadataTask> trace) {
+        Set<String> pendingTasks = new HashSet<>()
+        project.tasks.configureEach { Task task ->
+            if (pendingTasks.contains(task.name)) {
+                task.mustRunAfter(trace)
+            }
+        }
+        orderNativeImageBinaryTasksAfterTrace(project, trace, pendingTasks)
+    }
+
+    /**
+     * Orders the compile, classpath-JAR, and resource-configuration tasks of each configured GraalVM binary
+     * after the trace.
+     *
+     * <p>Dynamically, for the reason {@link #addToNativeImageClasspath} is.</p>
+     */
+    @CompileDynamic
+    private static void orderNativeImageBinaryTasksAfterTrace(Project project,
+                                                              TaskProvider<TraceNativeMetadataTask> trace,
+                                                              Set<String> pendingTasks) {
+        def graalvm = project.extensions.findByName('graalvmNative')
+        graalvm?.binaries?.configureEach { binary ->
+            orderBinaryTasksAfterTrace(project, binary.name as String, trace, pendingTasks)
+        }
+    }
+
+    private static void orderBinaryTasksAfterTrace(Project project,
+                                                   String binaryName,
+                                                   TaskProvider<TraceNativeMetadataTask> trace,
+                                                   Set<String> pendingTasks) {
+        for (String taskName : nativeImageClasspathTaskNames(binaryName)) {
+            if (project.tasks.names.contains(taskName)) {
+                project.tasks.named(taskName).configure { Task task ->
+                    task.mustRunAfter(trace)
+                }
+            } else {
+                pendingTasks.add(taskName)
+            }
+        }
+    }
+
+    /**
+     * The task names GraalVM's plugin derives for a binary's classpath-reading tasks:
+     * {@code native<Name>Compile}, {@code native<Name>CompileClasspathJar}, and
+     * {@code generate<Name>ResourcesConfigFile}. For {@code main} the binary segment is omitted;
+     * otherwise only its first character is upper-cased (in {@link Locale#US}), preserving hyphens,
+     * dots, and other allowed characters verbatim.
+     */
+    private static List<String> nativeImageClasspathTaskNames(String binaryName) {
+        String segment = binaryName == 'main' || !binaryName
+                ? ''
+                : binaryName.substring(0, 1).toUpperCase(Locale.US) + binaryName.substring(1)
+        String compileTask = 'native' + segment + 'Compile'
+        [compileTask, compileTask + 'ClasspathJar', 'generate' + segment + 'ResourcesConfigFile']
     }
 
     /**
