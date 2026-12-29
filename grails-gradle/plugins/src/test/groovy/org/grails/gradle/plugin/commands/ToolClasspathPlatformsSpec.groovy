@@ -20,7 +20,13 @@ package org.grails.gradle.plugin.commands
 
 import groovy.json.JsonSlurper
 
+import org.gradle.api.Project
+import org.gradle.api.artifacts.Configuration
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
+import spock.lang.TempDir
+
+import org.grails.gradle.plugin.core.GrailsExtension
 
 /**
  * The class paths of the tools of an application have the versions the application manages: the
@@ -30,6 +36,9 @@ import org.gradle.testkit.runner.BuildResult
  * standalone tool is still started without them.
  */
 class ToolClasspathPlatformsSpec extends CommandProjectSpecification {
+
+    @TempDir
+    File projectsDir
 
     private static final String CLASSPATHS = '''
         tasks.register('toolClasspaths') {
@@ -126,6 +135,46 @@ class ToolClasspathPlatformsSpec extends CommandProjectSpecification {
         then:
         catalog.complete == true
         !catalog.diagnostics
+    }
+
+    def "a project without the java plugin resolves the class paths of its tools, which then have no versions of a main source set"() {
+        given:
+        Project project = ProjectBuilder.builder().withProjectDir(new File(projectsDir, 'without-java')).build()
+        project.pluginManager.apply(GrailsCliGradlePlugin)
+        project.extensions.getByType(GrailsExtension).cliAutoProvision.set(false)
+        File library = new File(projectsDir, 'libs/only-for-tools-1.0.jar')
+        File standalone = new File(projectsDir, 'libs/only-for-standalone-tools-1.0.jar')
+        project.dependencies.add('grailsCli', project.files(library))
+        project.dependencies.add('grailsCliStandalone', project.files(standalone))
+
+        expect:
+        project.configurations.getByName('grailsCliClasspath').files == [library, standalone] as Set
+        project.configurations.getByName('grailsCliStandaloneClasspath').files == [standalone] as Set
+        project.configurations.getByName('grailsToolVersions').allDependencies.empty
+    }
+
+    def "the class paths of the tools have the platforms of the application, enforced or not, and its constraints, and none of its dependencies"() {
+        given:
+        Project project = ProjectBuilder.builder().withProjectDir(new File(projectsDir, 'platforms')).build()
+        project.pluginManager.apply('java')
+        project.pluginManager.apply(GrailsCliGradlePlugin)
+        project.extensions.getByType(GrailsExtension).cliAutoProvision.set(false)
+        project.dependencies.with {
+            add('implementation', platform('org.example:application-platform:1.0'))
+            add('runtimeOnly', enforcedPlatform('org.example:enforced-platform:1.0'))
+            add('implementation', 'org.example:of-the-application:1.0')
+            add('implementation', project.files('libs/local.jar'))
+            constraints.add('implementation', 'org.example:constrained:2.0')
+        }
+
+        when: 'what the class path of the tools would resolve is asked for'
+        project.configurations.getByName('grailsCliClasspath').incoming.dependencies
+
+        then:
+        Configuration versions = project.configurations.getByName(GrailsCliGradlePlugin.GRAILS_TOOL_VERSIONS_CONFIGURATION)
+        versions.dependencies.collect { "${it.group}:${it.name}:${it.version}".toString() }.sort() ==
+                ['org.example:application-platform:1.0', 'org.example:enforced-platform:1.0']
+        versions.dependencyConstraints.collect { "${it.group}:${it.name}:${it.version}".toString() } == ['org.example:constrained:2.0']
     }
 
     // a POM-only module that manages the versions of the libraries of the features, as a BOM does

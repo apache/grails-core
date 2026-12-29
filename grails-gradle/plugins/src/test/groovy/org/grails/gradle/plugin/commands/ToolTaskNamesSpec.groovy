@@ -99,4 +99,48 @@ class ToolTaskNamesSpec extends CommandProjectSpecification {
         names.containsAll(['exportTool', 'recompiledExportTool', 'auditReport'])
         names.intersect(['export', 'recompiledExport', 'audit']).isEmpty()
     }
+
+    def "a tool registered by a jar on the class path of the build script has a task named after the name of the tool, in each project with Java"() {
+        given: 'a jar beside the Grails Gradle plugin that registers tools, one of them under both keys'
+        setupCommandProject()
+        File tools = new File(projectDir, 'build-script-tools.jar')
+        writeJar(tools, [
+                (CLI_FACTORIES): "${ToolDescriptor.FACTORIES_KEY_TOOL}=com.example.LegacyReportTool,com.example.PurgeCommand\n" +
+                        "${COMMAND_KEY}=com.example.PurgeCommand,com.example.ArchiveCommand\n",
+                (descriptorPath('com.example.LegacyReportTool')): descriptor('com.example.LegacyReportTool', 'report-of-the-script'),
+        ])
+        runner.withPluginClasspath(pluginClasspath() + tools)
+
+        and: 'a project of the build without Java'
+        projectFile('companion/build.gradle', '''
+            plugins {
+                id 'org.apache.grails.gradle.grails-cli'
+            }
+        ''')
+
+        when:
+        BuildResult report = executeTask('reportOfTheScript')
+        BuildResult purge = executeTask('purge', ['--arg=all'])
+        BuildResult archive = executeTask('archive')
+        BuildResult companion = executeTask(':companion:tasks', ['--all'])
+
+        then: 'each task runs its tool by the name the tool has'
+        arguments(report) == ['report-of-the-script', 'example.Application']
+        arguments(purge) == ['purge', 'all', 'example.Application']
+        arguments(archive) == ['archive', 'example.Application']
+
+        and: 'the project without Java has no task of a tool'
+        !companion.output.contains('reportOfTheScript')
+        !companion.output.contains('purge')
+
+        cleanup:
+        runner?.withPluginClasspath()
+    }
+
+    // the class path the Grails Gradle plugin is tested with, as TestKit gives it to a build
+    private List<File> pluginClasspath() {
+        Properties metadata = new Properties()
+        getClass().classLoader.getResourceAsStream('plugin-under-test-metadata.properties').withCloseable { InputStream input -> metadata.load(input) }
+        metadata.getProperty('implementation-classpath').split(File.pathSeparator).collect { String path -> new File(path) }
+    }
 }

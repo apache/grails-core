@@ -279,6 +279,30 @@ class ScriptCommandTaskSpec extends CommandProjectSpecification {
         'has the character U+0000'   | '["data-import", "SECRET\\u0000"]'           | 'has an argument with the character U+0000 in it, which no command can be given.'
     }
 
+    def "a project that has a task of the name keeps it, and is told that its script commands are not run by the plugin"() {
+        given: 'a project whose task is there before the plugin is'
+        setupCommandProject()
+        projectFile('companion/build.gradle', '''
+            plugins {
+                id 'java-library'
+                id 'org.apache.grails.gradle.grails-cli' apply false
+            }
+            tasks.register('runScriptCommand') {
+                doLast { println 'THE TASK OF THE BUILD' }
+            }
+            apply plugin: 'org.apache.grails.gradle.grails-cli'
+        ''')
+
+        when:
+        BuildResult result = executeTask(':companion:runScriptCommand')
+
+        then:
+        result.output.contains('Project :companion already has a task named runScriptCommand, so the Grails Gradle plugin does not register ' +
+                'its own and the script commands of the project are not run by it. Give the task another name.')
+        result.output.contains('THE TASK OF THE BUILD')
+        !result.output.contains('Script commands are deprecated')
+    }
+
     private static List<String> arguments(BuildResult result) {
         said(result, 'ARGUMENT')
     }

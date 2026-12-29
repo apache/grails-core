@@ -20,7 +20,13 @@ package org.grails.gradle.plugin.commands
 
 import groovy.json.JsonOutput
 
+import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.BuildResult
+import spock.lang.TempDir
+
+import org.grails.gradle.plugin.core.GrailsExtension
 
 /**
  * {@code runTool} runs a tool of the project or of one of its plugins by its name, with the class path
@@ -30,6 +36,9 @@ import org.gradle.testkit.runner.BuildResult
  * stand-in that says what it was started with.
  */
 class RunToolTaskSpec extends CommandProjectSpecification {
+
+    @TempDir
+    File projectsDir
 
     def "#task takes the arguments of the tool in each of the three ways#warned"() {
         given:
@@ -98,6 +107,60 @@ class RunToolTaskSpec extends CommandProjectSpecification {
         then:
         result.output.contains('runTool - Runs a tool of the project or of one of its plugins: the first argument is the name of the tool (--arg=<name>)')
         result.output.contains('runCommand - Deprecated: use runTool')
+    }
+
+    def "#task runs without Spring Boot devtools, which the application runs with"() {
+        given:
+        Project project = application('devtools')
+        project.pluginManager.apply('org.apache.grails.gradle.grails-app')
+        withoutRepositories(project)
+        File devtools = new File(projectsDir, 'libs/spring-boot-devtools-3.5.0.jar')
+        File library = new File(projectsDir, 'libs/library-1.0.jar')
+        project.dependencies.add('runtimeOnly', project.files(devtools, library))
+
+        when:
+        Set<File> classpath = project.tasks.named(task, ApplicationContextCommandTask).get().classpath.files
+
+        then:
+        project.configurations.getByName('runtimeClasspath').files.containsAll([devtools, library])
+        classpath.contains(library)
+        !classpath.contains(devtools)
+
+        where:
+        task << ['runTool', 'runCommand']
+    }
+
+    def "a project that has a task named #kept keeps it, and has #registered of the plugin"() {
+        given: 'a project whose task is there before the plugin is'
+        Project project = application('kept')
+        project.pluginManager.apply('java')
+        Task own = project.tasks.register(kept).get()
+
+        when:
+        project.pluginManager.apply('org.apache.grails.gradle.grails-app')
+
+        then:
+        project.tasks.getByName(kept).is(own)
+        project.tasks.getByName(registered) instanceof ApplicationContextCommandTask
+
+        where:
+        kept         || registered
+        'runTool'    || 'runCommand'
+        'runCommand' || 'runTool'
+    }
+
+    // a project of the test JVM for the Grails Gradle plugin, of the Grails version of this build
+    private Project application(String name) {
+        Project project = ProjectBuilder.builder().withProjectDir(new File(projectsDir, name)).build()
+        project.extensions.extraProperties.set('grailsVersion', PROJECT_VERSION)
+        project
+    }
+
+    // nothing that a repository would have to give: no BOM, and no tools of Grails
+    private static void withoutRepositories(Project project) {
+        GrailsExtension grails = project.extensions.getByType(GrailsExtension)
+        grails.bom = null
+        grails.cliAutoProvision.set(false)
     }
 
     // the entries of a class path that are in the directory of the project, as paths in it
