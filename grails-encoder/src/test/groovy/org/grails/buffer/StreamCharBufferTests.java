@@ -244,6 +244,97 @@ public class StreamCharBufferTests {
     }
 
     @Test
+    public void repeatedCapturedBufferContributesEveryOccurrenceToTheSnapshot() throws IOException {
+        StreamCharBuffer part = new StreamCharBuffer();
+        part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        part.getWriter().write("X");
+        StreamCharBuffer page = new StreamCharBuffer();
+        page.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        Appendable output = new GrailsPrintWriter(page.getWriter());
+        output.append(part).append(part);
+
+        Appendable destination = new GrailsPrintWriter(part.getWriter());
+        destination.append(page);
+        assertEquals("XXX", part.toString());
+    }
+
+    @Test
+    public void repeatedCapturedBufferContributesEveryOccurrenceThroughEncodedAppenderWriter() throws IOException {
+        StreamCharBuffer part = subChunkBuffer("X");
+        StreamCharBuffer page = subChunkBuffer("");
+        encodedAppendTo(page).append(part).append('|').append(part).append('|').append(part);
+
+        encodedAppendTo(part).append(page);
+        assertEquals("XX|X|X", part.toString());
+        assertEquals("XX|X|X|XX|X|X|XX|X|X", page.toString());
+    }
+
+    @Test
+    public void repeatedNestedBuffersContributeEveryOccurrenceToTheSnapshot() throws IOException {
+        StreamCharBuffer a = subChunkBuffer("a");
+        StreamCharBuffer b = subChunkBuffer("b");
+        StreamCharBuffer c = subChunkBuffer("c");
+        appendTo(b).append(a).append(a);
+        appendTo(c).append(b).append(b);
+
+        appendTo(a).append(c);
+        // the live references see the extended destination in every occurrence
+        String newA = "a" + "cbaabaa";
+        String newB = "b" + newA + newA;
+        String newC = "c" + newB + newB;
+        assertEquals(newA.length(), a.size());
+        assertEquals(newB.length(), b.size());
+        assertEquals(newC.length(), c.size());
+        assertEquals(newA, a.toString());
+        assertEquals(newB, b.toString());
+        assertEquals(newC, c.toString());
+    }
+
+    @Test
+    public void sizeTracksChangesInEveryOccurrenceOfRepeatedSubBuffer() throws IOException {
+        StreamCharBuffer part = subChunkBuffer("X");
+        StreamCharBuffer page = new StreamCharBuffer();
+        appendTo(page).append(part).append('|').append(part);
+        assertEquals(3, page.size());
+
+        part.getWriter().write("YZ");
+        part.getWriter().flush();
+        assertEquals(7, page.size());
+        assertEquals("XYZ|XYZ", page.clone().toString());
+        assertEquals("XYZ|XYZ", new String(page.toCharArray()));
+        assertEquals("XYZ|XYZ", page.toString());
+    }
+
+    @Test
+    public void repeatedSubBufferIsRefreshedInEveryEncoding() throws IOException {
+        StreamCharBuffer part = subChunkBuffer("<");
+        StreamCharBuffer page = new StreamCharBuffer();
+        new GrailsPrintWriter(page.getWriterForEncoder(new HTMLEncoder(), null)).append((CharSequence) part);
+        appendTo(page).append(part);
+        assertEquals("&lt;<".length(), page.size());
+
+        part.getWriter().write("&");
+        part.getWriter().flush();
+        assertEquals("&lt;&amp;<&".length(), page.size());
+        assertEquals("&lt;&amp;<&", page.toString());
+    }
+
+    @Test
+    public void removingReaderSubtractsOnlyTheOccurrencesThatWereRead() throws IOException {
+        StreamCharBuffer part = subChunkBuffer("ab");
+        StreamCharBuffer page = new StreamCharBuffer();
+        appendTo(page).append(part).append('|').append(part);
+
+        Reader reader = page.getReader(true);
+        char[] chars = new char[2];
+        assertEquals(2, reader.read(chars));
+        assertEquals("ab", new String(chars));
+        assertEquals("|ab".length(), page.size());
+        assertEquals("|ab", IOUtils.toString(reader));
+        assertEquals(0, page.size());
+    }
+
+    @Test
     public void appendableWritesToSeparateDestinationExactlyOnce() throws IOException {
         StreamCharBuffer source = subChunkBuffer("Y");
         appendTo(source).append(subChunkBuffer("X"));

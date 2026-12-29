@@ -289,7 +289,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     private int totalCharsInDynamicChunks;
     private int sizeAtLeast;
     private StreamCharBufferKey bufferKey = new StreamCharBufferKey();
-    private Map<StreamCharBufferKey, StreamCharBufferSubChunk> dynamicChunkMap;
+    // the same source buffer can be appended several times, every occurrence has its own sub-chunk
+    private Map<StreamCharBufferKey, List<StreamCharBufferSubChunk>> dynamicChunkMap;
 
     private Set<SoftReference<StreamCharBufferKey>> parentBuffers;
     int allocatedBufferIdSequence = 0;
@@ -664,8 +665,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         visited.add(this);
         pending.add(this);
         while (!pending.isEmpty()) {
-            for (StreamCharBufferSubChunk subChunk : pending.remove().dynamicChunkMap.values()) {
-                StreamCharBuffer subBuffer = subChunk.getSourceBuffer();
+            for (StreamCharBufferKey subBufferKey : pending.remove().dynamicChunkMap.keySet()) {
+                StreamCharBuffer subBuffer = subBufferKey.getBuffer();
                 if (subBuffer == other) {
                     return true;
                 }
@@ -919,8 +920,10 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         int total = totalCharsInList;
         if (totalCharsInDynamicChunks == -1) {
             totalCharsInDynamicChunks = 0;
-            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
-                totalCharsInDynamicChunks += chunk.size();
+            for (List<StreamCharBufferSubChunk> occurrences : dynamicChunkMap.values()) {
+                for (StreamCharBufferSubChunk chunk : occurrences) {
+                    totalCharsInDynamicChunks += chunk.size();
+                }
             }
         }
         total += totalCharsInDynamicChunks;
@@ -944,8 +947,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             return true;
         }
         if (totalCharsInDynamicChunks == -1) {
-            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
-                if (chunk.getSourceBuffer().isNotEmpty()) {
+            for (StreamCharBufferKey subBufferKey : dynamicChunkMap.keySet()) {
+                if (subBufferKey.getBuffer().isNotEmpty()) {
                     return true;
                 }
             }
@@ -977,14 +980,16 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
                 return true;
             }
         } else {
-            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
-                int remaining = minSize - total;
-                if (!chunk.hasCachedSize() && (chunk.getSourceBuffer().isSizeLarger(remaining) || (chunk.getEncodedBuffer() != chunk.getSourceBuffer() && chunk.getEncodedBuffer().isSizeLarger(remaining)))) {
-                    return true;
-                }
-                total += chunk.size();
-                if (total > minSize) {
-                    return true;
+            for (List<StreamCharBufferSubChunk> occurrences : dynamicChunkMap.values()) {
+                for (StreamCharBufferSubChunk chunk : occurrences) {
+                    int remaining = minSize - total;
+                    if (!chunk.hasCachedSize() && (chunk.getSourceBuffer().isSizeLarger(remaining) || (chunk.getEncodedBuffer() != chunk.getSourceBuffer() && chunk.getEncodedBuffer().isSizeLarger(remaining)))) {
+                        return true;
+                    }
+                    total += chunk.size();
+                    if (total > minSize) {
+                        return true;
+                    }
                 }
             }
         }
@@ -1050,7 +1055,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
         if (newChunk instanceof StreamCharBufferSubChunk) {
             StreamCharBufferSubChunk bufSubChunk = (StreamCharBufferSubChunk) newChunk;
-            dynamicChunkMap.put(bufSubChunk.getSourceBuffer().bufferKey, bufSubChunk);
+            dynamicChunkMap.computeIfAbsent(bufSubChunk.getSourceBuffer().bufferKey, key -> new ArrayList<>(1)).add(bufSubChunk);
         }
         else {
             totalCharsInList += newChunk.size();
@@ -2227,7 +2232,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         @Override
         public void subtractFromTotalCount() {
             totalCharsInDynamicChunks = -1;
-            dynamicChunkMap.remove(sourceBuffer.bufferKey);
+            // later occurrences of the same source buffer are still unread
+            dynamicChunkMap.computeIfPresent(sourceBuffer.bufferKey, (key, occurrences) -> {
+                occurrences.remove(this);
+                return occurrences.isEmpty() ? null : occurrences;
+            });
         }
 
         @Override
@@ -2689,13 +2698,17 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     protected boolean bufferChanged(StreamCharBuffer buffer) {
         markBufferChanged();
 
-        StreamCharBufferSubChunk subChunk = dynamicChunkMap.get(buffer.bufferKey);
-        if (subChunk == null) {
+        List<StreamCharBufferSubChunk> occurrences = dynamicChunkMap.get(buffer.bufferKey);
+        if (occurrences == null) {
             // buffer isn't a subchunk in this buffer any more
             return false;
         }
-        // reset cached size;
-        if (subChunk.resetSubBuffer()) {
+        // reset cached size of every occurrence
+        boolean sizeReset = false;
+        for (StreamCharBufferSubChunk subChunk : occurrences) {
+            sizeReset |= subChunk.resetSubBuffer();
+        }
+        if (sizeReset) {
             totalCharsInDynamicChunks = -1;
             sizeAtLeast = -1;
             // notify parents too
@@ -2729,10 +2742,12 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
 
         List<SoftReference<StreamCharBufferKey>> parentBuffersList = new ArrayList<>(parentBuffers);
+        // a parent is registered once per occurrence, but resets all the occurrences when notified
+        Set<StreamCharBufferKey> notifiedParents = new HashSet<>();
         for (SoftReference<StreamCharBufferKey> ref : parentBuffersList) {
             final StreamCharBuffer.StreamCharBufferKey parentKey = ref.get();
             boolean removeIt = true;
-            if (parentKey != null) {
+            if (parentKey != null && notifiedParents.add(parentKey)) {
                 StreamCharBuffer parent = parentKey.getBuffer();
                 removeIt = !parent.bufferChanged(this);
             }

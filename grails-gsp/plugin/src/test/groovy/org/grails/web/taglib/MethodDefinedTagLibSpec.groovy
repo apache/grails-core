@@ -39,6 +39,18 @@ class MethodDefinedTagLibSpec extends Specification implements TagLibUnitTest<Me
         TagMethodContext.currentBody() == null
     }
 
+    void 'repeated nested tags keep captured markup separate from escaped expressions'() {
+        given:
+        String source = '<g:each in="${rows}" var="row"><g:around value="${row.key}">' +
+                '<g:around value="!"><b>${row.text.encodeAsHTML()}</b></g:around>' +
+                '</g:around></g:each>'
+
+        expect:
+        applyTemplate(source, [rows: [[key: 'A', text: '<one>'], [key: 'B', text: 'a&b']]]) ==
+                'A!<b>&lt;one&gt;</b>!AB!<b>a&amp;b</b>!B'
+        applyTemplate(source, [rows: [[key: 'C', text: 'next']]]) == 'C!<b>next</b>!C'
+    }
+
     void 'a failed nested invocation clears the outer attributes and body before the next render'() {
         when:
         applyTemplate('<g:around value="old"><g:mismatchedArgTag foo="bar"/></g:around>')
