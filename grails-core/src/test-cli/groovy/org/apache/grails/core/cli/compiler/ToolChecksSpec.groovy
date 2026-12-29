@@ -115,6 +115,7 @@ class ImportTool implements ${APPLICATION} {
         'blank'               | "String description = '   '"                             || NO_DESCRIPTION
         'worked out'          | "String description = 'Imports ' + System.getenv('X')"  || NOT_CONSTANT
         'from a method'       | "String getDescription() { 'Imports ' + name }"         || NOT_CONSTANT
+        'null from a method'  | 'String getDescription() { null }'                       || NOT_CONSTANT
         'of two lines'        | "String description = 'Imports\\nthe data'"              || NOT_ONE_LINE
         'of 513 characters'   | "String description = '${'d' * 513}'"                    || NOT_ONE_LINE
     }
@@ -139,6 +140,7 @@ class ImportTool implements ${APPLICATION} {
         'hasOption(...)'                | "boolean handle() { println executionContext.commandLine.hasOption('force'); true }"
         'a closure'                     | 'boolean handle() { [1].each { println args }; true }'
         'a helper method'               | 'boolean handle() { check(); true }\nprivate void check() { assert !args.isEmpty() }'
+        'more than one of these'        | "boolean handle() { println args; println executionContext.commandLine.hasOption('force'); true }"
     }
 
     @Unroll
@@ -177,7 +179,7 @@ class ImportTool implements ${APPLICATION}, ${SUPPORT} {
     @Unroll
     def "a tool that reads what is typed with #how, and does not say so, is warned of"() {
         when:
-        ToolCompilation compiled = compile("class ImportTool implements ${STANDALONE} { String description = 'Imports'; " +
+        ToolCompilation compiled = compile("${imports}\nclass ImportTool implements ${STANDALONE} { String description = 'Imports'; " +
                 "boolean handle(${CONTEXT} context) { ${code}; true } }", 'src/standalone/groovy/example/ImportTool.groovy')
 
         then:
@@ -185,10 +187,31 @@ class ImportTool implements ${APPLICATION}, ${SUPPORT} {
         compiled.warnings == [READS_TYPED]
 
         where:
-        how                | code
-        'System.in'        | 'System.in.read()'
-        'a reader of it'   | 'new BufferedReader(new InputStreamReader(System.in)).readLine()'
-        'System.console()' | 'System.console()?.readLine()'
+        how                                               | imports                                  | code
+        'System.in'                                       | ''                                       | 'System.in.read()'
+        'a reader of it'                                  | ''                                       | 'new BufferedReader(new InputStreamReader(System.in)).readLine()'
+        'System.console()'                                | ''                                       | 'System.console()?.readLine()'
+        'System.in, more than once'                       | ''                                       | 'System.in.read(); System.in.read()'
+        'System.console() imported statically'            | 'import static java.lang.System.console' | 'console()?.readLine()'
+        'System.in and System.console() imported statically' | 'import static java.lang.System.console' | 'System.in.read(); console()?.readLine()'
+    }
+
+    @Unroll
+    def "a tool is not warned of reading what is typed when #why"() {
+        when:
+        ToolCompilation compiled = compile("${imports}\nclass ImportTool implements ${STANDALONE} { String description = 'Imports'; " +
+                "boolean handle(${CONTEXT} context) { ${code}; true } }", 'src/standalone/groovy/example/ImportTool.groovy')
+
+        then:
+        compiled.errors.isEmpty()
+        compiled.warnings.isEmpty()
+
+        where:
+        why                                                     | imports                                         | code
+        'it writes to System.out and System.err'                | ''                                              | "System.out.println('importing'); System.err.println('imported')"
+        'it reads a property of the system'                     | ''                                              | "println System.getProperty('user.home')"
+        'it calls another method of System imported statically' | 'import static java.lang.System.getenv'         | "println getenv('HOME')"
+        'it calls a method of another class imported statically' | 'import static java.util.Collections.emptyList' | 'println emptyList()'
     }
 
     @Unroll
@@ -207,20 +230,89 @@ class ImportTool implements ${APPLICATION}, ${SUPPORT} {
         'the property'                | 'boolean readsInput = true'                                       || true
         'a final property'            | 'final boolean readsInput = true'                                 || true
         'a constructor'               | 'ImportTool() { readsInput = true }'                              || true
+        'a constructor, through this' | 'ImportTool() { this.readsInput = true }'                         || true
         'the setter in a constructor' | 'ImportTool() { setReadsInput(true) }'                            || true
         'a method'                    | 'boolean isReadsInput() { true }'                                 || true
         'the property, false'         | 'boolean readsInput = false'                                      || false
+        'the property, which it only reads' | 'void report() { println readsInput }'                      || false
         'nothing'                     | ''                                                                || false
     }
 
-    def "a readsInput that cannot be read does not compile"() {
+    @Unroll
+    def "a final readsInput of a tool that extends the class with the property is #how"() {
         when:
-        ToolCompilation compiled = compile("class ImportTool implements ${APPLICATION} { String description = 'Imports'\n" +
-                "boolean readsInput = Boolean.getBoolean('import.asks')\nboolean handle(${CONTEXT} context) { true } }")
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, "abstract class BaseTool implements ${APPLICATION} { }\n" +
+                "class ImportTool extends BaseTool { String description = 'Imports'\n${members}\n" +
+                "boolean handle(${CONTEXT} context) { System.in.read(); true } }", [], WarningMessage.LIKELY_ERRORS, Phases.ALL)
+
+        then: 'it is written, and keeps the tool from being warned of reading what is typed'
+        compiled.errors.isEmpty()
+        compiled.warnings.isEmpty()
+        compiled.descriptor('example.ImportTool').readsInput == true
+
+        and: 'it is what the tool says when it is made'
+        new URLClassLoader([compiled.classes.toURI().toURL()] as URL[], ToolChecksSpec.classLoader).withCloseable { URLClassLoader loader ->
+            loader.loadClass('example.ImportTool').getDeclaredConstructor().newInstance().readsInput
+        }
+
+        where:
+        how                                 | members
+        'what it is declared with'          | 'final boolean readsInput = true'
+        'what its constructor sets it to'   | 'final boolean readsInput\nImportTool() { readsInput = true }'
+    }
+
+    @Unroll
+    def "a readsInput that #how does not compile"() {
+        when:
+        ToolCompilation compiled = compile("${others}\nclass ImportTool implements ${APPLICATION}${traits} { String description = 'Imports'\n" +
+                "${members}\nboolean handle(${CONTEXT} context) { true } }")
 
         then:
         compiled.errors == [READS_INPUT_NOT_READ]
         !compiled.descriptorFile('example.ImportTool').exists()
+
+        where:
+        how                                                  | others                                       | traits    | members
+        'is worked out'                                      | ''                                           | ''        | "boolean readsInput = Boolean.getBoolean('import.asks')"
+        'is a final property that is worked out'             | ''                                           | ''        | "final boolean readsInput = Boolean.getBoolean('import.asks')"
+        'is what a method works out'                         | ''                                           | ''        | "boolean isReadsInput() { Boolean.getBoolean('import.asks') }"
+        'is said by getReadsInput, which it is not read with' | ''                                          | ''        | 'boolean getReadsInput() { true }'
+        'is the property of another trait'                   | 'trait Asking { boolean readsInput = true }' | ', Asking' | ''
+    }
+
+    def "a tool that extends a class compiled before, and sets readsInput, does not compile, as what that class makes of it is not known"() {
+        given: 'the class it extends, compiled on its own'
+        ToolCompilation base = ToolCompilation.compile(dir, 'src/cli/groovy/example/BaseTool.groovy',
+                "abstract class BaseTool implements ${APPLICATION} { }", [], WarningMessage.LIKELY_ERRORS, Phases.ALL)
+
+        when: 'the tool sets readsInput'
+        ToolCompilation setting = ToolCompilation.compile(new File(dir, 'setting'), CLI, "class ImportTool extends BaseTool {\n" +
+                "String description = 'Imports'\nboolean startsApplication = true\nImportTool() { readsInput = true }\n" +
+                "boolean handle(${CONTEXT} context) { true }\n}", [base.classes])
+
+        then:
+        base.errors.isEmpty()
+        setting.errors == [READS_INPUT_NOT_READ]
+
+        when: 'the tool does not name it'
+        ToolCompilation silent = ToolCompilation.compile(new File(dir, 'silent'), CLI, "class ImportTool extends BaseTool {\n" +
+                "String description = 'Imports'\nboolean startsApplication = true\nboolean handle(${CONTEXT} context) { true }\n}", [base.classes])
+
+        then: 'it does not read what is typed'
+        silent.errors.isEmpty()
+        !silent.descriptor('example.ImportTool').containsKey('readsInput')
+    }
+
+    def "the classes a tool extends are read with it, also where they leave a method for the tool to write"() {
+        when:
+        ToolCompilation compiled = compile("abstract class BaseTool implements ${APPLICATION} {\nBaseTool() { readsInput = true }\n" +
+                "abstract String answer()\nboolean handle(${CONTEXT} context) { println answer(); true }\n}\n" +
+                "class ImportTool extends BaseTool {\nString description = 'Imports'\nString answer() { new Scanner(System.in).nextLine() }\n}")
+
+        then: 'what the class it extends sets is what the tool does, so reading what is typed is not warned of'
+        compiled.errors.isEmpty()
+        compiled.warnings.isEmpty()
+        compiled.descriptor('example.ImportTool').readsInput == true
     }
 
     def "a tool that sets its properties by names it works out compiles as it did: it does not read what is typed"() {

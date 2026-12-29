@@ -268,6 +268,25 @@ class ToolDescriptorWriterSpec extends Specification {
         'a class without a name of its own'          | 'Holder'       | 'example.Holder$1'  | "class Holder { def command = new ${CONTRACT}() { ${HANDLE} } }"
     }
 
+    @Unroll
+    def "a command declared in another class is described by the name #how, which it runs under"() {
+        when:
+        compile('Holder', "class Holder { static class GreetCommand implements ${CONTRACT} { ${members} ${HANDLE} } }", Phases.ALL)
+
+        then:
+        descriptor('example.Holder$GreetCommand') == [format: 1, class: 'example.Holder$GreetCommand', name: name, description: name,
+                                                      target: 'application', startsApplication: true]
+        registered() == ['example.Holder$GreetCommand']
+
+        and: 'it is the name the command has when it is made'
+        made('example.Holder$GreetCommand').name == name
+
+        where:
+        how                                 | members                  || name
+        'the names of the two classes give' | ''                       || 'holder-greet'
+        'it gives itself'                   | "String name = 'greet';" || 'greet'
+    }
+
     def "a final property is what it starts as, whatever else the class has"() {
         when:
         compile('GreetCommand', "class GreetCommand implements ${CONTRACT} { final String name = 'say-hello'; GreetCommand() { println 'made' }; ${HANDLE} }")
@@ -366,6 +385,8 @@ class ToolDescriptorWriterSpec extends Specification {
         where                                                   | source
         'with the property'                                     | "class TailCommand implements ${APPLICATION} { boolean startsApplication = false; String description = 'Follows a file'; ${HANDLE} }"
         'with the property declared without a value'           | "class TailCommand implements ${APPLICATION} { boolean startsApplication; String description = 'Follows a file'; ${HANDLE} }"
+        'with a final property, over a class it extends'        | "abstract class FileCommand implements ${APPLICATION} { }\nclass TailCommand extends FileCommand { final boolean startsApplication = false; String description = 'Follows a file'; ${HANDLE} }"
+        'with a final property its constructor sets'            | "abstract class FileCommand implements ${APPLICATION} { }\nclass TailCommand extends FileCommand { final boolean startsApplication; String description = 'Follows a file'; TailCommand() { startsApplication = false }; ${HANDLE} }"
         'with the property, as a tool with the helpers'         | "class TailCommand implements ${APPLICATION}, ${SUPPORT} { boolean startsApplication = false; String description = 'Follows a file'; boolean handle() { true } }"
         'with the property of a class it extends'               | "abstract class FileCommand implements ${APPLICATION} { boolean startsApplication = false; String description = 'Follows a file' }\nclass TailCommand extends FileCommand { ${HANDLE} }"
         'with the property, beside a trait that has fields'     | "trait Skipping { boolean skipBootstrap = true; List<String> words = ['a']; String other = System.getProperty('tail.other') }\nclass TailCommand implements ${APPLICATION}, Skipping { boolean startsApplication = false; String description = 'Follows a file'; ${HANDLE} }"
@@ -414,6 +435,7 @@ class ToolDescriptorWriterSpec extends Specification {
         where:
         how                                                           | others                                              | traits     | members
         'is worked out'                                               | ''                                                  | ''         | "boolean startsApplication = Boolean.getBoolean('tail.app')"
+        'is a final property that is worked out'                      | ''                                                  | ''         | "final boolean startsApplication = Boolean.getBoolean('tail.app')"
         'is set when a condition holds'                               | ''                                                  | ''         | "TailCommand() { if (System.getProperty('tail.app')) { startsApplication = false } }"
         'is set to two values by two constructors'                    | ''                                                  | ''         | 'TailCommand() { startsApplication = false }\nTailCommand(int times) { startsApplication = true }'
         'is set by one constructor and not by another'                | ''                                                  | ''         | 'TailCommand() { startsApplication = false }\nTailCommand(int times) { }'
