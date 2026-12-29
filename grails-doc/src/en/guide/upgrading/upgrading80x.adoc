@@ -5831,3 +5831,7 @@ As of Grails 8.0.3 the `totalCount` is the number of groups. The database counts
 * Code that builds a page navigation from the `totalCount` needs no change: it now matches the pages of the grouped list.
 
 No compatibility setting is needed: the earlier total did not match the list that it came with, so no application could use it to page through the groups.
+
+==== Parenthesized HQL projections
+
+With Hibernate 7, `executeQuery` now reads the result type from the first parenthesized query, including after a comment or a `with` clause. For example, `(select b.title from Book b)` returns the titles instead of failing with a result type mismatch. The complete query, including any set operations and limit, still runs. No setting is needed to enable this correction.

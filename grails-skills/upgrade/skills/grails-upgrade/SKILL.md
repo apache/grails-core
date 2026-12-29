@@ -2125,6 +2125,10 @@ With Hibernate 5, `deleteAll()` and `updateAll(Map)` on a where query or a detac
 - Code that used `totalCount` as the number of rows counts them with a criteria that has no group projection (`Order.createCriteria().count { ... }`) or with `Order.count()`. A page navigation built on `totalCount` needs no change.
 - No setting is needed: the earlier total did not match the list it came with, so it could not be used to page through the groups.
 
+## Parenthesized HQL projections
+
+- For Hibernate 7, check any workaround for a result type mismatch on a parenthesized HQL projection. `executeQuery` now infers the result from the first group, including after comments and `with` definitions.
+
 # After the Upgrade
 
 ## Verification Checklist
