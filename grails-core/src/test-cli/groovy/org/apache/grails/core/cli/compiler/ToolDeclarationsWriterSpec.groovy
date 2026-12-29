@@ -18,8 +18,14 @@
  */
 package org.apache.grails.core.cli.compiler
 
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.Phases
+import org.codehaus.groovy.control.messages.Message
+import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import org.codehaus.groovy.control.messages.WarningMessage
+import org.codehaus.groovy.syntax.SyntaxException
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -164,6 +170,15 @@ class AuditReportTool implements org.apache.grails.core.cli.ApplicationTool, org
         'a constant of the enum'               | "@ToolOption(names = ['--value']) Kind value = Kind.LARGE"                  || 'LARGE'
         'a value that is worked out'           | "@ToolOption(names = ['--value']) String value = System.getProperty('x')"   || null
         'nothing'                              | "@ToolOption(names = ['--value']) String value"                             || null
+        'a long number the field starts with'  | "@ToolOption(names = ['--value']) long value = 3L"                          || '3'
+        'a negative number in brackets'        | "@ToolOption(names = ['--value']) int value = -(3)"                         || '-3'
+        'a negative long number in brackets'   | "@ToolOption(names = ['--value']) long value = -(3L)"                       || '-3'
+        'the negative of what is worked out'   | "@ToolOption(names = ['--value']) int value = -Integer.getInteger('x', 3)" || null
+        'null'                                 | "@ToolOption(names = ['--value']) String value = null"                     || null
+        'a constant of another class'          | "@ToolOption(names = ['--value']) String value = File.separator"           || null
+        'a constant of the enum another class holds' | "static class Defaults { static final Kind KIND = Kind.LARGE }\n@ToolOption(names = ['--value']) Kind value = Defaults.KIND" || null
+        'a field of the enum that is none of its constants' | "enum Size { SMALL, LARGE; static final Size USUAL = LARGE }\n@ToolOption(names = ['--value']) Size value = Size.USUAL" || null
+        'another property of the tool'         | "Kind usual = Kind.SMALL\n@ToolOption(names = ['--value']) Kind value = this.usual" || null
     }
 
     def "options and parameters on the class are those the tool reads itself, and a Groovy collector of them is a set several tools share"() {
@@ -379,6 +394,152 @@ class ReportTool extends BaseTool {
         'a whole number on the class by default' | "@ToolOption(names = ['--count'], arity = '1', type = 'integer', defaultValue = 'many')" | ''                                                                           || '@ToolOption --count on the class ReportTool has a default that is not a whole number.'
         'a parameter on the class of a switch' | "@ToolParameter(index = 0, label = 'A', arity = '1', type = 'boolean')" | ''                                                                                              || 'The 1st @ToolParameter on the class ReportTool has a type that is neither string nor integer.'
         'choices of a parameter of a number'   | "@ToolParameter(index = 0, label = 'A', arity = '1', type = 'integer', choices = ['one'])" | ''                                                                          || 'The 1st @ToolParameter on the class ReportTool has choices and takes no text.'
+        'a description that is worked out'     | ''                                                          | "@ToolOption(names = ['--since'], description = System.getProperty('since')) String since"               || '@ToolOption on ReportTool.since has a description that is not a constant: it is read without running the tool.'
+        'a name that is worked out'            | ''                                                          | "@ToolOption(names = ['--since', '-' + System.getProperty('short')]) String since"                        || '@ToolOption on ReportTool.since has a names that is not a constant: it is read without running the tool.'
+        'an option without names'              | ''                                                          | '@ToolOption String since'                                                                               || '@ToolOption on ReportTool.since has no names.'
+        'a label that is worked out'           | ''                                                          | "@ToolParameter(index = 0, label = System.getProperty('label')) String a"                                || '@ToolParameter on ReportTool.a has a label that is not a constant: it is read without running the tool.'
+        'an index that is worked out'          | ''                                                          | "@ToolParameter(index = Integer.getInteger('index'), label = 'A') String a"                              || '@ToolParameter on ReportTool.a has an index that is not a whole number from 0.'
+        'an arity on a field of a parameter'   | ''                                                          | "@ToolParameter(index = 0, label = 'A', arity = '1') String a"                                           || '@ToolParameter on ReportTool.a gives an arity, which on a field the type of the field says: leave it out.'
+        'a list of anything'                   | ''                                                          | "@ToolOption(names = ['--value']) List<?> values"                                                        || '@ToolOption on ReportTool.values is on a field of the type java.util.List<?>, which no option takes: String, boolean, Boolean, int, Integer, long, Long, an enum or List<String>.'
+        'a list of no type'                    | ''                                                          | "@ToolParameter(index = 0, label = 'A') List values"                                                     || '@ToolParameter on ReportTool.values is on a field of the type java.util.List, which no parameter takes: String, int, Integer, long, Long, an enum or List<String>.'
+        'a description on the class worked out' | "@ToolOption(names = ['--since'], arity = '1', description = System.getProperty('since'))" | ''                                     || '@ToolOption --since on the class ReportTool has a description that is not a constant: it is read without running the tool.'
+        'a name on the class worked out'       | "@ToolOption(names = ['--since', '-' + System.getProperty('short')], arity = '1')" | ''                                            || 'The 1st @ToolOption on the class ReportTool has a names that is not a constant: it is read without running the tool.'
+        'an option on the class, no long name' | "@ToolOption(names = ['-f'], arity = '0')"                  | ''                                                                                                       || 'The 1st @ToolOption on the class ReportTool has no long name, as --since.'
+        'an option on the class without names' | "@ToolOption(arity = '0')"                                  | ''                                                                                                       || 'The 1st @ToolOption on the class ReportTool has no names.'
+        'a parameter on the class worked out'  | "@ToolParameter(index = 0, label = 'A', arity = '1', description = System.getProperty('a'))" | ''                                  || 'The 1st @ToolParameter on the class ReportTool has a description that is not a constant: it is read without running the tool.'
+        'a hint that is worked out'            | "@ToolHints(readOnlyHint = Boolean.getBoolean('read.only'))" | ''                                                                                                      || '@ToolHints on the class ReportTool has a readOnlyHint that is not the constant true or false.'
+    }
+
+    @Unroll
+    def "a declaration on the class that no long name shows is named by its place among those of its kind: the #ordinal"() {
+        given: 'parameters on the class, the last of which gives no arity'
+        String onClass = (0..<place - 1).collect { "@ToolParameter(index = ${it}, label = 'P${it}', arity = '1')" }.join('\n') +
+                "\n@ToolParameter(index = ${place - 1}, label = 'LAST')"
+
+        when:
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, tool(onClass, ''))
+
+        then:
+        compiled.errors == [("The ${ordinal} @ToolParameter on the class ReportTool gives no arity, which a parameter on the class has to: " +
+                                     "'1' for one value, '1..*' for the rest.").toString()]
+
+        where:
+        place || ordinal
+        2     || '2nd'
+        3     || '3rd'
+        4     || '4th'
+        11    || '11th'
+        12    || '12th'
+        13    || '13th'
+        21    || '21st'
+        22    || '22nd'
+        23    || '23rd'
+    }
+
+    def "a name, a choice or a declaration of a container that is given alone needs no brackets"() {
+        when:
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, IMPORTS + """
+@ToolOptions(@ToolOption(names = '--force', arity = '0'))
+@ToolParameter(index = 0, label = 'ACTION', arity = '1', choices = 'generate')
+class ReportTool implements ${APPLICATION} {
+    String description = 'Reports'
+    @ToolOption(names = '--views', choices = 'gsp') String views
+    ${HANDLE}
+}
+""")
+
+        then:
+        compiled.errors.isEmpty()
+        Map described = compiled.descriptor('example.ReportTool')
+        described.options == [[names: ['--force'], arity: '0', type: 'boolean'],
+                              [names: ['--views'], arity: '1', type: 'string', label: 'VIEWS', choices: ['gsp']]]
+        described.parameters == [[label: 'ACTION', arity: '1', type: 'string', choices: ['generate']]]
+    }
+
+    def "a label or a description that is empty is none, and an option that takes a value then has the label of its long name"() {
+        when:
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, tool("@ToolOption(names = ['--force'], arity = '0', label = '', description = '')",
+                "@ToolOption(names = ['-s', '--since'], label = '', description = '') String since"))
+
+        then:
+        compiled.errors.isEmpty()
+        compiled.descriptor('example.ReportTool').options == [[names: ['--force'], arity: '0', type: 'boolean'],
+                                                              [names: ['-s', '--since'], arity: '1', type: 'string', label: 'SINCE']]
+    }
+
+    @Unroll
+    def "a parameter on the class that can be left out says so with its arity or with required = false: arity #arity, required #required"() {
+        when:
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, tool("@ToolParameter(index = 0, label = 'FILES', arity = '${arity}', required = ${required})", ''))
+
+        then:
+        compiled.errors.isEmpty()
+        compiled.descriptor('example.ReportTool').parameters == [declared]
+
+        where:
+        arity  | required || declared
+        '1'    | true     || [label: 'FILES', arity: '1', type: 'string']
+        '1'    | false    || [label: 'FILES', arity: '0..1', type: 'string']
+        '1..*' | true     || [label: 'FILES', arity: '1..*', type: 'string', repeatable: true]
+        '1..*' | false    || [label: 'FILES', arity: '0..*', type: 'string', repeatable: true]
+        '0..1' | false    || [label: 'FILES', arity: '0..1', type: 'string']
+        '0..*' | false    || [label: 'FILES', arity: '0..*', type: 'string', repeatable: true]
+    }
+
+    @Unroll
+    def "a container that Groovy refuses is refused by Groovy alone: #how"() {
+        when:
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, tool(onClass, ''), [], WarningMessage.LIKELY_ERRORS, Phases.ALL)
+
+        then:
+        compiled.errors*.trim() == [message]
+
+        where:
+        how                       | onClass                     || message
+        'it holds nothing'        | '@ToolOptions'              || "No explicit/default value found for annotation attribute 'value' in @org.apache.grails.core.cli.ToolOptions"
+        'it holds no declaration' | "@ToolOptions(['--force'])" || "Expected annotation of type 'org.apache.grails.core.cli.ToolOption' for attribute value in @org.apache.grails.core.cli.ToolOptions"
+    }
+
+    def "an option on a list of what a type parameter of a class stands for does not compile, as the field is a list of anything"() {
+        when:
+        ToolCompilation compiled = ToolCompilation.compile(dir, CLI, IMPORTS + """
+abstract class ListingTool<T> implements ${APPLICATION} {
+    @ToolOption(names = ['--values']) List<T> values
+}
+class ReportTool extends ListingTool<String> {
+    String description = 'Reports'
+    ${HANDLE}
+}
+""")
+
+        then:
+        compiled.errors == ['@ToolOption on ListingTool.values is on a field of the type java.util.List<java.lang.Object>, which no option takes: ' +
+                                    'String, boolean, Boolean, int, Integer, long, Long, an enum or List<String>.']
+        !compiled.descriptorFile('example.ReportTool').exists()
+    }
+
+    def "a declaration of a class compiled before that breaks a rule is an error at the tool that extends it, as the class has no source to point at"() {
+        given: 'a class compiled on its own, as in a jar, which is not a tool and is not held to the rules itself'
+        ToolCompilation base = ToolCompilation.compile(dir, 'src/cli/groovy/example/BaseTool.groovy', IMPORTS + """
+abstract class BaseTool implements ${APPLICATION} {
+    @ToolOption(names = ['since']) String since
+}
+""", [], WarningMessage.LIKELY_ERRORS, Phases.ALL)
+
+        when:
+        List<String> errors = errorsWhere(new File(dir, 'other'), CLI, """
+
+class ReportTool extends BaseTool {
+    String description = 'Reports'
+    boolean startsApplication = true
+    ${HANDLE}
+}
+""", [base.classes])
+
+        then:
+        base.errors.isEmpty()
+        errors == ['4: @ToolOption on BaseTool.since has a name that is neither a long name (two hyphens, a lower-case letter, then letters, digits and ' +
+                           'single hyphens, at most 32 characters, as --since) nor a short name (a hyphen and one letter, as -s).']
     }
 
     def "declarations that do not fit in a descriptor do not compile"() {
@@ -434,5 +595,27 @@ class ReportTool implements ${STANDALONE}, ${SUPPORT} {
 
     private static String tool(String onClass, String members) {
         IMPORTS + "${onClass}\nclass ReportTool implements ${APPLICATION} {\nString description = 'Reports'\n${members}\n${HANDLE}\n}\n"
+    }
+
+    // the errors compiling the source, in the package example, gives, each after the line of the source it is at
+    private static List<String> errorsWhere(File directory, String path, String source, List<File> classpath) {
+        File sourceFile = new File(directory, path)
+        sourceFile.parentFile.mkdirs()
+        sourceFile.text = "package example\n${source}"
+        CompilationUnit unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: new File(directory, 'build/classes'),
+                classpathList: classpath*.absolutePath, disabledGlobalASTTransformations: [
+                'org.grails.compiler.injection.GlobalGrailsClassInjectorTransformation',
+                'org.grails.compiler.injection.GlobalImportTransformation',
+        ] as Set))
+        unit.addSource(sourceFile)
+        try {
+            unit.compile(Phases.CANONICALIZATION)
+            return []
+        } catch (MultipleCompilationErrorsException e) {
+            return e.errorCollector.errors.collect { Message message ->
+                SyntaxException cause = ((SyntaxErrorMessage) message).cause
+                "${cause.line}: ${cause.originalMessage}".toString()
+            }
+        }
     }
 }
