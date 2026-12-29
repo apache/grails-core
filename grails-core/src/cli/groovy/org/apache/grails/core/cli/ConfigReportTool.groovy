@@ -235,16 +235,17 @@ class ConfigReportTool implements ApplicationTool {
             URL resource = resources.nextElement()
             boolean pluginMetadata = pluginRoots.contains(resourceRoot(resource, METADATA_RESOURCE))
             InputStream stream = resource.openStream()
-            Map<String, Object> jsonData
+            Object parsed
             try {
-                jsonData = (Map<String, Object>) slurper.parse(stream)
+                parsed = slurper.parse(stream)
             }
             finally {
                 stream.close()
             }
-            if (!(jsonData instanceof Map)) {
+            if (!(parsed instanceof Map)) {
                 continue
             }
+            Map<String, Object> jsonData = (Map<String, Object>) parsed
             groupDescriptions.putAll(loadGroupDescriptions(jsonData.get('groups')))
             Object propertiesObject = jsonData.get('properties')
             if (!(propertiesObject instanceof List)) {

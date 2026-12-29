@@ -22,10 +22,12 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.MutablePropertySources
+import org.springframework.core.env.PropertySource
 
 import org.grails.build.parsing.CommandLine
 import spock.lang.Specification
 import spock.lang.TempDir
+import spock.lang.Unroll
 
 class ConfigReportToolSpec extends Specification {
 
@@ -186,6 +188,23 @@ class ConfigReportToolSpec extends Specification {
         then: 'the good property is collected and the bad one is skipped'
         result['app.good'] == 'value'
         !result.containsKey('app.bad')
+    }
+
+    def "collectProperties reads only the property sources that can list their properties"() {
+        given: 'a source that resolves a property it cannot list, and one that lists its properties'
+        propertySources.addFirst(new PropertySource<Object>('computed', new Object()) {
+
+            @Override
+            Object getProperty(String name) {
+                name == 'app.computed' ? 'computed' : null
+            }
+        })
+        propertySources.addLast(new MapPropertySource('listed', ['app.listed': 'listed']))
+        environment.getProperty('app.listed') >> 'listed'
+        environment.getProperty('app.computed') >> 'computed'
+
+        expect:
+        command.collectProperties(environment) == ['app.listed': 'listed']
     }
 
     def "writeReport uses 3-column format with metadata categories"() {
@@ -364,6 +383,122 @@ class ConfigReportToolSpec extends Specification {
         else {
             clearEnvVar(envKey)
         }
+    }
+
+    def "writeReport writes the Other Properties and then the Environment Properties, a line apart"() {
+        given: 'a property the metadata does not know, and one that an environment variable of every process, PATH, sets'
+        Map<String, String> runtimeProperties = new TreeMap<String, String>(['custom.app.setting': 'myvalue', 'path': '/usr/bin'])
+        File reportFile = new File(tempDir, 'sections-report.adoc')
+
+        when:
+        command.writeReport(runtimeProperties, reportFile)
+        List<String> lines = reportFile.readLines('UTF-8')
+
+        then:
+        System.getenv().keySet().any { String variable -> variable.equalsIgnoreCase('PATH') }
+        lines.subList(lines.indexOf('== Other Properties'), lines.size()) == [
+                '== Other Properties', '', '[cols="2,3", options="header"]', '|===', '| Property | Default', '',
+                '| `custom.app.setting`', '| `myvalue`', '', '|===',
+                '',
+                '== Environment Properties', '', '[cols="2,3", options="header"]', '|===', '| Property | Default', '',
+                '| `path`', '| `/usr/bin`', '', '|===']
+    }
+
+    @Unroll
+    def "loadPropertyMetadata leaves out #what, and reads the rest"() {
+        given:
+        Map<String, String> files = ['META-INF/spring-configuration-metadata.json': metadata]
+        if (plugin) {
+            files.put('META-INF/grails-plugin.xml', '<plugin name="acme"/>')
+        }
+        URLClassLoader classLoader = new URLClassLoader([classpathRoot('metadata', files).toURI().toURL()] as URL[], (ClassLoader) null)
+
+        when:
+        ConfigReportTool.MetadataResult metadataResult = command.loadPropertyMetadata(classLoader)
+
+        then:
+        metadataResult.properties.collect { ConfigReportTool.ConfigPropertyMetadata property -> [property.name, property.group] } == properties
+        metadataResult.groupDescriptions == groups
+
+        cleanup:
+        classLoader?.close()
+
+        where:
+        what                                                                    | plugin | metadata                                                                                                                                       || properties                                                                                  | groups
+        'a document that is not an object'                                      | false  | '[{"name": "grails.a"}]'                                                                                                                       || []                                                                                          | [:]
+        'properties that are not a list'                                        | false  | '{"groups": [{"name": "grails", "description": "Core"}], "properties": {"name": "grails.a"}}'                                                 || []                                                                                          | [grails: 'Core']
+        'a property that is not an object, or has no name that is text'         | false  | '{"properties": ["grails.a", {"name": 1}, {"description": "No name"}, {"name": "grails.b"}]}'                                                  || [['grails.b', 'grails']]                                                                    | [:]
+        'a group that is not an object, or has no name or description of text'  | false  | '{"groups": ["grails", {"name": 1, "description": "One"}, {"name": "grails"}, {"name": "dataSource", "description": "Data Source"}], ' +
+                                                                                           '"properties": [{"name": "dataSource.url"}, {"name": "grails.c"}]}'                                                                         || [['dataSource.url', 'dataSource'], ['grails.c', 'grails']]                                  | [dataSource: 'Data Source']
+        'the properties of a library outside the namespaces of Grails'          | false  | '{"properties": [{"name": "server.port"}, {"name": "hibernate.cache.use_query_cache"}, {"name": "dataSource.pooled"}, {"name": "grails.d"}]}' || [['dataSource.pooled', 'dataSource'], ['grails.d', 'grails'], ['hibernate.cache.use_query_cache', 'hibernate.cache']] | [:]
+        'nothing of a plugin, a property without a dot too'                     | true   | '{"properties": [{"name": "acme"}, {"name": "acme.enabled", "group": "switches"}]}'                                                          || [['acme', 'acme'], ['acme.enabled', 'switches']]                                            | [:]
+    }
+
+    def "loadPropertyMetadata gives a property the description and the type of text when its metadata has none of them"() {
+        given:
+        URLClassLoader classLoader = new URLClassLoader([classpathRoot('metadata', ['META-INF/spring-configuration-metadata.json': '''{
+                "properties": [
+                    {"name": "grails.plain"},
+                    {"name": "grails.odd", "description": 1, "type": ["java.lang.Integer"], "defaultValue": [1, 2]},
+                    {"name": "grails.full", "description": "Full.", "type": "java.lang.Integer", "defaultValue": 3}
+                ]
+            }''']).toURI().toURL()] as URL[], (ClassLoader) null)
+
+        when:
+        List<ConfigReportTool.ConfigPropertyMetadata> properties = command.loadPropertyMetadata(classLoader).properties
+
+        then:
+        properties.collect { ConfigReportTool.ConfigPropertyMetadata property -> [property.name, property.type, property.description, property.defaultValue] } == [
+                ['grails.full', 'java.lang.Integer', 'Full.', 3],
+                ['grails.odd', 'java.lang.String', '', [1, 2]],
+                ['grails.plain', 'java.lang.String', '', null]]
+
+        cleanup:
+        classLoader?.close()
+    }
+
+    @Unroll
+    def "the group of #name, among the groups #groups, is #group"() {
+        expect:
+        command.resolveGroup(name, groups as Set<String>) == group
+
+        where:
+        name                            | groups                                       || group
+        'grails.views.gsp.encoding'     | ['grails', 'grails.views', 'grails.views.gsp'] || 'grails.views.gsp'
+        'grails.views'                  | ['grails', 'grails.views']                   || 'grails.views'
+        'grails.codegen.defaultPackage' | ['grails.views']                             || 'grails.codegen'
+        'grails.codegen.defaultPackage' | []                                           || 'grails.codegen'
+        'grails.codegen.defaultPackage' | null                                         || 'grails.codegen'
+        'acme'                          | null                                         || 'acme'
+        '.acme'                         | []                                           || '.acme'
+    }
+
+    @Unroll
+    def "a default of the metadata that is #what is shown as #shown"() {
+        expect:
+        command.formatDefaultValue(defaultValue) == shown
+
+        where:
+        what                    | defaultValue   || shown
+        'missing'               | null           || ''
+        'a list'                | ['a', 1]       || '["a", "1"]'
+        'a list with a null'    | ['a', null]    || '["a", "null"]'
+        'an empty map'          | [:]            || '{}'
+        'a map'                 | [a: 1, b: 'x'] || '[a:1, b:x]'
+        'a number'              | 5              || '5'
+        'a boolean'             | false          || 'false'
+    }
+
+    @Unroll
+    def "the root of #resource is #root"() {
+        expect:
+        command.resourceRoot(URI.create(resource).toURL(), ConfigReportTool.PLUGIN_DESCRIPTOR_RESOURCE) == root
+
+        where:
+        resource                                                          || root
+        'jar:file:/libs/acme.jar!/META-INF/grails-plugin.xml'             || 'jar:file:/libs/acme.jar!/'
+        'file:/acme/build/classes/groovy/main/META-INF/grails-plugin.xml' || 'file:/acme/build/classes/groovy/main/'
+        'file:/acme/plugin.xml'                                           || 'file:/acme/plugin.xml'
     }
 
     def "loadPropertyMetadata returns properties from classpath JSON metadata"() {
