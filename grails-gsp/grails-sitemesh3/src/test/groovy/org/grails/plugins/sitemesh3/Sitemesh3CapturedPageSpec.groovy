@@ -57,6 +57,56 @@ class Sitemesh3CapturedPageSpec extends Specification {
         headOf(page) == '<title-x>tools</title-x><meta charset="UTF-8">'
     }
 
+    void 'the inner title stays separate from its wrapper and the remaining head'() {
+        given:
+        def page = new Sitemesh3CapturedPage()
+        def wrapper = bufferOf('<title lang="en">Title</title>')
+        page.captureTitle(bufferOf('Title'))
+        page.setTitleBuffer(wrapper)
+        page.setHeadBuffer(bufferOf('<link><title lang="en">Title</title>'))
+
+        expect:
+        page.titleBuffer.is(wrapper)
+        page.extractedProperties.getChild('title').value == 'Title'
+        headOf(page) == '<link>'
+    }
+
+    void 'only reuse a nested layout when it accounts for the whole output'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('one'))
+        nested.setRenderedContent('\n<body>one</body>')
+        parent.rememberLayout(nested)
+
+        expect:
+        !parent.used
+        parent.captureFor(bufferOf(output)) == (matches ? nested : null)
+
+        where:
+        output                                  | matches
+        '\n<body>one</body>'                    | true
+        '  \n<body>one</body>\r\n'              | true
+        '\n<body>two</body>'                    | false
+        '\n<body>one</body><body>two</body>'    | false
+        'before\n<body>one</body>'              | false
+        ''                                      | false
+    }
+
+    void 'outer captures take precedence over an embedded layout'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('inner'))
+        nested.setRenderedContent('<body>inner</body>')
+        parent.rememberLayout(nested)
+        parent.setBodyBuffer(bufferOf('outer'))
+
+        expect:
+        parent.captureFor('<body>inner</body>').is(parent)
+        parent.extractedProperties.getChild('body').value == 'outer'
+    }
+
     private Sitemesh3CapturedPage pageWithHead(String head) {
         Sitemesh3CapturedPage page = new Sitemesh3CapturedPage()
         page.setHeadBuffer(bufferOf(head))

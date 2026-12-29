@@ -18,13 +18,12 @@
  */
 package org.grails.plugins.sitemesh3
 
-import groovy.transform.CompileStatic
-
 import jakarta.servlet.http.HttpServletRequest
 
 import org.springframework.beans.factory.annotation.Autowired
 
 import grails.artefact.TagLibrary
+import grails.compiler.GrailsCompileStatic
 import grails.gsp.TagLib
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.GrailsPrintWriter
@@ -43,7 +42,7 @@ import org.grails.gsp.compiler.GrailsLayoutPreprocessor
  * {@code <head>}, {@code <body>}, etc. to {@code <grailsLayout:capture*>}
  * tags.</p>
  */
-@CompileStatic
+@GrailsCompileStatic
 @TagLib
 class Sitemesh3LayoutTagLib implements TagLibrary {
 
@@ -115,6 +114,10 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
         }
         if (!(content instanceof StreamCharBuffer)) {
             FastStringWriter stringWriter = new FastStringWriter()
+            // A literal tag body can stay in its original String chunk.
+            if (content instanceof String) {
+                stringWriter.buffer.setSubStringChunkMinSize(0)
+            }
             stringWriter.print(content)
             StreamCharBuffer newbuffer = stringWriter.buffer
             newbuffer.setPreferSubChunkWhenWritingToOtherBuffer(true)
@@ -177,8 +180,7 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
         Sitemesh3CapturedPage page = findCapturedPage(request)
         Object content = captureTagContent(out, 'title', attrs, body)
         if (page != null && content != null) {
-            page.addProperty('title', content.toString())
-            page.setTitleCaptured(true)
+            page.captureTitle(content instanceof StreamCharBuffer ? (StreamCharBuffer) content : content.toString())
         }
     }
 

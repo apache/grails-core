@@ -52,6 +52,7 @@ public class Sitemesh3CapturedPage implements Content {
     private StreamCharBuffer headBuffer;
     private StreamCharBuffer bodyBuffer;
     private StreamCharBuffer titleBuffer;
+    private CharSequence titleContent;
     private StreamCharBuffer pageBuffer;
     private CharSequence renderedContent;
 
@@ -66,6 +67,56 @@ public class Sitemesh3CapturedPage implements Content {
     private volatile boolean titleCaptured;
     private volatile boolean propertiesMaterialized;
 
+    // An applyLayout can be the entire view, or just one fragment in it.
+    // Keep its capture separate until the enclosing render has finished.
+    private Sitemesh3CapturedPage nestedLayout;
+
+    public void rememberLayout(Sitemesh3CapturedPage layout) {
+        if (!used && layout.bodyBuffer != null && layout.renderedContent != null) {
+            nestedLayout = layout;
+        }
+    }
+
+    public Sitemesh3CapturedPage captureFor(CharSequence output) {
+        if (used) {
+            return this;
+        }
+        if (nestedLayout == null) {
+            return null;
+        }
+        // Only whitespace introduced by the enclosing GSP may surround the
+        // layout. Siblings, wrappers and transformed output need parsing.
+        CharSequence layout = nestedLayout.renderedContent;
+        int length = output.length();
+        int extra = length - layout.length();
+        if (extra < 0) {
+            return null;
+        }
+        int start = skipWhitespace(output) - skipWhitespace(layout);
+        if (start < 0 || start > extra) {
+            return null;
+        }
+        for (int i = 0; i < layout.length(); i++) {
+            if (output.charAt(start + i) != layout.charAt(i)) {
+                return null;
+            }
+        }
+        for (int i = start + layout.length(); i < length; i++) {
+            if (!Character.isWhitespace(output.charAt(i))) {
+                return null;
+            }
+        }
+        return nestedLayout;
+    }
+
+    private static int skipWhitespace(CharSequence text) {
+        int index = 0;
+        while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
+            index++;
+        }
+        return index;
+    }
+
     public void setHeadBuffer(StreamCharBuffer buffer) {
         this.headBuffer = buffer;
         markUsed();
@@ -78,6 +129,14 @@ public class Sitemesh3CapturedPage implements Content {
 
     public void setTitleBuffer(StreamCharBuffer buffer) {
         this.titleBuffer = buffer;
+    }
+
+    // The wrapper buffer includes <title> and its attributes. Keep the
+    // inner value separately so a dynamic title can stay in its GSP buffer.
+    public void captureTitle(CharSequence title) {
+        titleContent = title;
+        titleCaptured = true;
+        markUsed();
     }
 
     public void setPageBuffer(StreamCharBuffer buffer) {
@@ -206,7 +265,9 @@ public class Sitemesh3CapturedPage implements Content {
         if (bodyBuffer != null) {
             root.getChild("body").setValue(bodyBuffer);
         }
-        if (titleBuffer != null) {
+        if (titleContent != null) {
+            root.getChild("title").setValue(titleContent);
+        } else if (titleBuffer != null) {
             root.getChild("title").setValue(titleBuffer);
         }
 

@@ -77,6 +77,20 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         out.toString().contains('&quot;&gt;&lt;script&gt;')
     }
 
+    void 'literal capture retains the original string and existing buffers stay reusable'() {
+        given:
+        def tags = new Sitemesh3LayoutTagLib()
+        String text = new String('literal')
+
+        when:
+        def captured = tags.wrapContentInBuffer { text }
+
+        then:
+        captured.toString().is(text)
+        captured.preferSubChunkWhenWritingToOtherBuffer
+        tags.wrapContentInBuffer(captured).is(captured)
+    }
+
     private static StandaloneCodecLookup codecLookup() {
         new StandaloneCodecLookup().tap { it.afterPropertiesSet() }
     }

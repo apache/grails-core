@@ -74,6 +74,44 @@ class CaptureAwareContentProcessorSpec extends Specification {
         content.is(fallbackContent)
     }
 
+    void 'a view consisting of an applied layout keeps the final markup and captured properties'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('body'))
+        nested.addContentBuffer('nav', bufferOf('links'))
+        nested.setRenderedContent('<body>body</body>')
+        parent.rememberLayout(nested)
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, parent)
+        String output = '\n<body>body</body>\n'
+
+        when:
+        Content content = processor.build(CharBuffer.wrap(output), context)
+
+        then:
+        0 * fallback._
+        content.data.value == output
+        content.extractedProperties.getChild('body').value == 'body'
+        content.extractedProperties.getChild('page').getChild('nav').value == 'links'
+    }
+
+    void 'a layout with surrounding markup is parsed as a whole'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('body'))
+        nested.setRenderedContent('<body>body</body>')
+        parent.rememberLayout(nested)
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, parent)
+        CharBuffer output = CharBuffer.wrap('<div><body>body</body></div>')
+
+        when:
+        processor.build(output, context)
+
+        then:
+        1 * fallback.build(output, context) >> new InMemoryContent()
+    }
+
     void 'falls back when captured page is present but unused'() {
         given:
         Sitemesh3CapturedPage page = new Sitemesh3CapturedPage()

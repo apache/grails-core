@@ -55,6 +55,19 @@ The content to apply a layout to
 
 === Description
 
+With SiteMesh 3, you can nest layouts by making one `applyLayout` the entire body of another.
+The outer layout can use `layoutHead`, `layoutTitle`, `layoutBody`, and `pageProperty` to read the sections and named content produced by the inner layout.
+For example, if the `dialog` layout defines `<content tag="navigation">`, the `base` layout can read it with `<g:pageProperty name="page.navigation"/>`.
+
+[source,xml]
+----
+<g:applyLayout name="base">
+    <g:applyLayout name="dialog" template="book"/>
+</g:applyLayout>
+----
+
+Use `parse="true"` when you need the sections extracted from the rendered HTML.
+Named content that the inner layout omits from its HTML is unavailable when you force parsing.
 
 Attributes
 
