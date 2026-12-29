@@ -293,6 +293,42 @@ class TestFilterAcrossTasksFunctionalSpec extends GradleSpecification {
         result.task(':checkTestFilterMatched') == null
     }
 
+    def "the filter given to a test task of one project is no filter of the test tasks of another, which run all of their tests"() {
+        given: 'a second project of the build with the plugin and a test of its own'
+        new File(runner.projectDir, 'settings.gradle') << "\ninclude 'other'\n"
+        File other = new File(runner.projectDir, 'other')
+        new File(other, 'src/test/java/demo').mkdirs()
+        new File(other, 'build.gradle').text = new File(runner.projectDir, 'build.gradle').text
+        new File(other, 'src/test/java/demo/OtherTest.java').text = '''
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            class OtherTest {
+
+                @Test
+                void passes() {
+                }
+            }
+        '''.stripIndent()
+
+        when: 'the filter is given to the unit tests of the first project, beside the unit tests of the other'
+        BuildResult result = run([':test', '--tests', '*UnitOnly*', ':other:test', LENIENT])
+
+        then:
+        passed(result) == ['OtherTest', 'UnitOnlyTest']
+        result.task(':checkTestFilterMatched').outcome == TaskOutcome.SUCCESS
+        result.task(':other:checkTestFilterMatched').outcome == TaskOutcome.SUCCESS
+
+        when: 'the filter is given to the other project alone'
+        result = run([':other:test', '--tests', '*Other*', LENIENT])
+
+        then: 'the first project, whose tests are not part of the build, checks nothing'
+        passed(result) == ['OtherTest']
+        result.task(':checkTestFilterMatched') == null
+        result.task(':other:checkTestFilterMatched').outcome == TaskOutcome.SUCCESS
+    }
+
     // the tasks and their filter in the order the command line gives them
     private static List<String> both(String filter) {
         ['test', '--tests', filter, 'integrationTest', '--tests', filter]
