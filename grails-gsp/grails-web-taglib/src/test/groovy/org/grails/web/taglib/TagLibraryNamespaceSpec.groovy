@@ -19,11 +19,14 @@
 
 package org.grails.web.taglib
 
+import groovy.transform.CompileStatic
+
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.context.request.RequestContextHolder
 
+import grails.artefact.TagLibrary
 import grails.core.gsp.GrailsTagLibClass
 import grails.gsp.TagLib
 import org.grails.core.gsp.DefaultGrailsTagLibClass
@@ -108,6 +111,61 @@ class TagLibraryNamespaceSpec extends Specification {
         caller.defaultTagProperty() instanceof Closure
     }
 
+    void 'the getProperty override of #tagLib.class.simpleName supplies the namespace'() {
+        given:
+        bindWebRequest()
+        tagLib.tagLibraryLookup = newLookup(BaseNamespaceTagLib, RedirectedNamespaceTagLib)
+
+        expect:
+        tagLib.taglibNamespace == 'redirected'
+
+        and: 'unqualified tag calls and tag properties resolve there'
+        tagLib.callWhereTag() == 'redirected'
+        tagLib.whereTagProperty().call() == 'redirected'
+
+        where:
+        tagLib << [new RedirectingTagLib(), new InheritedRedirectingTagLib()]
+    }
+
+    void 'a getProperty added to the metaclass of one instance supplies the namespace of that instance'() {
+        given:
+        bindWebRequest()
+        TagLibraryLookup lookup = newLookup(BaseNamespaceTagLib, RedirectedNamespaceTagLib)
+        BaseCallerTagLib tagLib = new BaseCallerTagLib(tagLibraryLookup: lookup)
+        ExpandoMetaClass metaClass = new ExpandoMetaClass(BaseCallerTagLib, false, true)
+        metaClass.getProperty = { String name ->
+            name == 'namespace' ? 'redirected' : BaseCallerTagLib.metaClass.getProperty(delegate, name)
+        }
+        metaClass.initialize()
+        tagLib.metaClass = metaClass
+
+        expect:
+        tagLib.taglibNamespace == 'redirected'
+        tagLib.callWhereTag() == 'redirected'
+        new BaseCallerTagLib().taglibNamespace == 'base'
+    }
+
+    void 'a metaclass that implements property access itself supplies the namespace'() {
+        given:
+        BaseCallerTagLib tagLib = new BaseCallerTagLib()
+        tagLib.setMetaClass(new DelegatingMetaClass(tagLib.getMetaClass()) {
+
+            @Override
+            Object getProperty(Object object, String name) {
+                name == 'namespace' ? 'redirected' : super.getProperty(object, name)
+            }
+        })
+
+        expect:
+        // read statically: a dynamic call on the instance would replace this hand-installed metaclass
+        namespaceOf(tagLib) == 'redirected'
+    }
+
+    @CompileStatic
+    private static String namespaceOf(TagLibrary tagLib) {
+        tagLib.taglibNamespace
+    }
+
     private static void bindWebRequest() {
         RequestContextHolder.requestAttributes = new GrailsWebRequest(
                 new MockHttpServletRequest(), new MockHttpServletResponse(), new MockServletContext())
@@ -174,4 +232,54 @@ class DefaultNamespaceTagLib {
     static returnObjectForTags = ['defaultTag']
 
     Closure defaultTag = { attrs -> 'default' }
+}
+
+@TagLib
+class BaseNamespaceTagLib {
+
+    static namespace = 'base'
+    static returnObjectForTags = ['whereTag']
+
+    Closure whereTag = { attrs -> 'base' }
+}
+
+@TagLib
+class RedirectedNamespaceTagLib {
+
+    static namespace = 'redirected'
+    static returnObjectForTags = ['whereTag']
+
+    Closure whereTag = { attrs -> 'redirected' }
+}
+
+@TagLib
+class BaseCallerTagLib {
+
+    String namespace = 'base'
+
+    String callWhereTag() {
+        "${whereTag()}"
+    }
+}
+
+@TagLib
+class RedirectingTagLib {
+
+    String namespace = 'base'
+
+    @Override
+    Object getProperty(String name) {
+        name == 'namespace' ? 'redirected' : getMetaClass().getProperty(this, name)
+    }
+
+    String callWhereTag() {
+        "${whereTag()}"
+    }
+
+    Object whereTagProperty() {
+        propertyMissing('whereTag')
+    }
+}
+
+class InheritedRedirectingTagLib extends RedirectingTagLib {
 }

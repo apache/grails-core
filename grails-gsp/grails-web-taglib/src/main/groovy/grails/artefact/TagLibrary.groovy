@@ -41,6 +41,7 @@ import org.grails.taglib.encoder.OutputContextLookupHelper
 import org.grails.taglib.encoder.OutputEncodingStack
 import org.grails.taglib.encoder.WithCodecHelper
 import org.grails.web.servlet.mvc.GrailsWebRequest
+import org.grails.web.taglib.TagLibraryPropertyAccess
 import org.grails.web.taglib.WebRequestTemplateVariableBinding
 import org.grails.web.util.GrailsApplicationAttributes
 
@@ -91,13 +92,16 @@ trait TagLibrary implements WebAttributes, ServletAttributes, TagLibraryInvoker 
     }
 
     String getTaglibNamespace() {
-        MetaProperty namespaceProperty = InvokerHelper.getMetaClass((Object) this).hasProperty(this, 'namespace')
+        MetaClass metaClass = InvokerHelper.getMetaClass((Object) this)
+        MetaProperty namespaceProperty = metaClass.hasProperty(this, 'namespace')
         if (namespaceProperty == null) {
             return TagOutput.DEFAULT_NAMESPACE
         }
         // Read on every unqualified tag call. GroovyObject.getProperty allocates on each read, so a
-        // getter is invoked through the property that was just looked up instead.
-        if (namespaceProperty instanceof MetaBeanProperty && ((MetaBeanProperty) namespaceProperty).getter != null) {
+        // getter is invoked through the property that was just looked up instead, unless the tag
+        // library replaces property access.
+        if (namespaceProperty instanceof MetaBeanProperty && ((MetaBeanProperty) namespaceProperty).getter != null &&
+                !TagLibraryPropertyAccess.isCustomized((GroovyObject) this, metaClass)) {
             return namespaceProperty.getProperty(this)
         }
         return ((GroovyObject) this).getProperty('namespace')
