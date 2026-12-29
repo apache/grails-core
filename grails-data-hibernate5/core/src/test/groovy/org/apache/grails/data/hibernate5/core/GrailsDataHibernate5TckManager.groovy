@@ -129,6 +129,16 @@ class GrailsDataHibernate5TckManager extends GrailsDataTckManager {
     }
 
     @Override
+    boolean notEqualMatchesNullRows() {
+        false
+    }
+
+    @Override
+    boolean supportsJoinQueries() {
+        true
+    }
+
+    @Override
     void setupMultiDataSource(Class... domainClasses) {
         Map config = [
                 'dataSource.url'           : "jdbc:h2:mem:tckDefaultDB;LOCK_TIMEOUT=10000",

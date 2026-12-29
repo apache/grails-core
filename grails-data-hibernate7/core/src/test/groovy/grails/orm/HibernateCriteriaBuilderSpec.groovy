@@ -252,6 +252,26 @@ class HibernateCriteriaBuilderSpec extends HibernateGormDatastoreSpec {
         results[0].firstName == "Fred"
     }
 
+    /**
+     * {@code allEq} inside a junction is one restriction of the junction: all of its properties must equal the
+     * supplied values.
+     * <pre>
+     *   Account.withCriteria { or { allEq(firstName: "Fred", lastName: "Flintstone") } }
+     * </pre>
+     */
+    void "allEq inside #junction matches all supplied key-value pairs together"() {
+        when:
+        def results = c.list { "$junction" { allEq(firstName: "Fred", lastName: "Flintstone") } }
+        then:
+        results*.firstName.sort() == expected
+
+        where:
+        junction | expected
+        'and'    | ['Fred']
+        'or'     | ['Fred']
+        'not'    | ['Bam-Bam', 'Barney', 'Pebbles', 'Wilma']
+    }
+
     void "createAlias defines an explicit join with an alias using explicit inner join #explicitInner"() {
         when:
         def results = c.list {

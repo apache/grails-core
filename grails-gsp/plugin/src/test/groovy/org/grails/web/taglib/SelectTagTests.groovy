@@ -122,6 +122,49 @@ class SelectTagTests extends AbstractGrailsTagTests {
         assertOutputContains('<option value="1" >FOO</option>', template,[objList:list])
     }
 
+    @Test
+    void testSelectWithOptionDisabledAsPropertyName() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo'), new SelectTestObject(id: 2L, name: 'Bar', retired: true)]
+        final template = '<g:select optionKey="id" optionValue="name" optionDisabled="retired" name="foo" from="${objList}" />'
+
+        assertOutputContains('<option value="1" >Foo</option>', template, [objList: list])
+        assertOutputContains('<option value="2" disabled="disabled" >Bar</option>', template, [objList: list])
+    }
+
+    @Test
+    void testSelectWithOptionDisabledAsClosure() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo'), new SelectTestObject(id: 2L, name: 'Bar')]
+        final template = '<g:select optionKey="id" optionValue="name" optionDisabled="${{ it.id == 2 }}" name="foo" from="${objList}" />'
+
+        assertOutputContains('<option value="1" >Foo</option>', template, [objList: list])
+        assertOutputContains('<option value="2" disabled="disabled" >Bar</option>', template, [objList: list])
+    }
+
+    @Test
+    void testSelectWithOptionDisabledKeepsSelectedOptionEnabled() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo', retired: true), new SelectTestObject(id: 2L, name: 'Bar', retired: true)]
+        final template = '<g:select optionKey="id" optionValue="name" optionDisabled="retired" name="foo" from="${objList}" value="2" />'
+
+        assertOutputContains('<option value="1" disabled="disabled" >Foo</option>', template, [objList: list])
+        assertOutputContains('<option value="2" selected="selected" >Bar</option>', template, [objList: list])
+    }
+
+    @Test
+    void testSelectIgnoresOptionDisabledWithoutOptionKey() {
+        assertOutputNotContains('disabled', '<g:select optionDisabled="${{ true }}" name="foo" from="[1, 2]" />')
+    }
+
+    @Test
+    void testSelectIgnoresOptionDisabledWithKeys() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo', retired: true), new SelectTestObject(id: 2L, name: 'Bar', retired: true)]
+        final withoutOptionKey = '<g:select optionDisabled="retired" name="foo" keys="[1, 2]" from="${objList}" />'
+        final withOptionKey = '<g:select optionKey="id" optionValue="name" optionDisabled="retired" name="foo" keys="[3, 4]" from="${objList}" />'
+
+        assertOutputNotContains('disabled', withoutOptionKey, [objList: list])
+        assertOutputContains('<option value="3" >Foo</option>', withOptionKey, [objList: list])
+        assertOutputContains('<option value="4" >Bar</option>', withOptionKey, [objList: list])
+    }
+
     /**
      * Test case for GRAILS-3596: GString keys and string selected values
      * should match if they resolve to the same text.
@@ -390,6 +433,26 @@ class SelectTagTests extends AbstractGrailsTagTests {
         assertOutputContains '<option value="DR" >Dr</option>', template, [list: list]
     }
 
+    @Test
+    void testSelectWithDataAttrs() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo'), new SelectTestObject(id: 2L, name: 'Bar')]
+        final template = '<g:select optionKey="id" optionValue="name" name="foo" from="${objList}" dataAttrs="${dataAttrs}" />'
+
+        assertOutputContains('<option value="1" data-name="Foo">Foo</option>', template, [objList: list, dataAttrs: [name: 'name']])
+        assertOutputContains('<option value="1" data-upper="FOO">Foo</option>', template, [objList: list, dataAttrs: [upper: { it.name.toUpperCase() }]])
+        assertOutputContains('<option value="2" data-place="second">Bar</option>', template, [objList: list, dataAttrs: [place: ['first', 'second']]])
+    }
+
+    @Test
+    void testSelectSeparatesDataAttrsFromOtherAttributes() {
+        final list = [new SelectTestObject(id: 1L, name: 'Foo'), new SelectTestObject(id: 2L, name: 'Bar')]
+        final template = '<g:select optionKey="id" optionValue="name" optionDisabled="${{ it.id == 2 }}" name="foo" from="${objList}" value="${value}" dataAttrs="${dataAttrs}" />'
+
+        assertOutputContains('<option value="1" data-name="Foo" data-id="1">Foo</option>', template, [objList: list, dataAttrs: [name: 'name', id: 'id']])
+        assertOutputContains('<option value="1" data-name="Foo" selected="selected" >Foo</option>', template, [objList: list, value: 1L, dataAttrs: [name: 'name']])
+        assertOutputContains('<option value="2" data-name="Bar" disabled="disabled" >Bar</option>', template, [objList: list, dataAttrs: [name: 'name']])
+    }
+
     private void assertSelectFieldPresentWithSelectedValue(Document document, String fieldName, String value) {
         assertXPathExists(
                 document,
@@ -424,6 +487,7 @@ class SelectTagTests extends AbstractGrailsTagTests {
 class SelectTestObject {
     Long id
     String name
+    boolean retired
 }
 
 enum Title implements MessageSourceResolvable {

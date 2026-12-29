@@ -32,7 +32,7 @@ dataSource:
     username: sa
     password:
     dbCreate: none
-    url: jdbc:h2:file:./testDb
+    url: jdbc:h2:mem:testDb;DB_CLOSE_DELAY=-1
 dataSources:
     other:
         pooled: true
@@ -41,4 +41,4 @@ dataSources:
         username: sa
         password:
         dbCreate: none
-        url: jdbc:h2:file:./otherDb
+        url: jdbc:h2:mem:otherDb;DB_CLOSE_DELAY=-1

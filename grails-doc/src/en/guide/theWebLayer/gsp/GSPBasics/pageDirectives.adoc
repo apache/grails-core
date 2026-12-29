@@ -72,7 +72,7 @@ plugins {
 }
 ----
 
-A line holding text, an expression (`${}` or `<%= %>`) or a tag besides the logic is written as it is. Only the lines of the page's text are trimmed: a line inside an expression, a tag, a scriptlet or a comment is never changed, even when it looks like a scriptlet. Source line breaks are retained for error reporting, but existing scanner limitations around comments can still affect reported line numbers.
+A line holding text, an expression (`${}` or `<%= %>`) or a tag besides the logic is written as it is. Only the lines of the page's text are trimmed: a line inside an expression, a tag, a scriptlet or a comment is never changed, even when it looks like a scriptlet. An error in such a page still names the line of the page it is on.
 
 Logic-line trimming recognizes LF (`\n`) and CRLF (`\r\n`) line endings. A lone CR (`\r`) is not treated as a line ending.
 

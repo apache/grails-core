@@ -59,6 +59,7 @@ import grails.validation.ValidationErrors
 import org.grails.core.artefact.AnnotationDomainClassArtefactHandler
 import org.grails.core.artefact.DomainClassArtefactHandler
 import org.grails.core.exceptions.GrailsConfigurationException
+import org.grails.databinding.BigDecimalScaleCheck
 import org.grails.databinding.IndexedPropertyReferenceDescriptor
 import org.grails.databinding.xml.GPathResultMap
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -392,6 +393,10 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     protected getPersistentInstance(Class<?> type, id) {
         try {
+            NumberFormatException scaleError = BigDecimalScaleCheck.checkOutsideMaps(id)
+            if (scaleError != null) {
+                throw scaleError
+            }
             InvokerHelper.invokeStaticMethod(type, 'get', id)
         } catch (Exception ignored) {}
     }
@@ -974,7 +979,13 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             String includeName = item?.toString()
             includeName == propertyName || includeName == propertyName + '.*' || includeName == propertyName + '_*'
         }) {
-            return getBindAllBindingIncludeList()
+            // In compatibility mode the white list generated on a class is not marked as generated and
+            // names every property of the class, so naming a property there is no request to bind all
+            // of its value: the nested object is bound by its own white list, which leaves out
+            // read-only properties and the properties Grails manages, such as dateCreated.
+            // An include list given to the bind call is treated the same there, whether it names the
+            // property or its wildcard form, as it was before the secure mode existed.
+            return DataBindingUtils.isDenyByDefaultEnabled() ? getBindAllBindingIncludeList() : null
         }
         List nestedIncludeList = []
         String dotPrefix = propertyName + '.'
@@ -1002,8 +1013,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         // A null nested include list from a generated parent allowlist (which carries the automatic
         // `prop.*`/`prop_*` wildcards emitted for non-simple bindable properties) must not bind the
         // child unrestricted: secure mode resolves the child's own generated allowlist. The bind-all
-        // marker preserves an explicit nested wildcard, and compatibility mode resolves a null
-        // (permissive) child allowlist.
+        // marker preserves a property named in an explicit include list in secure mode, and
+        // compatibility mode resolves the child's own white list, or none when the child has none.
         List effectiveIncludeList = includeList != null ? includeList : getBindingIncludeList(object)
         bindInternal(object, source, null, effectiveIncludeList, null, listener)
     }

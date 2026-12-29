@@ -39,7 +39,7 @@ import spock.lang.Specification
 @Requires({ isDockerAvailable() })
 abstract class HibernateSnapshotIntegrationSpec extends Specification {
 
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16")
+    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer(postgresImage())
 
     @AutoCleanup
     HibernateDatastore datastore
@@ -67,6 +67,18 @@ abstract class HibernateSnapshotIntegrationSpec extends Specification {
     }
 
     abstract List<Class> getEntityClasses()
+
+    /**
+     * The tag is the postgresContainerVersion Gradle property, which the build passes to the test JVM.
+     */
+    private static String postgresImage() {
+        String version = System.getProperty('postgresContainerVersion')
+        if (!version?.trim()) {
+            throw new IllegalStateException('The postgresContainerVersion system property is missing or blank: ' +
+                    'run the specs through Gradle, which sets it from gradle.properties')
+        }
+        "postgres:${version}"
+    }
 
     /**
      * Returns true when a Docker daemon is reachable on this machine.

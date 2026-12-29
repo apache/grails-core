@@ -20,6 +20,7 @@ package org.grails.orm.hibernate
 
 import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
+import grails.gorm.tests.DatabaseContainers
 import grails.gorm.tests.HibernateGormDatastoreSpec
 import org.grails.orm.hibernate.cfg.HibernateMappingContext
 import org.grails.orm.hibernate.event.listener.HibernateEventListener
@@ -35,13 +36,13 @@ import org.grails.datastore.mapping.core.connections.ConnectionSource
 @Requires({ isDockerAvailable() })
 class HibernateDatastoreIntegrationSpec extends HibernateGormDatastoreSpec {
 
-    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16")
+    @Shared PostgreSQLContainer postgres = new PostgreSQLContainer(DatabaseContainers.postgresImage)
 
     @Override
     void setupSpec() {
         println "=== HibernateDatastoreIntegrationSpec setup ==="
         println "  Docker socket : ${isDockerAvailable()}"
-        println "  Container     : postgres:16"
+        println "  Container     : ${DatabaseContainers.postgresImage}"
         println "  Container running : ${postgres.running}"
         println "  JDBC URL      : ${postgres.jdbcUrl}"
         println "  Username      : ${postgres.username}"

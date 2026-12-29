@@ -30,4 +30,4 @@ dataSource:
     username: sa
     password:
     dbCreate: none
-    url: jdbc:h2:file:./singleDb
+    url: jdbc:h2:mem:singleDb;DB_CLOSE_DELAY=-1

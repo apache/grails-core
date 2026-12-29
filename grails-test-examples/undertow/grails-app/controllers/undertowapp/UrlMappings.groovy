@@ -40,6 +40,8 @@ class UrlMappings {
         "500"(controller: 'failing', action: 'failingErrorHandler', exception: IndexOutOfBoundsException)
         "500"(controller: 'failing', action: 'errorHandlerFailingWithServerError', exception: IllegalMonitorStateException)
         "500"(controller: 'errorPage', action: 'handle', exception: StaticInitFailure)
+        "500"(controller: 'taskRequest', action: 'errorPage', exception: TaskRequestFailureFilter.TaskRequestFailure)
+        "418"(controller: 'taskRequest', action: 'errorPage')
         "413"(controller: 'upload', action: 'tooLarge')
         "404"(view: '/notFound')
     }

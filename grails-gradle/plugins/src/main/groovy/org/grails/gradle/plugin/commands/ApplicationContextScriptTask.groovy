@@ -25,6 +25,8 @@ import org.gradle.work.DisableCachingByDefault
 
 import javax.inject.Inject
 
+import org.grails.gradle.plugin.core.GrailsSystemPropertiesValueSource
+
 @CompileStatic
 @DisableCachingByDefault(because = 'Application script tasks produce no cacheable output')
 abstract class ApplicationContextScriptTask extends JavaExec {
@@ -33,6 +35,9 @@ abstract class ApplicationContextScriptTask extends JavaExec {
     ApplicationContextScriptTask() {
         mainClass.set('grails.ui.script.GrailsApplicationScriptRunner')
         dependsOn('classes', 'findMainClass')
+        // Obtained only so that the configuration cache is not reused when a grails. property is added. The values
+        // still come from System.properties.
+        project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
         systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
     }
 

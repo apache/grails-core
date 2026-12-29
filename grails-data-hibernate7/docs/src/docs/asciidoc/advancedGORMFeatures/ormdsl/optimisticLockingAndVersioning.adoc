@@ -16,12 +16,10 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 ////
-[[ormdsl-optimisticLockingAndVersioning]]
-== Optimistic Locking and Versioning
 
 GORM enables optimistic locking by default via a `version` column added to every domain class table.
 
-=== How Optimistic Locking Works
+===== How Optimistic Locking Works
 
 When you call `save()`, Hibernate checks that the `version` in the database matches the version loaded by the current session. If another transaction modified the row in between, the versions will differ and Hibernate throws `StaleObjectStateException`:
 
@@ -44,7 +42,7 @@ try {
 }
 ----
 
-=== Disabling Optimistic Locking
+===== Disabling Optimistic Locking
 
 [source,groovy]
 ----
@@ -59,7 +57,7 @@ class Book {
 
 WARNING: Disabling versioning removes all optimistic locking protection. Concurrent updates to the same row will silently overwrite each other.
 
-=== Customising the Version Column
+===== Customising the Version Column
 
 [source,groovy]
 ----
@@ -68,7 +66,7 @@ static mapping = {
 }
 ----
 
-=== Locking Pessimistically
+===== Locking Pessimistically
 
 For cases where you need a database-level lock, use GORM's `lock()` method:
 
@@ -82,4 +80,4 @@ Book.withTransaction {
 ----
 <1> Issues a `SELECT ... FOR UPDATE`. Conflicting writes and lock requests block until the transaction commits; ordinary reads are not necessarily blocked.
 
-If the entity is already loaded in the current session, `Book.lock(1)` locks and version-checks the loaded state rather than reloading it. Pass `refresh: true` (`Book.lock(1, refresh: true)`) or call `book.refresh(lock: true)` to reload its state and version under the lock instead. See xref:persistenceBasics-locking[Optimistic and Pessimistic Locking] for details.
+If the entity is already loaded in the current session, `Book.lock(1)` locks and version-checks the loaded state rather than reloading it. Pass `refresh: true` (`Book.lock(1, refresh: true)`) or call `book.refresh(lock: true)` to reload its state and version under the lock instead. See xref:locking[Optimistic and Pessimistic Locking] for details.

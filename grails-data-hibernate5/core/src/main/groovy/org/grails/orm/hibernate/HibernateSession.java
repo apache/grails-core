@@ -19,14 +19,17 @@
 package org.grails.orm.hibernate;
 
 import java.io.Serializable;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jakarta.persistence.FetchType;
 import jakarta.persistence.FlushModeType;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -36,6 +39,7 @@ import jakarta.persistence.criteria.Root;
 import org.hibernate.Criteria;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.hibernate.criterion.CriteriaSpecification;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.MariaDB103Dialect;
 import org.hibernate.dialect.MySQLDialect;
@@ -48,6 +52,7 @@ import org.hibernate.type.Type;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.convert.ConversionService;
+import org.springframework.dao.InvalidDataAccessResourceUsageException;
 
 import org.grails.datastore.gorm.query.criteria.AbstractDetachedCriteria;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
@@ -67,6 +72,7 @@ import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.datastore.mapping.query.jpa.JpaQueryBuilder;
 import org.grails.datastore.mapping.query.jpa.JpaQueryInfo;
 import org.grails.datastore.mapping.reflect.ClassPropertyFetcher;
+import org.grails.orm.hibernate.cfg.GrailsHibernateUtil;
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
 import org.grails.orm.hibernate.query.HibernateHqlQuery;
 import org.grails.orm.hibernate.query.HibernateQuery;
@@ -115,12 +121,72 @@ public class HibernateSession extends AbstractHibernateSession {
     }
 
     /**
+     * {@code AbstractDetachedCriteria.defaultMax} and {@code defaultOffset}, read by reflection because this patch
+     * line adds no public accessor for them. From 8.1.x on, the criteria has getters for them.
+     */
+    private static final Field DEFAULT_MAX = criteriaField("defaultMax");
+    private static final Field DEFAULT_OFFSET = criteriaField("defaultOffset");
+
+    private static Field criteriaField(String name) {
+        try {
+            Field field = AbstractDetachedCriteria.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        }
+        catch (NoSuchFieldException e) {
+            throw new IllegalStateException("AbstractDetachedCriteria has no field " + name, e);
+        }
+    }
+
+    private static Integer criteriaValue(Field field, AbstractDetachedCriteria<?> criteria) {
+        try {
+            return (Integer) field.get(criteria);
+        }
+        catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read " + field.getName() + " of " + criteria.getClass().getName(), e);
+        }
+    }
+
+    /**
+     * A bulk {@code delete} or {@code update} statement has no {@code LIMIT} or {@code OFFSET}, so a
+     * criteria that carries {@code max} or an {@code offset} would write to every matching row. Refuse it. An
+     * {@code offset} of 0 skips no rows, so it is no page: the query lists the rows that the write changes, and it is
+     * accepted. Any other {@code offset}, negative ones included, is refused, as is {@code max}.
+     */
+    private static void rejectPagination(QueryableCriteria<?> criteria, String operation) {
+        if (!(criteria instanceof AbstractDetachedCriteria)) {
+            return;
+        }
+        Integer max = criteriaValue(DEFAULT_MAX, (AbstractDetachedCriteria<?>) criteria);
+        Integer offset = criteriaValue(DEFAULT_OFFSET, (AbstractDetachedCriteria<?>) criteria);
+        // an offset of 0 skips no rows: the query lists the rows that a bulk write changes, so it is not a page
+        boolean skipsRows = offset != null && offset != 0;
+        if (max == null && !skipsRows) {
+            return;
+        }
+        StringBuilder unsupported = new StringBuilder();
+        if (max != null) {
+            unsupported.append("max(").append(max).append(')');
+        }
+        if (skipsRows) {
+            if (unsupported.length() > 0) {
+                unsupported.append(", ");
+            }
+            unsupported.append("offset(").append(offset).append(')');
+        }
+        throw new InvalidDataAccessResourceUsageException(operation + " cannot limit the rows it writes to, " +
+                "so it does not support " + unsupported + ": call it before max or offset are applied to the query, " +
+                "which a criteria cannot drop once they are set, or select the ids first and write by id");
+    }
+
+    /**
      * Deletes all objects matching the given criteria.
      *
      * @param criteria The criteria
      * @return The total number of records deleted
      */
     public long deleteAll(final QueryableCriteria criteria) {
+        rejectPagination(criteria, "deleteAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
@@ -152,6 +218,7 @@ public class HibernateSession extends AbstractHibernateSession {
      * @return The total number of records updated
      */
     public long updateAll(final QueryableCriteria criteria, final Map<String, Object> properties) {
+        rejectPagination(criteria, "updateAll()");
         return getHibernateTemplate().execute((GrailsHibernateTemplate.HibernateCallback<Integer>) session -> {
             JpaQueryBuilder builder = new JpaQueryBuilder(criteria);
             builder.setConversionService(getMappingContext().getConversionService());
@@ -265,7 +332,7 @@ public class HibernateSession extends AbstractHibernateSession {
             selection.add((Query.Criterion) criterion);
         }
         if (source instanceof AbstractDetachedCriteria) {
-            for (Map.Entry<String, JoinType> join : ((AbstractDetachedCriteria<?>) source).getJoinTypes().entrySet()) {
+            for (Map.Entry<String, JoinType> join : getRequestedJoinTypes((AbstractDetachedCriteria<?>) source).entrySet()) {
                 selection.join(join.getKey(), join.getValue());
             }
         }
@@ -322,7 +389,7 @@ public class HibernateSession extends AbstractHibernateSession {
             return Collections.emptyList();
         }
         List<RequestedJoinRestriction> restrictions = new ArrayList<>();
-        for (Map.Entry<String, JoinType> requestedJoin : ((AbstractDetachedCriteria<?>) criteria).getJoinTypes().entrySet()) {
+        for (Map.Entry<String, JoinType> requestedJoin : getRequestedJoinTypes((AbstractDetachedCriteria<?>) criteria).entrySet()) {
             if (requestedJoin.getValue() == null || requestedJoin.getValue() == JoinType.LEFT) {
                 continue;
             }
@@ -332,6 +399,29 @@ public class HibernateSession extends AbstractHibernateSession {
             }
         }
         return restrictions;
+    }
+
+    /**
+     * Returns the join types that the criteria request, by the path of each association from the
+     * queried class, as a query of the criteria applies them: a path can start with the alias of the
+     * queried class, and a fetch mode requested for an association replaces a join type that was
+     * requested for it before, in the order in which a query applies them.
+     */
+    private static Map<String, JoinType> getRequestedJoinTypes(AbstractDetachedCriteria<?> criteria) {
+        PersistentEntity entity = criteria.getPersistentEntity();
+        String rootAlias = criteria.getAlias() != null ? criteria.getAlias() : CriteriaSpecification.ROOT_ALIAS;
+        Map<String, JoinType> requested = new LinkedHashMap<>();
+        for (Map.Entry<String, FetchType> fetch : criteria.getFetchStrategies().entrySet()) {
+            String path = GrailsHibernateUtil.stripRootAlias(entity, rootAlias, fetch.getKey());
+            JoinType joinType = fetch.getValue() == FetchType.EAGER ? criteria.getJoinTypes().get(fetch.getKey()) : null;
+            if (joinType != null) {
+                requested.put(path, joinType);
+            }
+            else {
+                requested.remove(path);
+            }
+        }
+        return requested;
     }
 
     /**

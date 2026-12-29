@@ -1,0 +1,10 @@
+plugins {
+    id 'org.apache.grails.gradle.grails-app'
+}
+
+version = '1.2.3'
+
+grails {
+    bom = null
+    cliAutoProvision = false
+}

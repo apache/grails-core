@@ -61,7 +61,7 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
         listener.sortProperty = null
     }
 
-    void 'a count removes the order a listener adds by #property but keeps its joins for #api'() {
+    void 'a count removes the order a listener adds by #property and counts every team for #api'() {
         given:
         listener.sortProperty = property
 
@@ -75,8 +75,8 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
         api                | property    | query                                                  | expected
         'count'            | 'name'      | { criteria -> criteria.count() }                       | 3
         'count projection' | 'name'      | { criteria -> criteria.projections { count() }.list() } | [3]
-        'count'            | 'club.name' | { criteria -> criteria.count() }                       | 2
-        'count projection' | 'club.name' | { criteria -> criteria.projections { count() }.list() } | [2]
+        'count'            | 'club.name' | { criteria -> criteria.count() }                       | 3
+        'count projection' | 'club.name' | { criteria -> criteria.projections { count() }.list() } | [3]
     }
 
     void '#api applies criteria on an association that a listener adds to the query'() {

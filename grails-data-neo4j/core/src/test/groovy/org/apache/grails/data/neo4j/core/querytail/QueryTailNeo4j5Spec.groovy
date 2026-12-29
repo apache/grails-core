@@ -45,12 +45,14 @@ class QueryTailNeo4j5Spec extends Specification {
 
     static final String REJECTED = 'rejected'
 
-    /** A quote escaped in Arabic-Indic digits, which Neo4j 5 decodes as it does ASCII ones. */
+    /** A quote escaped in Arabic-Indic digits, which Neo4j 5 up to 5.26.34 decodes as it does ASCII ones. */
     static final String ARABIC_INDIC_QUOTE = '\\' + 'u\u0660\u0660\u0662\u0667'
 
+    // 5.26.35 rejects an escape in digits of another script, which the releases before it decode, and the
+    // capture withholds such a statement for those, so the image stays at the last of them
     @Shared
     @AutoCleanup('stop')
-    Neo4jContainer neo4j = new Neo4jContainer('neo4j:5.26-community').withoutAuthentication()
+    Neo4jContainer neo4j = new Neo4jContainer('neo4j:5.26.34-community').withoutAuthentication()
 
     @TempDir
     File tempDir

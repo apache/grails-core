@@ -56,6 +56,7 @@ import grails.web.databinding.DataBindingUtils
 import org.grails.compiler.web.ControllerActionTransformer
 import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.core.artefact.DomainClassArtefactHandler
+import org.grails.databinding.BigDecimalScaleCheck
 import org.grails.datastore.mapping.model.config.GormProperties
 import org.grails.plugins.web.api.MimeTypesApiSupport
 import org.grails.plugins.web.controllers.ControllerExceptionHandlerMetaData
@@ -382,7 +383,8 @@ trait Controller implements ResponseRenderer, ResponseRedirector, RequestForward
      * If type is a domain class and the request body or parameters include an id, the id is used to retrieve
      * the command object instance from the database, otherwise the no-arg constructor on type is invoke.  If
      * an attempt is made to retrieve the command object instance from the database and no corresponding
-     * record is found, null is returned.
+     * record is found, null is returned. An id that data binding would not bind, a number with a scale beyond
+     * 1,000 either way, is not looked up, and null is returned as well.
      *
      * The command object is then subjected to data binding and dependency injection before being returned.
      *
@@ -436,6 +438,10 @@ trait Controller implements ResponseRenderer, ResponseRedirector, RequestForward
 
             if (entityIdentifierValue != null) {
                 try {
+                    NumberFormatException scaleError = BigDecimalScaleCheck.check(entityIdentifierValue, null)
+                    if (scaleError != null) {
+                        throw scaleError
+                    }
                     commandObjectInstance = InvokerHelper.invokeStaticMethod(type, 'get', entityIdentifierValue)
                 } catch (Exception e) {
                     final Errors errors = getErrors()

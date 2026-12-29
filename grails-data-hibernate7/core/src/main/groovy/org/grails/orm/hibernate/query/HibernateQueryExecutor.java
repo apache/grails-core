@@ -43,7 +43,21 @@ public record HibernateQueryExecutor(
         Integer timeout,
         QueryFlushMode flushMode,
         Boolean readOnly,
-        ProxyHandler proxyHandler) {
+        ProxyHandler proxyHandler,
+        Map<String, Object> hints) {
+
+    public HibernateQueryExecutor(
+            Integer offset,
+            Integer maxResults,
+            LockModeType lockResult,
+            Boolean queryCache,
+            Integer fetchSize,
+            Integer timeout,
+            QueryFlushMode flushMode,
+            Boolean readOnly,
+            ProxyHandler proxyHandler) {
+        this(offset, maxResults, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler, Map.of());
+    }
 
     public List list(Session session, JpaCriteriaQuery jpaCq, Map<ParameterExpression<?>, Object> parameterValues) {
         return configureQuery(session, jpaCq, parameterValues).getResultList();
@@ -80,6 +94,8 @@ public record HibernateQueryExecutor(
         Optional.ofNullable(timeout).filter(v -> v > 0).ifPresent(query::setTimeout);
         Optional.ofNullable(flushMode).ifPresent(query::setQueryFlushMode);
         Optional.ofNullable(readOnly).ifPresent(query::setReadOnly);
+        // the hints that the query has no setting for, such as an entity graph, last, as the HQL query sets them
+        hints.forEach(query::setHint);
         return query;
     }
 }

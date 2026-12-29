@@ -80,7 +80,14 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         session.clear()
 
         when:
-        def instance = HibernateGormStaticApiEntity.read(entityId)
+        def instance = HibernateGormStaticApiEntity.read(entityId.toString())
+
+        then:
+        manager.hibernateSession.isReadOnly(instance)
+        !manager.hibernateSession.defaultReadOnly
+        HibernateGormStaticApiEntity.get(entityId).is(instance)
+
+        when:
         instance.name = "modified"
         session.flush()
 
@@ -89,8 +96,24 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         def reloadedInstance = HibernateGormStaticApiEntity.get(entityId)
 
         then:
-        "the change was not persisted"
         reloadedInstance.name == "test"
+        !manager.hibernateSession.isReadOnly(reloadedInstance)
+    }
+
+    void 'read unwraps an existing proxy and ignores an unconvertible id'() {
+        given:
+        def id = new Club(name: 'Arsenal').save(flush: true, failOnError: true).id
+        session.clear()
+        def proxy = Club.load(id)
+
+        when:
+        def club = Club.read(id)
+
+        then:
+        Hibernate.isInitialized(proxy)
+        club.is(Hibernate.unproxy(proxy))
+        club.name == 'Arsenal'
+        Club.read('invalid') == null
     }
 
     void "Test that load returns"() {
@@ -244,14 +267,14 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         e.message.contains('not a valid property')
     }
 
-    void "Test findWhere applies JPA hints from args"() {
+    void "Test #method #sort applies JPA hints from args"() {
         given:
         def entity = new HibernateGormStaticApiEntity(name: "hint-test").save(flush: true, failOnError: true)
         def entityId = entity.id
         session.clear()
 
         when:
-        def instance = HibernateGormStaticApiEntity.findWhere([name: 'hint-test'], [(AvailableHints.HINT_READ_ONLY): true])
+        def instance = query.call()
         instance.name = "modified"
         session.flush()
 
@@ -261,6 +284,13 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
 
         then:
         reloadedInstance.name == "hint-test"
+
+        where:
+        method         | sort                               | query
+        'findWhere'    | 'without a sort'                   | { HibernateGormStaticApiEntity.findWhere([name: 'hint-test'], [(AvailableHints.HINT_READ_ONLY): true]) }
+        'findWhere'    | 'with a sort'                      | { HibernateGormStaticApiEntity.findWhere([name: 'hint-test'], [(AvailableHints.HINT_READ_ONLY): true, sort: 'name']) }
+        'findWhere'    | 'with a sort, over readOnly false' | { HibernateGormStaticApiEntity.findWhere([name: 'hint-test'], [readOnly: false, (AvailableHints.HINT_READ_ONLY): true, sort: 'name']) }
+        'findAllWhere' | 'with a sort'                      | { HibernateGormStaticApiEntity.findAllWhere([name: 'hint-test'], [(AvailableHints.HINT_READ_ONLY): true, sort: 'name']).first() }
     }
 
     void "Test findAll with HQL using named params"() {
