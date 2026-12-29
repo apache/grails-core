@@ -47,6 +47,7 @@ import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSour
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSourceFactory;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettingsBuilder;
+import org.grails.datastore.gorm.jdbc.connections.internal.DataSourceConnectionConfiguration;
 import org.grails.datastore.gorm.validation.jakarta.JakartaValidatorRegistry;
 import org.grails.datastore.mapping.core.connections.AbstractConnectionSourceFactory;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
@@ -298,8 +299,7 @@ public class HibernateConnectionSourceFactory
             String qualified = Settings.SETTING_DATASOURCES + '.' + Settings.SETTING_DATASOURCE;
             HibernateConnectionSourceSettings settings =
                     new HibernateConnectionSourceSettingsBuilder(configuration, "", fallbackSettings).build();
-            var config = configuration.getProperty(qualified, Map.class, Collections.emptyMap());
-            if (!config.isEmpty()) {
+            if (DataSourceConnectionConfiguration.hasQualifiedDefaultConfiguration(configuration)) {
                 DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
                 settings.setDataSource(new DataSourceSettingsBuilder(configuration, qualified, dsFallback).build());
             }

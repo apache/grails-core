@@ -236,6 +236,25 @@ class HibernateConnectionSourceFactorySpec extends HibernateGormDatastoreSpec {
         settings instanceof HibernateConnectionSourceSettings
     }
 
+    void "buildSettings for default datasource resolves flattened dataSources.dataSource properties from StandardEnvironment"() {
+        given:
+        def factory = new HibernateConnectionSourceFactory(Foo)
+        def environment = new org.springframework.core.env.StandardEnvironment()
+        environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource('application.yml', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:hibernateFlattenedQualifiedDefault;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.transactionAware': false,
+                'dataSources.books.url': 'jdbc:h2:mem:hibernateFlattenedQualifiedBooks;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        def settings = factory.buildSettings(ConnectionSource.DEFAULT, environment, null, true)
+
+        then:
+        settings.dataSource.url == 'jdbc:h2:mem:hibernateFlattenedQualifiedDefault;DB_CLOSE_DELAY=-1'
+        !settings.dataSource.transactionAware
+        settings.dataSource.lazy
+    }
+
     void "buildSettings for named datasource builds settings with datasource prefix"() {
         given:
         def factory = new HibernateConnectionSourceFactory(Foo)

@@ -20,7 +20,6 @@
 package org.grails.datastore.gorm.jdbc.connections;
 
 import java.io.Serializable;
-import java.util.Collections;
 import java.util.Map;
 
 import javax.naming.NamingException;
@@ -32,6 +31,7 @@ import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.jndi.JndiObjectFactoryBean;
 
 import org.grails.datastore.gorm.jdbc.DataSourceBuilder;
+import org.grails.datastore.gorm.jdbc.connections.internal.DataSourceConnectionConfiguration;
 import org.grails.datastore.mapping.config.Settings;
 import org.grails.datastore.mapping.core.connections.AbstractConnectionSourceFactory;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
@@ -48,24 +48,10 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 public class DataSourceConnectionSourceFactory extends AbstractConnectionSourceFactory<DataSource, DataSourceSettings> {
     @Override
     protected <F extends ConnectionSourceSettings> DataSourceSettings buildSettings(String name, PropertyResolver configuration, F fallbackSettings, boolean isDefaultDataSource) {
-        String configurationPrefix = isDefaultDataSource ? Settings.SETTING_DATASOURCE : Settings.SETTING_DATASOURCES + '.' + name;
-        DataSourceSettingsBuilder builder;
-        if (isDefaultDataSource) {
-            String qualified = Settings.SETTING_DATASOURCES + '.' + Settings.SETTING_DATASOURCE;
-            Map config = configuration.getProperty(qualified, Map.class, Collections.emptyMap());
-            if (!config.isEmpty()) {
-                builder = new DataSourceSettingsBuilder(configuration, qualified);
-            }
-            else {
-                builder = new DataSourceSettingsBuilder(configuration, configurationPrefix);
-            }
-        }
-        else {
-            builder = new DataSourceSettingsBuilder(configuration, configurationPrefix);
-        }
-
-        DataSourceSettings settings = builder.build();
-        return settings;
+        String configurationPrefix = DataSourceConnectionConfiguration.resolveConfigurationPrefix(
+                name, configuration, isDefaultDataSource);
+        DataSourceSettingsBuilder builder = new DataSourceSettingsBuilder(configuration, configurationPrefix);
+        return builder.build();
     }
 
     public ConnectionSource<DataSource, DataSourceSettings> create(String name, DataSourceSettings settings) {

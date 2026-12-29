@@ -23,10 +23,14 @@ import groovy.util.ConfigObject
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.springframework.core.convert.ConversionException
 import org.springframework.core.convert.converter.Converter
 import org.springframework.core.convert.support.DefaultConversionService
+import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.PropertySource
 import org.springframework.core.env.StandardEnvironment
+import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
 import spock.lang.Specification
@@ -446,6 +450,103 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
 
         cleanup:
         connectionSource?.close()
+    }
+
+    void "create resolves flattened qualified default settings from the Spring Environment"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:factoryFlattenedQualifiedDefault;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.transactionAware': false,
+                'dataSources.books.url': 'jdbc:h2:mem:factoryFlattenedQualifiedBooks;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+
+        then:
+        connectionSource.name == ConnectionSource.DEFAULT
+        connectionSource.settings.url == 'jdbc:h2:mem:factoryFlattenedQualifiedDefault;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.settings.lazy
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        !(connectionSource.source instanceof TransactionAwareDataSourceProxy)
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create resolves qualified default settings from SystemEnvironmentPropertySource"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('testEnv', [
+                'DATASOURCES_DATASOURCE_URL': 'jdbc:h2:mem:factorySysEnvQualifiedDefault;DB_CLOSE_DELAY=-1',
+                'DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false'
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+
+        then:
+        connectionSource.name == ConnectionSource.DEFAULT
+        connectionSource.settings.url == 'jdbc:h2:mem:factorySysEnvQualifiedDefault;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        !(connectionSource.source instanceof TransactionAwareDataSourceProxy)
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create resolves qualified default settings across a CompositePropertySource with a non-enumerable child"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        def nonEnumerable = new PropertySource<Map<String, Object>>('nonEnumerable', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:factoryCompositeQualifiedDefault;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.transactionAware': false
+        ]) {
+            @Override
+            Object getProperty(String name) {
+                getSource().get(name)
+            }
+        }
+        def composite = new CompositePropertySource('composite')
+        composite.addPropertySource(nonEnumerable)
+        composite.addPropertySource(new MapPropertySource('sibling', [
+                'dataSource.url': 'jdbc:h2:mem:factoryCompositeUnusedDefault;DB_CLOSE_DELAY=-1'
+        ]))
+        environment.propertySources.addFirst(composite)
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+
+        then:
+        connectionSource.settings.url == 'jdbc:h2:mem:factoryCompositeQualifiedDefault;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        !(connectionSource.source instanceof TransactionAwareDataSourceProxy)
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create propagates malformed dataSources.dataSource instead of falling back to dataSource"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSources.dataSource': 'not a map',
+                'dataSource.url': 'jdbc:h2:mem:factoryMalformedFallback;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        factory.create(ConnectionSource.DEFAULT, environment)
+
+        then:
+        thrown(ConversionException)
     }
 
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
