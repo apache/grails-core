@@ -101,7 +101,6 @@ dependencies {
     compileOnly 'org.apache.groovy:groovy-sql'
     compileOnly 'org.apache.groovy:groovy-xml'
 
-    testImplementation 'org.springframework.boot:spring-boot-starter-tomcat'
     testImplementation project(':grails-data-hibernate5')
     testImplementation project(':grails-core')
     testImplementation project(':grails-testing-support-datamapping')
@@ -110,6 +109,8 @@ dependencies {
 
     // Liquibase uses JUL for logging -> redirect it to SLF4J to reliably capture its output
     testRuntimeOnly 'org.slf4j:jul-to-slf4j'
+    // the SLF4J binding that captures it, which the Tomcat starter of the test app used to bring
+    testRuntimeOnly 'ch.qos.logback:logback-classic'
 }
 
 tasks.named('test', Test) {
@@ -118,10 +119,6 @@ tasks.named('test', Test) {
 
 tasks.named('testCli', Test) {
     systemProperty("java.util.logging.config.file", "src/test-cli/resources/logging.properties")
-}
-
-tasks.named('jar', Jar) {
-    exclude('testapp/**/**')
 }
 
 apply {
