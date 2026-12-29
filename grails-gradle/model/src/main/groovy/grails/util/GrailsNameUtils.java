@@ -36,6 +36,13 @@ public class GrailsNameUtils {
     private static final String PROPERTY_SET_PREFIX = "set";
     private static final String PROPERTY_GET_PREFIX = "get";
 
+    private static final ClassValue<String> PROPERTY_NAMES = new ClassValue<>() {
+        @Override
+        protected String computeValue(Class<?> type) {
+            return getPropertyNameRepresentation(getShortName(type));
+        }
+    };
+
     private GrailsNameUtils() {
     }
 
@@ -240,7 +247,7 @@ public class GrailsNameUtils {
      * @return A property name reperesentation of the class name (eg. MyClass becomes myClass)
      */
     public static String getPropertyNameRepresentation(Class<?> targetClass) {
-        return getPropertyNameRepresentation(getShortName(targetClass));
+        return PROPERTY_NAMES.get(targetClass);
     }
 
     /**
@@ -251,22 +258,33 @@ public class GrailsNameUtils {
      */
     public static String getPropertyNameRepresentation(String name) {
         // Strip any package from the name.
-        int pos = name.lastIndexOf('.');
-        if (pos != -1) {
-            name = name.substring(pos + 1);
-        }
-
-        if (name.isEmpty()) {
-            return name;
+        int start = name.lastIndexOf('.') + 1;
+        int length = name.length() - start;
+        if (length == 0) {
+            return "";
         }
 
         // Check whether the name begins with two upper case letters.
-        if (name.length() > 1 && Character.isUpperCase(name.charAt(0)) &&
-                Character.isUpperCase(name.charAt(1))) {
-            return name;
+        char first = name.charAt(start);
+        if (length > 1 && Character.isUpperCase(first) &&
+                Character.isUpperCase(name.charAt(start + 1))) {
+            return name.substring(start);
         }
 
-        String propertyName = name.substring(0, 1).toLowerCase(Locale.ENGLISH) + name.substring(1);
+        String propertyName;
+        if (first >= 'a' && first <= 'z') {
+            propertyName = name.substring(start);
+        }
+        else if (first >= 'A' && first <= 'Z') {
+            char[] chars = new char[length];
+            name.getChars(start, name.length(), chars, 0);
+            chars[0] = Character.toLowerCase(first);
+            propertyName = new String(chars);
+        }
+        else {
+            // The lower case of some characters is more than one character
+            propertyName = name.substring(start, start + 1).toLowerCase(Locale.ENGLISH) + name.substring(start + 1);
+        }
         if (propertyName.indexOf(' ') > -1) {
             propertyName = propertyName.replaceAll("\\s", "");
         }

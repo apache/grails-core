@@ -18,24 +18,16 @@
  */
 package org.grails.web.beans
 
-import java.text.NumberFormat
-import java.text.SimpleDateFormat
-
 import groovy.transform.CompileStatic
 
 import jakarta.servlet.ServletContext
 
 import org.springframework.beans.PropertyEditorRegistrar
 import org.springframework.beans.PropertyEditorRegistry
-import org.springframework.beans.propertyeditors.CustomDateEditor
-import org.springframework.beans.propertyeditors.CustomNumberEditor
 import org.springframework.web.context.WebApplicationContext
 import org.springframework.web.context.support.WebApplicationContextUtils
 
-import grails.databinding.DataBinder
 import grails.util.Environment
-import org.grails.web.binding.CompositeEditor
-import org.grails.web.binding.StructuredDateEditor
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 /**
@@ -46,7 +38,6 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
 class PropertyEditorRegistryUtils {
 
     private static final String PROPERTY_EDITOR_REGISTRARS = 'org.codehaus.groovy.grails.PROPERTY_EDITOR_REGISTRARS'
-    private static final String JSON_DATE_FORMAT = /yyyy-MM-dd'T'hh:mm:ss'Z'/
 
     /**
      * Registers all known
@@ -56,30 +47,26 @@ class PropertyEditorRegistryUtils {
      * @param locale
      */
     static void registerCustomEditors(GrailsWebRequest grailsWebRequest, PropertyEditorRegistry registry, Locale locale) {
-        // Formatters for the different number types.
-        def floatFormat = NumberFormat.getInstance(locale)
-        def integerFormat = NumberFormat.getIntegerInstance(locale)
-
-        def dateFormat = new SimpleDateFormat(DataBinder.DEFAULT_DATE_FORMAT, locale)
-
-        registry.registerCustomEditor(Date, new CustomDateEditor(dateFormat, true))
-        registry.registerCustomEditor(BigDecimal, new CustomNumberEditor(BigDecimal, floatFormat, true))
-        registry.registerCustomEditor(BigInteger, new CustomNumberEditor(BigInteger, floatFormat, true))
-        registry.registerCustomEditor(Double, new CustomNumberEditor(Double, floatFormat, true))
-        registry.registerCustomEditor(double, new CustomNumberEditor(Double, floatFormat, true))
-        registry.registerCustomEditor(Float, new CustomNumberEditor(Float, floatFormat, true))
-        registry.registerCustomEditor(float, new CustomNumberEditor(Float, floatFormat, true))
-        registry.registerCustomEditor(Long, new CustomNumberEditor(Long, integerFormat, true))
-        registry.registerCustomEditor(long, new CustomNumberEditor(Long, integerFormat, true))
-        registry.registerCustomEditor(Integer, new CustomNumberEditor(Integer, integerFormat, true))
-        registry.registerCustomEditor(int, new CustomNumberEditor(Integer, integerFormat, true))
-        registry.registerCustomEditor(Short, new CustomNumberEditor(Short, integerFormat, true))
-        registry.registerCustomEditor(short, new CustomNumberEditor(Short, integerFormat, true))
-        registry.registerCustomEditor(Date, new CompositeEditor(new StructuredDateEditor(dateFormat, true), new CustomDateEditor(new SimpleDateFormat(JSON_DATE_FORMAT), true)))
-        registry.registerCustomEditor(Calendar, new StructuredDateEditor(dateFormat, true))
+        LocalizedPropertyEditorRegistry.registerDefaultEditors(registry, locale)
 
         ServletContext servletContext = grailsWebRequest != null ? grailsWebRequest.getServletContext() : null
         registerCustomEditorsFromContext(servletContext, registry)
+    }
+
+    /**
+     * Creates the registry of a request, holding the same editors that
+     * {@link #registerCustomEditors(GrailsWebRequest, PropertyEditorRegistry, Locale)} registers. The number and
+     * date editors are only created once they are looked up.
+     *
+     * @param grailsWebRequest The web request the registry is for
+     * @param locale The locale of the number and date editors
+     * @return The registry
+     * @since 10.0
+     */
+    static PropertyEditorRegistry createPropertyEditorRegistry(GrailsWebRequest grailsWebRequest, Locale locale) {
+        PropertyEditorRegistry registry = new LocalizedPropertyEditorRegistry(locale)
+        registerCustomEditorsFromContext(grailsWebRequest?.servletContext, registry)
+        registry
     }
 
     /**

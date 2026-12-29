@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Supplier;
 
 import groovy.text.Template;
 import org.codehaus.groovy.runtime.InvokerHelper;
@@ -142,7 +143,8 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
 
     protected void doRender(String templateName, GrailsWebRequest webRequest, TemplateVariableBinding pageScope,
             Map<String, Object> attrs, Object body, Writer out) throws IOException {
-        String uri = webRequest.getAttributes().getTemplateUri(templateName, webRequest.getRequest());
+        // Only read for a template that is generated or missing: the locator resolves the path of any other one itself
+        Supplier<String> uri = () -> webRequest.getAttributes().getTemplateUri(templateName, webRequest.getRequest());
         String contextPath = getStringValue(attrs, "contextPath");
         String pluginName = getStringValue(attrs, "plugin");
         final Object controller = webRequest.getAttribute(GrailsApplicationAttributes.CONTROLLER, GrailsWebRequest.SCOPE_REQUEST);
@@ -151,7 +153,7 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
             if (getBooleanValue(attrs, "optional")) {
                 return; // allow missing templates if optional == "true"
             }
-            throw new GrailsTagException("Template not found for name [" + templateName + "] and path [" + uri + "]");
+            throw new GrailsTagException("Template not found for name [" + templateName + "] and path [" + uri.get() + "]");
         }
 
         makeTemplate(webRequest, t, attrs, body, out);
@@ -160,11 +162,11 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
     // required for binary compatibility: GRAILS-11598
     private Template findAndCacheTemplate(Object controller, GrailsWebRequest webRequest, GroovyPageBinding pageScope, String templateName,
                                           String contextPath, String pluginName, String uri) throws IOException {
-        return findAndCacheTemplate(controller, pageScope, templateName, contextPath, pluginName, uri);
+        return findAndCacheTemplate(controller, pageScope, templateName, contextPath, pluginName, () -> uri);
     }
 
     private Template findAndCacheTemplate(Object controller, TemplateVariableBinding pageScope, String templateName,
-                                          String contextPath, String pluginName, final String uri) throws IOException {
+                                          String contextPath, String pluginName, Supplier<String> uri) throws IOException {
 
         String templatePath = GrailsStringUtils.isNotEmpty(contextPath) ? GrailsResourceUtils.appendPiecesForUri(contextPath, templateName) : templateName;
         final GroovyPageScriptSource scriptSource;
@@ -176,7 +178,7 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
 
         String cacheKey;
         if (scriptSource == null) {
-            cacheKey = contextPath + pluginName + uri;
+            cacheKey = contextPath + pluginName + uri.get();
         } else {
             if (pluginName != null) {
                 cacheKey = contextPath + pluginName + scriptSource.getURI();
@@ -217,7 +219,7 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
                                     t = groovyPagesTemplateEngine.createTemplate(scriptSource);
                                 }
                                 if (t == null && scaffoldingTemplateGenerator != null) {
-                                    t = generateScaffoldedTemplate(GrailsWebRequest.lookup(), uri);
+                                    t = generateScaffoldedTemplate(GrailsWebRequest.lookup(), uri.get());
                                     // always enable caching for generated
                                     // scaffolded template
                                     allowCaching = true;
@@ -239,13 +241,14 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
         out = newOut;
 
         String var = getStringValue(attrs, "var");
+        boolean varGiven = GrailsStringUtils.isNotBlank(var);
         LinkedHashMap<String, Object> b = new LinkedHashMap<>();
         b.put("body", body);
         if (attrs.get("model") instanceof Map) {
             b.putAll((Map) attrs.get("model"));
         }
         if (attrs.containsKey("bean")) {
-            if (GrailsStringUtils.isNotBlank(var)) {
+            if (varGiven) {
                 b.put(var, attrs.get("bean"));
             } else {
                 b.put("it", attrs.get("bean"));
@@ -256,13 +259,13 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
             Iterator<?> iterator = InvokerHelper.asIterator(attrs.get("collection"));
             while (iterator.hasNext()) {
                 Object it = iterator.next();
-                if (key == null && GrailsStringUtils.isBlank(var) && it != null) {
+                if (key == null && !varGiven && it != null) {
                     key = GrailsNameUtils.getPropertyName(it.getClass());
                 }
-                Map itmap = new LinkedHashMap<String, Object>();
+                Map<String, Object> itmap = LinkedHashMap.newLinkedHashMap(b.size() + 2);
                 itmap.putAll(b);
 
-                if (GrailsStringUtils.isNotBlank(var)) {
+                if (varGiven) {
                     itmap.put(var, it);
                 } else {
                     itmap.put("it", it);

@@ -156,8 +156,69 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
 		0 * mockGroovyPageLocator.findTemplateByPath(_)
 	}
 
+	void 'that there is no template is only found out once'() {
+		given:
+		def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'otherProperty')
+
+		when:
+		def template = service.findTemplate(property, 'input', null, null)
+
+		then:
+		!template
+		(1.._) * mockGroovyPageLocator.findTemplateByPath(_) >> null
+
+		when:
+		template = service.findTemplate(property, 'input', null, null)
+
+		then:
+		!template
+		0 * mockGroovyPageLocator.findTemplateByPath(_)
+	}
+
+	void 'the templates folder and the theme are part of what a template is cached for'() {
+		given:
+		def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'otherProperty')
+		mockGroovyPageLocator.findTemplateByPath(_) >> { String path ->
+			path in ['/_fields/folder/input', '/_fields/_themes/dark/default/input'] ?
+					new GroovyPageResourceScriptSource(path, new ByteArrayResource('TEMPLATE'.getBytes('UTF-8'))) : null
+		}
+
+		expect:
+		2.times {
+			assert !service.findTemplate(property, 'input', null, null)
+			assert service.findTemplate(property, 'input', 'folder', null).path == '/_fields/folder/input'
+			assert service.findTemplate(property, 'input', null, 'dark').path == '/_fields/_themes/dark/default/input'
+		}
+	}
+
+	void 'a template added while the lookup cache is disabled is found'() {
+		given:
+		config.put(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE, true)
+		def templateResource = new GroovyPageResourceScriptSource('/_fields/templateLookupCachingCommand/addedProperty/_widget.gsp', new ByteArrayResource('ADDED'.getBytes('UTF-8')))
+		def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'addedProperty')
+
+		when:
+		def template = service.findTemplate(property, 'input', null, null)
+
+		then:
+		!template
+		(1.._) * mockGroovyPageLocator.findTemplateByPath(_) >> null
+
+		when:
+		template = service.findTemplate(property, 'input', null, null)
+
+		then:
+		template.path == '/_fields/templateLookupCachingCommand/addedProperty/input'
+		1 * mockGroovyPageLocator.findTemplateByPath(_) >> templateResource
+
+		cleanup:
+		config.remove(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE)
+	}
+
 }
 
 class TemplateLookupCachingCommand {
 	String stringProperty
+	String otherProperty
+	String addedProperty
 }

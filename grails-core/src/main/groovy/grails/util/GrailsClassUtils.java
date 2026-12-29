@@ -24,6 +24,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,6 +70,20 @@ public class GrailsClassUtils {
 
     private static final Log LOG = LogFactory.getLog(GrailsClassUtils.class);
     public static final Map<Class<?>, Class<?>> PRIMITIVE_TYPE_COMPATIBLE_CLASSES = new HashMap<>();
+
+    /**
+     * The interfaces of each class. The hierarchy of a loaded class never changes, and a {@link ClassValue}
+     * holds its value on the class itself, so a discarded class loader is not retained. The arrays are shared
+     * and never handed out.
+     */
+    private static final ClassValue<Class<?>[]> ALL_INTERFACES = new ClassValue<>() {
+        @Override
+        protected Class<?>[] computeValue(Class<?> type) {
+            Set<Class<?>> interfaces = new LinkedHashSet<>();
+            collectInterfaces(type, interfaces);
+            return interfaces.toArray(new Class<?>[0]);
+        }
+    };
 
     /**
      * Just add two entries to the class compatibility map
@@ -123,8 +138,8 @@ public class GrailsClassUtils {
      * @return all interfaces that the given object implements as array
      */
     public static Class<?>[] getAllInterfacesForClass(Class<?> clazz, ClassLoader classLoader) {
-        Set<Class> ifcs = getAllInterfacesForClassAsSet(clazz, classLoader);
-        return ifcs.toArray(new Class[ifcs.size()]);
+        Assert.notNull(clazz, "Class must not be null");
+        return ALL_INTERFACES.get(clazz).clone();
     }
 
     /**
@@ -160,16 +175,18 @@ public class GrailsClassUtils {
      */
     public static Set<Class> getAllInterfacesForClassAsSet(Class clazz, ClassLoader classLoader) {
         Assert.notNull(clazz, "Class must not be null");
-        Set<Class> interfaces = new LinkedHashSet<>();
-        while (clazz != null) {
-            Class<?>[] ifcs = clazz.getInterfaces();
-            for (Class<?> ifc : ifcs) {
-                interfaces.add(ifc);
-                interfaces.addAll(getAllInterfacesForClassAsSet(ifc, classLoader));
+        // A set of its own for each caller, which may add to it or remove from it
+        return new LinkedHashSet<>(Arrays.asList(ALL_INTERFACES.get(clazz)));
+    }
+
+    private static void collectInterfaces(Class<?> type, Set<Class<?>> interfaces) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Class<?> declared : current.getInterfaces()) {
+                if (interfaces.add(declared)) {
+                    collectInterfaces(declared, interfaces);
+                }
             }
-            clazz = clazz.getSuperclass();
         }
-        return interfaces;
     }
 
     /**

@@ -26,6 +26,7 @@ import groovy.transform.CompileStatic
 import groovy.xml.MarkupBuilder
 
 import org.apache.commons.text.StringEscapeUtils
+import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.springframework.beans.PropertyEditorRegistry
 import org.springframework.context.MessageSource
@@ -92,24 +93,25 @@ class ValidationTagLib implements TagLibrary {
      * @attr valueMessagePrefix Setting this allows the value to be resolved from the I18n messages.
      *
      */
+    @CompileStatic
     def fieldValue(Map attrs, Closure body) {
-        def bean = attrs.bean
+        Object bean = attrs.bean
         String field = attrs.field?.toString()
         if (!bean || !field) {
             return
         }
         def valueMessagePrefix = attrs.valueMessagePrefix
         def valueMessage = (valueMessagePrefix) ?
-            messageSource.getMessage("${valueMessagePrefix}.${field}", null, null, request.locale) :
+            messageSource.getMessage("${valueMessagePrefix}.${field}".toString(), null, null, request.locale) :
             null
 
         def tagSyntaxCall = (attrs instanceof GroovyPageAttributes) ? attrs.gspTagSyntaxCall() : false
 
-        def rejectedValue = null
+        Object rejectedValue = null
         if (valueMessage) {
             rejectedValue = valueMessage
-        } else if (bean.metaClass.hasProperty(bean, 'errors')) {
-            Errors errors = bean.errors
+        } else if (InvokerHelper.getMetaClass(bean).hasProperty(bean, 'errors')) {
+            Errors errors = (Errors) InvokerHelper.getProperty(bean, 'errors')
             rejectedValue = errors?.getFieldError(field)?.rejectedValue
             if (rejectedValue == null) {
                 rejectedValue = parseForRejectedValue(bean, field)
@@ -123,10 +125,14 @@ class ValidationTagLib implements TagLibrary {
         }
     }
 
-    private Object parseForRejectedValue(bean, field) {
-        def rejectedValue = bean
+    @CompileStatic
+    private Object parseForRejectedValue(Object bean, String field) {
+        Object rejectedValue = bean
         for (String fieldPart in field.split('\\.')) {
-            rejectedValue = rejectedValue?."$fieldPart"
+            if (rejectedValue == null) {
+                break
+            }
+            rejectedValue = InvokerHelper.getProperty(rejectedValue, fieldPart)
         }
         return rejectedValue
     }
@@ -467,13 +473,14 @@ class ValidationTagLib implements TagLibrary {
      * conversion to a string.
      */
     @Tag
-    def formatValue(value, String propertyPath = null, Boolean tagSyntaxCall = false) {
-        def webRequest = GrailsWebRequest.lookup()
+    @CompileStatic
+    def formatValue(Object value, String propertyPath = null, Boolean tagSyntaxCall = false) {
+        GrailsWebRequest webRequest = GrailsWebRequest.lookup()
         PropertyEditorRegistry registry = webRequest.getPropertyEditorRegistry()
         PropertyEditor editor = registry.findCustomEditor(value.getClass(), propertyPath)
         if (editor) {
             editor.setValue(value)
-            return !(value instanceof Number) ? editor.asText?.encodeAsHTML() : editor.asText
+            return !(value instanceof Number) ? encodeAsHtml(editor.asText) : editor.asText
         }
 
         if (value instanceof Number) {
@@ -492,6 +499,11 @@ class ValidationTagLib implements TagLibrary {
             value = message(message: value)
         }
 
-        return value.toString().encodeAsHTML()
+        return encodeAsHtml(value.toString())
+    }
+
+    @CompileStatic
+    private Object encodeAsHtml(String text) {
+        text == null ? null : codecLookup.lookupEncoder('HTML').encode(text)
     }
 }

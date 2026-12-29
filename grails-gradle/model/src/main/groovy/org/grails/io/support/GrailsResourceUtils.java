@@ -941,26 +941,48 @@ public class GrailsResourceUtils {
     public static String appendPiecesForUri(String... pieces) {
         if (pieces == null || pieces.length == 0) return "";
 
+        if (pieces.length == 1 && pieces[0] != null && !pieces[0].contains("//")) {
+            return pieces[0];
+        }
+
+        int capacity = 0;
+        for (String piece : pieces) {
+            if (piece != null) {
+                capacity += piece.length() + 1;
+            }
+        }
+
         // join parts && strip double slashes
-        StringBuilder builder = new StringBuilder(16 * pieces.length);
-        char previous = 0;
+        StringBuilder builder = new StringBuilder(capacity);
+        boolean endsWithSlash = false;
         for (int i = 0; i < pieces.length; i++) {
             String piece = pieces[i];
-            if (piece != null && piece.length() > 0) {
-                for (int j = 0, maxlen = piece.length(); j < maxlen; j++) {
-                    char current = piece.charAt(j);
-                    if (!(previous == '/' && current == '/')) {
-                        builder.append(current);
-                        previous = current;
-                    }
-                }
-                if (i + 1 < pieces.length && previous != '/') {
-                    builder.append('/');
-                    previous = '/';
-                }
+            if (piece == null || piece.isEmpty()) {
+                continue;
+            }
+            int length = piece.length();
+            int start = endsWithSlash ? skipSlashes(piece, 0) : 0;
+            while (start < length) {
+                // append up to and including the first slash of a run, and go on after the run
+                int run = piece.indexOf("//", start);
+                int end = run < 0 ? length : run + 1;
+                builder.append(piece, start, end);
+                start = run < 0 ? length : skipSlashes(piece, end);
+            }
+            endsWithSlash = builder.charAt(builder.length() - 1) == '/';
+            if (i + 1 < pieces.length && !endsWithSlash) {
+                builder.append('/');
+                endsWithSlash = true;
             }
         }
         return builder.toString();
+    }
+
+    private static int skipSlashes(String piece, int index) {
+        while (index < piece.length() && piece.charAt(index) == '/') {
+            index++;
+        }
+        return index;
     }
 
     @SuppressWarnings("unchecked")

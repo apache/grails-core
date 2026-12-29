@@ -157,6 +157,15 @@ class GrailsResourceUtilsSpec extends Specification {
         ['/alpha/', '/beta/', '/gamma/']    | '/alpha/beta/gamma/'
         ['', null, '/alpha', 'beta']        | '/alpha/beta'
         ['/alpha//', '///beta']             | '/alpha/beta'
+        ['/alpha/beta']                     | '/alpha/beta'
+        ['//alpha///beta//']                | '/alpha/beta/'
+        [null]                              | ''
+        ['']                                | ''
+        ['alpha', null]                     | 'alpha/'
+        ['alpha', '']                       | 'alpha/'
+        ['alpha', '/']                      | 'alpha/'
+        ['/', '/', '///', 'alpha']          | '/alpha'
+        ['alpha/', '//', 'beta//gamma']     | 'alpha/beta/gamma'
     }
 
     void 'application and views directories resolve from file and non-file resources'() {

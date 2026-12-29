@@ -191,6 +191,25 @@ void testFieldValueHTMLEscape() {
         applyTemplate('''<g:fieldValue bean="${book}" field="publisherURL" />''', [book:b]) == "http://google.com"
     }
 
+    void "fieldValue follows a path through beans, maps and collections"() {
+        given:
+        def model = [holder: [book: new ValidationTagLibBook(title: 'It & Co'), books: [new ValidationTagLibBook(title: 'a'), new ValidationTagLibBook(title: 'b')]]]
+
+        expect:
+        applyTemplate('<g:fieldValue bean="${holder}" field="book.title" />', model) == 'It &amp; Co'
+        applyTemplate('<g:fieldValue bean="${holder}" field="books.title" />', model) == '[a, b]'
+    }
+
+    void "fieldValue is empty when a part of the path is null"() {
+        given:
+        def model = [book: new ValidationTagLibBook()]
+
+        expect:
+        applyTemplate('<g:fieldValue bean="${book}" field="title" />', model) == ''
+        applyTemplate('<g:fieldValue bean="${book}" field="title.bytes" />', model) == ''
+        applyTemplate('<g:fieldValue bean="${missing}" field="title" />', model) == ''
+    }
+
     void testFieldValueTagWithValueMessagePrefix() {
         given:
         def b = new ValidationTagLibBook()

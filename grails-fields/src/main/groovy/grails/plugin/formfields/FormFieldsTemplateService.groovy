@@ -18,8 +18,10 @@
  */
 package grails.plugin.formfields
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
+
 import groovy.transform.CompileStatic
-import groovy.transform.Memoized
 import groovy.util.logging.Slf4j
 
 import org.springframework.beans.factory.annotation.Autowired
@@ -47,6 +49,12 @@ class FormFieldsTemplateService {
     public static final String DISABLE_LOOKUP_CACHE = 'grails.plugin.fields.disableLookupCache'
     private static final String THEMES_FOLDER = '_themes'
 
+    private static final Map<String, String> NO_TEMPLATE = Collections.emptyMap()
+
+    private final ConcurrentMap<TemplateLookup, Map<String, String>> templates = new ConcurrentHashMap<>()
+    private final ConcurrentMap<String, String> templateNames = new ConcurrentHashMap<>()
+    private volatile String resolvedWidgetPrefix
+
     @Autowired
     GrailsApplication grailsApplication
 
@@ -57,19 +65,49 @@ class FormFieldsTemplateService {
     GrailsPluginManager pluginManager
 
     String getWidgetPrefix() {
-        return shouldCache ? widgetPrefixCached : widgetPrefixNotCached
+        if (!shouldCache) {
+            return resolveWidgetPrefix()
+        }
+        String prefix = resolvedWidgetPrefix
+        if (prefix == null) {
+            prefix = resolveWidgetPrefix()
+            resolvedWidgetPrefix = prefix
+        }
+        return prefix
     }
 
     String getTemplateFor(String property) {
-        shouldCache ? getTemplateForCached(property) : getTemplateForNotCached(property)
+        if (!shouldCache) {
+            return resolveTemplateName(property)
+        }
+        String name = templateNames.get(property)
+        if (name == null) {
+            name = resolveTemplateName(property)
+            templateNames.put(property, name)
+        }
+        return name
     }
 
     Map findTemplate(BeanPropertyAccessor propertyAccessor, String templateName, String templatesFolder, String theme = null) {
-        // Build candidate paths before caching so memoization keys on lookup-relevant
-        // strings rather than request-scoped BeanPropertyAccessor instances, which retain
-        // root beans and property values and would otherwise leak per request.
-        List<String> candidatePaths = resolveCandidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, theme)
-        shouldCache ? findTemplateCached(candidatePaths) : findTemplateNotCached(candidatePaths)
+        GrailsWebRequest webRequest = grailsWebRequest
+        String controllerNamespace = webRequest?.controllerNamespace
+        String controllerName = webRequest?.controllerName
+        String actionName = webRequest?.actionName
+        if (!shouldCache) {
+            return findFirstTemplate(resolveCandidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, theme))
+        }
+
+        // The cache is keyed on what the candidate paths are built from, so that they are only built the first time.
+        // The key never holds the BeanPropertyAccessor, which retains the root bean and the property value.
+        TemplateLookup lookup = new TemplateLookup(controllerNamespace, controllerName, actionName, templateName, templatesFolder, theme,
+                propertyAccessor.beanType, propertyAccessor.propertyName, propertyAccessor.propertyType,
+                getAssociationPath(propertyAccessor), getWidget(propertyAccessor.constraints, propertyAccessor.propertyType))
+        Map<String, String> template = templates.get(lookup)
+        if (template == null) {
+            template = findFirstTemplate(resolveCandidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, theme))
+            templates.put(lookup, template ?: NO_TEMPLATE)
+        }
+        return template ?: null
     }
 
     static String toPropertyNameFormat(Class type) {
@@ -169,21 +207,11 @@ class FormFieldsTemplateService {
         return widget
     }
 
-    @Memoized
-    private String getWidgetPrefixCached() {
-        widgetPrefixNotCached
-    }
-
-    private String getWidgetPrefixNotCached() {
+    private String resolveWidgetPrefix() {
         return grailsApplication?.config?.getProperty(SETTING_WIDGET_PREFIX, 'widget-')
     }
 
-    @Memoized
-    private String getTemplateForCached(String templateProperty) {
-        getTemplateForNotCached(templateProperty)
-    }
-
-    private String getTemplateForNotCached(String templateProperty) {
+    private String resolveTemplateName(String templateProperty) {
         grailsApplication?.config?.getProperty("grails.plugin.fields.$templateProperty", templateProperty) ?: templateProperty
     }
 
@@ -197,12 +225,7 @@ class FormFieldsTemplateService {
         return candidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, null)
     }
 
-    @Memoized
-    private Map<String, String> findTemplateCached(List<String> candidatePaths) {
-        findTemplateNotCached(candidatePaths)
-    }
-
-    private Map<String, String> findTemplateNotCached(List<String> candidatePaths) {
+    private Map<String, String> findFirstTemplate(List<String> candidatePaths) {
         candidatePaths.findResult { String path ->
             log.debug('looking for template with path {}', path)
             def source = groovyPageLocator.findTemplateByPath(path)
@@ -235,20 +258,18 @@ class FormFieldsTemplateService {
         }
     }
 
-    private static String getControllerNamespace() {
-        return grailsWebRequest?.getControllerNamespace()
-    }
-
-    private static String getControllerName() {
-        grailsWebRequest?.controllerName
-    }
-
-    private static String getActionName() {
-        grailsWebRequest?.actionName
-    }
-
     private static GrailsWebRequest getGrailsWebRequest() {
         RequestContextHolder.requestAttributes as GrailsWebRequest
     }
+
+    /**
+     * Everything the candidate paths of a template are built from. The superclasses and interfaces that are searched
+     * follow from the bean type and the property type.
+     */
+    private static record TemplateLookup(
+        String controllerNamespace, String controllerName, String actionName,
+        String templateName, String templatesFolder, String theme,
+        Class beanType, String propertyName, Class propertyType,
+        String associationPath, String widget) { }
 
 }

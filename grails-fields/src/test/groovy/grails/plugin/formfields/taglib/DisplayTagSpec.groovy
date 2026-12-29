@@ -18,6 +18,7 @@
  */
 package grails.plugin.formfields.taglib
 
+import org.springframework.context.MessageSource
 import grails.plugin.formfields.FormFieldsTagLib
 import grails.plugin.formfields.FormFieldsTemplateService
 import grails.plugin.formfields.mock.Author
@@ -103,6 +104,65 @@ class DisplayTagSpec extends AbstractFormFieldsTagLibSpec implements TagLibUnitT
 	void 'renders value using g:fieldValue if no template is present'() {
 		expect:
 		applyTemplate('<f:display bean="personInstance" property="name"/>', [personInstance: personInstance]) == personInstance.name
+	}
+
+	void 'the attributes for the value and its default are used if no template is present'() {
+		expect:
+		applyTemplate('<f:display bean="personInstance" property="name" value="Lisa &amp; Maggie"/>', [personInstance: personInstance]) == 'Lisa &amp;amp; Maggie'
+		applyTemplate('<f:display bean="personInstance" property="biography" default="Unknown"/>', [personInstance: personInstance]) == 'Unknown'
+		applyTemplate('<f:display bean="personInstance" property="biography"/>', [personInstance: personInstance]) == ''
+	}
+
+	void 'labels and errors are not resolved if no template takes them'() {
+		given:
+		def messages = tagLib.messageSource
+		tagLib.messageSource = Mock(MessageSource)
+		personInstance.name = ''
+		personInstance.validate()
+
+		when:
+		def result = applyTemplate('<f:display bean="personInstance" property="name" default="none"/>', [personInstance: personInstance])
+
+		then:
+		personInstance.errors.getFieldError('name')
+		result == 'none'
+		0 * tagLib.messageSource._
+
+		cleanup:
+		tagLib.messageSource = messages
+	}
+
+	void 'a displayWidget template without a wrapper gets the whole model'() {
+		given:
+		views["/_fields/default/_displayWidget.gsp"] = '${label}:${value}:${property}:${required}:${invalid}:${attrs.extra}:${extra}'
+
+		and:
+		mockFormFieldsTemplateService.findTemplate(_, 'displayWidget', null, null) >> [path: '/_fields/default/displayWidget']
+
+		expect:
+		applyTemplate('<f:display bean="personInstance" property="name" extra="more"/>', [personInstance: personInstance]) == 'Name:Bart Simpson:name:true:false:more:more'
+		applyTemplate('<f:displayWidget bean="personInstance" property="name" extra="more"/>', [personInstance: personInstance]) == 'Name:Bart Simpson:name:true:false:more:more'
+		applyTemplate('<f:display bean="personInstance" order="name" extra="more"/>', [personInstance: personInstance]).contains('Name:Bart Simpson:name:true:false:more:more')
+	}
+
+	void 'the body is used without a wrapper template'() {
+		expect:
+		applyTemplate('<f:display bean="personInstance" property="name">${label}: ${value.reverse()}</f:display>', [personInstance: personInstance]) == 'Name: nospmiS traB'
+	}
+
+	void 'a bean is not converted to text to look for a page variable of that name'() {
+		given:
+		def bean = new DisplayTagUnprintable(title: 'a title')
+
+		expect:
+		applyTemplate('<f:display bean="${bean}" property="title"/>', [bean: bean]) == 'a title'
+		applyTemplate('<f:with bean="${bean}"><f:display property="title"/></f:with>', [bean: bean]) == 'a title'
+		applyTemplate('<f:display bean="bean" property="title"/>', [bean: bean]) == 'a title'
+	}
+
+	void 'a page variable can be named by a GString'() {
+		expect:
+		applyTemplate('<f:display bean="${prefix}Instance" property="name"/>', [prefix: 'person', personInstance: personInstance]) == personInstance.name
 	}
 
 	void 'renders value that is an association but not to a grom entity'() {
@@ -404,4 +464,14 @@ class DisplayTagSpec extends AbstractFormFieldsTagLibSpec implements TagLibUnitT
         !result.contains("<script>alert('XSS');</script>")
     }
 
+}
+
+class DisplayTagUnprintable {
+
+	String title
+
+	@Override
+	String toString() {
+		throw new UnsupportedOperationException('not for display')
+	}
 }

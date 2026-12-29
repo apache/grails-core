@@ -19,8 +19,11 @@
 
 package org.grails.scaffolding.model.property
 
+import groovy.transform.CompileStatic
+
 import grails.gorm.validation.DisplayType
 
+@CompileStatic
 class Constrained {
 
     grails.gorm.validation.Constrained constrained1
