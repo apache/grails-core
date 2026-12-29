@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development. Read the upgrade guide of the target version, since each change is added to it, and to this skill, with the pull request that makes it.
 
 Verify these before touching application code:
 
@@ -99,6 +99,13 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
   ```
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
+
+## Criteria Closures of the Static GORM API
+
+Since Grails 10.0.0 the closures of `where`, `whereLazy`, `whereAny`, `find` and `findAll` on a domain class are typed delegate-first with `DetachedCriteria`. There is no setting that restores the earlier behavior. In `@CompileStatic` code:
+
+- A `Closure` variable or parameter passed to one of these methods no longer compiles (`resolve strategy OWNER_FIRST passed to method with resolve strategy DELEGATE_FIRST`). Add `@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST)` to the parameter, or pass `(Closure) filter`.
+- A method or getter of the calling class that `DetachedCriteria` also has, such as `getAlias()` or `count()`, used as a value in the closure, is now taken from the criteria, without an error. Read the value into a local variable before the query. Check every such closure.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 
