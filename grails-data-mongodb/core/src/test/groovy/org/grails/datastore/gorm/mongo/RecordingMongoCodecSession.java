@@ -25,16 +25,43 @@ import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCollection;
 import org.bson.conversions.Bson;
 
+import org.grails.datastore.mapping.model.MappingContext;
+import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.mongo.MongoCodecSession;
 import org.grails.datastore.mapping.mongo.MongoDatastore;
+import org.grails.datastore.mapping.mongo.engine.MongoCodecEntityPersister;
 
 class RecordingMongoCodecSession extends MongoCodecSession {
 
     final List<MongoCollection<?>> reads = new ArrayList<>();
     final List<Boolean> bound = new ArrayList<>();
+    private final String persisterCollectionOverride;
 
     RecordingMongoCodecSession(MongoDatastore datastore) {
+        this(datastore, null);
+    }
+
+    RecordingMongoCodecSession(MongoDatastore datastore, String persisterCollectionOverride) {
         super(datastore, datastore.getMappingContext(), datastore.getApplicationEventPublisher());
+        this.persisterCollectionOverride = persisterCollectionOverride;
+    }
+
+    @Override
+    @SuppressWarnings("rawtypes")
+    protected MongoCodecEntityPersister createPersister(Class cls, MappingContext mappingContext) {
+        if (persisterCollectionOverride == null) {
+            return super.createPersister(cls, mappingContext);
+        }
+        PersistentEntity entity = mappingContext.getPersistentEntity(cls.getName());
+        if (entity == null) {
+            return null;
+        }
+        return new MongoCodecEntityPersister(mappingContext, entity, this, publisher, cacheAdapterRepository) {
+            @Override
+            protected String getCollectionName(PersistentEntity pe) {
+                return persisterCollectionOverride;
+            }
+        };
     }
 
     @Override

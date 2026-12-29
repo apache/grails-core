@@ -21,6 +21,7 @@ package org.grails.datastore.gorm.mongo
 import java.lang.reflect.Proxy
 
 import com.mongodb.ReadConcern
+import org.bson.Document
 import org.bson.types.ObjectId
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -126,6 +127,27 @@ class MongoCodecSessionReadSpec extends AutoStartedMongoSpec {
 
         cleanup:
         session.disconnect()
+    }
+
+    void 'retrieve honors a persister getCollectionName override instead of reusing the default collection'() {
+        given:
+        String database = datastore.defaultDatabase
+        datastore.mongoClient.getDatabase(database)
+                .getCollection('alternateBooks')
+                .insertOne(new Document('_id', key).append('title', 'alternate'))
+        def session = new RecordingMongoCodecSession(datastore, 'alternateBooks')
+
+        when:
+        CodecReadBook book = session.retrieve(CodecReadBook, key) as CodecReadBook
+
+        then:
+        book.title == 'alternate'
+        session.reads.size() == 1
+        session.reads[0].namespace.collectionName == 'alternateBooks'
+
+        cleanup:
+        session.disconnect()
+        datastore.mongoClient.getDatabase(database).getCollection('alternateBooks').drop()
     }
 
     void 'static API calls pass concrete callbacks to execute and preserve session scope and results'() {

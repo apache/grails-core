@@ -586,12 +586,17 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
     }
 
     protected MongoCollection getMongoCollection(PersistentEntity pe) {
+        String collectionName = getCollectionName(pe)
         if (pe.isRoot() || mongoSession.getDatabase(pe) == mongoSession.getDatabase(pe.rootEntity)) {
-            return codecCollection(mongoSession.getCollection(pe))
+            MongoCollection<Document> sessionCollection = mongoSession.getCollection(pe)
+            if (collectionName == sessionCollection.namespace.collectionName) {
+                return codecCollection(sessionCollection)
+            }
         }
-        // An identifier lookup can have a database override on the subclass itself.
+        // An identifier lookup can have a database override on the subclass itself, or a
+        // persister subclass may override getCollectionName(pe) to target another collection.
         return mongoSession.nativeInterface.getDatabase(mongoSession.getDatabase(pe))
-                .getCollection(getCollectionName(pe), pe.javaClass)
+                .getCollection(collectionName, pe.javaClass)
                 .withCodecRegistry(mongoDatastore.codecRegistry)
     }
 
