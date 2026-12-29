@@ -143,6 +143,15 @@ merge_case ours f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\nG\n
 merge_case theirs f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\nG\nh\n' 'a\nBASE\nc\nd\ne\nf\nG\nh\n' kept
 merge_case both f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\nBASE\nc\nd\ne\nf\ng\nh\n' kept
 merge_case both-reversed f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nPR\nc\nd\ne\nf\ng\nh\n' kept
+# Both sides with one blank line between them, as two sections need that each end without one.
+merge_case both-blank-between f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\n\nBASE\nc\nd\ne\nf\ng\nh\n' kept
+merge_case both-reversed-blank-between f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\n\nPR\nc\nd\ne\nf\ng\nh\n' kept
+merge_case both-two-blanks-between f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\n\n\nBASE\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
+merge_case both-space-between f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\n \nBASE\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
+merge_case blank-before-both f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\n\nPR\nBASE\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
+merge_case blank-after-one-side f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\n\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
+# One side deletes the line, so there is only one side to keep: a blank line beside it is written by hand.
+merge_case blank-beside-empty-side f "$lines" 'a\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\n\nBASE\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
 merge_case by-hand f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nboth\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
 merge_case line-before f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nextra\nPR\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
 merge_case line-repeated f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\nPR\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
@@ -179,6 +188,8 @@ merge_case both-without-newline-theirs f 'a\nx' 'a\nours' 'a\ntheirs' 'a\ntheirs
 merge_case common-without-newline f 'a\nx' 'a\nours\n' 'a\ntheirs' 'a\ntheirs' kept
 merge_case ours-then-theirs-without-newline f 'a\nx\n' 'a\nours\n' 'a\ntheirs' 'a\nours\ntheirs' kept
 merge_case theirs-then-ours-without-newline f 'a\nx\n' 'a\nours' 'a\ntheirs\n' 'a\ntheirs\nours' kept
+merge_case both-blank-between-at-end f 'a\nx\n' 'a\nours\n' 'a\ntheirs\n' 'a\nours\n\ntheirs\n' kept
+merge_case both-blank-between-without-newline f 'a\nx\n' 'a\nours\n' 'a\ntheirs' 'a\nours\n\ntheirs' kept
 merge_case crlf-without-newline f 'a\r\nx\r\n' 'a\r\nours\r\n' 'a\r\ntheirs' 'a\r\ntheirs' kept
 merge_case crlf-without-newline-added f 'a\r\nx\r\n' 'a\r\nours\r\n' 'a\r\ntheirs' 'a\r\ntheirs\r\n' dismissed "$changed"
 merge_case crlf-without-newline-then-other f 'a\r\nx\r\n' 'a\r\nours' 'a\r\ntheirs\r\n' 'a\r\nours\r\ntheirs\r\n' kept
@@ -188,9 +199,15 @@ merge_case crlf-ours-without-newline-added f 'a\r\nx\r\n' 'a\r\nours' 'a\r\nthei
 merge_case crlf-without-newline-bare-cr f 'a\r\nx\r\n' 'a\r\nours\r\n' 'a\r\ntheirs' 'a\r\ntheirs\r' dismissed "$changed"
 merge_case crlf f 'a\r\nx\r\nb\r\n' 'a\r\nours\r\nb\r\n' 'a\r\ntheirs\r\nb\r\n' 'a\r\ntheirs\r\nb\r\n' kept
 merge_case crlf-to-lf f 'a\r\nx\r\nb\r\n' 'a\r\nours\r\nb\r\n' 'a\r\ntheirs\r\nb\r\n' 'a\r\ntheirs\nb\r\n' dismissed "$changed"
+merge_case crlf-blank-between f 'a\r\nx\r\nb\r\n' 'a\r\nours\r\nb\r\n' 'a\r\ntheirs\r\nb\r\n' 'a\r\nours\r\n\r\ntheirs\r\nb\r\n' kept
+merge_case crlf-lf-blank-between f 'a\r\nx\r\nb\r\n' 'a\r\nours\r\nb\r\n' 'a\r\ntheirs\r\nb\r\n' 'a\r\nours\r\n\ntheirs\r\nb\r\n' dismissed "$changed"
+merge_case lf-cr-blank-between f "$lines" 'a\nPR\nc\nd\ne\nf\ng\nh\n' 'a\nBASE\nc\nd\ne\nf\ng\nh\n' 'a\nPR\n\r\nBASE\nc\nd\ne\nf\ng\nh\n' dismissed "$changed"
 echo "== lines like conflict markers"
 merge_case heading-ours doc.adoc 'i\nOld\n---\nbody\n' 'i\nNew\n=======\nbody\n' 'i\nOther\n-----\nbody\n' 'i\nNew\n=======\nbody\n' kept
 merge_case heading-theirs doc.adoc 'i\nOld\n---\nbody\n' 'i\nNew\n=======\nbody\n' 'i\nOther\n-----\nbody\n' 'i\nOther\n-----\nbody\n' kept
+# Two notes added at the end of the same section of an upgrade guide, each without a blank line after it: the
+# resolution keeps both, with the blank line before the second heading that AsciiDoc needs.
+merge_case notes-at-end-of-section doc.adoc '== 7.0.19\n\n=== One\n\nText.\n' '== 7.0.19\n\n=== One\n\nText.\n\n=== PR\n\nPR text.\n' '== 7.0.19\n\n=== One\n\nText.\n\n=== Base\n\nBase text.\n' '== 7.0.19\n\n=== One\n\nText.\n\n=== Base\n\nBase text.\n\n=== PR\n\nPR text.\n' kept
 merge_case heading-in-part doc.adoc 'i\nOld\n---\nbody\n' 'i\nNew\n=======\nmore\nbody\n' 'i\nOther\n-----\nbody\n' 'i\nNew\nbody\n' dismissed "$changed"
 merge_case nine-and-seven doc.adoc 'i\nOld\n---\nbody\n' 'i\nNew\n=========\n=======\nbody\n' 'i\nOther\n-----\nbody\n' 'i\nNew\n=========\n=======\nbody\n' kept
 merge_case less-than doc.adoc 'i\nOld\nbody\n' 'i\n<<<<<<< not a marker\nNew\nbody\n' 'i\nOther\nbody\n' 'i\n<<<<<<< not a marker\nNew\nbody\n' kept
