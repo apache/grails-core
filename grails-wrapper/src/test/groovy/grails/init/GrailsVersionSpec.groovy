@@ -18,12 +18,13 @@
  */
 package grails.init
 
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
 import uk.org.webcompere.systemstubs.SystemStubs
-
-import java.nio.file.Path
 
 class GrailsVersionSpec extends Specification {
 
@@ -169,6 +170,53 @@ class GrailsVersionSpec extends Specification {
 
         and: 'only later versions since its not snapshot'
         allowedTypes == [GrailsReleaseType.RELEASE] as LinkedHashSet
+    }
+
+    def "allowed release types - no preferred version - a wrapper that runs from its classes"() {
+        given: 'a wrapper that knows no version of its own, as one that runs from its classes and not from its jar'
+        GrailsWrapper wrapper = Stub(GrailsWrapper) {
+            getVersion() >> null
+        }
+
+        when:
+        Set<GrailsReleaseType> allowedTypes = null
+        String said = SystemStubs.tapSystemErr {
+            SystemStubs.withEnvironmentVariable(GrailsVersion.GRAILS_WRAPPER_ALLOWED_TYPES_ENV, null).execute {
+                allowedTypes = GrailsVersion.getAllowedReleaseTypes(null, wrapper)
+            }
+        }
+
+        then: 'it takes snapshots, as the development of the wrapper does, and says so on standard error'
+        allowedTypes == [GrailsReleaseType.SNAPSHOT] as LinkedHashSet
+        said.readLines() == ['Detected running from a non-jar file, assuming local grails-core development...']
+    }
+
+    @Unroll
+    def "the wrapper ends with status 1 and says why when #source names #what"() {
+        given: 'a directory that is a project, or is none'
+        File project = tempDir.resolve('project').toFile()
+        project.mkdirs()
+        if (properties != null) {
+            new File(project, 'gradle.properties').text = properties
+        }
+
+        when:
+        Map result = runWrapper(project, environment)
+
+        then: 'the message is on standard error, and nothing is written to standard output'
+        result.status == 1
+        result.err.contains(message)
+        result.out.empty
+
+        and: 'no repository is asked, and the home of the wrapper is not even made'
+        result.requestedHosts.empty
+        !new File(tempDir.toFile(), 'home').exists()
+
+        where:
+        source                                 | what                    | properties                       | environment                                                 || message
+        'gradle.properties'                    | 'a blank version'       | 'grailsVersion=   \n'            | [:]                                                         || 'A blank Grails Version was specified in gradle.properties for key [grailsVersion]'
+        'gradle.properties'                    | 'what is no version'    | 'grailsVersion=not-a-version\n'  | [:]                                                         || 'An invalid Grails Version [not-a-version] was specified in gradle.properties'
+        'the environment outside of a project' | 'what is no version'    | null                             | [(GrailsVersion.PREFERRED_GRAILS_VERSION_ENV): 'not-a-version'] || 'An invalid Grails Version [not-a-version] was specified in PREFERRED_GRAILS_VERSION'
     }
 
     def "preferred version - gradle.properties with grailsVersion wins over env var"() {
@@ -330,5 +378,39 @@ class GrailsVersionSpec extends Specification {
                         new GrailsVersion('7.0.1-M1'),
                         new GrailsVersion('7.0.1-SNAPSHOT'),
                 ].sort()
+    }
+
+    /**
+     * Runs the wrapper in a JVM of its own, as {@code grailsw} does, in a directory, with a home of its own and a proxy
+     * that refuses every remote repository, so that nothing is asked of the network.
+     *
+     * @return status, what was written to out and err, and the hosts that were asked of the proxy
+     */
+    private Map runWrapper(File workingDirectory, Map<String, String> environment) {
+        File out = tempDir.resolve('out.txt').toFile()
+        File err = tempDir.resolve('err.txt').toFile()
+        new RefusingProxy().withCloseable { RefusingProxy proxy ->
+            List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path]
+            command.addAll(StartedJvmCoverage.jvmArguments())
+            command.addAll(proxy.systemProperties.collect { String name, String value -> "-D${name}=${value}".toString() })
+            command.add("-Duser.home=${tempDir.resolve('user')}".toString())
+            command.addAll(['-cp', new File(GrailsWrapper.protectionDomain.codeSource.location.toURI()).path, 'grails.init.Start', 'help'])
+            ProcessBuilder builder = new ProcessBuilder(command)
+                    .directory(workingDirectory)
+                    .redirectOutput(out)
+                    .redirectError(err)
+            ['GRAILS_REPO_URL', GrailsVersion.PREFERRED_GRAILS_VERSION_ENV, GrailsVersion.GRAILS_WRAPPER_ALLOWED_TYPES_ENV, 'JAVA_TOOL_OPTIONS'].each { String name ->
+                builder.environment().remove(name)
+            }
+            builder.environment().put('GRAILS_WRAPPER_HOME', tempDir.resolve('home').toString())
+            builder.environment().putAll(environment)
+            Process process = builder.start()
+            try {
+                assert process.waitFor(2, TimeUnit.MINUTES)
+                return [status: process.exitValue(), out: out.text, err: err.text, requestedHosts: proxy.requestedHosts]
+            } finally {
+                process.destroyForcibly()
+            }
+        }
     }
 }
