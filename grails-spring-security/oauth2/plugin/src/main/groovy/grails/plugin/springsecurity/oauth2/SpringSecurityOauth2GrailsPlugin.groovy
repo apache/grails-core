@@ -21,7 +21,6 @@ package grails.plugin.springsecurity.oauth2
 
 import groovy.util.logging.Slf4j
 
-import grails.plugin.springsecurity.ReflectionUtils
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugins.Plugin
 
@@ -30,7 +29,7 @@ class SpringSecurityOauth2GrailsPlugin extends Plugin {
 
     // the version or versions of Grails the plugin is designed for
     def grailsVersion = '7.0.0 > *'
-    List loadAfter = ['spring-security-core']
+    List loadAfter = ['springSecurityCore']
 
     // TODO Fill in these fields
     def title = 'Spring Security Oauth2' // Headline display name of the plugin
@@ -45,11 +44,9 @@ This plugin provides the capability to authenticate via oauth. Depends on grails
     @Override
     Closure doWithSpring() {
         { ->
-            ReflectionUtils.application = grailsApplication
-            if (grailsApplication.warDeployed) {
-                SpringSecurityUtils.resetSecurityConfig()
-            }
-            SpringSecurityUtils.application = grailsApplication
+            // Spring Security Core, which this plugin loads after, has set up SpringSecurityUtils and the security
+            // configuration. Doing it again here would drop the providers, filters and configuration that the
+            // plugins loaded since then have added.
 
             // Check if there is an SpringSecurity configuration
             def coreConf = SpringSecurityUtils.securityConfig

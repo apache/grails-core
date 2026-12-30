@@ -94,6 +94,11 @@ dependencies {
 	}
 	compileOnly 'org.apache.groovy:groovy' // Provided as this is a Grails plugin
 
+	testImplementation project(':grails-testing-support-web')
+	testImplementation 'org.spockframework:spock-core'
+
+	testRuntimeOnly 'net.bytebuddy:byte-buddy'
+
 	integrationTestImplementation project(':grails-testing-support-web')
 	integrationTestImplementation 'org.spockframework:spock-core'
 
