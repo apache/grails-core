@@ -136,7 +136,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     public static final String NEAR_SPHERE_OPERATOR = "$nearSphere";
 
     static {
-        // Geospatial criteria carry shape documents by design and are exempt from criterion value validation.
+        // Geospatial criteria carry shape documents by design and are not operator injection vectors.
         VALUE_VALIDATION_EXEMPT_CRITERIA.add(GeoCriterion.class);
 
         queryHandlers.put(IdEquals.class, new QueryHandler<IdEquals>() {

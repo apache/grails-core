@@ -21,8 +21,11 @@ package org.grails.orm.hibernate.event.listener;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import groovy.lang.Closure;
+
 import org.hibernate.Hibernate;
 import org.hibernate.HibernateException;
+import org.hibernate.SessionFactory;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.spi.EventSource;
 import org.hibernate.event.spi.PostDeleteEvent;
@@ -38,8 +41,11 @@ import org.hibernate.event.spi.SaveOrUpdateEvent;
 import org.springframework.context.ApplicationEvent;
 
 import grails.gorm.MultiTenant;
+import org.grails.datastore.gorm.internal.ValidationConnection;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.gorm.timestamp.TimestampProvider;
+import org.grails.datastore.mapping.core.connections.ConnectionSource;
+import org.grails.datastore.mapping.core.connections.ConnectionSources;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.engine.event.ValidationEvent;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -108,6 +114,24 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         }
     }
 
+    /**
+     * The connection whose session factory raised the event: the validation at a flush or at a commit runs on the connection
+     * of the session that flushes. The name is the one the default datastore has for it. The datastore of a tenant schema
+     * is its own default, so its session factory has no name here: GORM reaches a tenant schema through the default connection.
+     */
+    private String connectionOf(SessionFactory sessionFactory) {
+        ConnectionSources<?, ?> sources = getDatastore().getDatastoreForConnection(ConnectionSource.DEFAULT).getConnectionSources();
+        if (sources.getDefaultConnectionSource().getSource() == sessionFactory) {
+            return null;
+        }
+        for (ConnectionSource<?, ?> source : sources.getAllConnectionSources()) {
+            if (source.getSource() == sessionFactory) {
+                return source.getName();
+            }
+        }
+        return null;
+    }
+
     public void onSaveOrUpdate(SaveOrUpdateEvent event) throws HibernateException {
         Object entity = event.getObject();
         if (entity != null) {
@@ -146,7 +170,13 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         boolean evict = false;
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
-            evict = eventListener.onPreInsert(event);
+            final ClosureEventListener listener = eventListener;
+            evict = ValidationConnection.callForInstance(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+                @Override
+                public Boolean call() {
+                    return listener.onPreInsert(event);
+                }
+            });
         }
         return evict;
     }
@@ -155,7 +185,13 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         boolean evict = false;
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
-            evict = eventListener.onPreUpdate(event);
+            final ClosureEventListener listener = eventListener;
+            evict = ValidationConnection.callForInstance(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+                @Override
+                public Boolean call() {
+                    return listener.onPreUpdate(event);
+                }
+            });
         }
         return evict;
     }

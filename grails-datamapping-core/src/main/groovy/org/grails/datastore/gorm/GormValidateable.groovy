@@ -25,6 +25,7 @@ import jakarta.persistence.Transient
 
 import org.springframework.validation.Errors
 
+import org.grails.datastore.gorm.internal.ConnectionApis
 import org.grails.datastore.mapping.validation.ValidationErrors
 
 /**
@@ -138,6 +139,6 @@ trait GormValidateable {
      */
     @Generated
     private GormValidationApi currentGormValidationApi() {
-        GormEnhancer.findValidationApi(getClass())
+        ConnectionApis.validationApiOf(this)
     }
 }

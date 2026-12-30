@@ -114,6 +114,10 @@ compares an IPv6 address by its value, so that `http://[::1]:8080` also matches 
 plugin ignores any other `callback` URL, and every `callback` URL when `allowedCallbackOrigins` is not set, and
 redirects to the `frontendCallbackUrl` instead.
 
+The `callback` URL receives the user's access token, so list only the origins of your own frontend applications. Every
+page of a listed origin can receive the token, and a page there that redirects on to a URL taken from the request passes
+it on. See the security guide section on redirects that carry a token.
+
 Upon successful OAuth authorisation (after step 6.1 in the above diagram), an
 link:{grailsApiDocsUrl}grails/plugin/springsecurity/rest/oauth/OauthUser.html[OauthUser]
 will be stored in the security context. This is done by a bean named `oauthUserDetailsService`. The

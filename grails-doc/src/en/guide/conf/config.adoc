@@ -143,6 +143,39 @@ class MyService {
 }
 ----
 
+=== Keys That Contain Dots
+
+Some settings have a key that itself contains dots, such as `mail.smtp.auth` inside `grails.mail.props`. Write such a key in the same way in every file that sets it, so that the block holds it once.
+
+In `application.groovy`, write it in a closure block, with `delegate.` before the quoted name:
+
+[source,groovy]
+----
+grails {
+    mail {
+        props {
+            delegate.'mail.smtp.auth' = true
+        }
+    }
+}
+----
+
+In `application.yml`, write it in brackets:
+
+[source,yaml]
+----
+grails:
+    mail:
+        props:
+            "[mail.smtp.auth]": true
+----
+
+Read one such setting by its full name, `config.getProperty('grails.mail.props.mail.smtp.auth')`.
+
+`config.getProperty('grails.mail.props', Map)` returns the whole block, but it can leave out a bracketed key of `application.yml`. That happens when a key without dots, such as `debug`, follows it in the block or is set in a YAML file with a higher precedence, also when that key is written in brackets. Where the whole block is read, put the keys without dots first in the block and set no others in a YAML file with a higher precedence, or write the block in `application.groovy`. Reading the block as `config.grails.mail.props` gives an empty map when the block is written only with brackets.
+
+Do not also write the name as a path, such as `grails.mail.props.mail.smtp.auth: false`. The block then holds both `mail.smtp.auth` and a nested `mail` map, each with its own value, and reading the whole name with `getProperty` can return the value from the file with the lower precedence.
+
 === GrailsConfigurationAware Interface
 
 Accessing configuration dynamically at runtime can have a small effect on application performance. An alternative approach is to implement the link:{api}grails/core/support/GrailsConfigurationAware.html[GrailsConfigurationAware] interface, which provides a `setConfiguration` method that accepts the application configuration as a parameter when the class is initialized. You can then assign relevant configuration properties to instance properties on the class for later usage.

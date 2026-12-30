@@ -34,7 +34,7 @@ apply plugin: 'org.apache.grails.gradle.grails-gsp'
 // numbers from dependencies.gradle so it stays the single source of truth.
 apply from: rootProject.layout.projectDirectory.file('dependencies.gradle')
 ext['logback.version'] = bomDependencyVersions['logback.version']
-ext['jackson-bom.version'] = bomDependencyVersions['jackson.version']
+ext['jackson-bom.version'] = gradleBomDependencyVersions['jackson.version']
 ext['log4j2.version'] = gradleBomDependencyVersions['log4j2.version']
 ext['tomcat.version'] = bomDependencyVersions['tomcat.version']
 ext['hibernate-validator.version'] = bomDependencyVersions['hibernate-validator.version']
