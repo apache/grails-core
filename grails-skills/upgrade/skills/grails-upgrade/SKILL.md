@@ -1047,6 +1047,17 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## GORM for Hibernate 5: formula properties of joined and union subclasses, and enum properties with a formula
+
+A formula property of a joined or union subclass was mapped to a column of its table and read from it, so it was `null` unless something had stored a value. An enum property with a formula was mapped to a column in every class. As of 7.0.19 both are read from the formula and have no column.
+
+- Search domain classes for `formula` on a property of a class with `tablePerHierarchy false` or `tablePerConcreteClass true` and its subclasses, and on every enum property.
+- A value that the application stored is no longer read. Check the column before upgrading.
+- Hibernate `update` leaves the column in place. If it is `NOT NULL` without a default, remove it or drop the constraint, or inserts fail.
+- To keep the earlier result, remove the `formula` from the mapping. There is no setting.
+- An association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object, a formula property of an embedded joined or union subclass, and a property that a unique group or a natural id names, keep their column as before.
+- Where the application embeds such a subclass, a new object of the subclass itself still needs a value for the property, or `nullable: true`.
+
 ## A detached MongoDB instance with an assigned id is updated
 
 - With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or an unacknowledged write concern behaves as before.
