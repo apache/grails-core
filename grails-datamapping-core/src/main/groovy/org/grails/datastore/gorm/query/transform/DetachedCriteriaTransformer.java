@@ -201,14 +201,21 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         }
     }
 
-    private ClassNode queriedClass(Expression target, ClassNode holder) {
+    // null when the source does not say which class the call queries
+    private ClassNode queriedClass(Expression target) {
         if (target instanceof ClassExpression) {
             return target.getType();
         }
         if (target instanceof VariableExpression) {
-            return staticDetachedCriteriaVariables.getOrDefault(((VariableExpression) target).getName(), holder);
+            VariableExpression variable = (VariableExpression) target;
+            // the type of a held query says its class, also when an inherited field holds it
+            GenericsType[] generics = variable.getType().getGenericsTypes();
+            if (DETACHED_CRITERIA_CLASS_NODE.equals(variable.getType()) && generics != null) {
+                return generics[0].getType();
+            }
+            return staticDetachedCriteriaVariables.get(variable.getName());
         }
-        return holder;
+        return null;
     }
 
     @Override
@@ -231,7 +238,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                             ClosureExpression closureExpression = (ClosureExpression) expression;
                             // the query is on the class it names, or on that of the held query it is called on,
                             // which is not always the class that holds the field
-                            ClassNode queriedClassNode = queriedClass(target, classNode);
+                            ClassNode namedClassNode = queriedClass(target);
+                            ClassNode queriedClassNode = namedClassNode != null ? namedClassNode : classNode;
                             if (!AstUtils.isDomainClass(queriedClassNode)) {
                                 super.visitField(node);
                                 return;
@@ -244,10 +252,13 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                                     // don't turn into build method if the target is a DetachedCriteria instance
                                     // typed, so that a where on this field is called on the query it holds. A field is visited
                                     // once by each transform, so the type the first visit set is kept
-                                    if (node.isDynamicTyped() && !node.getType().equals(DETACHED_CRITERIA_CLASS_NODE)) {
-                                        node.setType(getParameterizedDetachedCriteriaClassNode(queriedClassNode));
+                                    // find and findAll return instances, so only a where call holds a query
+                                    if (namedClassNode != null && mce.getMethodAsString().startsWith("where")) {
+                                        if (node.isDynamicTyped() && !node.getType().equals(DETACHED_CRITERIA_CLASS_NODE)) {
+                                            node.setType(getParameterizedDetachedCriteriaClassNode(namedClassNode));
+                                        }
+                                        staticDetachedCriteriaVariables.put(node.getName(), namedClassNode);
                                     }
-                                    staticDetachedCriteriaVariables.put(node.getName(), queriedClassNode);
                                     return;
                                 }
                             }

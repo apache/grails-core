@@ -162,6 +162,94 @@ class ChainedBook {
         declaredTypes = declared[2]
     }
 
+    @Unroll
+    void "a #method on a held query is not declared as a criteria, with #annotation"() {
+        given: 'a call that returns an instance or a list, not a query'
+        String source = """
+import grails.gorm.annotation.Entity
+import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
+
+@Entity
+class FoundItem {
+    Integer age
+}
+
+${annotation == 'the annotation' ? '@ApplyDetachedCriteriaTransform' : ''}
+@Entity
+class FoundBook {
+    static recent = FoundItem.where { age > 1 }
+    static first = recent.${method} { age > 3 }
+}
+"""
+
+        when:
+        GroovyClassLoader loader = new GroovyClassLoader()
+        loader.parseClass(source)
+
+        then:
+        loader.loadClass('FoundBook').getDeclaredField('first').genericType == Object
+
+        where:
+        [method, annotation] << [['find', 'findAll'], ['the annotation', 'the global transform alone']].combinations()
+    }
+
+    void "a where on a held query of an unknown class does not declare the field on the holding class"() {
+        given: 'a criteria the transform does not build, and a method that uses a property of the queried class'
+        String source = """
+import grails.gorm.annotation.Entity
+import grails.gorm.DetachedCriteria
+
+@Entity
+class UnknownAuthor {
+    Integer age
+    String name
+}
+
+@Entity
+class UnknownBook {
+    Integer age
+    static DetachedCriteria base = new DetachedCriteria(UnknownAuthor)
+    static older = base.where { age > 3 }
+    def named() { older.where { name == 'x' } }
+}
+"""
+
+        when:
+        compile(source)
+
+        then:
+        noExceptionThrown()
+    }
+
+    void "a where on an inherited held query is on the class that query names"() {
+        given:
+        String source = """
+import grails.gorm.annotation.Entity
+
+@Entity
+class InheritedItem {
+    Integer age
+}
+
+@Entity
+class InheritedBase {
+    static recent = InheritedItem.where { age > 1 }
+}
+
+@Entity
+class InheritedBook extends InheritedBase {
+    static older = recent.where { age > 3 }
+}
+"""
+
+        when:
+        GroovyClassLoader loader = new GroovyClassLoader()
+        loader.parseClass(source)
+
+        then:
+        loader.loadClass('InheritedBook').getDeclaredField('older').genericType.typeName == 'grails.gorm.DetachedCriteria<InheritedItem>'
+    }
+
     void "a #method of a class that is not a domain class, held by a static #kind of a domain class, is left as written"() {
         given:
         String source = """
