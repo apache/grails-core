@@ -1199,6 +1199,13 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - The success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication` behaves as it did, with or without `super`.
 - Search for a custom `authenticationSuccessHandler` that relied on a remember-me login of a non-GET or Ajax request: it is not called for such a request now. Override `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, for logic that such a login needs.
 
+## Spring Security: a remembered user who opens the login page sees the full login form
+
+- `/login/auth` redirected a user who was logged in only by a remember-me cookie to `successHandler.defaultTargetUrl`, as it does a fully authenticated user. A page that needs a full login sends such a user there, so the user never saw the form, and when that page was the default target the browser looped.
+- It now redirects such a user to `/login/full`. A fully authenticated user still goes to the default target, and so does a remembered user who opens `/login`.
+- To keep the earlier result, extend `LoginController` and override `auth`.
+
+
 ## Negated conditions on an embedded value in MongoDB
 
 - A negated condition on an embedded value (`address { ne('city', x) }`, `not { address { eq('city', x) } }`, `where { address.city != x }`) also matches an owner with no embedded value on MongoDB (issue #17187). This is unchanged by default.

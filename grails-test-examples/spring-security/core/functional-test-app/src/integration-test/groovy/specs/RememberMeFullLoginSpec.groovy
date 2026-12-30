@@ -22,8 +22,6 @@ package specs
 import java.net.CookieManager
 import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 
 import com.testapp.TestDataService
 import functional.test.app.Application
@@ -43,53 +41,46 @@ import spock.lang.Specification
 @Integration(applicationClass = Application)
 class RememberMeFullLoginSpec extends Specification implements HttpClientSupport {
 
-	static final String FORM = 'application/x-www-form-urlencoded'
+    static final String FORM = 'application/x-www-form-urlencoded'
 
-	@Autowired
-	TestDataService testDataService
+    @Autowired
+    TestDataService testDataService
 
-	private final CookieManager cookies = new CookieManager()
+    private final CookieManager cookies = new CookieManager()
 
-	private final HttpClient client = HttpClient.newBuilder()
-			.followRedirects(HttpClient.Redirect.NEVER)
-			.cookieHandler(cookies)
-			.build()
+    private final HttpClient client = newHttpClientWith {
+        followRedirects(HttpClient.Redirect.NEVER)
+        cookieHandler(cookies)
+    }
 
-	private HttpResponse<String> send(HttpRequest request) {
-		client.send(request, HttpResponse.BodyHandlers.ofString())
-	}
+    /** Follows redirects by hand and returns the path and query of every request made. */
+    private List<String> hopsFrom(String path, int maxHops = 12) {
+        List<String> hops = []
+        String next = path
+        while (next && hops.size() < maxHops) {
+            URI uri = URI.create(httpBaseUrl).resolve(next)
+            hops << (uri.path + (uri.query ? '?' + uri.query : ''))
+            def response = http(uri.toString(), client)
+            next = response.statusCode() in [301, 302, 303, 307, 308] ? response.headerValue('Location') : null
+        }
+        hops
+    }
 
-	/** Follows redirects by hand and returns the path and query of every request made. */
-	private List<String> hopsFrom(String path, int maxHops = 12) {
-		List<String> hops = []
-		String next = path
-		while (next && hops.size() < maxHops) {
-			URI uri = URI.create(httpBaseUrl).resolve(next)
-			hops << (uri.path + (uri.query ? '?' + uri.query : ''))
-			HttpResponse<String> response = send(HttpRequest.newBuilder(uri).GET().build())
-			next = response.statusCode() in [301, 302, 303, 307, 308] ? response.headers().firstValue('Location').orElse(null) : null
-		}
-		hops
-	}
+    void 'a user remembered by cookie only is sent to the full login page for a page that needs a full login'() {
+        given: 'a user who logged in with remember-me'
+        testDataService.returnToInitialState()
+        http('/testData/addTestUsers', client)
+        httpPost([:], '/login/authenticate', 'username=testuser&password=password&remember-me=on', FORM, client)
+                .assertStatus(302)
 
-	void 'a user remembered by cookie only is sent to the full login page for a page that needs a full login'() {
-		given: 'a user who logged in with remember-me'
-		testDataService.returnToInitialState()
-		send(HttpRequest.newBuilder(URI.create("${httpBaseUrl}/testData/addTestUsers")).GET().build())
-		HttpResponse<String> login = send(HttpRequest.newBuilder(URI.create("${httpBaseUrl}/login/authenticate"))
-				.header('Content-Type', FORM)
-				.POST(HttpRequest.BodyPublishers.ofString('username=testuser&password=password&remember-me=on'))
-				.build())
-		assert login.statusCode() == 302
+        and: 'the session is lost, only the remember-me cookie is left'
+        cookies.cookieStore.cookies.findAll { it.name == 'JSESSIONID' }.each { cookies.cookieStore.remove(null, it) }
+        assert cookies.cookieStore.cookies*.name.contains('grails_remember_me')
 
-		and: 'the session is lost, only the remember-me cookie is left'
-		cookies.cookieStore.cookies.findAll { it.name == 'JSESSIONID' }.each { cookies.cookieStore.remove(null, it) }
-		assert cookies.cookieStore.cookies*.name.contains('grails_remember_me')
+        when: 'a page that needs IS_AUTHENTICATED_FULLY is requested'
+        List<String> hops = hopsFrom('/secureNamespaced')
 
-		when: 'a page that needs IS_AUTHENTICATED_FULLY is requested'
-		List<String> hops = hopsFrom('/secureNamespaced')
-
-		then: 'the chain ends on the full login page, with no bounce between the page and /login/auth'
-		hops == ['/secureNamespaced', '/secureNamespaced?continue', '/login/auth', '/login/full']
-	}
+        then: 'the chain ends on the full login page, with no bounce between the page and /login/auth'
+        hops == ['/secureNamespaced', '/secureNamespaced?continue', '/login/auth', '/login/full']
+    }
 }
