@@ -18,6 +18,12 @@
  */
 package org.grails.datastore.mapping.engine.event
 
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
 import org.springframework.context.support.GenericApplicationContext
@@ -69,6 +75,55 @@ class PersistenceLoadEventSpec extends Specification {
         1 * mappingContext.createEntityAccess(persistentEntity, 'loaded') >> access
         first.is(access)
         second.is(access)
+    }
+
+    def 'an event that reports another source creates its entity access'() {
+        given:
+        mappingContext.getPersistentEntity(String.name) >> persistentEntity
+        EntityAccess access = Stub()
+        mappingContext.createEntityAccess(persistentEntity, 'loaded') >> access
+
+        when:
+        def event = new OtherSourcePostLoadEvent(datastore, 'loaded')
+
+        then:
+        event.source == 'other'
+        event.entityAccess.is(access)
+    }
+
+    def 'listeners that ask at the same time get the same entity access'() {
+        given: 'accesses that take long enough to create for all listeners to ask for one'
+        int listeners = 8
+        def created = new AtomicInteger()
+        MappingContext slowContext = Stub {
+            getProxyHandler() >> Stub(ProxyHandler) {
+                unwrap(_) >> { List arguments -> arguments[0] }
+            }
+            getPersistentEntity(_) >> persistentEntity
+            createEntityAccess(_, _) >> {
+                created.incrementAndGet()
+                sleep(50)
+                Stub(EntityAccess)
+            }
+        }
+        def event = new PostLoadEvent(Stub(Datastore) { getMappingContext() >> slowContext }, 'loaded')
+        def barrier = new CyclicBarrier(listeners)
+        def executor = Executors.newFixedThreadPool(listeners)
+
+        when:
+        def accesses = (1..listeners).collect {
+            executor.submit({
+                barrier.await(10, TimeUnit.SECONDS)
+                event.entityAccess
+            } as Callable<EntityAccess>)
+        }*.get(10, TimeUnit.SECONDS)
+
+        then:
+        created.get() == 1
+        accesses.every { it != null && it.is(accesses[0]) }
+
+        cleanup:
+        executor.shutdownNow()
     }
 
     def 'an event for an object that is not an entity has no entity access'() {
@@ -153,6 +208,18 @@ class SubclassedPreLoadEvent extends PreLoadEvent {
 
     SubclassedPreLoadEvent(Datastore source, Object entity) {
         super(source, entity)
+    }
+}
+
+class OtherSourcePostLoadEvent extends PostLoadEvent {
+
+    OtherSourcePostLoadEvent(Datastore source, Object entity) {
+        super(source, entity)
+    }
+
+    @Override
+    Object getSource() {
+        'other'
     }
 }
 

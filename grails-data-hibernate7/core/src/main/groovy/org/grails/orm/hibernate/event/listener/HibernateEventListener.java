@@ -64,6 +64,14 @@ import org.grails.orm.hibernate.support.SoftKey;
 @SuppressWarnings({"PMD.CloseResource", "PMD.DataflowAnomalyAnalysis"})
 public class HibernateEventListener extends AbstractPersistenceEventListener {
 
+    // Every loaded entity looks its listener up, and a new key to look it up with would be allocated each time
+    private static final ClassValue<SoftKey<Class<?>>> KEYS = new ClassValue<>() {
+        @Override
+        protected SoftKey<Class<?>> computeValue(Class<?> type) {
+            return new SoftKey<>(type);
+        }
+    };
+
     /** The cached should trigger. */
     protected final transient ConcurrentMap<SoftKey<Class<?>>, Boolean> cachedShouldTrigger = new ConcurrentHashMap<>();
 
@@ -75,9 +83,6 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
 
     protected transient ConcurrentMap<SoftKey<Class<?>>, ClosureEventListener> eventListeners =
             new ConcurrentHashMap<>();
-
-    // Every loaded entity looks its listener up, and a SoftKey to look it up with would be allocated each time
-    private final transient ConcurrentMap<Class<?>, ClosureEventListener> listenersByClass = new ConcurrentHashMap<>();
 
     public HibernateEventListener(HibernateDatastore datastore) {
         super(datastore);
@@ -235,15 +240,9 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
         if (entity == null) return null;
         Class<?> clazz = Hibernate.getClass(entity);
 
-        ClosureEventListener eventListener = listenersByClass.get(clazz);
+        SoftKey<Class<?>> key = KEYS.get(clazz);
+        ClosureEventListener eventListener = eventListeners.get(key);
         if (eventListener != null) {
-            return eventListener;
-        }
-
-        SoftKey<Class<?>> key = new SoftKey<>(clazz);
-        eventListener = eventListeners.get(key);
-        if (eventListener != null) {
-            listenersByClass.put(clazz, eventListener);
             return eventListener;
         }
 

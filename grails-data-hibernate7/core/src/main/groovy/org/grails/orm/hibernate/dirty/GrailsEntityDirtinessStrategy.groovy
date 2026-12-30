@@ -33,8 +33,6 @@
  */
 package org.grails.orm.hibernate.dirty
 
-import java.util.concurrent.ConcurrentHashMap
-
 import groovy.transform.CompileStatic
 
 import org.hibernate.CustomEntityDirtinessStrategy
@@ -68,13 +66,6 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
 
     protected static final Logger LOG = LoggerFactory.getLogger(GrailsEntityDirtinessStrategy)
 
-    /**
-     * The entity classes GORM maps without embedded properties. The GORM mapping decides, because Hibernate sees an
-     * embedded property with a user type as a basic property. The key is the class and not the persister, because
-     * embedded objects are reset with the persister of the entity that owns them.
-     */
-    private final Set<Class<?>> classesWithoutEmbedded = ConcurrentHashMap.newKeySet()
-
     @Override
     boolean canDirtyCheck(Object entity, EntityPersister persister, Session session) {
         return entity instanceof DirtyCheckable
@@ -89,17 +80,10 @@ class GrailsEntityDirtinessStrategy implements CustomEntityDirtinessStrategy {
     void resetDirty(Object entity, EntityPersister persister, Session session) {
         if (canDirtyCheck(entity, persister, session)) {
             cast(entity).trackChanges()
-            // Hibernate calls this for every entity it loads, and the lookup below is only needed for embedded objects
-            Class<?> entityClass = Hibernate.getClass(entity)
-            if (classesWithoutEmbedded.contains(entityClass)) return
             try {
-                PersistentEntity persistentEntity = GormEnhancer.findEntity(entityClass)
+                PersistentEntity persistentEntity = GormEnhancer.findEntity(Hibernate.getClass(entity))
                 if (persistentEntity != null) {
-                    if (persistentEntity.embedded.isEmpty()) {
-                        classesWithoutEmbedded.add(entityClass)
-                    } else {
-                        resetDirtyEmbeddedObjects(persistentEntity, entity, persister, session)
-                    }
+                    resetDirtyEmbeddedObjects(persistentEntity, entity, persister, session)
                 }
             } catch (IllegalStateException e) {
                 if (LOG.isDebugEnabled()) {

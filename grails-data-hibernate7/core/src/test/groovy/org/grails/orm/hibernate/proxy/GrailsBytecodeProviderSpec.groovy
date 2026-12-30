@@ -19,17 +19,26 @@
 package org.grails.orm.hibernate.proxy
 
 import grails.gorm.annotation.Entity
+import grails.gorm.hibernate.HibernateEntity
 import groovy.transform.CompileStatic
 import jakarta.persistence.AccessType
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.Id
 
 import org.grails.orm.hibernate.HibernateDatastore
+import org.hibernate.annotations.AttributeAccessor
 import org.hibernate.bytecode.enhance.spi.EnhancementContext
 import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.engine.spi.SharedSessionContractImplementor
 import org.hibernate.metamodel.internal.EntityInstantiatorPojoOptimized
 import org.hibernate.metamodel.internal.EntityInstantiatorPojoStandard
 import org.hibernate.property.access.internal.PropertyAccessStrategyBasicImpl
+import org.hibernate.property.access.spi.Getter
+import org.hibernate.property.access.spi.GetterMethodImpl
 import org.hibernate.property.access.spi.PropertyAccess
+import org.hibernate.property.access.spi.PropertyAccessStrategy
+import org.hibernate.property.access.spi.Setter
+import org.hibernate.property.access.spi.SetterMethodImpl
 import org.hibernate.proxy.HibernateProxy
 import spock.lang.AutoCleanup
 import spock.lang.Shared
@@ -39,7 +48,7 @@ import spock.lang.Subject
 class GrailsBytecodeProviderSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
-            ProviderProxyEntity, ProviderOptimizedEntity, ProviderFieldAccessEntity)
+            ProviderProxyEntity, ProviderOptimizedEntity, ProviderFieldAccessEntity, ProviderCustomAccessorEntity)
 
     @Subject
     GrailsBytecodeProvider provider = new GrailsBytecodeProvider()
@@ -99,29 +108,43 @@ class GrailsBytecodeProviderSpec extends Specification {
         optimizer.accessOptimizer.getPropertyValues(entity) as List == names.collect { values[it] }
     }
 
-    def "the optimizer built from getter and setter names reads and writes properties"() {
-        when:
-        def optimizer = provider.getReflectionOptimizer(
-                ProviderOptimizedEntity,
-                ['getTitle', 'getPages'] as String[],
-                ['setTitle', 'setPages'] as String[],
-                [String, int] as Class[])
-        def entity = optimizer.instantiationOptimizer.newInstance() as ProviderOptimizedEntity
-        optimizer.accessOptimizer.setPropertyValues(entity, ['Emma', 474] as Object[])
-
-        then:
-        entity.title == 'Emma'
-        entity.pages == 474
-        optimizer.accessOptimizer.getPropertyValues(entity) as List == ['Emma', 474]
-    }
-
-    def "there is no optimizer for accessors that do not exist"() {
+    def "there is no optimizer for getter and setter names, which do not tell what the accessors are"() {
         expect:
         provider.getReflectionOptimizer(
                 ProviderOptimizedEntity,
-                ['getMissing'] as String[],
-                ['setMissing'] as String[],
-                [String] as Class[]) == null
+                ['getTitle', 'getPages'] as String[],
+                ['setTitle', 'setPages'] as String[],
+                [String, int] as Class[]) == null
+    }
+
+    def "there is no optimizer when a property has #description"() {
+        given:
+        def access = Stub(PropertyAccess) {
+            getGetter() >> getter
+            getSetter() >> setter
+        }
+
+        expect:
+        provider.getReflectionOptimizer(ProviderOptimizedEntity, [pages: accessTo('pages'), title: access]) == null
+
+        where:
+        description              | getter                                              | setter
+        'a subclassed setter'    | accessTo('title').getter                            | new ReadingSetter(ProviderOptimizedEntity, 'title')
+        'a subclassed getter'    | new ReadingGetter(ProviderOptimizedEntity, 'title') | accessTo('title').setter
+        'no setter'              | accessTo('title').getter                            | null
+    }
+
+    def "a custom setter that extends Hibernate's is called when an entity is loaded"() {
+        given:
+        def id = ProviderCustomAccessorEntity.withTransaction {
+            new ProviderCustomAccessorEntity(title: 'Dune').save(failOnError: true, flush: true).id
+        }
+
+        when:
+        def loaded = ProviderCustomAccessorEntity.withNewSession { ProviderCustomAccessorEntity.get(id) }
+
+        then:
+        loaded.title == 'read: Dune'
     }
 
     def "there is no optimizer when generating one fails"() {
@@ -244,5 +267,54 @@ class ProviderFieldAccessEntity implements ProviderPublished {
         pages accessType: AccessType.FIELD
         inPrint accessType: AccessType.FIELD
         publisherName accessType: AccessType.FIELD
+    }
+}
+
+@jakarta.persistence.Entity
+class ProviderCustomAccessorEntity implements HibernateEntity<ProviderCustomAccessorEntity> {
+    @Id
+    @GeneratedValue
+    Long id
+    @AttributeAccessor(strategy = ReadingAccessStrategy)
+    String title
+}
+
+class ReadingSetter extends SetterMethodImpl {
+
+    ReadingSetter(Class<?> type, String property) {
+        super(type, property, type.getMethod("set${property.capitalize()}", String))
+    }
+
+    @Override
+    void set(Object target, Object value) {
+        super.set(target, "read: $value".toString())
+    }
+}
+
+class ReadingGetter extends GetterMethodImpl {
+
+    ReadingGetter(Class<?> type, String property) {
+        super(type, property, type.getMethod("get${property.capitalize()}"))
+    }
+}
+
+class ReadingAccessStrategy implements PropertyAccessStrategy {
+
+    @Override
+    PropertyAccess buildPropertyAccess(Class<?> containerJavaType, String propertyName, boolean setterRequired) {
+        PropertyAccess standard = PropertyAccessStrategyBasicImpl.INSTANCE
+                .buildPropertyAccess(containerJavaType, propertyName, setterRequired)
+        new ReadingAccess(strategy: this, getter: standard.getter, setter: new ReadingSetter(containerJavaType, propertyName))
+    }
+}
+
+class ReadingAccess implements PropertyAccess {
+    PropertyAccessStrategy strategy
+    Getter getter
+    Setter setter
+
+    @Override
+    PropertyAccessStrategy getPropertyAccessStrategy() {
+        strategy
     }
 }

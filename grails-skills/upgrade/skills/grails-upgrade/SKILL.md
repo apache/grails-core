@@ -102,12 +102,11 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
-## Exceptions From Domain Class Accessors With Hibernate 7
+## Details of Accessor Exceptions With Hibernate 7
 
-Grails 10 reads and writes domain class properties through classes that Hibernate 7 generates.
-
-- An exception that a property getter or setter of a domain class throws while Hibernate loads or flushes an instance reaches the caller as it was thrown, not wrapped in a `PropertyAccessException`, or in the `HibernateSystemException` that GORM methods report it as.
-- Search for `catch` blocks and tests that expect `HibernateSystemException` or `PropertyAccessException` from a domain class with its own accessors, and expect the accessor's exception instead.
+- An exception that a setter of an embedded object throws while Hibernate 7 loads an instance still reaches the caller as a `HibernateSystemException`. Its cause is now the `PropertyAccessException` for the property, without the Hibernate `InstantiationException` that wrapped it in Grails 9.
+- Search for code and tests that expect an `InstantiationException` as the cause, and expect the `PropertyAccessException` instead.
+- The `PropertyAccessException` for an exception that a getter or setter throws reports the property as `<unknown>` if that exception has no stack trace, or was created before the accessor was called. Do not rely on `getPropertyName()` for those.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 

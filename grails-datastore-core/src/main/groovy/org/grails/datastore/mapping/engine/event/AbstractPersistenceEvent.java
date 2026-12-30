@@ -48,6 +48,7 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     private final PersistentEntity entity;
     private final Object entityObject;
+    private final MappingContext mappingContext;
     private volatile EntityAccess entityAccess;
     private boolean cancelled;
     private List<String> excludedListenerNames;
@@ -62,6 +63,7 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
                                        final EntityAccess entityAccess) {
         super(source);
         this.entity = entity;
+        this.mappingContext = null;
         this.entityAccess = entityAccess;
         if (entityAccess != null) {
             this.entityObject = entityAccess.getEntity();
@@ -77,7 +79,7 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     protected AbstractPersistenceEvent(final Datastore source, final Object entity) {
         super(source);
-        MappingContext mappingContext = source.getMappingContext();
+        mappingContext = source.getMappingContext();
         entityObject = mappingContext.getProxyHandler().unwrap(entity);
         this.entity = mappingContext.getPersistentEntity(entityObject.getClass().getName());
     }
@@ -93,10 +95,15 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     public EntityAccess getEntityAccess() {
         EntityAccess access = this.entityAccess;
         // Created on first use for an event built from an entity instance, as no listener of an event published for
-        // every loaded entity may ask for it. Only such an event has an entity and its instance without an access.
-        if (access == null && entity != null && entityObject != null) {
-            access = ((Datastore) getSource()).getMappingContext().createEntityAccess(entity, entityObject);
-            this.entityAccess = access;
+        // every loaded entity may ask for it. Only such an event has a mapping context.
+        if (access == null && mappingContext != null && entity != null) {
+            synchronized (this) {
+                access = this.entityAccess;
+                if (access == null) {
+                    access = mappingContext.createEntityAccess(entity, entityObject);
+                    this.entityAccess = access;
+                }
+            }
         }
         return access;
     }

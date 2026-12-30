@@ -39,7 +39,7 @@ import org.hibernate.usertype.UserType
 class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
 
     void setupSpec() {
-        manager.registerDomainClasses(DSBook, DSEmbeddedEntity, DSOwner)
+        manager.registerDomainClasses(DSBook, DSEmbeddedEntity, DSOwner, DSRemapped)
     }
 
     def "canDirtyCheck returns true for DirtyCheckable"() {
@@ -231,6 +231,29 @@ class GrailsEntityDirtinessStrategySpec extends HibernateGormDatastoreSpec {
         !book.embeddedProp.hasChanged()
     }
 
+    def "resetDirty resets the embedded objects of an entity that is mapped again with them"() {
+        given: 'a strategy that has seen the entity without embedded objects'
+        def strategy = new GrailsEntityDirtinessStrategy()
+        def session = sessionFactory.currentSession
+        def persister = sessionFactory.mappingMetamodel.getEntityDescriptor(DSRemapped)
+        def entity = new DSRemapped(name: 'R1', address: new DSAddress(street: 'Old Street'))
+        strategy.resetDirty(entity, persister, session)
+        assert mappingContext.getPersistentEntity(DSRemapped.name).embedded.isEmpty()
+        assert entity.address.hasChanged()
+
+        when:
+        DSRemapped.embedded = ['address']
+        mappingContext.addPersistentEntity(DSRemapped, true)
+        strategy.resetDirty(entity, persister, session)
+
+        then:
+        mappingContext.getPersistentEntity(DSRemapped.name).embedded*.name == ['address']
+        !entity.address.hasChanged()
+
+        cleanup:
+        DSRemapped.embedded = []
+    }
+
     def "an embedded object stored in one column by a user type is only written when it changes"() {
         given: 'an owner whose embedded address Hibernate maps as a basic type'
         def session = sessionFactory.currentSession
@@ -309,6 +332,18 @@ class DSOwner implements HibernateEntity<DSOwner> {
     String name
     DSAddress address
     static embedded = ['address']
+    static mapping = {
+        address type: DSAddressUserType
+    }
+}
+
+@Entity
+class DSRemapped implements HibernateEntity<DSRemapped> {
+    Long id
+    Long version
+    String name
+    DSAddress address
+    static embedded = []
     static mapping = {
         address type: DSAddressUserType
     }

@@ -26,6 +26,8 @@ import groovy.transform.Sortable
 import spock.lang.Issue
 import spock.lang.Specification
 
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+
 class DirtyCheckableSpec extends Specification {
 
     @Issue('https://github.com/apache/grails-data-mapping/issues/1231')
@@ -222,6 +224,73 @@ class DirtyCheckableSpec extends Specification {
         person.getOriginalValue('name') == null
     }
 
+    def 'marking a property of a wholly dirty instance goes through an overridden trackChanges'() {
+
+        given:
+        def tracked = new TrackCounting(name: 'John Doe')
+        tracked.trackChanges()
+        tracked.markDirty()
+
+        when:
+        tracked.markDirty('name')
+
+        then:
+        tracked.trackCount == 2
+        tracked.listDirtyPropertyNames() == ['name']
+
+        when:
+        tracked.trackChanges()
+        tracked.markDirty()
+        tracked.markDirty('name', 'Changed', 'John Doe')
+
+        then:
+        tracked.trackCount == 4
+        tracked.listDirtyPropertyNames() == ['name']
+        tracked.getOriginalValue('name') == 'John Doe'
+    }
+
+    def 'the dirty checking state of a clean instance shows later changes'() {
+
+        given:
+        def reflector = new KeyValueMappingContext('test').addPersistentEntity(CloneableItem).reflector
+        def item = new CloneableItem(name: 'foo')
+        item.trackChanges()
+
+        when:
+        def state = reflector.getDirtyCheckingState(item)
+
+        then:
+        state.isEmpty()
+
+        when:
+        item.markDirty('name')
+
+        then:
+        state == [name: 'foo']
+        reflector.getDirtyCheckingState(item).is(state)
+    }
+
+    def 'a clone made while an instance is clean shares its changes'() {
+
+        given:
+        def item = new CloneableItem(name: 'foo')
+        item.trackChanges()
+        def copy = item.clone()
+
+        when:
+        item.markDirty('name')
+
+        then:
+        copy.listDirtyPropertyNames() == ['name']
+
+        when:
+        copy.trackChanges()
+
+        then:
+        !copy.hasChanged()
+        item.hasChanged('name')
+    }
+
     void 'test that all DirtyCheckable trait methods are marked as Generated'() {
 
         expect: 'all DirtyCheckable methods are marked as Generated on implementation class'
@@ -233,6 +302,27 @@ class DirtyCheckableSpec extends Specification {
 
 class Animal implements DirtyCheckable {
     boolean barks
+}
+
+class TrackCounting implements DirtyCheckable {
+    String name
+    int trackCount
+
+    @Override
+    void trackChanges() {
+        trackCount++
+        DirtyCheckable.super.trackChanges()
+    }
+}
+
+class CloneableItem implements DirtyCheckable, Cloneable {
+    Long id
+    String name
+
+    @Override
+    CloneableItem clone() {
+        (CloneableItem) super.clone()
+    }
 }
 
 class Person implements DirtyCheckable {

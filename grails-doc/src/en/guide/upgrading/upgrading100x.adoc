@@ -99,9 +99,11 @@ With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
 
-==== 4. Exceptions From Domain Class Accessors With Hibernate 7
+==== 4. Details of Accessor Exceptions With Hibernate 7
 
-With Hibernate 7, GORM reads and writes the properties of a domain class through a class that Hibernate generates, instead of through reflection.
-An exception that a property getter or setter of a domain class throws while Hibernate loads or flushes an instance now reaches the caller as it was thrown.
-In Grails 9 it arrived wrapped in a Hibernate `PropertyAccessException`, which GORM methods report as a `HibernateSystemException`.
-Change any `catch` block, or test, that expects the wrapper.
+With Hibernate 7, an exception that a setter of an embedded object throws while an instance is loaded still reaches the caller as a `HibernateSystemException`.
+Its cause is now the Hibernate `PropertyAccessException` for the property.
+In Grails 9 a Hibernate `InstantiationException` was between the two.
+Change any code, or test, that expects the `InstantiationException`.
+
+The `PropertyAccessException` for an exception that a getter or setter throws reports the property as `<unknown>` if that exception has no stack trace, or was created before the accessor was called.
