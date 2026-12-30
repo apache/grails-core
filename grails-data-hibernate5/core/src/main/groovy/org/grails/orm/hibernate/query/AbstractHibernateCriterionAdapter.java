@@ -587,17 +587,8 @@ public abstract class AbstractHibernateCriterionAdapter {
     }
 
     private Criterion toJunctionCriterion(PersistentEntity entity, AbstractHibernateQuery query, Query.Criterion criterion, String alias) {
-        // Typed subquery criteria translate their own GORM subqueries in their adapters.
-        if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion)) {
-            if (pc.getValue() instanceof QueryableCriteria<?> subquery) {
-                pc.setValue(toHibernateDetachedCriteria(query, subquery));
-                try {
-                    return toHibernateCriterion(query, pc, alias);
-                }
-                finally {
-                    pc.setValue(subquery);
-                }
-            }
+        if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion)
+                && !(pc.getValue() instanceof QueryableCriteria<?>)) {
             AbstractHibernateQuery.doTypeConversionIfNeccessary(entity, pc);
         }
         if (criterion instanceof FunctionCallingCriterion function) {
@@ -609,6 +600,17 @@ public abstract class AbstractHibernateCriterionAdapter {
     public org.hibernate.criterion.Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Criterion criterion, String alias) {
         final CriterionAdaptor criterionAdaptor = criterionAdaptors.get(criterion.getClass());
         if (criterionAdaptor != null) {
+            // Typed subquery adapters consume the original GORM query themselves.
+            if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion)
+                    && pc.getValue() instanceof QueryableCriteria<?> subquery) {
+                pc.setValue(toHibernateDetachedCriteria(hibernateQuery, subquery));
+                try {
+                    return criterionAdaptor.toHibernateCriterion(hibernateQuery, pc, alias);
+                }
+                finally {
+                    pc.setValue(subquery);
+                }
+            }
             return criterionAdaptor.toHibernateCriterion(hibernateQuery, criterion, alias);
         }
         return null;

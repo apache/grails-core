@@ -103,6 +103,23 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         criteria.list()*.email.sort() == ['user2@a', 'user3@a']
     }
 
+    void "an executed scalar comparison can be reused as a notIn subquery"() {
+        given:
+        User first = createUser('first@a')
+        User second = createUser('second@a')
+        def minimum = new DetachedCriteria(User).min('id')
+        def earliest = new DetachedCriteria(User).build { eq('id', minimum) }
+
+        expect:
+        earliest.list()*.id == [first.id]
+
+        when:
+        def others = new DetachedCriteria(User).build { notIn('id', earliest.id()) }
+
+        then:
+        others.list()*.id == [second.id]
+    }
+
     void "a scalar subquery with notIn in a disjunction can be executed twice"() {
         given:
         createUser('blocked@a')
