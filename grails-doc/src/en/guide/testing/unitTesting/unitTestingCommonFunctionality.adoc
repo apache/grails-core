@@ -202,7 +202,7 @@ Most `doWithSpring` declarations have a direct counterpart in a `beans` block:
 |`bean('ledger') { new Ledger('accounts', 12) }`, the type taken from the construction
 
 |`office(Office) { clerk = ref('clerk') }`
-|`bean('office', Office) { Clerk clerk -> new Office(clerk: clerk) }`, or `bean(Office).autowireByName()`, which fills `clerk` by name
+|`bean('office', Office) { @Qualifier('clerk') Clerk clerk -> new Office(clerk: clerk) }`, or `bean(Office).autowireByName()`, which fills `clerk` by name
 
 |`roleHierarchy(RoleHierarchyImpl) { bean -> bean.factoryMethod = 'fromHierarchy'; bean.constructorArgs = ['ROLE_ADMIN > ROLE_USER'] }`
 |`bean(RoleHierarchy) { RoleHierarchyImpl.fromHierarchy('ROLE_ADMIN > ROLE_USER') }`
@@ -211,7 +211,7 @@ Most `doWithSpring` declarations have a direct counterpart in a `beans` block:
 |`bean('fileStorage', FileStorage) { [:] as FileStorage }`
 |===
 
-A bean another bean needs is a typed closure parameter, as `clerk` is above: the parameter's type finds the bean, as for any `@Bean` method parameter.
+A bean another bean needs is a typed closure parameter, as `clerk` is above: the parameter's type finds the bean (omit `@Qualifier` when only one bean of that type exists; keep `@Qualifier('clerk')` to select by bean name when multiple `Clerk` beans or a `@Primary` bean exist), as for any `@Bean` method parameter.
 
 Unlike one an `InstanceFactoryBean` supplies, a stub returned by a bean body is a bean like any other: Spring post-processes it, so its `@Autowired` fields are injected.
 
