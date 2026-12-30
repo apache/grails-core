@@ -304,7 +304,7 @@ class AclService implements MutableAclService, WarnErros {
 
     @ReadOnly(noRollbackFor = [NotFoundException])
     Acl readAclById(ObjectIdentity object, List<Sid> sids) throws NotFoundException {
-        Map<ObjectIdentity, Acl> map = readAclsById(Collections.singletonList(object), sids)
+        Map<ObjectIdentity, Acl> map = readAclsById([object], sids)
         if (!map.containsKey(object)) {
             throw new IllegalArgumentException("There should have been an Acl entry for ObjectIdentity $object")
         }

@@ -30,6 +30,8 @@ import groovy.transform.PackageScope
 import org.springframework.expression.EvaluationContext
 import org.springframework.expression.MethodResolver
 import org.springframework.expression.PropertyAccessor
+import org.springframework.expression.spel.SpelCompilerMode
+import org.springframework.expression.spel.SpelParserConfiguration
 import org.springframework.expression.spel.standard.SpelExpression
 import org.springframework.expression.spel.standard.SpelExpressionParser
 import org.springframework.expression.spel.support.ReflectiveMethodResolver
@@ -54,7 +56,9 @@ class MethodSecurityExpressions {
     private static final PermissionEvaluatorAccessors PERMISSION_EVALUATOR_ACCESSORS = new PermissionEvaluatorAccessors()
 
     private final boolean beforeInvocation
-    private final SpelExpressionParser parser = new SpelExpressionParser()
+    // A cached expression can see unrelated argument or filter element types across evaluations.
+    private final SpelExpressionParser parser = new SpelExpressionParser(
+            new SpelParserConfiguration(SpelCompilerMode.OFF, null))
     private final ConcurrentMap<String, MethodSecurityExpression> expressions = new ConcurrentHashMap<>()
     private final List<PropertyAccessor> propertyAccessors =
             Collections.<PropertyAccessor>singletonList(new ReflectivePropertyAccessor())

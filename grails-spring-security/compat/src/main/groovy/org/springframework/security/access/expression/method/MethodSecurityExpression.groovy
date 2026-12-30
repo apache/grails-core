@@ -18,8 +18,6 @@
  */
 package org.springframework.security.access.expression.method
 
-import java.nio.ByteBuffer
-
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
@@ -324,15 +322,11 @@ class MethodSecurityExpression {
         abstract Object read(AbstractMethodSecurityExpressionRoot root, String[] variableNames, Object[] variableValues)
 
         /**
-         * SpEL converts the arguments of a method to the type of the parameter. For a parameter of type
-         * <code>Object</code> that only changes values of these two types, such as an <code>Optional</code>, which it
-         * unwraps.
+         * SpEL applies Spring conversion even to Object parameters, including any registered converters.
          */
         final Object argument(AbstractMethodSecurityExpressionRoot root, String[] variableNames, Object[] variableValues) {
             Object value = read(root, variableNames, variableValues)
-            value instanceof Optional || value instanceof ByteBuffer ?
-                    TYPE_CONVERTER.convertValue(value, TypeDescriptor.forObject(value), OBJECT) :
-                    value
+            value == null ? null : TYPE_CONVERTER.convertValue(value, TypeDescriptor.forObject(value), OBJECT)
         }
     }
 

@@ -92,7 +92,9 @@ class GormAclLookupStrategy implements LookupStrategy {
             if (acl != null) {
                 single.put(acl.objectIdentity, acl)
             } else {
-                loadBatch(Collections.singleton(object), sids, single)
+                Set<ObjectIdentity> batch = new LinkedHashSet<>(2)
+                batch.add(object)
+                loadBatch(batch, sids, single)
             }
             return single
         }

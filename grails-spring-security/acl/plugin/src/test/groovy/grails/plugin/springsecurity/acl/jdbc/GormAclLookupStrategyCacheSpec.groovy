@@ -80,6 +80,28 @@ class GormAclLookupStrategyCacheSpec extends Specification {
         result == [(oid(1)): child, (oid(2)): parent]
     }
 
+    void 'a lookup override can remove a single uncached identity from its batch'() {
+        given:
+        def filtering = new RecordingLookupStrategy() {
+            @Override
+            protected Map<ObjectIdentity, Acl> lookupObjectIdentities(Collection<ObjectIdentity> objectIdentities, List<Sid> sids) {
+                objectIdentities.removeIf { it.identifier == 1L }
+                super.lookupObjectIdentities(objectIdentities, sids)
+            }
+        }
+        filtering.aclCache = aclCache
+        filtering.database = [(oid(1)): [acl(1)]]
+
+        when:
+        def result = filtering.readAclsById([oid(1)], sids)
+
+        then:
+        1 * aclCache.getFromCache(oid(1)) >> null
+        0 * aclCache._
+        filtering.batches == [[]]
+        result == [:]
+    }
+
     void 'the result does not contain an ACL that does not exist: #count requested'() {
         given:
         aclCache.getFromCache(_ as ObjectIdentity) >> null

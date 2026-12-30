@@ -61,6 +61,16 @@ class AclServiceReadSpec extends Specification implements ServiceUnitTest<AclSer
         0 * lookupStrategy._
     }
 
+    void 'a lookup strategy can consume the list of requested identities for a single ACL'() {
+        given:
+        service.aclLookupStrategy = { List<ObjectIdentity> objects, List<Sid> requestedSids ->
+            [(objects.remove(0)): acl]
+        } as LookupStrategy
+
+        expect:
+        service.readAclById(oid).is(acl)
+    }
+
     void 'a missing ACL is reported with its identity'() {
         given:
         lookupStrategy.readAclsById(_, _) >> [(oid): acl]
