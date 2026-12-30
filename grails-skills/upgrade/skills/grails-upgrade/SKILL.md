@@ -1047,6 +1047,17 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## GORM for Hibernate 5: formula properties of joined and union subclasses, and enum properties with a formula
+
+A formula property of a joined or union subclass was mapped to a column of its table and read from it, so it was `null` unless something had stored a value. An enum property with a formula was mapped to a column in every class. As of 7.0.19 both are read from the formula and have no column.
+
+- Search domain classes for `formula` on a property of a class with `tablePerHierarchy false` or `tablePerConcreteClass true` and its subclasses, and on every enum property.
+- A value that the application stored is no longer read. Check the column before upgrading.
+- Hibernate `update` leaves the column in place. If it is `NOT NULL` without a default, remove it or drop the constraint, or inserts fail.
+- To keep the earlier result, remove the `formula` from the mapping. There is no setting.
+- An association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object, a formula property of an embedded joined or union subclass, and a property that a unique group or a natural id names, keep their column as before.
+- Where the application embeds such a subclass, a new object of the subclass itself still needs a value for the property, or `nullable: true`.
+
 ## GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
 
 `merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
@@ -1159,6 +1170,12 @@ With Hibernate 5, the `totalCount` of a paged criteria result that uses a `group
 - Code that paged through the result by `totalCount` now stops after the last group, and code that worked around the larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there.
 - Code that needs the old ungrouped row count has to obtain it separately, with a second criteria that has the same restrictions and `projections { rowCount() }` instead of the grouping projection.
 
+## A `where` query that compares a property of an alias the query cannot write
+
+A comparison that names an alias of a class (`def t = Team`) is written inside an `exists(...)` subquery when a path of the alias that follows an association to its identifier is on the right, as in `exists(Club.where { id == t.club.id })`. With the alias on the left (`t.name == name`, `t.club.id == id`) the query reads as in 7.0.x, which leaves the comparison out, so write the alias on the right. The path on the right is not written in `notExists`, `inList`, `notIn` or aggregate subqueries, including one nested in `exists`, for another property of the association (`name == t.club.name`), through a collection (`t.players.id`), or through an alias spelled like a generated subquery root (`Team_alias`): there the query fails with a `MissingPropertyException`, as in 7.0.x. A path through a collection that ends in `id` fails when the query runs, with a `QueryException`. A path on the right compared with a local variable or a literal now stops compilation with `Cannot write the comparison`; a local variable named like a property (`def id = 2L`) is no longer taken for the property. An alias of a property (`def c = club`) is written on the association as it always was. A dynamic finder on a query that compares with such a path fails with a `HibernateException`; use `list()`, `count()` or a page.
+
+- Search the `where` queries that declare an alias for a comparison of an alias path with a local variable, and compare with a property of the queried class or move the condition into a subquery.
+
 ## GORM for Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
 
 - Sorting a domain class with a composite id by a property of the id threw a `NullPointerException` and now sorts (issue #14451). A default `sort` of a `hasMany` that names a property the associated entity lacks failed at startup with a `NullPointerException` and now fails with a message that names the association and the sort. A sort by a property of an association on a criteria builder constructed with a session factory, `new HibernateCriteriaBuilder(Book, sessionFactory).list(sort: 'author.name') { }`, threw `Unexpected: class is not a domain class` and now gives what the criteria builder of the class gives for the same call (the datastore of the class is looked up when a sort needs it, so `grails.gorm.leftJoinAssociationSort` and the join type of the `fetch` argument apply). A class that GORM does not know, and the session factory of a tenant with `SCHEMA` multi-tenancy, still throw.
@@ -1197,6 +1214,11 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - The success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication` behaves as it did, with or without `super`.
 - Search for a custom `authenticationSuccessHandler` that relied on a remember-me login of a non-GET or Ajax request: it is not called for such a request now. Override `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, for logic that such a login needs.
 
+## Negated conditions on an embedded value in MongoDB
+
+- A negated condition on an embedded value (`address { ne('city', x) }`, `not { address { eq('city', x) } }`, `where { address.city != x }`) also matches an owner with no embedded value on MongoDB (issue #17187). This is unchanged by default.
+- `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
+- With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
 # After the Upgrade
 
@@ -1219,3 +1241,4 @@ Run verification through public application behavior, not only compilation.
 - Run the functional tests with a container runtime available when they extend `ContainerGebSpec`.
 - With the Spring Security REST plugin, exercise an OAuth login that passes a `callback` parameter, and with encrypted JWTs a login, a token refresh and a request with a token issued before the upgrade, which must be rejected.
 - With Micronaut, confirm that the build applies `grails-micronaut-bom` as `enforcedPlatform` and that `java -jar` starts the packaged application.
+

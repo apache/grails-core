@@ -1707,7 +1707,7 @@ As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifi
 
 `Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
 
-A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is not run, and behaves as before. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
+A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is run too. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
 
 ==== A `unique` Constraint Checks the Connection a Save Names
 
@@ -1820,6 +1820,12 @@ belongs to is. Previously it was the number of rows before grouping, so a page o
 Code that paged through such a result by `totalCount` now stops after the last group, and code that worked around the
 larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that 7.0.x gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
 
+==== A `where` query that compares a property of an alias the query cannot write is refused
+
+A comparison in a `where` query that names an alias of a class, such as `def t = Team`, is written inside an `exists(...)` subquery when a path of the alias that follows an association to its identifier is on the right: `exists(Club.where { id == t.club.id })` compares the identifier of the queried class with the identifier of the association of the alias. With the alias on the left, such as `t.name == name` or `t.club.id == id`, the query reads as it did in 7.0.x, which leaves the comparison out, so write the alias on the right. The path on the right is not written in a `notExists`, `inList`, `notIn` or aggregate subquery, including one nested in `exists`, for another property of the association (`name == t.club.name`), through a collection (`t.players.id`), or through an alias spelled like the root that a subquery generates for itself (`Team_alias`): there the query fails when it is built, with a `MissingPropertyException`, as in 7.0.x. A path through a collection that ends in `id` fails when the query runs, with a `QueryException`. A comparison of such a path on the right with a local variable used to be left out of the query without a message, so the query returned more rows, and with a literal it used to fail when the query ran. Both now stop compilation with `Cannot write the comparison`. A variable declared inside the closure with the name of a property, such as `def id = 2L`, is a local variable and is no longer taken for the property in that comparison. An alias of a property, `def c = club`, is written on the association as it always was. A dynamic finder on a query that compares with such a path, as in `findAllByNameLike`, fails with a `HibernateException`; use `list()`, `count()` or a page.
+
+Search the `where` queries that declare an alias (`def t = Team`) for a comparison against a local variable or another expression, and compare with a property of the queried class or write the condition in a subquery.
+
 ==== Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
 
 These calls on Hibernate 5 failed. Each now does what it asks:
@@ -1922,3 +1928,37 @@ Now only a GET that is not an Ajax call and not the request for the login form i
 The filter skips the request cache for a request with another method, an Ajax call and a request for the login form. A GET page request is still saved, also when a subclass or a bean of the application's own sets no success handler and the request goes on down the chain. A request that changes data and carries only the remember-me cookie now can run its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
 
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
+
+==== Negated conditions on an embedded value in MongoDB
+
+A negated condition on a property of an embedded value, such as `address { ne('city', 'Paris') }`, `not { address { eq('city', 'Paris') } }` or `where { address.city != 'Paris' }`, also matches an owner that has no embedded value on MongoDB, because `$ne`, `$nin`, `$not` and `$nor` match a missing field (issue https://github.com/apache/grails-core/issues/17187[#17187]). Hibernate does not return such an owner. As of 7.0.19 an application can turn that off:
+
+[source,yaml]
+----
+grails:
+    mongodb:
+        requireEmbeddedValueForNegation: true
+----
+
+The setting is `false` by default in Grails 7 and 8, so these queries return what they returned before. Grails 9 turns it on by default and Grails 10 removes it. With `true`, the query requires the embedded value, in the `or` branch that holds the negation and not in the whole query. An owner whose embedded value exists but has the property unset, `address` with no `city`, still matches, as MongoDB treats a plain property that is missing or null. `deleteAll()` and `updateAll()` select the same rows as `list()`. To keep the owners without an embedded value in one query with the setting on, ask for them: `or { isNull('address'); address { ne('city', 'Paris') } }`. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+Three changes need no setting:
+
+* A `not` or an `or` inside an embedded block, `address { not { eq('city', 'Paris') } }`, matched no owner; it now returns the owners that satisfy it.
+* A subquery inside an association block is run.
+* A comparison of two properties inside an embedded block, such as `address { eqProperty('city', 'zip') }`, matched no owner, even where the two are equal. It now throws an `UnsupportedOperationException`.
+
+==== A formula property of a joined or union subclass
+
+As of Grails 7.0.19, with GORM for Hibernate 5, a formula property of a joined or union subclass is read from the formula and has no column. An enum property with a formula changes in the same way, in any class.
+
+Four kinds of property keep their column, as before: an association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object or a formula property of an embedded joined or union subclass, and a property that a unique group or a natural id names.
+
+Before, such a property was mapped to a column. It was read from that column, so it was `null` unless the application, or something else that writes to the database, had given it a value.
+
+* A value that the application set was stored and read back. The formula is now read instead. Check the values in the column before you upgrade.
+* The column is no longer written. Hibernate `update` leaves it in place, so if it is `NOT NULL` without a default, remove it or drop the constraint, or new rows cannot be inserted.
+
+Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
+
+To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.

@@ -248,19 +248,22 @@ class AggregateSubquerySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager>
         negated.isEmpty()
     }
 
-    void "not in against a subquery inside an embedded block is refused, as before"() {
+    void "a subquery inside an association block is run"() {
         given:
+        new AggSubCity(name: 'Paris').save(flush: true, failOnError: true)
+        new AggSubPerson(firstName: 'Amelie', address: new AggSubAddress(city: 'Paris')).save(flush: true, failOnError: true)
         new AggSubPerson(firstName: 'Bob', address: new AggSubAddress(city: 'Rome')).save(flush: true, failOnError: true)
         new AggSubPerson(firstName: 'Nina').save(flush: true, failOnError: true)
         manager.session.clear()
         def names = AggSubCity.where { name == 'Paris' }.property('name')
 
         when:
-        new DetachedCriteria(AggSubPerson).build { address { notIn('city', names) } }.deleteAll()
+        List<AggSubPerson> found = new DetachedCriteria(AggSubPerson).build { address { inList('city', names) } }.list()
+        List<AggSubPerson> excluded = new DetachedCriteria(AggSubPerson).build { address { notIn('city', names) } }.list()
 
         then:
-        thrown(InvalidDataAccessResourceUsageException)
-        AggSubPerson.list()*.firstName.sort() == ['Bob', 'Nina']
+        found*.firstName == ['Amelie']
+        excluded*.firstName == ['Bob']
     }
 
     void "a comparison against a subquery that returns several rows is rejected"() {
