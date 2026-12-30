@@ -36,7 +36,7 @@ class CurrencyInputRenderer implements MapToSelectInputRenderer<Currency> {
     }
 
     String getOptionKey(Currency currency) {
-        currency.currencyCode
+        currency?.currencyCode
     }
 
     protected List<String> getDefaultCurrencyCodes() {

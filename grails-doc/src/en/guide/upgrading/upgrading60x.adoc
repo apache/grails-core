@@ -1651,7 +1651,7 @@ When the application runs in an embedded server, the Spring Security plugin now 
 
 ==== Currency fields when the default locale has no currency
 
-If the JVM default locale has no associated currency (for example, `en` without a country), scaffolding now renders a currency field without marking any option as selected. Previously, rendering the field could throw an `IllegalArgumentException`. A locale with a currency, such as `en-US`, still preselects that currency.
+If the JVM default locale has no associated currency (for example, `en` without a country), scaffolding now renders a currency field without marking any option as selected. Previously, rendering the field could throw an `IllegalArgumentException`. Scaffolding still preselects the locale's currency when it is among the options (for example, USD for `en-US`).
 
 ==== A sort direction that is not asc or desc is refused
 

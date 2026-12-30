@@ -31,14 +31,17 @@ class CurrencyInputRendererSpec extends ClosureCaptureSpecification {
     CurrencyInputRenderer renderer
 
     Locale originalDefaultLocale
+    Map<Locale.Category, Locale> originalCategoryLocales
 
     void setup() {
         renderer = new CurrencyInputRenderer()
         originalDefaultLocale = Locale.default
+        originalCategoryLocales = Locale.Category.values().collectEntries { [(it): Locale.getDefault(it)] }
     }
 
     void cleanup() {
         Locale.default = originalDefaultLocale
+        originalCategoryLocales.each { category, locale -> Locale.setDefault(category, locale) }
     }
 
     void "test supports"() {
@@ -87,18 +90,24 @@ class CurrencyInputRendererSpec extends ClosureCaptureSpecification {
         renderer.defaultOption == null
     }
 
-    void "test render with a default locale that has no country"() {
+    void "render selects only the available default currency for #languageTag"() {
         given:
-        Locale.default = Locale.ENGLISH
+        Locale.default = Locale.forLanguageTag(languageTag)
 
         when:
         ClosureCapture closureCapture = getClosureCapture(renderer.renderInput([:], Mock(DomainProperty)))
 
         then:
-        renderer.defaultOption == null
         closureCapture.calls[0].name == "select"
-        closureCapture.calls[0].findAll { it.name == "option" }.every {
-            !it.args[1].containsKey("selected")
-        }
+        def options = closureCapture.calls[0].findAll { it.name == "option" }
+        options.any { it.args[1].value == "USD" }
+        options.findAll { it.args[1].containsKey("selected") }.collect { it.args[1].value } == selected
+
+        where:
+        languageTag   | selected
+        "en"          | []
+        "en-AQ"       | []
+        "ja-JP"       | []
+        "en-u-cu-usd" | ["USD"]
     }
 }

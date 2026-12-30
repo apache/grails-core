@@ -1049,7 +1049,7 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 ## Currency fields when the default locale has no currency
 
-- If the application runs with a JVM default locale such as `en` that has no associated currency, a scaffolded currency field now renders without marking any option as selected instead of failing. A locale with a currency still preselects it.
+- If the application runs with a JVM default locale such as `en` that has no associated currency, a scaffolded currency field now renders without marking any option as selected instead of failing. Scaffolding still preselects the locale's currency when it is among the options.
 
 ## A sort direction that is not asc or desc is refused
 
