@@ -18,6 +18,7 @@
  */
 package org.apache.grails.gradle.testselection.layout
 
+import org.apache.grails.gradle.testselection.grails.GrailsLayoutContribution
 import spock.lang.Specification
 import spock.lang.TempDir
 import spock.lang.Unroll
@@ -29,13 +30,13 @@ class BuildLayoutSpec extends Specification {
 
     /** A root application with a nested library project inside its directory, as in {@code libs/testing/geb}. */
     BuildLayout layout = new BuildLayout(projects: [
-            new ProjectLayout(path: ':', dir: '',
+            GrailsLayoutContribution.withGrailsConventions(new ProjectLayout(path: ':', dir: '',
                     sourceDirs: ['grails-app/controllers', 'grails-app/services', 'grails-app/init', 'src/main/groovy'],
                     resourceDirs: ['src/main/resources', 'grails-app/views', 'grails-app/i18n', 'grails-app/conf'],
                     testTasks: [
                             new TestTaskLayout(path: ':test', sourceDirs: ['src/test/groovy'], resourceDirs: ['src/test/resources']),
                             new TestTaskLayout(path: ':integrationTest', sourceDirs: ['src/integration-test/groovy']),
-                    ]).withGrailsConventions(),
+                    ])),
             new ProjectLayout(path: ':libs-testing-geb', dir: 'libs/testing/geb',
                     sourceDirs: ['libs/testing/geb/src/main/groovy'],
                     resourceDirs: ['libs/testing/geb/src/main/resources'],
@@ -122,39 +123,24 @@ class BuildLayoutSpec extends Specification {
         'libs/testing/geb/src/main/resources/x.yml'  | DirKind.RESOURCE     || ':libs-testing-geb'
     }
 
-    @Unroll
-    void '#path is template #template of controller #controller'() {
-        expect:
-        DirMatch view = layout.find(path, DirKind.VIEWS)
-        view.templatePath() == template
-        view.viewController() == controller
-
-        where:
-        path                                           | template                  | controller
-        'grails-app/views/account/_search.gsp'         | '/account/search'         | 'account'
-        'grails-app/views/shipment/emails/_styles.gsp' | '/shipment/emails/styles' | 'shipment'
-        'grails-app/views/layouts/_head.gsp'           | '/layouts/head'           | null
-        'grails-app/views/book/show.gsp'               | null                      | 'book'
-        'grails-app/views/_templates/x.gsp'            | null                      | null
-        'grails-app/views/index.gsp'                   | null                      | null
-        'grails-app/views/order/show.gson'             | null                      | 'order'
-        'grails-app/views/order/_order.gson'           | null                      | 'order'
-        'grails-app/views/order/show.gml'              | null                      | 'order'
-        'grails-app/views/order/script.js'             | null                      | null
-    }
-
-    void 'the Grails conventions are added under the project directory once'() {
+    void 'directories of a kind are added under the project directory once, and the test kinds belong to the test tasks'() {
         given:
-        ProjectLayout project = new ProjectLayout(path: ':app', dir: 'apps/app/', viewsDirs: ['apps/app/grails-app/views'])
+        ProjectLayout project = new ProjectLayout(path: ':app', dir: 'apps/app/', assetsDirs: ['apps/app/web'])
 
         when:
-        project.withGrailsConventions().withGrailsConventions()
+        project.addDirs(DirKind.ASSETS, 'web', 'static/').addDirs(DirKind.ASSETS, './static').addDirs(DirKind.CONFIG, 'config')
 
         then:
-        project.viewsDirs == ['apps/app/grails-app/views']
-        project.assetsDirs == ['apps/app/grails-app/assets', 'apps/app/src/main/webapp']
-        project.i18nDirs == ['apps/app/grails-app/i18n']
-        project.configDirs == ['apps/app/grails-app/conf', 'apps/app/grails-app/init', 'apps/app/grails-app/migrations']
+        project.assetsDirs == ['apps/app/web', 'apps/app/static']
+        project.configDirs == ['apps/app/config']
+        project.dirs(DirKind.ASSETS) == project.assetsDirs
+        new ProjectLayout(path: ':', dir: '').addDirs(DirKind.VIEWS, 'views').viewsDirs == ['views']
+
+        when:
+        project.addDirs(DirKind.TEST_SOURCE, 'src/test/groovy')
+
+        then:
+        thrown(IllegalArgumentException)
     }
 
     void 'directories are compared in canonical form'() {

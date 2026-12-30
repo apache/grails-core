@@ -122,7 +122,7 @@ abstract class SelectTestsTask extends DefaultTask {
     @Input
     abstract Property<SelectionSettings> getSettings()
 
-    /** Whether the test tasks with a {@code grails-geb} dependency are added to the browser tasks. */
+    /** Whether the tasks the projects' layouts report as browser tasks are added to the browser tasks. */
     @Input
     abstract Property<Boolean> getDetectBrowserTasks()
 

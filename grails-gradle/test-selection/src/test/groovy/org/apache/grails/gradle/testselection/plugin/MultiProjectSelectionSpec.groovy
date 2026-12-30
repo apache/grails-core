@@ -25,8 +25,13 @@ import org.gradle.testkit.runner.TaskOutcome
 
 /**
  * The round trip in a multi-project build that is one group: a library in a nested project directory, an application
- * that depends on it, and a root project that only aggregates, with the aggregate plugin. Also proves the reporting
- * hooks run inside the task actions, with the configuration cache stored and reused.
+ * that depends on it, and a root project that only aggregates. The root project applies the Grails aggregate plugin and
+ * the other projects the generic per-project plugin, so the root project counts as their aggregator through the generic
+ * aggregate plugin the Grails one applies. Also proves the reporting hooks run inside the task actions, with the
+ * configuration cache stored and reused.
+ *
+ * <p>The application's {@code ServiceTest} is a JUnit Jupiter test, so its {@code OtherSpec} is the first test class of
+ * the application's test JVM, and {@code HelperSpec} of the library's (see {@link TestSelectionFunctionalSpec}).</p>
  */
 class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
 
@@ -51,7 +56,7 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
                 }
             }
             subprojects {
-                pluginManager.withPlugin('org.apache.grails.gradle.grails-test-selection') {
+                pluginManager.withPlugin('org.apache.grails.gradle.test-selection') {
                     testSelection {
                         onTestTask { task ->
                             println "TASK-HOOK ${task.taskPath} ${task.outcome} ${task.tests}"
@@ -72,13 +77,13 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         write('libs/testing/geb/build.gradle', '''\
             plugins {
                 id 'groovy'
-                id 'org.apache.grails.gradle.grails-test-selection'
+                id 'org.apache.grails.gradle.test-selection'
             }
             ''' + fixtureWiring())
         write('app/build.gradle', '''\
             plugins {
                 id 'groovy'
-                id 'org.apache.grails.gradle.grails-test-selection'
+                id 'org.apache.grails.gradle.test-selection'
             }
             dependencies {
                 implementation project(':libs-geb')
@@ -88,7 +93,7 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         spockSpec('libs/testing/geb/src/test/groovy', 'com.example.lib.HelperSpec', "assert Helper.help() == 'help'")
         groovyClass('app/src/main/groovy', 'com.example.app.Service', "static String serve() { com.example.lib.Helper.help() + '!' }")
         groovyClass('app/src/main/groovy', 'com.example.app.Other', "static String other() { 'other' }")
-        spockSpec('app/src/test/groovy', 'com.example.app.ServiceSpec', "assert Service.serve() == 'help!'")
+        jupiterTest('app/src/test/java', 'com.example.app.ServiceTest', 'Service.serve().equals("help!")')
         spockSpec('app/src/test/groovy', 'com.example.app.OtherSpec', "assert Other.other() == 'other'")
         initRepository()
     }
@@ -102,17 +107,18 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         outcome(indexing, ':libs-geb:test') == TaskOutcome.SUCCESS
         outcome(indexing, ':testIndex') == TaskOutcome.SUCCESS
         indexing.output.contains('INDEX-HOOK tests=3 classes=3')
-        index().tests == ['com.example.app.OtherSpec': [':app:test'] as Set, 'com.example.app.ServiceSpec': [':app:test'] as Set,
+        index().tests == ['com.example.app.OtherSpec': [':app:test'] as Set, 'com.example.app.ServiceTest': [':app:test'] as Set,
                           'com.example.lib.HelperSpec': [':libs-geb:test'] as Set]
-        index().classes['com.example.lib.Helper'] == ['com.example.lib.HelperSpec', 'com.example.app.ServiceSpec'] as Set
-        index().classes['com.example.app.Service'] == ['com.example.app.ServiceSpec'] as Set
+        index().classes['com.example.lib.Helper'] == ['com.example.lib.HelperSpec', 'com.example.app.ServiceTest'] as Set
+        index().classes['com.example.app.Service'] == ['com.example.app.ServiceTest'] as Set
+        index().startupTests == ['com.example.app.OtherSpec', 'com.example.lib.HelperSpec'] as Set
 
         when:
         file('libs/testing/geb/src/main/groovy/com/example/lib/Helper.groovy') << '// changed\n'
         BuildResult select = run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
 
         then:
-        selection().tasks == [':app:test': ['com.example.app.ServiceSpec'] as Set, ':libs-geb:test': ['com.example.lib.HelperSpec'] as Set]
+        selection().tasks == [':app:test': ['com.example.app.ServiceTest'] as Set, ':libs-geb:test': ['com.example.lib.HelperSpec'] as Set]
         select.output.contains("SELECTION-HOOK mode=selected selected=2 base=${head()}")
 
         and: 'the whole build is the root project\'s group'
@@ -132,9 +138,9 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         BuildResult narrowed = run('test', '-Pgrails.test.selection=build/test-selection.json')
 
         then:
-        ran('app') == ['ServiceSpec'] as Set
+        ran('app') == ['ServiceTest'] as Set
         ran('libs/testing/geb') == ['HelperSpec'] as Set
-        narrowed.output.contains('TASK-HOOK :app:test NARROWED [com.example.app.ServiceSpec]')
+        narrowed.output.contains('TASK-HOOK :app:test NARROWED [com.example.app.ServiceTest]')
     }
 
     void 'a change in the application skips the library tests, and the hooks run again when the configuration cache is reused'() {
@@ -147,7 +153,7 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         BuildResult reused = run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
 
         then:
-        selection().tasks == [':app:test': ['com.example.app.ServiceSpec'] as Set]
+        selection().tasks == [':app:test': ['com.example.app.ServiceTest'] as Set]
         stored.output.contains('Configuration cache entry stored')
         stored.output.contains('SELECTION-HOOK mode=selected selected=1')
         reused.output.contains('Configuration cache entry reused')
@@ -160,18 +166,18 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         BuildResult second = run('test', '-Pgrails.test.selection=build/test-selection.json')
 
         then:
-        ran('app') == ['ServiceSpec'] as Set
+        ran('app') == ['ServiceTest'] as Set
         ran('libs/testing/geb').isEmpty()
         outcome(first, ':libs-geb:test') == TaskOutcome.SKIPPED
         first.output.contains('Test selection: :libs-geb:test has no selected test classes, skipping')
         first.output.contains('TASK-HOOK :libs-geb:test SKIPPED []')
-        first.output.contains('TASK-HOOK :app:test NARROWED [com.example.app.ServiceSpec]')
+        first.output.contains('TASK-HOOK :app:test NARROWED [com.example.app.ServiceTest]')
 
         and: 'on reuse the test task is up to date, and the decision is still logged and reported'
         second.output.contains('Configuration cache entry reused')
         outcome(second, ':app:test') == TaskOutcome.UP_TO_DATE
         second.output.contains('Test selection: :app:test narrowed to 1 selected test classes')
-        second.output.contains('TASK-HOOK :app:test NARROWED [com.example.app.ServiceSpec]')
+        second.output.contains('TASK-HOOK :app:test NARROWED [com.example.app.ServiceTest]')
         second.output.contains('TASK-HOOK :libs-geb:test SKIPPED []')
     }
 
@@ -180,13 +186,13 @@ class MultiProjectSelectionSpec extends TestSelectionFunctionalSpec {
         run('test', '-Pgrails.test.index')
         file('app/src/main/groovy/com/example/app/Service.groovy') << '// changed\n'
         run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
-        assert file('app/src/test/groovy/com/example/app/ServiceSpec.groovy').delete()
+        assert file('app/src/test/java/com/example/app/ServiceTest.java').delete()
 
         when:
         BuildResult result = run('test', '-Pgrails.test.selection=build/test-selection.json')
 
         then:
-        result.output.contains('Test selection: :app:test drops 1 selected test classes with no source on this branch: com.example.app.ServiceSpec')
+        result.output.contains('Test selection: :app:test drops 1 selected test classes with no source on this branch: com.example.app.ServiceTest')
         outcome(result, ':app:test') == TaskOutcome.SKIPPED
     }
 

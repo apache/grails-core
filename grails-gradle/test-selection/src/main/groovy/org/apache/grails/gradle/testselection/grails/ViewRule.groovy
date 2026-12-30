@@ -16,12 +16,15 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package org.apache.grails.gradle.testselection.selection
+package org.apache.grails.gradle.testselection.grails
 
 import groovy.transform.CompileStatic
-import groovy.transform.PackageScope
 import org.apache.grails.gradle.testselection.layout.DirKind
 import org.apache.grails.gradle.testselection.layout.DirMatch
+import org.apache.grails.gradle.testselection.selection.ChangedFile
+import org.apache.grails.gradle.testselection.selection.SelectionContext
+import org.apache.grails.gradle.testselection.selection.SelectionRule
+import org.apache.grails.gradle.testselection.selection.SelectionSettings
 
 /**
  * A view under {@code views/<controller>/} (a GSP, JSON or markup view) runs the tests that execute
@@ -29,8 +32,12 @@ import org.apache.grails.gradle.testselection.layout.DirMatch
  * directory, and the views of a controller the index does not know run the browser tests of the project.
  */
 @CompileStatic
-@PackageScope
 class ViewRule implements SelectionRule {
+
+    private static final long serialVersionUID = 1L
+
+    /** The view types the controller rule applies to: GSP, JSON views and markup views. */
+    static final List<String> CONTROLLER_VIEW_EXTENSIONS = ['gsp', 'gson', 'gml'].asImmutable()
 
     @Override
     boolean apply(ChangedFile change, SelectionContext context) {
@@ -39,7 +46,7 @@ class ViewRule implements SelectionRule {
             return false
         }
         String origin = SelectionContext.origin(change)
-        String controller = match.viewController()
+        String controller = viewController(match)
         if (controller) {
             String controllerName = controller + 'Controller'
             Set<String> controllerClasses = context.index.classes.keySet().findAll { String c ->
@@ -56,5 +63,23 @@ class ViewRule implements SelectionRule {
         }
         context.selectBrowserTests(match.project, change.path, "shared view ${change.path}${origin}".toString())
         true
+    }
+
+    /**
+     * The controller a view belongs to: {@code book/show.gsp} below a views directory is {@code book}. Null for a file
+     * that is not under a views directory, a layout, a view at the top of the views directory, a directory whose name
+     * starts with {@code _}, or a file that is not a GSP, JSON or markup view.
+     */
+    static String viewController(DirMatch match) {
+        String relativePath = match.relativePath
+        int slash = relativePath.indexOf('/')
+        if (match.kind != DirKind.VIEWS || slash <= 0) {
+            return null
+        }
+        String controller = relativePath.substring(0, slash)
+        int dot = relativePath.lastIndexOf('.')
+        String extension = dot > slash ? relativePath.substring(dot + 1) : ''
+        boolean shared = controller.startsWith('_') || controller == 'layouts'
+        !shared && CONTROLLER_VIEW_EXTENSIONS.contains(extension) ? controller : null
     }
 }

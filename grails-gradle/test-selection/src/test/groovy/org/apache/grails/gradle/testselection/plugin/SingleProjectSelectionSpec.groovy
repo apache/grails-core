@@ -25,8 +25,9 @@ import org.gradle.testkit.runner.BuildResult
 import org.gradle.testkit.runner.TaskOutcome
 
 /**
- * The round trip in a single-project build, which applies the aggregate plugin, with the real recorder and JaCoCo
- * agent: record, index, select, run the selection.
+ * The round trip in a single-project build, which applies the generic aggregate plugin, with the real recorder and
+ * JaCoCo agent: record, index, select, run the selection. {@code AlphaSpec}, the only Spock specification, is the first
+ * test class of the test JVM, its startup test (see {@link TestSelectionFunctionalSpec}).
  */
 class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
 
@@ -35,7 +36,7 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         write('build.gradle', '''\
             plugins {
                 id 'groovy'
-                id 'org.apache.grails.gradle.grails-test-selection-aggregate'
+                id 'org.apache.grails.gradle.test-selection-aggregate'
             }
             ''' + fixtureWiring())
         groovyClass('src/main/groovy', 'com.example.Alpha', "static String hello() { 'alpha' }")
@@ -93,8 +94,8 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         outcome(result, ':testIndex') == TaskOutcome.SUCCESS
         result.output.contains('Test index: 2 test classes over :test, 2 classes')
 
-        and: 'one execution-data file per outermost test class, the nested JUnit class folded into its outer class'
-        new File(projectDir, 'build/test-index/test').list().sort() == ['com.example.AlphaSpec.exec', 'com.example.BetaTest.exec']
+        and: 'one execution-data file per outermost test class, the nested JUnit class folded into its outer class, and a marker of the first'
+        new File(projectDir, 'build/test-index/test').list().sort() == ['com.example.AlphaSpec.exec', 'com.example.AlphaSpec.startup', 'com.example.BetaTest.exec']
 
         and: 'the JaCoCo file of the task still gets everything the tests ran'
         new File(projectDir, 'build/jacoco/test.exec').length() > 0
@@ -103,10 +104,37 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         index().commit == head()
         index().tests == ['com.example.AlphaSpec': [':test'] as Set, 'com.example.BetaTest': [':test'] as Set]
         index().classes == ['com.example.Alpha': ['com.example.AlphaSpec'] as Set, 'com.example.Beta': ['com.example.BetaTest'] as Set]
+        index().startupTests == ['com.example.AlphaSpec'] as Set
     }
 
-    void 'a selection narrows the test task to the Spock specification of the changed class'() {
+    void 'a selection narrows the test task to the test of the changed class'() {
         given:
+        run('test', '-Pgrails.test.index')
+        file('src/main/groovy/com/example/Beta.groovy') << '// changed\n'
+
+        when:
+        run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
+
+        then:
+        selection().selective
+        selection().tasks == [':test': ['com.example.BetaTest'] as Set]
+        selection().base == head()
+        selection().head == head()
+        selection().indexCommit == head()
+        new File(projectDir, 'build/test-selection.md').text.contains('com.example.BetaTest: executes com.example.Beta')
+        new File(projectDir, 'build/test-selection-layout.json').text.contains('src/test/java')
+
+        when:
+        clearRan()
+        BuildResult result = run('test', '-Pgrails.test.selection=build/test-selection.json')
+
+        then:
+        ran() == ['BetaTest', 'BetaTest.Inner'] as Set
+        result.output.contains('Test selection: :test narrowed to 1 selected test classes')
+    }
+
+    void 'a class only the first test class of the JVM executes selects every test of its task'() {
+        given: 'Alpha is executed by AlphaSpec alone, the startup test of the JVM, so it might run only while the JVM starts'
         run('test', '-Pgrails.test.index')
         file('src/main/groovy/com/example/Alpha.groovy') << '// changed\n'
 
@@ -115,20 +143,15 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
 
         then:
         selection().selective
-        selection().tasks == [':test': ['com.example.AlphaSpec'] as Set]
-        selection().base == head()
-        selection().head == head()
-        selection().indexCommit == head()
-        new File(projectDir, 'build/test-selection.md').text.contains('com.example.AlphaSpec: executes com.example.Alpha')
-        new File(projectDir, 'build/test-selection-layout.json').text.contains('src/test/java')
+        selection().tasks == [':test': ['com.example.AlphaSpec', 'com.example.BetaTest'] as Set]
+        selection().selectedBy['com.example.BetaTest'] == ['only startup executes com.example.Alpha'] as Set
 
         when:
         clearRan()
-        BuildResult result = run('test', '-Pgrails.test.selection=build/test-selection.json')
+        run('test', '-Pgrails.test.selection=build/test-selection.json')
 
         then:
-        ran() == ['AlphaSpec'] as Set
-        result.output.contains('Test selection: :test narrowed to 1 selected test classes')
+        ran() == ['AlphaSpec', 'BetaTest', 'BetaTest.Inner'] as Set
     }
 
     void 'a selected JUnit class runs its nested classes, and a reused configuration cache entry applies the same selection'() {
@@ -156,16 +179,16 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
     void 'a step between selectTests and the test run can rewrite the selection, and the next run applies the rewritten file'() {
         given:
         run('test', '-Pgrails.test.index')
-        file('src/main/groovy/com/example/Alpha.groovy') << '// changed\n'
+        file('src/main/groovy/com/example/Beta.groovy') << '// changed\n'
         run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
         clearRan()
         run('test', '-Pgrails.test.selection=build/test-selection.json')
-        assert ran() == ['AlphaSpec'] as Set
+        assert ran() == ['BetaTest', 'BetaTest.Inner'] as Set
 
         when: 'a reviewer adds a test through the public model, as a step of its own would'
         File selectionFile = new File(projectDir, 'build/test-selection.json')
         TestSelection reviewed = TestSelection.load(selectionFile)
-        reviewed.select(':test', 'com.example.BetaTest', 'reviewer: Alpha and Beta share a format')
+        reviewed.select(':test', 'com.example.AlphaSpec', 'reviewer: Alpha and Beta share a format')
         selectionFile.text = reviewed.toJson()
         clearRan()
         BuildResult result = run('test', '-Pgrails.test.selection=build/test-selection.json')
@@ -186,15 +209,21 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         ran() == ['AlphaSpec', 'BetaTest', 'BetaTest.Inner'] as Set
     }
 
-    void 'a test task with nothing selected is skipped'() {
-        given: 'a new class, which no test executes or is named after'
+    void 'a test task with nothing selected is skipped, and the summary names the changed class no test executed'() {
+        given: 'a class no test executes or is named after'
+        groovyClass('src/main/groovy', 'com.example.Gamma', "static final String NAME = 'gamma'")
+        commitAll('add Gamma')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
         run('test', '-Pgrails.test.index')
-        groovyClass('src/main/groovy', 'com.example.Gamma')
+        file('src/main/groovy/com/example/Gamma.groovy') << '// changed\n'
         run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
 
         expect:
         selection().selective
         selection().tasks.isEmpty()
+        selection().unindexedClasses == ['com.example.Gamma'] as Set
+        new File(projectDir, 'build/test-selection.md').text.contains(
+                '- Changed classes no indexed test executes, which select only the tests named after them: com.example.Gamma')
 
         when:
         clearRan()
@@ -206,12 +235,31 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         ran().isEmpty()
     }
 
-    void 'shadow mode runs every test, and the report names the failures the selection would have missed'() {
-        given: 'a selection of AlphaSpec, and a failing BetaTest outside it'
+    void 'a change that adds a class no test reaches, and selects nothing, runs everything'() {
+        given: 'a new class, which no test executes or is named after'
         run('test', '-Pgrails.test.index')
-        file('src/main/groovy/com/example/Alpha.groovy') << '// changed\n'
+        groovyClass('src/main/groovy', 'com.example.Gamma')
         run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
-        file('fail-BetaTest').text = ''
+
+        expect:
+        !selection().selective
+        selection().reason == 'the change adds classes no test is known to reach, and selects no test: com.example.Gamma'
+
+        when:
+        clearRan()
+        BuildResult result = run('test', '-Pgrails.test.selection=build/test-selection.json')
+
+        then:
+        result.output.contains('Test selection: :test runs every test class (the change adds classes no test is known to reach')
+        ran() == ['AlphaSpec', 'BetaTest', 'BetaTest.Inner'] as Set
+    }
+
+    void 'shadow mode runs every test, and the report names the failures the selection would have missed'() {
+        given: 'a selection of BetaTest, and a failing AlphaSpec outside it'
+        run('test', '-Pgrails.test.index')
+        file('src/main/groovy/com/example/Beta.groovy') << '// changed\n'
+        run('selectTests', '-Pgrails.test.index.file=build/test-index.json')
+        file('fail-AlphaSpec').text = ''
         file('build.gradle') << '''
             testSelection {
                 onShadowReport { report ->
@@ -234,12 +282,12 @@ class SingleProjectSelectionSpec extends TestSelectionFunctionalSpec {
         and:
         ShadowTaskResult task = ShadowTaskResult.fromJson(new File(projectDir, 'build/test-selection-shadow/test.json').text)
         task.narrowed
-        task.selected == ['com.example.AlphaSpec'] as Set
+        task.selected == ['com.example.BetaTest'] as Set
         task.executed == ['com.example.AlphaSpec', 'com.example.BetaTest'] as Set
-        task.failed == ['com.example.BetaTest'] as Set
-        task.escapes() == ['com.example.BetaTest'] as Set
-        ShadowReport.load(new File(projectDir, 'build/test-selection-shadow.json')).escapes() == [':test': ['com.example.BetaTest'] as Set]
-        new File(projectDir, 'build/test-selection-shadow.md').text.contains('- :test com.example.BetaTest')
+        task.failed == ['com.example.AlphaSpec'] as Set
+        task.escapes() == ['com.example.AlphaSpec'] as Set
+        ShadowReport.load(new File(projectDir, 'build/test-selection-shadow.json')).escapes() == [':test': ['com.example.AlphaSpec'] as Set]
+        new File(projectDir, 'build/test-selection-shadow.md').text.contains('- :test com.example.AlphaSpec')
     }
 
     void 'without a selection nothing changes'() {

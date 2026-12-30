@@ -24,17 +24,18 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
 
 /**
  * Maps the files a change set touches to the tests that should run, using the {@link TestIndex} of an earlier full run,
- * the {@link BuildLayout} of the build, naming conventions, and rules for the files coverage cannot see (views, assets,
- * message bundles). It falls back to running everything whenever it cannot tell.
+ * the {@link BuildLayout} of the build, naming conventions, and the rules of the frameworks the build uses
+ * ({@link SelectionSettings#conventions}) for the files coverage cannot see. It falls back to running everything
+ * whenever it cannot tell.
  *
  * <p>Each changed file goes through these rules in order, and the first that applies decides:</p>
  * <ol>
  *   <li>an ignorable file selects nothing;</li>
  *   <li>a full-run file (build logic, configuration, resources) runs everything;</li>
  *   <li>a test source runs that test, or the tests that executed it when it is test support;</li>
- *   <li>a production class runs the tests that executed it and the tests named after it;</li>
- *   <li>a view runs the tests of its controller, or the browser tests of its project when shared;</li>
- *   <li>an asset or a message bundle runs the browser tests of its project;</li>
+ *   <li>the rules of the {@link SelectionSettings#conventions}, in their order;</li>
+ *   <li>a production class runs the tests that executed it and the tests named after it, or every test of their tasks
+ *   when only the first test classes of test JVMs executed it;</li>
  *   <li>anything else is unmapped, and runs everything, or with {@link UnmappedFiles#REPORT} is left in
  *   {@link TestSelection#unmappedFiles} for a later step to review.</li>
  * </ol>
@@ -43,24 +44,26 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
  * in {@link TestSelection#outsideGroupFiles}: it is that group's selection's business. The selection covers the test
  * tasks of the layout's projects, its group ({@link TestSelection#scope}).</p>
  *
- * <p>Everything also runs when no change is relevant, and when more modified classes than
- * {@link SelectionSettings#unindexedLimit} are missing from the index. When every change outside the ignorable ones
- * is in another group's projects, nothing of the group is selected. Unit test tasks are selected like the others
- * unless {@link SelectionSettings#selectUnitTests} is off; advisory tasks are never selected, only recommended.</p>
+ * <p>Everything also runs when no change is relevant, when more modified classes than
+ * {@link SelectionSettings#unindexedLimit} are missing from the index, and when the change adds a production class but
+ * selects no test and recommends no advisory task. When every change outside the ignorable ones is in another group's
+ * projects, nothing of the group is selected. Unit test tasks are selected like the others unless
+ * {@link SelectionSettings#selectUnitTests} is off; advisory tasks are never selected, only recommended.</p>
  *
  * <p>The selector reads no files and runs no commands: the caller lists the changes (see {@link ChangedFile#parseAll})
- * and expands changed templates first (see {@link ViewTemplates}).</p>
+ * and widens them with the conventions first (see {@link SelectionConventions#expandChanges}).</p>
  */
 @CompileStatic
 class TestSelector {
 
-    private static final List<SelectionRule> RULES = [
+    private static final List<SelectionRule> FIRST_RULES = [
             new IgnorableRule(),
             new FullRunPathRule(),
             new TestSourceRule(),
+    ].asImmutable() as List<SelectionRule>
+
+    private static final List<SelectionRule> LAST_RULES = [
             new ProductionClassRule(),
-            new ViewRule(),
-            new BrowserResourceRule(),
             new UnmappedRule(),
     ].asImmutable() as List<SelectionRule>
 
@@ -99,8 +102,9 @@ class TestSelector {
         selection.mode = TestSelection.MODE_SELECTED
         selection.reason = 'selected from the test index'
         SelectionContext context = new SelectionContext(index, layout, settings, selection)
+        List<SelectionRule> rules = FIRST_RULES + settings.conventionRules() + LAST_RULES
         for (ChangedFile change : inside) {
-            for (SelectionRule rule : RULES) {
+            for (SelectionRule rule : rules) {
                 if (rule.apply(change, context)) {
                     break
                 }
@@ -116,8 +120,10 @@ class TestSelector {
             return runEverything(newSelection(base, head, outside), 'no relevant changes against the base, running everything')
         }
         if (context.fullRunFiles) {
-            return runEverything(newSelection(base, head, outside), "build, configuration or resources changed: ${listed(context.fullRunFiles)}".toString())
+            String why = context.fullRunFiles.collect { String reason, Set<String> paths -> "${reason}: ${listed(paths)}" }.join('; ')
+            return runEverything(newSelection(base, head, outside), why)
         }
+        selection.unindexedClasses.addAll(context.unindexed)
         if (context.unindexed.size() > settings.unindexedLimit) {
             return runEverything(selection, "${context.unindexed.size()} modified classes are missing from the index (built from ${index.commit}); it is stale or the change is far from the base".toString())
         }
@@ -126,6 +132,11 @@ class TestSelector {
                 return runEverything(selection, "no rule maps ${selection.unmappedFiles.size()} changed files: ${listed(selection.unmappedFiles)}".toString())
             }
             selection.reason = "${selection.reason}; ${selection.unmappedFiles.size()} changed files no rule maps are left for review: ${listed(selection.unmappedFiles)}".toString()
+        }
+        if (context.addedClasses && selection.tasks.isEmpty() && selection.advisoryTasks.isEmpty()) {
+            // an added class takes effect through a class that references it, which is in the change too; a change
+            // that reaches no test at all would otherwise skip every task
+            return runEverything(selection, "the change adds classes no test is known to reach, and selects no test: ${listed(context.addedClasses)}".toString())
         }
         selection
     }

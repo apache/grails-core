@@ -19,6 +19,7 @@
 package org.apache.grails.gradle.testselection.plugin
 
 import groovy.transform.CompileStatic
+import org.apache.grails.gradle.testselection.selection.SelectionConventions
 import org.apache.grails.gradle.testselection.selection.SelectionSettings
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -39,7 +40,8 @@ import org.gradle.api.provider.Provider
  * project names the nearest project at or above it that applies this plugin. Applied to the root project only, the
  * whole build is one group; applied to a project below, that project and the projects under it form a group of their
  * own, and a change to them does not reach the selection of any other group. It may be applied to any number of
- * projects.</p>
+ * projects. A framework's aggregate plugin applies this one, so a project that applies such a plugin is an aggregator
+ * too.</p>
  *
  * <p>The aggregator resolves the variants of every project of the build (see {@link TestSelectionPlugin}) and keeps
  * those of its group by their {@link TestSelectionPlugin#AGGREGATOR_ATTRIBUTE}: {@code testIndex} and
@@ -50,7 +52,7 @@ import org.gradle.api.provider.Provider
 @CompileStatic
 class TestSelectionAggregatePlugin implements Plugin<Project> {
 
-    static final String ID = 'org.apache.grails.gradle.grails-test-selection-aggregate'
+    static final String ID = 'org.apache.grails.gradle.test-selection-aggregate'
 
     @Override
     void apply(Project project) {
@@ -164,6 +166,7 @@ class TestSelectionAggregatePlugin implements Plugin<Project> {
         settings.nonRunnablePrefixes = new ArrayList<String>(extension.nonRunnablePrefixes.get())
         settings.sourceExtensions = new ArrayList<String>(extension.sourceExtensions.get())
         settings.unmappedFiles = extension.unmappedFiles.get()
+        settings.conventions = new ArrayList<SelectionConventions>(extension.conventions.get())
         settings
     }
 }

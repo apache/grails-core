@@ -24,20 +24,25 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.layout.DirKind
 
 /**
- * A file whose change can affect any test runs everything: build logic and the other
- * {@link SelectionSettings#fullRunPaths}, a project's configuration directories, its main resources (but the views,
- * message bundles and assets among them, which have rules of their own), and the resources of its test tasks.
+ * A file whose change can affect any test runs everything: build logic and the other full-run patterns (see
+ * {@link SelectionSettings#isFullRunPath}), a project's configuration directories, its main resources (but the views,
+ * message bundles and assets among them, which a framework's rules map), and the resources of its test tasks.
  */
 @CompileStatic
 @PackageScope
 class FullRunPathRule implements SelectionRule {
+
+    private static final long serialVersionUID = 1L
+
+    /** The reason of the full run, followed by the files. */
+    static final String REASON = 'build, configuration or resources changed'
 
     @Override
     boolean apply(ChangedFile change, SelectionContext context) {
         if (!context.settings.isFullRunPath(change.path) && !inFullRunDir(context.layout, change.path)) {
             return false
         }
-        context.fullRunFiles.add(change.path)
+        context.runEverything(change.path, REASON)
         true
     }
 

@@ -19,13 +19,15 @@
 package org.apache.grails.gradle.testselection.plugin
 
 import org.apache.grails.gradle.testselection.index.TestIndex
+import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.selection.TestSelection
 import org.gradle.testkit.runner.BuildResult
 
 /**
  * {@code selectTests} against a hand-written index, in a project laid out like a Grails application (artefact,
- * views and assets directories) with a browser test task that declares {@code grails-geb} and an advisory task. Nothing
- * is compiled or run but the selection.
+ * views and assets directories) with a browser test task that declares {@code grails-geb} and an advisory task, which
+ * applies the Grails aggregate plugin, or the generic one where a feature says so. Nothing is compiled or run but the
+ * selection.
  */
 class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
 
@@ -78,6 +80,7 @@ class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
             }
             ''')
         groovyClass('grails-app/controllers', 'com.example.PageController')
+        groovyClass('grails-app/controllers', 'com.example.UrlMappings')
         write('grails-app/views/page/show.gsp', '<p>page</p>\n')
         write('grails-app/assets/javascripts/app.js', 'var app = 1;\n')
         groovyClass('src/main/groovy', 'com.example.Service')
@@ -128,6 +131,96 @@ class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
         then:
         selection().tasks == [':gebTest': ['com.example.PageGebSpec'] as Set]
         selection().selectedBy['com.example.PageGebSpec'] == ['view of PageController'] as Set
+    }
+
+    void 'the Grails plugin adds the Grails directories to the layout of a project with a grails-app directory'() {
+        when:
+        change('src/main/groovy/com/example/Service.groovy')
+        run('selectTests', SELECT_WITH_INDEX)
+        BuildLayout layout = BuildLayout.load(file('build/test-selection-layout.json'))
+
+        then:
+        layout.project(':').viewsDirs == ['grails-app/views']
+        layout.project(':').assetsDirs == ['grails-app/assets', 'src/main/webapp']
+        layout.project(':').i18nDirs == ['grails-app/i18n']
+        layout.project(':').configDirs == ['grails-app/conf', 'grails-app/init', 'grails-app/migrations']
+    }
+
+    void 'a change to the URL mappings, read once while the application starts, runs everything'() {
+        when:
+        change('grails-app/controllers/com/example/UrlMappings.groovy')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then:
+        !selection().selective
+        selection().reason == 'build, configuration or resources changed: grails-app/controllers/com/example/UrlMappings.groovy'
+    }
+
+    void 'an artefact added under grails-app runs everything, a class added elsewhere selects what it reaches'() {
+        when:
+        groovyClass('grails-app/controllers', 'com.example.AuditInterceptor')
+        change('src/main/groovy/com/example/Service.groovy')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then:
+        !selection().selective
+        selection().reason == 'a class added under grails-app takes effect by convention, without any other file changing: ' +
+                'grails-app/controllers/com/example/AuditInterceptor.groovy'
+
+        when:
+        assert file('grails-app/controllers/com/example/AuditInterceptor.groovy').delete()
+        groovyClass('src/main/groovy', 'com.example.ServiceAudit')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then:
+        selection().selective
+        selection().tasks == [':test': ['com.example.ServiceSpec'] as Set]
+    }
+
+    void 'with the generic plugin alone no Grails convention applies'() {
+        given: 'the generic aggregate plugin, on a commit the index is built from'
+        file('build.gradle').text = file('build.gradle').text.replace(GRAILS_AGGREGATE_PLUGIN, AGGREGATE_PLUGIN)
+        commitAll('the generic plugin')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        writeIndex(head())
+
+        when: 'a view changes'
+        change('grails-app/views/page/show.gsp')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then: 'it is a resource like any other, and the layout has no Grails directories'
+        !selection().selective
+        selection().reason == 'build, configuration or resources changed: grails-app/views/page/show.gsp'
+        BuildLayout.load(file('build/test-selection-layout.json')).project(':').viewsDirs.isEmpty()
+        BuildLayout.load(file('build/test-selection-layout.json')).project(':').configDirs.isEmpty()
+
+        when: 'an asset changes'
+        git('checkout', '--', '.')
+        change('grails-app/assets/javascripts/app.js')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then: 'no rule maps it, and the test task with grails-geb is no browser task'
+        !selection().selective
+        selection().reason == 'no rule maps 1 changed files: grails-app/assets/javascripts/app.js'
+
+        when: 'the URL mappings change'
+        git('checkout', '--', '.')
+        change('grails-app/controllers/com/example/UrlMappings.groovy')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then: 'they are a class no test executed'
+        selection().selective
+        selection().tasks.isEmpty()
+        selection().unindexedClasses == ['com.example.UrlMappings'] as Set
+
+        when: 'an artefact is added'
+        git('checkout', '--', '.')
+        groovyClass('grails-app/controllers', 'com.example.AuditInterceptor')
+        run('selectTests', SELECT_WITH_INDEX)
+
+        then: 'it is an added class like any other'
+        !selection().selective
+        selection().reason == 'the change adds classes no test is known to reach, and selects no test: com.example.AuditInterceptor'
     }
 
     void 'a change reaching an advisory task only recommends it, and the GitHub Actions outputs and summary are written'() {

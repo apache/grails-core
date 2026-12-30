@@ -90,7 +90,7 @@ abstract class TestIndexTask extends DefaultTask {
         }
         if (taskDirs.isEmpty()) {
             throw new GradleException('No per-test coverage was recorded: run the test tasks with -Pgrails.test.index first, ' +
-                    'in projects that apply the org.apache.grails.gradle.grails-test-selection plugin and belong to the group of this aggregator')
+                    'in projects that apply the org.apache.grails.gradle.test-selection plugin and belong to the group of this aggregator')
         }
         TestIndex index = TestIndexBuilder.build(taskDirs, headCommit())
         String json = index.toJson()

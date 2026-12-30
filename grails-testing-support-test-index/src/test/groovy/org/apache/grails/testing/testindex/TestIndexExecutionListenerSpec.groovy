@@ -118,6 +118,42 @@ class TestIndexExecutionListenerSpec extends Specification {
         new String(RT.getAgent().getExecutionData(false), StandardCharsets.UTF_8) == 'after the last class\n'
     }
 
+    void 'the first test class the listener sees start is marked as the startup test of the JVM'() {
+        given:
+        System.setProperty(DIRECTORY_PROPERTY, index.toString())
+        final listener = new TestIndexExecutionListener()
+
+        when:
+        launch(listener, FirstFixtureSpec)
+        launch(listener, SecondFixtureSpec)
+        launch(listener, FirstFixtureSpec)
+
+        then:
+        startupMarkers() == ["${FirstFixtureSpec.name}.startup" as String] as Set
+        Files.size(index.resolve("${FirstFixtureSpec.name}.startup")) == 0
+    }
+
+    void 'every JVM marks its own first test class, and a class first in several JVMs leaves one marker'() {
+        given: 'three listeners writing to one directory, as three JVMs of one test task do'
+        System.setProperty(DIRECTORY_PROPERTY, index.toString())
+        final first = new TestIndexExecutionListener()
+        final second = new TestIndexExecutionListener()
+        final third = new TestIndexExecutionListener()
+
+        when:
+        final warnings = stderr {
+            launch(first, FirstFixtureSpec)
+            launch(second, SecondFixtureSpec)
+            launch(third, FirstFixtureSpec)
+            launch(third, SecondFixtureSpec)
+        }
+
+        then:
+        startupMarkers() == [FirstFixtureSpec, SecondFixtureSpec].collect { "${it.name}.startup" as String } as Set
+        warnings.isEmpty()
+        lines(SecondFixtureSpec) == ['second feature', 'second feature']
+    }
+
     void 'a test class that runs again is appended to'() {
         given:
         System.setProperty(DIRECTORY_PROPERTY, index.toString())
@@ -189,6 +225,7 @@ class TestIndexExecutionListenerSpec extends Specification {
         summary.testsSucceededCount == 1
         !Files.exists(index)
         RT.drains() == 0
+        startupMarkers().isEmpty()
 
         where:
         description | directory
@@ -231,7 +268,7 @@ class TestIndexExecutionListenerSpec extends Specification {
         RT.drains() == 0
     }
 
-    void 'a file that cannot be written is reported and the tests still run'() {
+    void 'a file or marker that cannot be written is reported and the tests still run'() {
         given:
         System.setProperty(DIRECTORY_PROPERTY, index.toString())
         final listener = new TestIndexExecutionListener()
@@ -247,6 +284,7 @@ class TestIndexExecutionListenerSpec extends Specification {
         then:
         summary.testsSucceededCount == 1
         warnings.contains("cannot write ${index.resolve("${SecondFixtureSpec.name}.exec")}")
+        warnings.contains("cannot write ${index.resolve("${SecondFixtureSpec.name}.startup")}")
     }
 
     void 'recording stops when the agent cannot be read'() {
@@ -369,7 +407,15 @@ class TestIndexExecutionListenerSpec extends Specification {
     }
 
     private Set<String> execFiles() {
-        Files.exists(index) ? Files.list(index).withCloseable { it.collect { it.fileName.toString() }.toSet() } : [] as Set<String>
+        files('.exec')
+    }
+
+    private Set<String> startupMarkers() {
+        files('.startup')
+    }
+
+    private Set<String> files(String extension) {
+        Files.exists(index) ? Files.list(index).withCloseable { it.collect { it.fileName.toString() }.findAll { it.endsWith(extension) }.toSet() } : [] as Set<String>
     }
 
     private List<String> lines(Class<?> testClass) {

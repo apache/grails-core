@@ -23,6 +23,7 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.layout.ProjectLayout
 import org.apache.grails.gradle.testselection.layout.TestTaskLayout
 import org.apache.grails.gradle.testselection.selection.ChangedFile
+import org.apache.grails.gradle.testselection.selection.SelectionConventions
 import org.apache.grails.gradle.testselection.selection.SelectionSettings
 import org.apache.grails.gradle.testselection.selection.TestSelection
 import spock.lang.Specification
@@ -91,6 +92,72 @@ class SelectionPlannerSpec extends Specification {
         selection.base == mergeBase
         selection.reason == 'selected from the test index'
         selection.selectedBy['com.example.NewSpec'] == ['added on the branch'] as Set
+    }
+
+    void 'an index older than the merge base is diffed from, so what the base branch changed since the index is selected too'() {
+        given: 'the base branch changes Bar after the index was built, and a branch cut after that changes Foo'
+        String indexCommit = head()
+        change(BAR)
+        commitAll('change Bar on the base branch')
+        String mergeBase = head()
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        git('checkout', '-q', '-b', 'feature/x')
+        change(FOO)
+        commitAll('change Foo')
+
+        when:
+        TestSelection selection = planner().plan()
+
+        then:
+        selection.tasks == [':test': ['com.example.BarSpec', 'com.example.FooSpec'] as Set]
+        selection.base == indexCommit
+        selection.reason == "selected from the test index; diffed from the index commit ${indexCommit.take(11)}, which is older than the merge base ${mergeBase.take(11)}"
+    }
+
+    void 'a build script the base branch changed after the index was built runs everything until the next index'() {
+        given:
+        String indexCommit = head()
+        write('build.gradle', '// configured\n')
+        commitAll('change the build on the base branch')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        git('checkout', '-q', '-b', 'feature/x')
+        change(FOO)
+        commitAll('change Foo')
+
+        when:
+        TestSelection stale = planner().plan()
+
+        then:
+        !stale.selective
+        stale.reason.startsWith('build, configuration or resources changed: build.gradle; ')
+        stale.base == indexCommit
+
+        when: 'the next index is built from the base branch'
+        index.commit = git('rev-parse', 'origin/main').trim()
+        TestSelection fresh = planner().plan()
+
+        then:
+        fresh.selective
+        fresh.tasks == [':test': ['com.example.FooSpec'] as Set]
+        fresh.reason == 'selected from the test index'
+    }
+
+    void 'the conventions widen the change before the rules run'() {
+        given:
+        File plain = new File(tempDir, 'plain')
+        writeSources(plain)
+        SelectionPlanner planner = new SelectionPlanner(new ProcessGit(plain, tempDir), plain, layout,
+                new SelectionSettings(conventions: [new CompanionConventions()]))
+        planner.index = index
+        planner.changes = [new ChangedFile(status: 'M', path: FOO)]
+        planner.changesSource = 'changes.txt'
+
+        when:
+        TestSelection selection = planner.plan()
+
+        then:
+        selection.tasks == [':test': ['com.example.BarSpec', 'com.example.FooSpec'] as Set]
+        selection.selectedBy['com.example.BarSpec'] == ['executes com.example.Bar (renders src/main/groovy/com/example/Foo.groovy)', 'named after Bar'] as Set
     }
 
     void 'without the base ref in the checkout the index commit is the base'() {
@@ -256,6 +323,17 @@ class SelectionPlannerSpec extends Specification {
         selection.tasks == [':test': ['com.example.FooSpec'] as Set]
         selection.base == null
         selection.reason == 'selected from the test index; changes listed in changes.txt'
+    }
+
+    /** A framework in which a change to {@code Foo} changes what {@code Bar} does. */
+    static class CompanionConventions extends SelectionConventions {
+
+        @Override
+        List<ChangedFile> expandChanges(File rootDir, BuildLayout layout, List<ChangedFile> changes) {
+            assert rootDir.directory && layout != null
+            changes.any { ChangedFile change -> change.path == FOO } ?
+                    changes + [new ChangedFile(status: ChangedFile.MODIFIED, path: BAR, via: FOO)] : changes
+        }
     }
 
     SelectionPlanner planner(File root = repo, Closure configure = {}) {

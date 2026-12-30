@@ -19,13 +19,20 @@
 package org.apache.grails.gradle.testselection.selection
 
 import groovy.json.JsonSlurper
+import org.apache.grails.gradle.testselection.grails.GrailsLayoutContribution
+import org.apache.grails.gradle.testselection.grails.GrailsSelectionConventions
 import org.apache.grails.gradle.testselection.index.TestIndex
 import org.apache.grails.gradle.testselection.layout.BuildLayout
+import org.apache.grails.gradle.testselection.layout.DirKind
 import org.apache.grails.gradle.testselection.layout.ProjectLayout
 import org.apache.grails.gradle.testselection.layout.TestTaskLayout
 import spock.lang.Specification
 import spock.lang.Unroll
 
+/**
+ * The rules against the layout and index of a Grails build: {@code common} is a plugin, {@code app} and {@code api}
+ * are applications, with the Grails conventions, unless a feature takes them away.
+ */
 class TestSelectorSpec extends Specification {
 
     /** The source set directory of each test task. */
@@ -52,7 +59,8 @@ class TestSelectorSpec extends Specification {
                     testTasks: [new TestTaskLayout(path: ':libs-testing-geb:test', sourceDirs: ['libs/testing/geb/src/test/groovy'])]),
     ])
 
-    SelectionSettings settings = new SelectionSettings(browserTaskNames: ['gebTest'] as Set, advisoryTaskNames: ['nightlyTest'] as Set)
+    SelectionSettings settings = new SelectionSettings(browserTaskNames: ['gebTest'] as Set, advisoryTaskNames: ['nightlyTest'] as Set,
+            conventions: [new GrailsSelectionConventions()])
 
     void setup() {
         index.tests.putAll([
@@ -358,11 +366,17 @@ class TestSelectorSpec extends Specification {
 
         expect:
         select(unknown.take(2)).selective
+        select(unknown.take(2)).unindexedClasses == ['com.example.Unknown1Service', 'com.example.Unknown2Service'] as Set
         !select(unknown).selective
         select(unknown).reason.startsWith('3 modified classes are missing from the index')
+        select(unknown).unindexedClasses.size() == 3
 
         and: 'added and deleted classes do not count'
-        select(unknown.collect { List<String> f -> ['A', f[1]] }).selective
+        List<List<String>> others = (1..3).collect { int i -> ['M', "app/src/main/groovy/com/example/Other${i}.groovy".toString()] }
+        TestSelection s = select(others.collect { List<String> f -> ['A', f[1]] } + others.collect { List<String> f -> ['D', f[1].replace('Other', 'Gone')] } +
+                [['M', 'common/grails-app/services/com/example/book/BookService.groovy']])
+        s.selective
+        s.unindexedClasses.isEmpty()
     }
 
     void 'a full run for the caller\'s own reason recommends every advisory task of the layout'() {
@@ -540,7 +554,198 @@ class TestSelectorSpec extends Specification {
         TestSelector.fullRun('no test index', layout, settings, ':').aggregator == ':'
     }
 
-    private static ProjectLayout grailsProject(String path, String dir) {
+    void 'the modified classes no test executed are listed in the selection and its summary'() {
+        when:
+        TestSelection s = select([['M', 'common/grails-app/services/com/example/book/BookService.groovy'],
+                                  ['M', 'app/src/main/groovy/com/example/Constants.groovy'],
+                                  ['M', 'app/src/main/groovy/com/example/Limits.java']])
+
+        then:
+        s.selective
+        s.unindexedClasses == ['com.example.Constants', 'com.example.Limits'] as Set
+        s.toMarkdown().contains('- Changed classes no indexed test executes, which select only the tests named after them: com.example.Constants, com.example.Limits')
+        TestSelection.fromJson(s.toJson()).unindexedClasses == s.unindexedClasses
+        ((Map<String, Object>) new JsonSlurper().parseText(s.toJson())).unindexedClasses == ['com.example.Constants', 'com.example.Limits']
+
+        and: 'a file without the key has none'
+        TestSelection.fromJson('{"version": 1, "mode": "selected"}').unindexedClasses.isEmpty()
+        !select([['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).toMarkdown().contains('no indexed test executes')
+    }
+
+    void 'a class only startup tests execute selects every test of the tasks those tests ran in'() {
+        given: 'BookControllerSpec was the first test class of its JVM, and the only test to execute a class that runs at startup'
+        index.tests['com.example.book.ShelfControllerSpec'] = [':app:integrationTest'] as Set
+        index.classes['com.example.StartupConfig'] = ['com.example.book.BookControllerSpec'] as Set
+        index.startupTests.add('com.example.book.BookControllerSpec')
+
+        when:
+        TestSelection s = select([['M', 'app/src/main/groovy/com/example/StartupConfig.groovy']])
+
+        then:
+        s.selective
+        s.tasks == [':app:integrationTest': ['com.example.book.BookControllerSpec', 'com.example.book.ShelfControllerSpec'] as Set]
+        s.selectedBy['com.example.book.ShelfControllerSpec'] == ['only startup executes com.example.StartupConfig'] as Set
+        s.unindexedClasses.isEmpty()
+    }
+
+    void 'a class the startup tests of several tasks execute selects every test of each of those tasks, advisory ones only recommended'() {
+        given:
+        index.classes['com.example.StartupConfig'] = ['com.example.book.BookServiceSpec', 'com.example.reports.ReportNightlySpec'] as Set
+        index.startupTests.addAll(['com.example.book.BookServiceSpec', 'com.example.reports.ReportNightlySpec'])
+
+        when:
+        TestSelection s = select([['M', 'app/src/main/groovy/com/example/StartupConfig.groovy']])
+
+        then:
+        s.tasks == [':common:test': ['com.example.book.BookServiceSpec', 'com.example.author.AuthorSpec'] as Set]
+        s.advisoryTasks == [':app:nightlyTest': ['only startup executes com.example.StartupConfig'] as Set]
+
+        when: 'unit tests are left whole'
+        settings.selectUnitTests = false
+
+        then:
+        select([['M', 'app/src/main/groovy/com/example/StartupConfig.groovy']]).tasks.isEmpty()
+    }
+
+    void 'a class a startup test and another test execute, and any class of an index without startup tests, selects as before'() {
+        given:
+        index.tests['com.example.book.ShelfControllerSpec'] = [':app:integrationTest'] as Set
+        index.classes['com.example.StartupConfig'] = ['com.example.book.BookControllerSpec'] as Set
+        index.startupTests.add('com.example.book.BookControllerSpec')
+
+        expect: 'BookGebSpec executes BookController too, and it is no startup test'
+        select([['M', 'app/grails-app/controllers/com/example/book/BookController.groovy']]).tasks ==
+                [':app:integrationTest': ['com.example.book.BookControllerSpec'] as Set, ':app:gebTest': ['com.example.book.BookGebSpec'] as Set]
+
+        when: 'an index written before startup tests were recorded'
+        TestIndex older = TestIndex.fromJson(index.toJson().replaceAll(/(?s),\s*"startupTests": \[[^\]]*\]/, ''))
+
+        then: 'the class only the first test executed selects that test alone'
+        older.startupTests.isEmpty()
+        older.classes == index.classes
+        new TestSelector(older, layout, settings).select(changes([['M', 'app/src/main/groovy/com/example/StartupConfig.groovy']])).tasks ==
+                [':app:integrationTest': ['com.example.book.BookControllerSpec'] as Set]
+    }
+
+    void 'a change to the URL mappings runs everything'() {
+        when:
+        TestSelection s = select([['M', 'app/grails-app/controllers/com/example/UrlMappings.groovy'], ['M', 'common/grails-app/services/com/example/book/BookService.groovy']])
+
+        then:
+        !s.selective
+        s.reason == 'build, configuration or resources changed: app/grails-app/controllers/com/example/UrlMappings.groovy'
+        !select([['M', 'api/grails-app/controllers/com/example/api/ApiUrlMappings.groovy']]).selective
+    }
+
+    @Unroll
+    void 'an artefact added under grails-app runs everything with its own reason: #path'() {
+        when:
+        TestSelection s = select([['M', 'common/grails-app/services/com/example/book/BookService.groovy'], ['A', path]])
+
+        then:
+        !s.selective
+        s.reason == "a class added under grails-app takes effect by convention, without any other file changing: ${path}"
+        s.advisoryTasks.keySet() == [':app:nightlyTest', ':api:nightlyTest', ':common:nightlyTest'] as Set
+
+        where:
+        path << ['app/grails-app/controllers/com/example/AuditInterceptor.groovy', 'app/grails-app/services/com/example/AuditService.groovy',
+                 'common/grails-app/taglib/com/example/FormatTagLib.groovy', 'api/grails-app/domain/com/example/api/Shipment.groovy']
+    }
+
+    void 'a modified or deleted artefact, and a class added outside grails-app, select as the production-class rule says'() {
+        expect:
+        select([['M', 'app/grails-app/controllers/com/example/book/BookController.groovy']]).selective
+        select([['D', 'common/grails-app/services/com/example/book/BookService.groovy']]).selective
+        select([['A', 'common/src/main/groovy/com/example/book/Shelf.groovy'], ['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).tasks ==
+                select([['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).tasks
+
+        and: 'an added class selects the tests named after it'
+        select([['A', 'common/src/main/groovy/com/example/author/Author.groovy']]).tasks ==
+                [':common:test': ['com.example.author.AuthorSpec'] as Set, ':common:integrationTest': ['com.example.author.AuthorSpec'] as Set]
+    }
+
+    void 'the reasons of several files that run everything are listed together, each with its files'() {
+        when:
+        TestSelection s = select([['A', 'app/grails-app/services/com/example/AuditService.groovy'], ['M', 'app/build.gradle'],
+                                  ['M', 'settings.gradle'], ['A', 'app/grails-app/services/com/example/ArchiveService.groovy']])
+
+        then:
+        s.reason == 'a class added under grails-app takes effect by convention, without any other file changing: ' +
+                'app/grails-app/services/com/example/AuditService.groovy, app/grails-app/services/com/example/ArchiveService.groovy; ' +
+                'build, configuration or resources changed: app/build.gradle, settings.gradle'
+    }
+
+    void 'a change that adds a class and selects no test at all runs everything'() {
+        when:
+        TestSelection s = select([['A', 'app/src/main/groovy/com/example/PriceRounding.groovy'], ['M', 'README.md']])
+
+        then:
+        !s.selective
+        s.reason == 'the change adds classes no test is known to reach, and selects no test: com.example.PriceRounding'
+
+        and: 'a test it selects, or an advisory task it recommends, keeps the selection selective'
+        select([['A', 'app/src/main/groovy/com/example/PriceRounding.groovy'], ['A', 'app/src/test/groovy/com/example/PriceRoundingSpec.groovy']]).tasks ==
+                [':app:test': ['com.example.PriceRoundingSpec'] as Set]
+        select([['A', 'app/src/main/groovy/com/example/reports/ReportNightly.groovy']]).selective
+        select([['A', 'app/src/main/groovy/com/example/reports/ReportNightly.groovy']]).advisoryTasks.keySet() == [':app:nightlyTest'] as Set
+
+        and: 'a modified class that selects nothing is no reason to run everything'
+        select([['M', 'app/src/main/groovy/com/example/PriceRounding.groovy']]).selective
+    }
+
+    void 'without the Grails conventions a view is a resource, an asset unmapped, the URL mappings a class, and an added artefact any added class'() {
+        given: 'the layout the generic plugin captures for a Grails project, and no conventions'
+        BuildLayout plain = new BuildLayout(projects: [plainProject(':app', 'app')])
+        settings.conventions = []
+
+        expect:
+        new TestSelector(index, plain, settings).select(changes([['M', 'app/grails-app/views/book/show.gsp']])).reason ==
+                'build, configuration or resources changed: app/grails-app/views/book/show.gsp'
+        new TestSelector(index, plain, settings).select(changes([['M', 'app/grails-app/assets/javascripts/app.js']])).reason ==
+                'no rule maps 1 changed files: app/grails-app/assets/javascripts/app.js'
+        new TestSelector(index, plain, settings).select(changes([['M', 'app/grails-app/controllers/com/example/UrlMappings.groovy']])).selective
+        new TestSelector(index, plain, settings).select(changes([['A', 'app/grails-app/services/com/example/AuditService.groovy']])).reason ==
+                'the change adds classes no test is known to reach, and selects no test: com.example.AuditService'
+        plain.project(':app').dirs(DirKind.VIEWS).isEmpty()
+    }
+
+    void 'the rules of the conventions run after the test-source rule and before the production-class rule'() {
+        given:
+        settings.conventions = [new GeneratedCodeConventions()]
+
+        expect: 'a production class is the contributed rule\'s'
+        select([['M', 'app/src/main/groovy/com/example/OrderGenerated.groovy']]).reason == 'generated code changed: app/src/main/groovy/com/example/OrderGenerated.groovy'
+
+        and: 'a test source is the test-source rule\'s, a full-run file the full-run rule\'s'
+        select([['M', 'app/src/integration-test/groovy/com/example/book/BookControllerSpecGenerated.groovy']]).reason.startsWith('no rule maps')
+        select([['M', 'app/build.gradle']]).reason.startsWith('build, configuration or resources changed')
+
+        and: 'any other production class the production-class rule\'s'
+        select([['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).selective
+    }
+
+    /** A framework that regenerates code in a build step no coverage sees: a change to it runs everything. */
+    static class GeneratedCodeConventions extends SelectionConventions {
+
+        @Override
+        List<SelectionRule> getRules() {
+            [new GeneratedCodeRule()] as List<SelectionRule>
+        }
+    }
+
+    static class GeneratedCodeRule implements SelectionRule {
+
+        @Override
+        boolean apply(ChangedFile change, SelectionContext context) {
+            if (!change.path.endsWith('Generated.groovy')) {
+                return false
+            }
+            context.runEverything(change.path, 'generated code changed')
+            true
+        }
+    }
+
+    private static ProjectLayout plainProject(String path, String dir) {
         new ProjectLayout(path: path, dir: dir,
                 sourceDirs: ['controllers', 'domain', 'init', 'services', 'taglib'].collect { "${dir}/grails-app/${it}".toString() } + ["${dir}/src/main/groovy".toString()],
                 resourceDirs: ["${dir}/src/main/resources".toString()] + ['conf', 'i18n', 'migrations', 'views'].collect { "${dir}/grails-app/${it}".toString() },
@@ -548,6 +753,10 @@ class TestSelectorSpec extends Specification {
                     new TestTaskLayout(path: "${path}:${name}".toString(),
                             sourceDirs: ["${dir}/src/${sourceSet}/groovy".toString()],
                             resourceDirs: ["${dir}/src/${sourceSet}/resources".toString()])
-                }).withGrailsConventions()
+                })
+    }
+
+    private static ProjectLayout grailsProject(String path, String dir) {
+        GrailsLayoutContribution.withGrailsConventions(plainProject(path, dir))
     }
 }

@@ -16,20 +16,23 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package org.apache.grails.gradle.testselection.selection
+package org.apache.grails.gradle.testselection.grails
 
 import groovy.transform.CompileStatic
-import groovy.transform.PackageScope
 import org.apache.grails.gradle.testselection.layout.DirKind
 import org.apache.grails.gradle.testselection.layout.DirMatch
+import org.apache.grails.gradle.testselection.selection.ChangedFile
+import org.apache.grails.gradle.testselection.selection.SelectionContext
+import org.apache.grails.gradle.testselection.selection.SelectionRule
 
 /**
  * An asset or a message bundle, which coverage cannot attribute to a class, runs the browser tests of its project (or
  * every browser test, for a project without any).
  */
 @CompileStatic
-@PackageScope
 class BrowserResourceRule implements SelectionRule {
+
+    private static final long serialVersionUID = 1L
 
     @Override
     boolean apply(ChangedFile change, SelectionContext context) {

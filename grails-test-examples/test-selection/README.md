@@ -32,7 +32,9 @@ Different changes select different tests:
 | `views/book/_summary.gsp` | the `BookController` tests, and through `author/show.gsp`, which renders it by absolute path, the `AuthorController` tests |
 | `PriceFormatter` | `PriceFormatterTest` (a JUnit Jupiter test with a `@Nested` class) and `PricingServiceSpec` |
 | a test class | that test class |
-| `grails-app/conf/**` | everything |
+| a class only the first test class of a test JVM executes, such as code that runs while the application starts | every test of that test task |
+| `grails-app/conf/**`, `UrlMappings` | everything |
+| a new artefact under `grails-app`, such as a service or an interceptor | everything |
 | this README alone | everything: a change of only ignorable files selects everything |
 
 From the repository root:

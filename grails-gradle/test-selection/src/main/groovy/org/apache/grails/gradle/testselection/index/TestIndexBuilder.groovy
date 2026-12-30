@@ -31,15 +31,17 @@ import org.jacoco.core.data.SessionInfo
 /**
  * Turns the per-test execution data files a test run records under JaCoCo into a {@link TestIndex}.
  *
- * <p>Input layout, one directory per test task: {@code <test class FQCN>.exec}. A class counts as executed by a test
- * when any of its probes was hit. Inner classes and Groovy closure classes ({@code Foo$_closure3}, {@code Foo$Bar})
- * fold into their outer class, test classes included, because the index is class level and a change to a source file
- * changes all of them together.</p>
+ * <p>Input layout, one directory per test task: {@code <test class FQCN>.exec}, and an empty
+ * {@code <test class FQCN>.startup} marker for each test class that was the first of a test JVM, which becomes
+ * {@link TestIndex#startupTests}. A class counts as executed by a test when any of its probes was hit. Inner classes
+ * and Groovy closure classes ({@code Foo$_closure3}, {@code Foo$Bar}) fold into their outer class, test classes
+ * included, because the index is class level and a change to a source file changes all of them together.</p>
  */
 @CompileStatic
 class TestIndexBuilder {
 
     private static final String EXEC_SUFFIX = '.exec'
+    private static final String STARTUP_SUFFIX = '.startup'
 
     /**
      * @param taskDirs task path (e.g. {@code :app:integrationTest}) to the directory holding that task's exec files
@@ -66,7 +68,13 @@ class TestIndexBuilder {
                     index.classes.computeIfAbsent(className) { new TreeSet<String>() }.add(test)
                 }
             }
+            File[] markers = dir.listFiles({ File f -> f.file && f.name.endsWith(STARTUP_SUFFIX) } as FileFilter)
+            (markers ?: new File[0]).each { File marker ->
+                index.startupTests.add(outerClassName(marker.name.substring(0, marker.name.length() - STARTUP_SUFFIX.length())))
+            }
         }
+        // a marker without execution data names a test the index does not know
+        index.startupTests.retainAll(index.tests.keySet())
         // the agent instruments the test classes too. A runnable test is not covered by itself, but the test support
         // classes stay: a change to a helper or an abstract base selects the tests that ran it
         index.classes.keySet().removeAll { String name -> index.tests.containsKey(name) }

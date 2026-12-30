@@ -24,10 +24,10 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.selection.ChangedFile
 import org.apache.grails.gradle.testselection.selection.PathPatterns
 import org.apache.grails.gradle.testselection.selection.ProjectGroups
+import org.apache.grails.gradle.testselection.selection.SelectionConventions
 import org.apache.grails.gradle.testselection.selection.SelectionSettings
 import org.apache.grails.gradle.testselection.selection.TestSelection
 import org.apache.grails.gradle.testselection.selection.TestSelector
-import org.apache.grails.gradle.testselection.selection.ViewTemplates
 
 /**
  * Decides what a checkout should run: finds the commit the change is measured from, lists the changed files with git,
@@ -35,14 +35,16 @@ import org.apache.grails.gradle.testselection.selection.ViewTemplates
  *
  * <ul>
  *   <li>A branch matching {@link #alwaysFullBranches} runs everything.</li>
- *   <li>The base is the merge base of HEAD with {@link #baseRef} or with a ref {@link #candidateBaseRefs} lists,
+ *   <li>The cut is the merge base of HEAD with {@link #baseRef} or with a ref {@link #candidateBaseRefs} lists,
  *   whichever is fewest commits behind HEAD. When it is a candidate's (a branch cut from a release branch, which never
- *   contains the index's commit), the index selects without the ancestry check below; on a tie the base ref wins when
- *   the check passes there.</li>
- *   <li>Otherwise an index built from a commit that is not an ancestor of the base describes other code, and
- *   everything runs.</li>
- *   <li>Without the base ref in the checkout the index's commit is the base; on the base branch itself (the merge base
- *   is HEAD) the change since the index's commit is selected.</li>
+ *   contains the index's commit), the change is diffed from that merge base and the index selects without the ancestry
+ *   check below; on a tie the base ref wins when the check passes there.</li>
+ *   <li>Otherwise an index built from a commit that is not an ancestor of the base ref's merge base (or of HEAD, when
+ *   the base ref is not in the checkout) describes other code, and everything runs.</li>
+ *   <li>When it is an ancestor, the change is diffed from the index's commit, not from the merge base: everything that
+ *   changed since the index was built is selected, the commits of the base branch between the two included, since
+ *   what they changed about which tests reach which classes is not in the index. On the base branch itself the merge
+ *   base is HEAD, and the change since the index is selected the same way.</li>
  *   <li>The changes are {@code git diff --name-status -M --relative} against the base, which includes the working tree,
  *   plus the untracked files as additions. Paths are relative to the build's root directory, also when it is not the
  *   root of the git repository.</li>
@@ -50,6 +52,9 @@ import org.apache.grails.gradle.testselection.selection.ViewTemplates
  *
  * <p>With {@link #changes} set, git is not used at all: the listed changes are selected against the index as they
  * are.</p>
+ *
+ * <p>Before the rules run, the {@link SelectionSettings#conventions} widen the changes (see
+ * {@link SelectionConventions#expandChanges}).</p>
  *
  * <p>The changes are those of the whole checkout; {@link TestSelector} leaves out the ones in the projects of other
  * groups ({@link #groups}). The decisions taken before the changes are known (an always-full branch, no index, an
@@ -134,22 +139,22 @@ class SelectionPlanner {
         // lacks is dropped when the selection is applied. On a tie (the release was merged back after the branch was cut)
         // the base ref wins when the index check passes there.
         boolean candidateCut = onCandidate != null && !(onBase != null && isAncestor(index.commit, onBase.commit))
-        CutPoint cut = candidateCut ? onCandidate : (onBase ?: onCandidate)
-        String base = cut?.commit
-        String note = cut ? '' : "; ${ref} is not in this checkout, diffed from the index commit".toString()
+        String base
+        String note
         if (candidateCut) {
-            note = "; merge base ${abbreviate(base)} is on ${cut.ref}, selected with the index from ${abbreviate(index.commit)}".toString()
-        } else if (!isAncestor(index.commit, base ?: 'HEAD')) {
-            String of = base ? "the merge base ${base}" : "HEAD, and ${ref} is not in this checkout"
-            return full("index commit ${index.commit} is not an ancestor of ${of}; rebuild the index or rebase".toString(), base ?: head, head)
+            base = onCandidate.commit
+            note = "; merge base ${abbreviate(base)} is on ${onCandidate.ref}, selected with the index from ${abbreviate(index.commit)}".toString()
+        } else {
+            String mergeBase = onBase?.commit
+            if (!isAncestor(index.commit, mergeBase ?: 'HEAD')) {
+                String of = mergeBase ? "the merge base ${mergeBase}" : "HEAD, and ${ref} is not in this checkout"
+                return full("index commit ${index.commit} is not an ancestor of ${of}; rebuild the index or rebase".toString(), mergeBase ?: head, head)
+            }
+            // what the base branch changed between the index and the merge base is not in the index either: which tests
+            // reach a class it changed, or a class it added, may differ from what the index says, so it is selected too
+            base = index.commit
+            note = indexBaseNote(ref, mergeBase, head)
         }
-        // on the base branch itself the merge base is HEAD and the diff would be empty: what matters there is what
-        // changed since the index was built
-        if (!candidateCut && base == head && index.commit != head) {
-            note = "; HEAD is on ${ref}, diffed from the index commit".toString()
-            base = null
-        }
-        base = base ?: index.commit
 
         List<ChangedFile> found = ChangedFile.parseAll(git.run(NO_PATH_QUOTING + ['diff', '--name-status', '-M', '--relative', '--no-color', base]))
         // a local run may have new files that are not committed yet, which git diff does not list
@@ -164,9 +169,25 @@ class SelectionPlanner {
     }
 
     private TestSelection select(List<ChangedFile> listed, String base, String head) {
-        // a changed template also changes every screen that renders it
-        List<ChangedFile> expanded = ViewTemplates.expand(rootDir, layout, listed)
+        List<ChangedFile> expanded = listed
+        for (SelectionConventions conventions : settings.conventions) {
+            expanded = conventions.expandChanges(rootDir, layout, expanded)
+        }
         new TestSelector(index, layout, settings, groups).select(expanded, base, head)
+    }
+
+    /** Where the diff from the index commit started, for the reason; empty when the index commit is the merge base. */
+    private String indexBaseNote(String ref, String mergeBase, String head) {
+        if (mergeBase == null) {
+            return "; ${ref} is not in this checkout, diffed from the index commit".toString()
+        }
+        if (mergeBase == index.commit) {
+            return ''
+        }
+        if (mergeBase == head) {
+            return "; HEAD is on ${ref}, diffed from the index commit".toString()
+        }
+        "; diffed from the index commit ${abbreviate(index.commit)}, which is older than the merge base ${abbreviate(mergeBase)}".toString()
     }
 
     private TestSelection full(String reason, String base, String head) {

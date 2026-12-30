@@ -52,7 +52,9 @@ import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 /**
  * Test selection for any Gradle JVM build: records which test classes execute which classes, and runs only the tests
  * a change can affect. This is the per-project plugin; {@link TestSelectionAggregatePlugin}
- * ({@value TestSelectionAggregatePlugin#ID}) applies it too and adds the aggregate tasks.
+ * ({@value TestSelectionAggregatePlugin#ID}) applies it too and adds the aggregate tasks. It knows no framework: a
+ * framework's plugin applies it and adds its conventions through {@link TestSelectionExtension#getConventions()} and
+ * {@link TestSelectionExtension#layoutContribution}, as the Grails plugins do.
  *
  * <p>Apply {@value #ID} to every project with tests, and the aggregate plugin to the project that aggregates them: the
  * root project when the whole build is one group, or one project per group of projects that are unrelated to the rest.
@@ -87,7 +89,7 @@ import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 @CompileStatic
 class TestSelectionPlugin implements Plugin<Project> {
 
-    static final String ID = 'org.apache.grails.gradle.grails-test-selection'
+    static final String ID = 'org.apache.grails.gradle.test-selection'
 
     /** Records per-test execution data in every test task. Present (and not {@code false}) to enable. */
     static final String INDEX_PROPERTY = 'grails.test.index'
@@ -236,7 +238,7 @@ class TestSelectionPlugin implements Plugin<Project> {
             task.description = 'Writes the source and test directories of this project for the selectTests of the aggregators.'
             // read while the task graph is built, when every build script has configured the project and every
             // aggregator has applied its plugin
-            task.layoutJson.set(LayoutCapture.captureJson(project, aggregatorProject(project, extension)?.path))
+            task.layoutJson.set(LayoutCapture.captureJson(project, aggregatorProject(project, extension)?.path, extension.layoutContributions))
             task.outputFile.set(project.layout.buildDirectory.file('test-selection/project-layout.json'))
         }
         project.configurations.consumable('testSelectionLayoutElements') { Configuration configuration ->

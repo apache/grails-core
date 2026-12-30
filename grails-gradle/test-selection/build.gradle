@@ -86,17 +86,29 @@ dependencies {
 
 gradlePlugin {
     plugins {
+        testSelection {
+            displayName = 'Test Selection Plugin'
+            description = 'Records which classes each test class executes, and runs only the tests a change can affect, in any Gradle JVM build'
+            id = 'org.apache.grails.gradle.test-selection'
+            implementationClass = 'org.apache.grails.gradle.testselection.plugin.TestSelectionPlugin'
+        }
+        testSelectionAggregate {
+            displayName = 'Test Selection Aggregate Plugin'
+            description = 'Builds the test index and selects the tests of a group of projects that apply the Test Selection Plugin'
+            id = 'org.apache.grails.gradle.test-selection-aggregate'
+            implementationClass = 'org.apache.grails.gradle.testselection.plugin.TestSelectionAggregatePlugin'
+        }
         grailsTestSelection {
             displayName = 'Grails Test Selection Plugin'
-            description = 'Records which classes each test class executes, and runs only the tests a change can affect'
+            description = 'The Test Selection Plugin with the Grails conventions: views, assets, message bundles, configuration and browser tests'
             id = 'org.apache.grails.gradle.grails-test-selection'
-            implementationClass = 'org.apache.grails.gradle.testselection.plugin.TestSelectionPlugin'
+            implementationClass = 'org.apache.grails.gradle.testselection.grails.GrailsTestSelectionPlugin'
         }
         grailsTestSelectionAggregate {
             displayName = 'Grails Test Selection Aggregate Plugin'
-            description = 'Builds the test index and selects the tests of a group of projects that apply the Grails Test Selection Plugin'
+            description = 'The Test Selection Aggregate Plugin with the Grails conventions'
             id = 'org.apache.grails.gradle.grails-test-selection-aggregate'
-            implementationClass = 'org.apache.grails.gradle.testselection.plugin.TestSelectionAggregatePlugin'
+            implementationClass = 'org.apache.grails.gradle.testselection.grails.GrailsTestSelectionAggregatePlugin'
         }
     }
 }

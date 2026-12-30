@@ -21,22 +21,24 @@ package org.apache.grails.gradle.testselection.layout
 import groovy.transform.CompileStatic
 
 /**
- * What a directory of a {@link ProjectLayout} holds, and so what a change to a file under it can affect.
+ * What a directory of a {@link ProjectLayout} holds, and so what a change to a file under it can affect. The source and
+ * resource directories come from the project's source sets and test tasks; the other kinds are filled by the layout
+ * contributions of the frameworks a project uses, and mapped by those frameworks' rules.
  */
 @CompileStatic
 enum DirKind {
 
-    /** A main source directory: {@code src/main/groovy}, {@code grails-app/controllers} and the other artefact directories. */
+    /** A main source directory, such as {@code src/main/groovy}. */
     SOURCE,
-    /** A main resource directory: {@code src/main/resources}, and in a Grails project also its views, i18n and conf. */
+    /** A main resource directory, such as {@code src/main/resources}. */
     RESOURCE,
-    /** A Grails views directory, {@code grails-app/views}. */
+    /** A directory of server-side views, the templates the application renders. */
     VIEWS,
-    /** A directory the browser loads files from: {@code grails-app/assets}, {@code src/main/webapp}. */
+    /** A directory the browser loads files from: scripts, style sheets, images. */
     ASSETS,
-    /** A Grails message bundle directory, {@code grails-app/i18n}. */
+    /** A directory of message bundles, the texts the application shows. */
     I18N,
-    /** Application configuration, bootstrap and schema: {@code grails-app/conf}, {@code grails-app/init}, {@code grails-app/migrations}. */
+    /** Application configuration, bootstrap code and database schema, which every test depends on: a change runs everything. */
     CONFIG,
     /** A source directory of a test task. */
     TEST_SOURCE,

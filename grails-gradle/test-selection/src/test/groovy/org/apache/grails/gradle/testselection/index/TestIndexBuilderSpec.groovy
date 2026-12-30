@@ -84,6 +84,35 @@ class TestIndexBuilderSpec extends Specification {
         index.tasks() == [':app:integrationTest', ':app:test'] as Set
     }
 
+    void 'the startup markers of the recorder become the startup tests, of every task'() {
+        given: 'FooSpec was first in one JVM of each task, BarSpec in another JVM of the unit task'
+        File unit = new File(tempDir, 'test')
+        File integration = new File(tempDir, 'integrationTest')
+        writeExec(new File(unit, 'com.example.FooSpec.exec'), ['com/example/Foo': hit()])
+        writeExec(new File(unit, 'com.example.BarSpec.exec'), ['com/example/Bar': hit()])
+        writeExec(new File(unit, 'com.example.BazSpec.exec'), ['com/example/Baz': hit()])
+        writeExec(new File(integration, 'com.example.FooSpec.exec'), ['com/example/Foo': hit()])
+        new File(unit, 'com.example.FooSpec.startup').createNewFile()
+        new File(unit, 'com.example.BarSpec.startup').createNewFile()
+        new File(integration, 'com.example.FooSpec.startup').createNewFile()
+        // a marker without execution data names no test of the index
+        new File(integration, 'com.example.GoneSpec.startup').createNewFile()
+
+        when:
+        TestIndex index = TestIndexBuilder.build([':app:test': unit, ':app:integrationTest': integration], 'abc123')
+
+        then:
+        index.startupTests == ['com.example.BarSpec', 'com.example.FooSpec'] as Set
+        index.isStartupTest('com.example.FooSpec')
+        !index.isStartupTest('com.example.BazSpec')
+        index.tests.keySet() == ['com.example.BarSpec', 'com.example.BazSpec', 'com.example.FooSpec'] as Set
+
+        and: 'the key round-trips, and an index written before it existed has no startup tests'
+        TestIndex.fromJson(index.toJson()).startupTests == index.startupTests
+        index.toJson().contains('"startupTests"')
+        TestIndex.fromJson('{"version": 1, "commit": "abc", "tests": {"a.ASpec": [":test"]}, "classes": {"a.A": ["a.ASpec"]}}').startupTests.isEmpty()
+    }
+
     void 'the outer class of a VM class name'() {
         expect:
         TestIndexBuilder.outerClassName('com/example/Foo$_closure1') == 'com.example.Foo'
@@ -108,6 +137,7 @@ class TestIndexBuilderSpec extends Specification {
         loaded.built == index.built
         loaded.tests == index.tests
         loaded.classes == index.classes
+        loaded.startupTests.isEmpty()
         TestIndex.fromJson(index.toJson()).toJson() == index.toJson()
         file.text.contains('"tests"')
         file.text.contains('"version": 1')

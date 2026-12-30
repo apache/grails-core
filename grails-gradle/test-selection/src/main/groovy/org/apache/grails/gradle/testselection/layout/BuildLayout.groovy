@@ -30,7 +30,7 @@ import groovy.transform.ToString
  * or a resource.
  *
  * <p>A file is resolved through the longest directory of the asked kind that contains it, across every project, so a
- * nested project ({@code libs/testing/geb}) is told apart from the project around it without any assumption about how
+ * nested project ({@code libs/testing/support}) is told apart from the project around it without any assumption about how
  * project directories are named. Every path is relative to the build's root directory, with {@code /} separators: the
  * same form as the paths of the changed files.</p>
  *

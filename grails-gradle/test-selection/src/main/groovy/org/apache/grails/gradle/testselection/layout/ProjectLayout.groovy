@@ -26,10 +26,10 @@ import groovy.transform.ToString
  * Where one Gradle project keeps the files test selection reasons about.
  *
  * <p>Every directory is relative to the build's root directory, with {@code /} separators, so it can be compared with
- * the paths a diff reports. {@link #sourceDirs} and {@link #resourceDirs} are the main source set's, as Gradle has them:
- * in a Grails project the source directories include each {@code grails-app} artefact directory, and the resource
- * directories include {@code grails-app/views}, {@code grails-app/i18n} and {@code grails-app/conf}. The Grails
- * directories are listed again by what they hold, which decides the rule a change to them is given.</p>
+ * the paths a diff reports. {@link #sourceDirs} and {@link #resourceDirs} are the main source set's, as Gradle has them.
+ * The other kinds ({@link #viewsDirs}, {@link #assetsDirs}, {@link #i18nDirs}, {@link #configDirs}) are added by the
+ * layout contributions of the frameworks the project uses (see {@link #addDirs}); a directory may be listed again by
+ * what it holds, which decides the rule a change to it is given.</p>
  */
 @CompileStatic
 @EqualsAndHashCode
@@ -38,9 +38,9 @@ class ProjectLayout implements Serializable {
 
     private static final long serialVersionUID = 1L
 
-    /** The Gradle project path: {@code :} for the root project, {@code :libs-testing-geb} for a nested one. */
+    /** The Gradle project path: {@code :} for the root project, {@code :libs-testing-support} for a nested one. */
     String path
-    /** The project directory: empty for the root project, {@code libs/testing/geb} for a nested one. */
+    /** The project directory: empty for the root project, {@code libs/testing/support} for a nested one. */
     String dir = ''
     List<String> sourceDirs = []
     List<String> resourceDirs = []
@@ -51,17 +51,23 @@ class ProjectLayout implements Serializable {
     List<TestTaskLayout> testTasks = []
 
     /**
-     * Adds the conventional Grails directories under {@link #dir}: {@code grails-app/views}; {@code grails-app/assets}
-     * and {@code src/main/webapp}; {@code grails-app/i18n}; {@code grails-app/conf}, {@code grails-app/init} and
-     * {@code grails-app/migrations}. A directory already listed is not added twice.
+     * Adds directories of the given kind, relative to the project directory {@link #dir}. A directory already listed is
+     * not added twice. The test kinds belong to the test tasks and cannot be added here.
      *
      * @return this layout
      */
-    ProjectLayout withGrailsConventions() {
-        addAll(viewsDirs, 'grails-app/views')
-        addAll(assetsDirs, 'grails-app/assets', 'src/main/webapp')
-        addAll(i18nDirs, 'grails-app/i18n')
-        addAll(configDirs, 'grails-app/conf', 'grails-app/init', 'grails-app/migrations')
+    ProjectLayout addDirs(DirKind kind, String... relativeDirs) {
+        if (kind == DirKind.TEST_SOURCE || kind == DirKind.TEST_RESOURCE) {
+            throw new IllegalArgumentException("The directories of a test task are not added to the project: ${kind}")
+        }
+        List<String> dirs = dirs(kind)
+        String base = BuildLayout.normalize(dir)
+        for (String relative : relativeDirs) {
+            String resolved = base ? "${base}/${BuildLayout.normalize(relative)}".toString() : BuildLayout.normalize(relative)
+            if (!dirs.any { String existing -> BuildLayout.normalize(existing) == resolved }) {
+                dirs.add(resolved)
+            }
+        }
         this
     }
 
@@ -104,15 +110,5 @@ class ProjectLayout implements Serializable {
                 i18nDirs: BuildLayout.strings(map.i18nDirs),
                 configDirs: BuildLayout.strings(map.configDirs),
                 testTasks: ((map.testTasks ?: []) as List<Map<String, Object>>).collect { Map<String, Object> task -> TestTaskLayout.fromMap(task) })
-    }
-
-    private void addAll(List<String> dirs, String... relativeDirs) {
-        String base = BuildLayout.normalize(dir)
-        for (String relative : relativeDirs) {
-            String resolved = base ? "${base}/${relative}".toString() : relative
-            if (!dirs.any { String existing -> BuildLayout.normalize(existing) == resolved }) {
-                dirs.add(resolved)
-            }
-        }
     }
 }

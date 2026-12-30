@@ -21,6 +21,7 @@ package org.apache.grails.gradle.testselection.plugin
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import org.apache.grails.gradle.testselection.index.TestIndex
+import org.apache.grails.gradle.testselection.selection.SelectionConventions
 import org.apache.grails.gradle.testselection.selection.SelectionSettings
 import org.apache.grails.gradle.testselection.selection.TestSelection
 import org.apache.grails.gradle.testselection.selection.TestTaskSelection
@@ -33,19 +34,20 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
 /**
- * The {@code testSelection} extension of the {@code org.apache.grails.gradle.grails-test-selection} plugin.
+ * The {@code testSelection} extension of the {@code org.apache.grails.gradle.test-selection} plugin, which the Grails
+ * plugin {@code org.apache.grails.gradle.grails-test-selection} applies too.
  *
  * <p>Where a setting is read:</p>
  * <ul>
  *   <li><b>Selection policy</b> (everything {@code selectTests} uses: the index file, the base ref, the branch rules,
- *   the path patterns, the task kinds, the unmapped-file policy) and the {@code onSelection}, {@code onIndex} and
- *   {@code onShadowReport} hooks are read from the <b>aggregator's</b> extension only: the extension of the project
- *   that applies {@code org.apache.grails.gradle.grails-test-selection-aggregate}, the root project in a build that is
- *   one group.</li>
+ *   the path patterns, the task kinds, the unmapped-file policy, the frameworks' conventions) and the
+ *   {@code onSelection}, {@code onIndex} and {@code onShadowReport} hooks are read from the <b>aggregator's</b>
+ *   extension only: the extension of the project that applies {@code org.apache.grails.gradle.test-selection-aggregate}
+ *   (or the Grails aggregate plugin, which applies it), the root project in a build that is one group.</li>
  *   <li><b>Membership, recording and applying</b> ({@link #getAggregator()}, {@link #getIncludes()},
- *   {@link #getRecorder()}, {@link #getSelectionFile()}, {@link #getShadow()}) and the {@code onTestTask} hooks are read
- *   from <b>each project's</b> own extension; set them in a convention plugin or a {@code subprojects} block to apply
- *   them everywhere.</li>
+ *   {@link #getRecorder()}, {@link #getSelectionFile()}, {@link #getShadow()}), the {@code onTestTask} hooks and the
+ *   layout contributions are read from <b>each project's</b> own extension; set them in a convention plugin or a
+ *   {@code subprojects} block to apply them everywhere.</li>
  * </ul>
  *
  * <p>The {@code -P} properties set the conventions of every project's extension, so they apply build-wide. The index
@@ -68,7 +70,7 @@ import org.gradle.api.provider.SetProperty
  *     }
  * }
  * subprojects {
- *     pluginManager.withPlugin('org.apache.grails.gradle.grails-test-selection') {
+ *     pluginManager.withPlugin('org.apache.grails.gradle.test-selection') {
  *         testSelection {
  *             onTestTask { task -&gt; println "##teamcity[message text='${task.describe()}']" }
  *         }
@@ -98,9 +100,12 @@ abstract class TestSelectionExtension {
     @PackageScope
     final List<Action<? super ShadowReport>> shadowReportHooks = []
 
+    @PackageScope
+    final List<Action<? super ProjectLayoutCapture>> layoutContributions = []
+
     /**
      * The path of the aggregator of this project's group: a project that applies
-     * {@code org.apache.grails.gradle.grails-test-selection-aggregate}, whose {@code testIndex} indexes this project's
+     * {@code org.apache.grails.gradle.test-selection-aggregate}, whose {@code testIndex} indexes this project's
      * tests and whose {@code selectTests} selects them. Convention: the nearest project at or above this one (itself,
      * its parent, ... the root project) that applies the aggregate plugin, or the root project's path when none does.
      * Set it to group projects that are not below their aggregator, such as siblings in a flat build:
@@ -157,10 +162,18 @@ abstract class TestSelectionExtension {
      */
     abstract RegularFileProperty getChangedFiles()
 
-    /** Path patterns of changes that select nothing, added to {@link SelectionSettings#DEFAULT_IGNORABLE_PATHS}. */
+    /**
+     * Path patterns of changes that select nothing, added to {@link SelectionSettings#DEFAULT_IGNORABLE_PATHS} and the
+     * {@link #getConventions() conventions'} patterns, after them, so that a pattern starting with {@code !} takes a
+     * path out of those again.
+     */
     abstract ListProperty<String> getIgnorablePaths()
 
-    /** Path patterns of changes that run everything, added to {@link SelectionSettings#DEFAULT_FULL_RUN_PATHS}. */
+    /**
+     * Path patterns of changes that run everything, added to {@link SelectionSettings#DEFAULT_FULL_RUN_PATHS} and the
+     * {@link #getConventions() conventions'} patterns, after them, so that a pattern starting with {@code !} takes a
+     * path out of those again.
+     */
     abstract ListProperty<String> getFullRunPaths()
 
     /** Whether the unit test tasks are narrowed too. Convention: {@code true}, or {@code -Pgrails.test.selection.units=false}. */
@@ -171,12 +184,15 @@ abstract class TestSelectionExtension {
 
     /**
      * The names of the test tasks that drive a browser, which a change to a view, an asset or a message bundle
-     * selects. Empty by default; with {@link #getDetectBrowserTasks()} the test tasks whose runtime classpath declares
-     * a {@code grails-geb} dependency are added.
+     * selects. Empty by default; with {@link #getDetectBrowserTasks()} the tasks the projects' layouts report as
+     * browser tasks are added.
      */
     abstract SetProperty<String> getBrowserTaskNames()
 
-    /** Whether test tasks with a {@code grails-geb} dependency count as browser tasks. Convention: {@code true}. */
+    /**
+     * Whether to also count the tasks the projects' layouts report as browser tasks (see
+     * {@link #layoutContribution}), by name across the group. Convention: {@code true}.
+     */
     abstract Property<Boolean> getDetectBrowserTasks()
 
     /** The names of the test tasks that are never selected, only recommended. Empty by default. */
@@ -193,6 +209,13 @@ abstract class TestSelectionExtension {
 
     /** The extensions of source files named after their class. Convention: {@code groovy}, {@code java}. */
     abstract ListProperty<String> getSourceExtensions()
+
+    /**
+     * What the frameworks the build uses contribute to a selection: path patterns, rules, and a way to widen the change
+     * (see {@link SelectionConventions}). Empty by default; the Grails plugin adds the Grails conventions. Read from
+     * the aggregator. The objects must be serializable: they are part of an input of {@code selectTests}.
+     */
+    abstract ListProperty<SelectionConventions> getConventions()
 
     /**
      * What a changed file no rule maps does: {@link UnmappedFiles#FULL_RUN} (the convention) runs everything,
@@ -245,5 +268,15 @@ abstract class TestSelectionExtension {
     /** Runs the action with a copy of the shadow report right after {@code testSelectionShadowReport} has written it. Read from the aggregator. */
     void onShadowReport(Action<? super ShadowReport> action) {
         shadowReportHooks.add(action)
+    }
+
+    /**
+     * Adds to what this project's layout says, while the task graph is built: the action gets the project, its layout
+     * as read from its source sets and test tasks, and its test tasks, and may add directories of a framework's kinds
+     * to the layout and report browser tasks (see {@link ProjectLayoutCapture}). Read from this project. The Grails
+     * plugin adds the Grails directories and the browser tasks this way.
+     */
+    void layoutContribution(Action<? super ProjectLayoutCapture> action) {
+        layoutContributions.add(action)
     }
 }

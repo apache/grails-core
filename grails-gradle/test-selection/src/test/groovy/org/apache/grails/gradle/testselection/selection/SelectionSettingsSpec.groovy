@@ -18,6 +18,7 @@
  */
 package org.apache.grails.gradle.testselection.selection
 
+import org.apache.grails.gradle.testselection.grails.GrailsSelectionConventions
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -83,25 +84,92 @@ class SelectionSettingsSpec extends Specification {
     }
 
     @Unroll
-    void '#path runs everything by default: #fullRun'() {
+    void '#path runs everything by default: #fullRun, and with the Grails conventions: #grailsFullRun'() {
+        given:
+        SelectionSettings grails = new SelectionSettings(conventions: [new GrailsSelectionConventions()])
+
         expect:
         settings.isFullRunPath(path) == fullRun
+        grails.isFullRunPath(path) == grailsFullRun
 
         where:
-        path                                                 || fullRun
-        'build.gradle'                                       || true
-        'settings.gradle'                                    || true
-        'app/build.gradle.kts'                               || true
-        'gradle.properties'                                  || true
-        'app/gradle.properties'                              || true
-        'gradle/libs.versions.toml'                          || true
-        'buildSrc/src/main/groovy/Conventions.groovy'        || true
-        'build-logic/src/main/groovy/x.gradle'               || true
-        'app/grails-app/conf/application.yml'                || true
-        'grails-app/init/com/example/BootStrap.groovy'       || true
-        'grails-app/migrations/changelog.groovy'             || true
-        'grails-app/services/com/example/BookService.groovy' || false
-        'grails-app/views/book/show.gsp'                     || false
+        path                                                              || fullRun | grailsFullRun
+        'build.gradle'                                                    || true    | true
+        'settings.gradle'                                                 || true    | true
+        'app/build.gradle.kts'                                            || true    | true
+        'gradle.properties'                                               || true    | true
+        'app/gradle.properties'                                           || true    | true
+        'gradle/libs.versions.toml'                                       || true    | true
+        'buildSrc/src/main/groovy/Conventions.groovy'                     || true    | true
+        'build-logic/src/main/groovy/x.gradle'                            || true    | true
+        'app/grails-app/conf/application.yml'                             || false   | true
+        'grails-app/init/com/example/BootStrap.groovy'                    || false   | true
+        'grails-app/migrations/changelog.groovy'                          || false   | true
+        'grails-app/controllers/com/example/UrlMappings.groovy'           || false   | true
+        'app/grails-app/controllers/com/example/admin/AdminUrlMappings.groovy' || false | true
+        'grails-app/services/com/example/BookService.groovy'              || false   | false
+        'grails-app/views/book/show.gsp'                                  || false   | false
+        'src/main/groovy/com/example/UrlMappings.groovy'                  || false   | false
+    }
+
+    void 'the conventions\' patterns come first, so the settings\' own patterns can take a path out of them again'() {
+        given:
+        SelectionSettings with = new SelectionSettings(conventions: [new GrailsSelectionConventions(), new DraftConventions()])
+
+        expect:
+        with.isFullRunPath('app/grails-app/conf/application.yml')
+        with.isIgnorable('app/notes/plan.draft')
+
+        when:
+        with.fullRunPaths.add('!app/grails-app/conf/**')
+        with.ignorablePaths.add('!app/notes/**')
+
+        then:
+        !with.isFullRunPath('app/grails-app/conf/application.yml')
+        with.isFullRunPath('api/grails-app/conf/application.yml')
+        !with.isIgnorable('app/notes/plan.draft')
+        with.isIgnorable('api/notes/plan.draft')
+        with.conventionRules()*.getClass()*.simpleName == ['GrailsAddedArtefactRule', 'ViewRule', 'BrowserResourceRule']
+    }
+
+    void 'the settings and their conventions survive serialization, as a task input stored in the configuration cache does'() {
+        given:
+        SelectionSettings original = new SelectionSettings(conventions: [new GrailsSelectionConventions(), new DraftConventions()],
+                browserTaskNames: ['gebTest'] as Set)
+
+        when:
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream()
+        new ObjectOutputStream(bytes).withCloseable { ObjectOutputStream out -> out.writeObject(original) }
+        SelectionSettings copy = (SelectionSettings) new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
+
+        then:
+        copy == original
+        copy.conventions*.getClass() == [GrailsSelectionConventions, DraftConventions]
+        copy.conventionRules().every { SelectionRule rule -> rule instanceof Serializable }
+        new GrailsSelectionConventions() == new GrailsSelectionConventions()
+        new GrailsSelectionConventions() != new DraftConventions()
+        new GrailsSelectionConventions().hashCode() == new GrailsSelectionConventions().hashCode()
+    }
+
+    void 'conventions contribute nothing by default'() {
+        given:
+        SelectionConventions none = new SelectionConventions() { }
+        List<ChangedFile> changes = [new ChangedFile(status: 'M', path: 'a/B.groovy')]
+
+        expect:
+        none.ignorablePaths.isEmpty()
+        none.fullRunPaths.isEmpty()
+        none.rules.isEmpty()
+        none.expandChanges(new File('.'), null, changes).is(changes)
+    }
+
+    /** Draft notes nobody reads. */
+    static class DraftConventions extends SelectionConventions {
+
+        @Override
+        List<String> getIgnorablePaths() {
+            ['**/*.draft']
+        }
     }
 
     @Unroll

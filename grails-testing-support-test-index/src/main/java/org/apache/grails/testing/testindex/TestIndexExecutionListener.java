@@ -23,6 +23,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -47,10 +48,16 @@ import org.junit.platform.launcher.TestPlan;
  * {@value #DIRECTORY_PROPERTY} system property. A class therefore gets what ran while it ran, and
  * also what ran between the previous class finishing and it starting: that is where a Spock
  * specification creates its shared instance and runs its {@code @Shared} field initializers, which
- * the JUnit Platform reports before the class starts. The first class in a JVM gets everything
- * that ran before it, such as the discovery of the test classes, and the first class that starts
- * an application, such as a Grails integration test, gets the application's startup. The index is
- * class level, so this costs one extra test class per JVM in a selection, not a missed one.</p>
+ * the JUnit Platform reports before the class starts.</p>
+ *
+ * <p>The first class in a JVM gets everything that ran before it, such as the discovery of the test
+ * classes, and the first class that starts an application, such as a Grails integration test, gets
+ * the application's startup, which every later class of the JVM depends on without running it. So
+ * the listener also writes an empty {@code <dir>/<test class name>.startup} marker for the first
+ * outermost test class it sees start, and the test index records that class as a startup test: a
+ * class that only startup tests execute is selected with every test of their tasks. The marker is
+ * created if it does not exist yet, so several JVMs writing to the same directory, and the same
+ * class being first in more than one of them, leave one marker.</p>
  *
  * <p>The file is appended to, never replaced: a JaCoCo reader accepts consecutive execution-data
  * streams, and a test class can run more than once in a JVM or in several JVMs of the same task.
@@ -92,6 +99,8 @@ public final class TestIndexExecutionListener implements TestExecutionListener {
 
     private static final String EXTENSION = ".exec";
 
+    private static final String STARTUP_EXTENSION = ".startup";
+
     private static final String PREFIX = TestIndexExecutionListener.class.getSimpleName() + ": ";
 
     /** The outermost test classes running now, by the unique id of their test descriptor. */
@@ -108,6 +117,8 @@ public final class TestIndexExecutionListener implements TestExecutionListener {
     private TestPlan testPlan;
 
     private boolean overlapReported;
+
+    private boolean firstClassMarked;
 
     /**
      * Creates the listener from the {@value #DIRECTORY_PROPERTY} and {@value #PASSTHROUGH_PROPERTY}
@@ -154,7 +165,12 @@ public final class TestIndexExecutionListener implements TestExecutionListener {
                         " run at the same time in this JVM, so each is credited with what the other runs; run the test classes" +
                         " of a JVM one after another for an exact test index");
             }
-            runningClasses.put(testIdentifier.getUniqueId(), className(testIdentifier));
+            String className = className(testIdentifier);
+            runningClasses.put(testIdentifier.getUniqueId(), className);
+            if (!firstClassMarked) {
+                firstClassMarked = true;
+                markStartup(directory.resolve(className + STARTUP_EXTENSION));
+            }
             record();
         }
     }
@@ -223,6 +239,19 @@ public final class TestIndexExecutionListener implements TestExecutionListener {
         Path file = Path.of(path).toAbsolutePath();
         Files.createDirectories(file.getParent());
         return file;
+    }
+
+    /** Creates the empty marker unless it exists: another JVM of the task may have created it already. */
+    private static void markStartup(Path marker) {
+        try {
+            Files.createFile(marker);
+        }
+        catch (FileAlreadyExistsException e) {
+            // the same class was first in another JVM of the task
+        }
+        catch (IOException e) {
+            warn("cannot write " + marker + " (" + e + ")");
+        }
     }
 
     private static void append(Path file, byte[] data) {

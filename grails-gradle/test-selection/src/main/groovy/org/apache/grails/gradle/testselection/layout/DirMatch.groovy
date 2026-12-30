@@ -18,9 +18,6 @@
  */
 package org.apache.grails.gradle.testselection.layout
 
-import java.util.regex.Matcher
-import java.util.regex.Pattern
-
 import groovy.transform.CompileStatic
 import groovy.transform.ToString
 
@@ -31,11 +28,6 @@ import groovy.transform.ToString
 @CompileStatic
 @ToString(includeNames = true, includePackage = false, excludes = ['project'])
 class DirMatch {
-
-    /** The view types the controller rule applies to: GSP, JSON views and markup views. */
-    static final List<String> CONTROLLER_VIEW_EXTENSIONS = ['gsp', 'gson', 'gml'].asImmutable()
-
-    private static final Pattern TEMPLATE = Pattern.compile('((?:[^/]+/)*)_([^/]+)\\.gsp')
 
     final ProjectLayout project
     final DirKind kind
@@ -64,34 +56,5 @@ class DirMatch {
             return null
         }
         relativePath.substring(0, dot).replace('/', '.')
-    }
-
-    /**
-     * The controller a view belongs to: {@code book/show.gsp} below a views directory is {@code book}. Null for a
-     * layout, a view at the top of the views directory, a directory whose name starts with {@code _}, or a file that is
-     * not a GSP, JSON or markup view.
-     */
-    String viewController() {
-        int slash = relativePath.indexOf('/')
-        if (kind != DirKind.VIEWS || slash <= 0) {
-            return null
-        }
-        String controller = relativePath.substring(0, slash)
-        int dot = relativePath.lastIndexOf('.')
-        String extension = dot > slash ? relativePath.substring(dot + 1) : ''
-        boolean shared = controller.startsWith('_') || controller == 'layouts'
-        !shared && CONTROLLER_VIEW_EXTENSIONS.contains(extension) ? controller : null
-    }
-
-    /**
-     * The path a GSP template is rendered by: {@code account/_search.gsp} below a views directory is
-     * {@code /account/search}. Null for anything but a GSP template.
-     */
-    String templatePath() {
-        if (kind != DirKind.VIEWS) {
-            return null
-        }
-        Matcher m = TEMPLATE.matcher(relativePath)
-        m.matches() ? '/' + m.group(1) + m.group(2) : null
     }
 }

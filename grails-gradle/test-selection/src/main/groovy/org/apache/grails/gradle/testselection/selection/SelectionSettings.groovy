@@ -24,15 +24,18 @@ import groovy.transform.ToString
 import org.apache.grails.gradle.testselection.layout.BuildLayout
 
 /**
- * The policy {@link TestSelector} applies, with defaults for a Grails build.
+ * The policy {@link TestSelector} applies, with defaults for any Gradle JVM build, and the {@link #conventions} of the
+ * frameworks the build uses.
  *
  * <p>Path patterns are Ant-style globs relative to the build's root, matched by {@link PathPatterns}: the last pattern
- * that matches decides, and a pattern that starts with {@code !} takes a path out again. Ignorable paths are checked
- * first, so a Markdown file under {@code grails-app/conf} is ignored rather than running everything.</p>
+ * that matches decides, and a pattern that starts with {@code !} takes a path out again. The conventions' patterns are
+ * matched first, then {@link #ignorablePaths} or {@link #fullRunPaths}, so the build's own patterns decide last.
+ * Ignorable paths are checked first, so a Markdown file in a configuration directory is ignored rather than running
+ * everything.</p>
  *
- * <p>Besides {@link #fullRunPaths}, a change under a directory the {@link BuildLayout} lists as configuration, as a
- * main resource directory (other than the views, i18n and assets directories inside it), or as a test task's resource
- * directory always runs everything.</p>
+ * <p>Besides the full-run patterns, a change under a directory the {@link BuildLayout} lists as configuration, as a
+ * main resource directory (other than the views, message bundle and assets directories inside it), or as a test task's
+ * resource directory always runs everything.</p>
  */
 @CompileStatic
 @EqualsAndHashCode
@@ -55,7 +58,7 @@ class SelectionSettings implements Serializable {
             '!*.groovy',
     ].asImmutable()
 
-    /** Build logic and the Grails directories every test depends on: configuration, bootstrap and schema. */
+    /** Build logic, which every test depends on. */
     static final List<String> DEFAULT_FULL_RUN_PATHS = [
             '**/*.gradle',
             '**/*.gradle.kts',
@@ -63,9 +66,6 @@ class SelectionSettings implements Serializable {
             'gradle/**',
             'buildSrc/**',
             'build-logic/**',
-            '**/grails-app/conf/**',
-            '**/grails-app/init/**',
-            '**/grails-app/migrations/**',
     ].asImmutable()
 
     /** Changes that carry no behaviour a test could observe; they select nothing. */
@@ -105,13 +105,25 @@ class SelectionSettings implements Serializable {
      * {@link TestSelection#unmappedFiles} of a selective selection for a later step to review.
      */
     UnmappedFiles unmappedFiles = UnmappedFiles.FULL_RUN
+    /**
+     * What the frameworks the build uses contribute: path patterns, rules, and a way to widen the change. Empty by
+     * default, which selects with the generic rules only.
+     */
+    List<SelectionConventions> conventions = []
 
+    /** Whether a change to the path selects nothing: the conventions' ignorable patterns, then {@link #ignorablePaths}. */
     boolean isIgnorable(String path) {
-        PathPatterns.matches(ignorablePaths, path)
+        PathPatterns.matches(conventions.collectMany { SelectionConventions c -> c.ignorablePaths } + ignorablePaths, path)
     }
 
+    /** Whether a change to the path runs everything: the conventions' full-run patterns, then {@link #fullRunPaths}. */
     boolean isFullRunPath(String path) {
-        PathPatterns.matches(fullRunPaths, path)
+        PathPatterns.matches(conventions.collectMany { SelectionConventions c -> c.fullRunPaths } + fullRunPaths, path)
+    }
+
+    /** The conventions' rules, in the order of the conventions. */
+    List<SelectionRule> conventionRules() {
+        conventions.collectMany { SelectionConventions c -> c.rules }
     }
 
     boolean isUnitTask(String taskPath) {

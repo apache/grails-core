@@ -16,15 +16,18 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package org.apache.grails.gradle.testselection.selection
+package org.apache.grails.gradle.testselection.grails
 
+import java.util.regex.Matcher
 import java.util.regex.Pattern
 
 import groovy.io.FileType
 import groovy.transform.CompileStatic
 import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.layout.DirKind
+import org.apache.grails.gradle.testselection.layout.DirMatch
 import org.apache.grails.gradle.testselection.layout.ProjectLayout
+import org.apache.grails.gradle.testselection.selection.ChangedFile
 
 /**
  * Follows a changed GSP template to the views and classes that render it, so a template under one controller's views
@@ -40,6 +43,8 @@ import org.apache.grails.gradle.testselection.layout.ProjectLayout
 class ViewTemplates {
 
     private static final List<String> SOURCE_EXTENSIONS = ['.gsp', '.groovy', '.java'].asImmutable()
+
+    private static final Pattern TEMPLATE = Pattern.compile('((?:[^/]+/)*)_([^/]+)\\.gsp')
 
     /**
      * Adds a synthetic modification, carrying the template in {@link ChangedFile#via}, for every view under a views
@@ -73,7 +78,20 @@ class ViewTemplates {
 
     /** The path a GSP template under a views directory of the layout is rendered by, or null for anything else. */
     static String templatePath(BuildLayout layout, String path) {
-        layout.find(path, DirKind.VIEWS)?.templatePath()
+        DirMatch match = layout.find(path, DirKind.VIEWS)
+        match == null ? null : templatePath(match)
+    }
+
+    /**
+     * The path a GSP template is rendered by: {@code account/_search.gsp} below a views directory is
+     * {@code /account/search}. Null for anything but a GSP template under a views directory.
+     */
+    static String templatePath(DirMatch match) {
+        if (match.kind != DirKind.VIEWS) {
+            return null
+        }
+        Matcher m = TEMPLATE.matcher(match.relativePath)
+        m.matches() ? '/' + m.group(1) + m.group(2) : null
     }
 
     /** The paths (relative to the root) of the sources that reference the template by its absolute path. */

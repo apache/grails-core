@@ -34,15 +34,24 @@ import spock.lang.TempDir
  * Runs fixture builds that apply the plugin with Gradle TestKit. Every build runs with the configuration cache and
  * fails on any configuration cache problem; the fixtures have no repositories and get JUnit, Spock, the JaCoCo agent
  * and the test-index recorder as files (see this project's build script).
+ *
+ * <p>Spock comes first on the fixtures' test classpath, so the JUnit Platform runs a JVM's Spock specifications
+ * before its JUnit Jupiter tests: a task with one Spock specification has that specification as the first test class
+ * of its JVM, the startup test of the index. The order of several Spock specifications of one task is the order of
+ * their class files on the disk, which no test relies on.</p>
  */
 abstract class TestSelectionFunctionalSpec extends Specification {
 
-    static final String PER_PROJECT_PLUGIN = 'org.apache.grails.gradle.grails-test-selection'
-    static final String AGGREGATE_PLUGIN = 'org.apache.grails.gradle.grails-test-selection-aggregate'
+    static final String PER_PROJECT_PLUGIN = 'org.apache.grails.gradle.test-selection'
+    static final String AGGREGATE_PLUGIN = 'org.apache.grails.gradle.test-selection-aggregate'
+    static final String GRAILS_PER_PROJECT_PLUGIN = 'org.apache.grails.gradle.grails-test-selection'
+    static final String GRAILS_AGGREGATE_PLUGIN = 'org.apache.grails.gradle.grails-test-selection-aggregate'
 
     static final String RECORDER = path(System.getProperty('testselection.recorder'))
     static final String JACOCO_AGENT = path(System.getProperty('testselection.jacocoAgent'))
-    static final List<String> FIXTURE_CLASSPATH = System.getProperty('testselection.fixtureClasspath').split(File.pathSeparator).collect { String p -> path(p) }
+    static final List<String> FIXTURE_CLASSPATH = System.getProperty('testselection.fixtureClasspath').split(File.pathSeparator)
+            .collect { String p -> path(p) }
+            .sort { String p -> p.contains('/spock-core') ? 0 : 1 }
 
     @Shared
     File testKitDir
@@ -177,6 +186,40 @@ abstract class TestSelectionFunctionalSpec extends Specification {
 
                     then:
                     !new File('fail-${simple}').exists()
+                }
+            }
+            """)
+    }
+
+    /**
+     * A JUnit Jupiter test of the class under test, which records its name in build/ran.txt when it runs, and fails when
+     * the file {@code fail-<simple name>} exists or the condition, a Java expression, is false.
+     */
+    void jupiterTest(String dir, String testName, String condition) {
+        String pkg = testName.substring(0, testName.lastIndexOf('.'))
+        String simple = testName.substring(testName.lastIndexOf('.') + 1)
+        write("${dir}/${testName.replace('.', '/')}.java", """\
+            package ${pkg};
+
+            import java.io.File;
+            import java.io.FileWriter;
+            import java.io.IOException;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.assertFalse;
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+
+            class ${simple} {
+
+                @Test
+                void itRuns() throws IOException {
+                    new File("build").mkdirs();
+                    try (FileWriter writer = new FileWriter("build/ran.txt", true)) {
+                        writer.write("${simple}\\n");
+                    }
+                    assertTrue(${condition});
+                    assertFalse(new File("fail-${simple}").exists());
                 }
             }
             """)

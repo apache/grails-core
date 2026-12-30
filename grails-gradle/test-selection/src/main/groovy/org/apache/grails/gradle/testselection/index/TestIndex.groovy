@@ -33,8 +33,9 @@ import groovy.transform.CompileStatic
  * is a public contract, for tools that report on an index (the number of tests is the size of {@code tests}, the
  * number of classes the size of {@code classes}) and for steps that review a selection against it. Its keys are
  * {@code version} (currently {@value #VERSION}; another version is refused), {@code commit}, {@code built},
- * {@code tests} (test class to the task paths that ran it) and {@code classes} (class to the tests that executed it).
- * A version change marks an incompatible change; keys may be added.</p>
+ * {@code tests} (test class to the task paths that ran it), {@code classes} (class to the tests that executed it) and
+ * {@code startupTests} (the test classes that were the first of a test JVM; absent in an index written before the key
+ * existed, which then has none). A version change marks an incompatible change; keys may be added.</p>
  */
 @CompileStatic
 class TestIndex implements Serializable {
@@ -57,6 +58,13 @@ class TestIndex implements Serializable {
      * the test support classes the tests share (helpers, abstract bases), never a runnable test itself.
      */
     Map<String, Set<String>> classes = new TreeMap<>()
+    /**
+     * The test classes that were the first test class of a test JVM. The recorder credits everything a JVM runs before
+     * its first test class, and that class's own run, to that class: the start of the test framework and of anything
+     * the tests share for the JVM's lifetime, such as an application context. A class only these tests execute is code
+     * that runs while a JVM starts, which every later test of the JVM depends on without executing it.
+     */
+    Set<String> startupTests = new TreeSet<>()
 
     /** The tests that execute the class, empty when the index has none. */
     Set<String> testsCovering(String className) {
@@ -66,6 +74,11 @@ class TestIndex implements Serializable {
     /** Whether the indexed run ran a test class of this name. */
     boolean isTest(String name) {
         tests.containsKey(name)
+    }
+
+    /** Whether the test class was the first test class of a test JVM in the indexed run. */
+    boolean isStartupTest(String test) {
+        startupTests.contains(test)
     }
 
     /** The task paths that run the test, empty when the index does not know it. */
@@ -98,6 +111,7 @@ class TestIndex implements Serializable {
                 built: built,
                 tests: tests.collectEntries { String test, Set<String> tasks -> [(test): tasks.sort()] },
                 classes: classes.collectEntries { String name, Set<String> covering -> [(name): covering.sort()] },
+                startupTests: startupTests.sort(),
         ]))
     }
 
@@ -121,6 +135,7 @@ class TestIndex implements Serializable {
         ((map.classes ?: [:]) as Map<String, List<String>>).each { String name, List<String> covering ->
             index.classes.put(name, new TreeSet<String>(covering))
         }
+        index.startupTests.addAll((map.startupTests ?: []) as List<String>)
         index
     }
 }

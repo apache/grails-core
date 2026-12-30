@@ -42,8 +42,9 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
  * {@code tasks} (task path to test classes), {@code selectedBy} (test class to reasons), {@code advisoryTasks}
  * (task path to reasons), {@code unmappedFiles}, {@code aggregator} (the path of the project whose group the
  * selection is for), {@code scope} (the test task paths it covers; absent or null in a file written before the key
- * existed, which covers every task), {@code outsideGroupFiles} (changed files left to another group's selection), and
- * {@code selectedCount}, which is written for readers that do not load the class and ignored when read. A version change
+ * existed, which covers every task), {@code outsideGroupFiles} (changed files left to another group's selection),
+ * {@code unindexedClasses} (modified classes no indexed test executes) and {@code selectedCount}, which is written for
+ * readers that do not load the class and ignored when read. A version change
  * marks an incompatible change; keys may be added.</p>
  */
 @CompileStatic
@@ -88,6 +89,11 @@ class TestSelection implements Serializable {
     Set<String> scope
     /** Changed files of the projects of other groups, which no rule saw: they are left to those groups' selections. */
     Set<String> outsideGroupFiles = new TreeSet<>()
+    /**
+     * The modified classes no indexed test executes, which count towards the limit of classes missing from the index.
+     * Each selected only the tests named after it, if any.
+     */
+    Set<String> unindexedClasses = new TreeSet<>()
 
     boolean isSelective() {
         mode == MODE_SELECTED
@@ -175,6 +181,7 @@ class TestSelection implements Serializable {
                 aggregator: aggregator,
                 scope: scope?.sort(),
                 outsideGroupFiles: outsideGroupFiles.sort(),
+                unindexedClasses: unindexedClasses.sort(),
                 selectedCount: selectedCount(),
         ]))
     }
@@ -202,6 +209,9 @@ class TestSelection implements Serializable {
         }
         if (outsideGroupFiles) {
             md << "- Changed files of other groups' projects, left to their own selections: ${outsideGroupFiles.join(', ')}\n"
+        }
+        if (unindexedClasses) {
+            md << "- Changed classes no indexed test executes, which select only the tests named after them: ${unindexedClasses.join(', ')}\n"
         }
         if (selective) {
             md << "\n## Selected tests (${selectedCount()})\n"
@@ -239,6 +249,7 @@ class TestSelection implements Serializable {
             selection.scope = new TreeSet<String>(BuildLayout.strings(map.scope))
         }
         selection.outsideGroupFiles.addAll(BuildLayout.strings(map.outsideGroupFiles))
+        selection.unindexedClasses.addAll(BuildLayout.strings(map.unindexedClasses))
         selection
     }
 

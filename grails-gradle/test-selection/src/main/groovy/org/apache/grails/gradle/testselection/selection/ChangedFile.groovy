@@ -37,7 +37,10 @@ class ChangedFile implements Serializable {
     /** The git name-status letter: {@code A}, {@code M}, {@code D}; any other letter counts as a modification. */
     String status
     String path
-    /** The changed file this one was derived from: a template's consumer carries the template's path. Null for a real change. */
+    /**
+     * The changed file this one was derived from by the conventions (see {@link SelectionConventions#expandChanges}),
+     * such as a template a view renders. Null for a real change.
+     */
     String via
 
     /**

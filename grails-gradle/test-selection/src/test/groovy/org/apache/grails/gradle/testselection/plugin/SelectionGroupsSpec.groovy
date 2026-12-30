@@ -37,8 +37,9 @@ class SelectionGroupsSpec extends TestSelectionFunctionalSpec {
     void 'sibling aggregators, with no plugin on the root project, index and select their own groups'() {
         given:
         write('settings.gradle', "rootProject.name = 'groups'\ninclude 'store', 'catalog'\n")
-        // the aggregator is looked up when it is needed, so the order of the ids does not matter
-        project('store', [PER_PROJECT_PLUGIN, AGGREGATE_PLUGIN])
+        // the aggregator is looked up when it is needed, so the order of the ids does not matter; the Grails aggregate
+        // plugin counts as an aggregator like the generic one
+        project('store', [GRAILS_PER_PROJECT_PLUGIN, GRAILS_AGGREGATE_PLUGIN])
         project('catalog', [AGGREGATE_PLUGIN])
         groovyClass('store/src/main/groovy', 'com.example.store.BookService', "static String title() { 'title' }")
         spockSpec('store/src/test/groovy', 'com.example.store.BookServiceSpec', "assert BookService.title() == 'title'")
@@ -105,7 +106,7 @@ class SelectionGroupsSpec extends TestSelectionFunctionalSpec {
         write('settings.gradle', "rootProject.name = 'flat'\ninclude 'admin', 'core', 'web'\n")
         project('admin', [AGGREGATE_PLUGIN])
         project('core', [PER_PROJECT_PLUGIN], "testSelection {\n    aggregator = ':web'\n}\n")
-        project('web', [AGGREGATE_PLUGIN], "dependencies {\n    implementation project(':core')\n}\n")
+        project('web', [GRAILS_AGGREGATE_PLUGIN], "dependencies {\n    implementation project(':core')\n}\n")
         groovyClass('core/src/main/groovy', 'com.example.core.Book', "static String title() { 'title' }")
         spockSpec('core/src/test/groovy', 'com.example.core.BookSpec', "assert Book.title() == 'title'")
         groovyClass('web/src/main/groovy', 'com.example.web.BookController', "static String show() { com.example.core.Book.title() }")
@@ -216,7 +217,7 @@ class SelectionGroupsSpec extends TestSelectionFunctionalSpec {
         then:
         outcome(indexing, ':test') == TaskOutcome.SUCCESS
         indexing.task(':testIndex') == null
-        new File(projectDir, 'build/test-index/test').list() == ['com.example.ShelfSpec.exec'] as String[]
+        new File(projectDir, 'build/test-index/test').list().sort() == ['com.example.ShelfSpec.exec', 'com.example.ShelfSpec.startup']
 
         when:
         clearRan()

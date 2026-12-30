@@ -25,9 +25,8 @@ import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.layout.ProjectLayout
 import org.apache.grails.gradle.testselection.layout.TestTaskLayout
 import org.apache.grails.gradle.testselection.selection.ProjectGroups
+import org.gradle.api.Action
 import org.gradle.api.Project
-import org.gradle.api.artifacts.Configuration
-import org.gradle.api.artifacts.Dependency
 import org.gradle.api.file.FileCollection
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
@@ -38,10 +37,10 @@ import org.gradle.api.tasks.testing.Test
  * and writes and reads the per-project file that carries it to the {@code selectTests} of the aggregators.
  *
  * <p>A test task belongs to the source set whose output classes directories it runs (the same file collection, as the
- * {@code java} plugin, JVM test suites and Grails test phases set it), or failing that to the source set of its own
- * name; a task that matches neither has no source directories, and a change to its sources is unmapped. A test task
- * whose source set's runtime classpath declares a {@code grails-geb} dependency is reported as a browser task; the
- * dependencies are read as declared, nothing is resolved.</p>
+ * {@code java} plugin and JVM test suites set it), or failing that to the source set of its own name; a task that
+ * matches neither has no source directories, and a change to its sources is unmapped. The layout contributions of the
+ * project's {@code testSelection} extension then add the directories of the frameworks the project uses, and report
+ * its browser tasks (see {@link ProjectLayoutCapture}).</p>
  *
  * <p>The per-project file also names the aggregator of the project's group, so that the {@code selectTests} of another
  * group can tell its files apart (see {@link ProjectGroups}).</p>
@@ -52,8 +51,6 @@ final class LayoutCapture {
     /** The version of the per-project file. */
     static final int VERSION = 1
 
-    private static final String GEB_MODULE = 'grails-geb'
-
     private LayoutCapture() {
     }
 
@@ -62,8 +59,9 @@ final class LayoutCapture {
      *
      * @param aggregator the path of the aggregator of the project's group; null when the project is in no group (the
      *        project it names does not apply the aggregate plugin)
+     * @param contributions the layout contributions of the project's {@code testSelection} extension
      */
-    static String captureJson(Project project, String aggregator) {
+    static String captureJson(Project project, String aggregator, List<Action<? super ProjectLayoutCapture>> contributions) {
         ProjectLayout layout = new ProjectLayout(path: project.path, dir: relative(project.rootDir, project.projectDir))
         SourceSetContainer sourceSets = project.extensions.findByType(SourceSetContainer)
         SourceSet main = sourceSets?.findByName(SourceSet.MAIN_SOURCE_SET_NAME)
@@ -71,21 +69,18 @@ final class LayoutCapture {
             layout.sourceDirs = relativeAll(project.rootDir, sourceDirs(main))
             layout.resourceDirs = relativeAll(project.rootDir, main.resources.srcDirs)
         }
-        if (new File(project.projectDir, 'grails-app').directory) {
-            layout.withGrailsConventions()
-        }
-        List<String> browserTasks = []
         List<Test> tests = project.tasks.withType(Test).toList().sort { Test test -> test.name }
         for (Test test : tests) {
             SourceSet sourceSet = sourceSetOf(test, sourceSets)
             layout.testTasks.add(new TestTaskLayout(path: test.path,
                     sourceDirs: sourceSet ? relativeAll(project.rootDir, sourceDirs(sourceSet)) : [],
                     resourceDirs: sourceSet ? relativeAll(project.rootDir, sourceSet.resources.srcDirs) : []))
-            if (sourceSet && declaresGeb(project, sourceSet)) {
-                browserTasks.add(test.path)
-            }
         }
-        JsonOutput.prettyPrint(JsonOutput.toJson([version: VERSION, project: layout.toMap(), browserTasks: browserTasks, aggregator: aggregator]))
+        Set<String> browserTasks = new TreeSet<>()
+        ProjectLayoutCapture capture = new ProjectLayoutCapture(project, layout, sourceSets, tests, browserTasks)
+        contributions.each { Action<? super ProjectLayoutCapture> contribution -> contribution.execute(capture) }
+        JsonOutput.prettyPrint(JsonOutput.toJson([version: VERSION, project: layout.toMap(), browserTasks: browserTasks.toList(),
+                                                  aggregator: aggregator]))
     }
 
     /** Merges the per-project files into the build's layout and the paths of its browser tasks. */
@@ -143,11 +138,6 @@ final class LayoutCapture {
     static Set<File> sourceDirs(SourceSet sourceSet) {
         Set<File> resources = sourceSet.resources.srcDirs
         new LinkedHashSet<File>(sourceSet.allSource.srcDirs.findAll { File dir -> !resources.contains(dir) })
-    }
-
-    private static boolean declaresGeb(Project project, SourceSet sourceSet) {
-        Configuration runtime = project.configurations.findByName(sourceSet.runtimeClasspathConfigurationName)
-        runtime != null && runtime.allDependencies.any { Dependency dependency -> dependency.name?.startsWith(GEB_MODULE) }
     }
 
     /** The file's path relative to the root directory, in the form of {@link BuildLayout#normalize}. */

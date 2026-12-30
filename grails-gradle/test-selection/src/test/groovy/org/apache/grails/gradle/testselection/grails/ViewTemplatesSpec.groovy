@@ -16,10 +16,11 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package org.apache.grails.gradle.testselection.selection
+package org.apache.grails.gradle.testselection.grails
 
 import org.apache.grails.gradle.testselection.layout.BuildLayout
 import org.apache.grails.gradle.testselection.layout.ProjectLayout
+import org.apache.grails.gradle.testselection.selection.ChangedFile
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -29,8 +30,8 @@ class ViewTemplatesSpec extends Specification {
     File root
 
     BuildLayout layout = new BuildLayout(projects: [
-            new ProjectLayout(path: ':app', dir: 'app', sourceDirs: ['app/grails-app/controllers', 'app/src/main/groovy']).withGrailsConventions(),
-            new ProjectLayout(path: ':libs-ui', dir: 'libs/ui', sourceDirs: ['libs/ui/grails-app/taglib']).withGrailsConventions(),
+            GrailsLayoutContribution.withGrailsConventions(new ProjectLayout(path: ':app', dir: 'app', sourceDirs: ['app/grails-app/controllers', 'app/src/main/groovy'])),
+            GrailsLayoutContribution.withGrailsConventions(new ProjectLayout(path: ':libs-ui', dir: 'libs/ui', sourceDirs: ['libs/ui/grails-app/taglib'])),
     ])
 
     void setup() {
@@ -89,6 +90,12 @@ class ViewTemplatesSpec extends Specification {
     void 'a deleted template still reaches the views that render it'() {
         expect:
         ViewTemplates.expand(root, layout, [new ChangedFile(status: 'D', path: 'app/grails-app/views/shared/_columns.gsp')])*.path.contains('app/grails-app/views/activity/list.gsp')
+    }
+
+    void 'the Grails conventions widen the change with the screens that render a changed template'() {
+        expect:
+        new GrailsSelectionConventions().expandChanges(root, layout, [new ChangedFile(status: 'M', path: 'app/grails-app/views/shared/_columns.gsp')]) ==
+                ViewTemplates.expand(root, layout, [new ChangedFile(status: 'M', path: 'app/grails-app/views/shared/_columns.gsp')])
     }
 
     void 'without a GSP template change nothing is read'() {
