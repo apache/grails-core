@@ -374,7 +374,8 @@ class SimpleDataBinder implements DataBinder {
         }
         String prefix = propName + '.'
         for (Object item : whiteList) {
-            if (item != null && item.toString().startsWith(prefix)) {
+            String itemName = item?.toString()
+            if (itemName != null && itemName.startsWith(prefix)) {
                 return true
             }
         }
