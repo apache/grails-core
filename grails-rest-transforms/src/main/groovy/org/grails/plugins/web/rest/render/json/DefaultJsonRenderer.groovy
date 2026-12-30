@@ -408,7 +408,7 @@ class DefaultJsonRenderer<T> implements Renderer<T> {
         SpringMessageConverters holder = projection == null ?
                 SpringMessageConverters.findIn(context.webRequest.applicationContext) : null
         GrailsMapperJsonConverter grails = holder?.getGrailsConverter(source)
-        if (grails == null || !grails.mapper.is(mapper)) {
+        if (grails == null || !grails.mapper.is(mapper) || grails.sourceTypes != source.supportedMediaTypes) {
             grails = new GrailsMapperJsonConverter(source, mapper,
                     prefixOf(source, new MediaType(converterType, StandardCharsets.UTF_8)), projection)
             holder?.keepGrailsConverter(source, grails)

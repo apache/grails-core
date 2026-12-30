@@ -46,21 +46,94 @@ class SmartViewResolverLookupSpec extends Specification {
         RequestContextHolder.resetRequestAttributes()
     }
 
-    void 'a lookup that finds no view is not repeated'() {
+    void 'reassigning templateEngine after a miss finds a view from the new engine'() {
         given:
-        def resolver = resolver(new LookupRecordingViewResolver(new JsonViewConfiguration()))
+        def firstViews = new File(views, 'first')
+        firstViews.mkdirs()
+        def secondViews = new File(views, 'second')
+        def templateFile = new File(secondViews, 'dynamic/show.gson')
+        templateFile.parentFile.mkdirs()
+        templateFile.text = "json { source 'second' }"
+        def configuration = new JsonViewConfiguration(cache: true, enableReloading: false)
+        def resolver = new JsonViewResolver(configuration)
+        resolver.templateResolver = new GenericGroovyTemplateResolver(baseDir: firstViews)
         def webRequest = request()
 
         expect:
-        resolver.resolveView('/missing/show', webRequest.request, webRequest.response) == null
-        resolver.resolveView('/missing/show', webRequest.request, webRequest.response) == null
-        resolver.resolveView('/missing/show', Locale.ENGLISH) == null
-        resolver.resolveView('/missing/show', Locale.ENGLISH) == null
-        resolver.resolveView('/missing/show', null) == null
-        resolver.resolveView('/missing/show', null) == null
+        resolver.resolveView('/dynamic/show', webRequest.request, webRequest.response) == null
 
-        and: 'each locale and qualifier combination is looked up once'
-        resolver.lookupsOf('/missing/show.gson') == [['en', 'json'], ['en'], [null]]
+        when:
+        def newEngine = new JsonViewTemplateEngine(configuration, Thread.currentThread().contextClassLoader)
+        newEngine.templateResolver = new GenericGroovyTemplateResolver(baseDir: secondViews)
+        resolver.templateEngine = newEngine
+        def view = resolver.resolveView('/dynamic/show', webRequest.request, webRequest.response)
+
+        then:
+        view != null
+
+        when:
+        def response = new MockHttpServletResponse()
+        view.render([:], webRequest.request, response)
+
+        then:
+        response.contentAsString == '{"source":"second"}'
+    }
+
+    void 'a subclass overriding resolveTemplate dynamically finds a view when toggled on'() {
+        given:
+        template('toggled/show.gson', 'json { toggled true }')
+        boolean enabled = false
+        def resolver = new JsonViewResolver(new JsonViewConfiguration(cache: true, enableReloading: false)) {
+            @Override
+            WritableScriptTemplate resolveTemplate(String path, Locale locale, String... qualifiers) {
+                enabled ? super.resolveTemplate(path, locale, qualifiers) : null
+            }
+        }
+        resolver.templateResolver = new GenericGroovyTemplateResolver(baseDir: views)
+        def webRequest = request()
+
+        expect:
+        resolver.resolveView('/toggled/show', webRequest.request, webRequest.response) == null
+
+        when:
+        enabled = true
+        def view = resolver.resolveView('/toggled/show', webRequest.request, webRequest.response)
+
+        then:
+        view != null
+
+        when:
+        def response = new MockHttpServletResponse()
+        view.render([:], webRequest.request, response)
+
+        then:
+        response.contentAsString == '{"toggled":true}'
+    }
+
+    void 'clearing engine resolveCache after a miss finds a newly added view'() {
+        given:
+        def engine = new CacheClearingJsonViewTemplateEngine(new JsonViewConfiguration(cache: true, enableReloading: false))
+        engine.templateResolver = new GenericGroovyTemplateResolver(baseDir: views)
+        def resolver = new JsonViewResolver(engine)
+        def webRequest = request()
+
+        expect:
+        resolver.resolveView('/added/show', webRequest.request, webRequest.response) == null
+
+        when:
+        template('added/show.gson', 'json { added true }')
+        engine.clearCaches()
+        def view = resolver.resolveView('/added/show', webRequest.request, webRequest.response)
+
+        then:
+        view != null
+
+        when:
+        def response = new MockHttpServletResponse()
+        view.render([:], webRequest.request, response)
+
+        then:
+        response.contentAsString == '{"added":true}'
     }
 
     void 'a lookup that found no view is made again for another accepted version'() {
@@ -275,5 +348,17 @@ class LookupRecordingViewResolver extends JsonViewResolver {
 
     List qualifiersOf(HttpServletRequest request, HttpServletResponse response) {
         buildQualifiers(request, response)
+    }
+}
+
+class CacheClearingJsonViewTemplateEngine extends JsonViewTemplateEngine {
+
+    CacheClearingJsonViewTemplateEngine(JsonViewConfiguration configuration) {
+        super(configuration, Thread.currentThread().contextClassLoader)
+    }
+
+    void clearCaches() {
+        resolveCache.invalidateAll()
+        cachedTemplates.invalidateAll()
     }
 }

@@ -25,7 +25,6 @@ import jakarta.servlet.http.HttpServletResponse
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
-import com.github.benmanes.caffeine.cache.Weigher
 
 import org.springframework.beans.BeanUtils
 import org.springframework.beans.factory.annotation.Autowired
@@ -58,12 +57,6 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     private static final String[] NO_QUALIFIERS = new String[0]
 
-    /**
-     * The most characters the lookups that found no template keep, as a request gives parts of what is looked up, such
-     * as the version it accepts.
-     */
-    private static final long MAX_MISSING_VIEW_CHARACTERS = 128 * 1024
-
     ResolvableGroovyTemplateEngine templateEngine
 
     Class<? extends GenericGroovyTemplateView> viewClass = GenericGroovyTemplateView
@@ -83,15 +76,6 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     private Cache<String, GenericGroovyTemplateView> viewCache  = Caffeine.newBuilder()
             .maximumSize(150)
-            .build()
-
-    /**
-     * The lookups that found no template, each by URL, locale and qualifiers, which decide what the resolver finds. They
-     * are apart from the views that were found, so that they do not evict them.
-     */
-    private final Cache<List<Object>, Boolean> missingViews = Caffeine.newBuilder()
-            .maximumWeight(MAX_MISSING_VIEW_CHARACTERS)
-            .weigher(new MissingViewWeigher())
             .build()
 
     private GenericGroovyTemplateView getViewCacheWithDefault(String key) {
@@ -148,29 +132,8 @@ class SmartViewResolver implements GrailsConfigurationAware {
         return v
     }
 
-    /**
-     * The view of a URL that is not among the views found so far. Where the engine caches templates and does not reload
-     * them, a lookup that found none is not repeated.
-     */
     private View findView(String url, Locale locale, String[] qualifiers) {
-        List<Object> lookup = null
-        if (templateEngine.shouldCache && !templateEngine.enableReloading) {
-            lookup = new ArrayList<Object>(qualifiers.length + 2)
-            lookup.add(url)
-            // Locales with the same language tag can have different template filenames.
-            lookup.add(locale)
-            Collections.addAll(lookup, qualifiers)
-            if (missingViews.getIfPresent(lookup) != null) {
-                return null
-            }
-        }
-        if (resolveTemplate(url, locale, qualifiers) != null) {
-            return getViewCacheWithDefault(url)
-        }
-        if (lookup != null) {
-            missingViews.put(lookup, Boolean.TRUE)
-        }
-        return null
+        resolveTemplate(url, locale, qualifiers) != null ? getViewCacheWithDefault(url) : null
     }
 
     private static String[] toNames(List qualifiers) {
@@ -239,20 +202,5 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     void setTemplateResolver(TemplateResolver templateResolver) {
         templateEngine.setTemplateResolver(templateResolver)
-        missingViews.invalidateAll()
-    }
-
-    @CompileStatic
-    private static final class MissingViewWeigher implements Weigher<List<Object>, Boolean> {
-
-        @Override
-        int weigh(List<Object> lookup, Boolean missing) {
-            int characters = 0
-            for (Object part : lookup) {
-                String value = part instanceof Locale ? part.toLanguageTag() : (String) part
-                characters += value != null ? value.length() : 0
-            }
-            return characters
-        }
     }
 }

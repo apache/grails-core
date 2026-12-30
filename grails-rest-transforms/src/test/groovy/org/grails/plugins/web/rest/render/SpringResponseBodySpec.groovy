@@ -39,6 +39,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
 
 import grails.converters.json.NamedJsonConfigurationRegistry
 import grails.util.GrailsWebMockUtil
+import grails.web.mime.MimeType
 import org.grails.plugins.web.rest.render.json.DefaultJsonRenderer
 import org.grails.web.converters.jackson.GrailsJsonMapperCustomizer
 import org.grails.web.converters.jackson.JacksonNamedJsonRenderer
@@ -152,6 +153,57 @@ class SpringResponseBodySpec extends Specification {
         then:
         titled == [title: 'Grails']
         paged == [pages: 10]
+    }
+
+    void 'updating supportedMediaTypes on the source converter refreshes the cached Grails converter'() {
+        given:
+        def holder = context.getBean(SpringMessageConverters)
+        def halJson = MediaType.parseMediaType('application/hal+json')
+        source.supportedMediaTypes = [MediaType.APPLICATION_JSON]
+        def book = new SpringBodyBook(title: 'Grails', pages: 10)
+
+        when: 'an initial application/json response caches the derived converter'
+        def initial = respond(new SpringBodyBookController(), 'show', book)
+        def cached = holder.getGrailsConverter(source)
+
+        then:
+        initial == [title: 'Grails', pages: 10]
+        cached != null
+        cached.sourceTypes == [MediaType.APPLICATION_JSON]
+
+        when: 'the application adds application/hal+json to the source converter and renders it'
+        source.supportedMediaTypes = [MediaType.APPLICATION_JSON, halJson]
+        def webRequest = GrailsWebMockUtil.bindMockWebRequest(context)
+        webRequest.request.setAttribute(GrailsApplicationAttributes.CONTROLLER, new SpringBodyBookController())
+        webRequest.actionName = 'show'
+        def renderContext = new ServletRenderContext(webRequest) {
+            @Override
+            MimeType getAcceptMimeType() {
+                new MimeType('application/hal+json', 'json')
+            }
+        }
+        renderer.render(book, renderContext)
+        def refreshed = holder.getGrailsConverter(source)
+
+        then: 'the cached converter is rebuilt and writes application/hal+json'
+        !refreshed.is(cached)
+        refreshed.sourceTypes == [MediaType.APPLICATION_JSON, halJson]
+        webRequest.response.contentType.startsWith('application/hal+json')
+        new JsonSlurper().parseText(webRequest.response.contentAsString) == [title: 'Grails', pages: 10]
+
+        when: 'a subsequent render uses the unchanged media types'
+        def nextRequest = GrailsWebMockUtil.bindMockWebRequest(context)
+        nextRequest.request.setAttribute(GrailsApplicationAttributes.CONTROLLER, new SpringBodyBookController())
+        nextRequest.actionName = 'show'
+        renderer.render(book, new ServletRenderContext(nextRequest) {
+            @Override
+            MimeType getAcceptMimeType() {
+                new MimeType('application/hal+json', 'json')
+            }
+        })
+
+        then: 'the refreshed converter is reused'
+        holder.getGrailsConverter(source).is(refreshed)
     }
 
     private Object respond(Object controller, String actionName, Object value, Map arguments = [:]) {
