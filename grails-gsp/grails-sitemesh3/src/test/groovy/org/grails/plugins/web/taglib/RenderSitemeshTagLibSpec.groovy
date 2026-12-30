@@ -21,9 +21,16 @@ package org.grails.plugins.web.taglib
 import java.nio.CharBuffer
 
 import org.sitemesh.DecoratorSelector
+import org.sitemesh.SiteMeshContext
 import org.sitemesh.content.Content
 import org.sitemesh.content.ContentProcessor
+import org.sitemesh.content.ContentProperty
 import org.sitemesh.content.memory.InMemoryContent
+import org.sitemesh.content.tagrules.TagBasedContentProcessor
+import org.sitemesh.content.tagrules.TagRuleBundle
+import org.sitemesh.content.tagrules.html.CoreHtmlTagRuleBundle
+import org.sitemesh.content.tagrules.html.ExportTagToContentRule
+import org.sitemesh.tagprocessor.State
 import org.sitemesh.webapp.WebAppContext
 
 import org.springframework.mock.web.MockHttpServletRequest
@@ -90,11 +97,12 @@ class RenderSitemeshTagLibSpec extends Specification {
         def outer = new Sitemesh3CapturedPage()
         request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, outer)
         request.setAttribute(WebUtils.LAYOUT_ATTRIBUTE, 'simple')
-        def fallback = Mock(ContentProcessor)
-        def processor = new CaptureAwareContentProcessor(fallback)
+        def processor = new CaptureAwareContentProcessor()
         def capture = new Sitemesh3LayoutTagLib(codecLookup: new StandaloneCodecLookup().tap { it.afterPropertiesSet() })
         def tags = new RenderSitemeshTagLib(contentProcessor: processor)
+        def selectedFor = []
         tags.decoratorSelector = { page, siteMeshContext ->
+            selectedFor << page
             ['/layouts/' + request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)] as String[]
         } as DecoratorSelector
         tags.viewResolver = { String path, Locale locale ->
@@ -148,8 +156,10 @@ class RenderSitemeshTagLibSpec extends Specification {
         String output = GrailsWebRequest.lookup().out.toString()
         Content content = processor.build(CharBuffer.wrap(output), context)
 
-        then:
-        0 * fallback._
+        then: 'a parsed page is not a captured one'
+        selectedFor.size() == 2
+        selectedFor.every { it instanceof Sitemesh3CapturedPage }
+        content instanceof Sitemesh3CapturedPage
         request.getAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE).is(outer)
         request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE) == 'simple'
         content.extractedProperties.getChild('title').value == 'base dialog Title'
@@ -220,14 +230,10 @@ class RenderSitemeshTagLibSpec extends Specification {
         def request = bindRequest()
         def capture = new Sitemesh3LayoutTagLib()
         def generated = new GeneratedMarkupTagLib()
-        def parser = new CaptureAwareContentProcessor()
         int parses = 0
-        def fallback = { data, context ->
-            parses++
-            parser.build(data, context)
-        } as ContentProcessor
-        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor(fallback))
+        def tags = new RenderSitemeshTagLib(contentProcessor: new CaptureAwareContentProcessor())
         tags.decoratorSelector = { page, context ->
+            parses += page instanceof Sitemesh3CapturedPage ? 0 : 1
             ['/layouts/' + request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)] as String[]
         } as DecoratorSelector
         tags.viewResolver = { String path, Locale locale ->
@@ -277,6 +283,226 @@ class RenderSitemeshTagLibSpec extends Specification {
         'a generated tag'     | '<meta name="author" content="Ada">' | 'meta.author' | 1
         'mixed case markup'   | '<MeTa name="author" content="Ada">' | 'meta.author' | 1
         'a generated title'   | '<TITLE lang="en">Ada</TITLE>'       | 'title'       | 1
+    }
+
+    void 'the outer layout reads the same #property from a nested layout as from its parsed HTML'() {
+        when: 'the outer layout decorates the nested one'
+        String reused = applyNested([:], layout, property)
+
+        then:
+        reused == "<body>${expected}</body>"
+        (decorated.last() instanceof Sitemesh3CapturedPage) == captured
+
+        when: 'parsing is forced'
+        String parsed = applyNested([parse: 'true'], layout, property)
+
+        then:
+        parsed == reused
+        !(decorated.last() instanceof Sitemesh3CapturedPage)
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        property           | captured | expected                 | layout
+        'body.title'       | true     | 'A &amp; B'              | { t, c -> c.captureBody([title: 'A & B']) { 'x' } }
+        'body.title'       | true     | ''                       | { t, c -> c.captureBody([title: null]) { 'x' } }
+        'body.data-Foo'    | false    | 'bar'                    | { t, c -> c.captureBody(['data-Foo': 'bar']) { 'x' } }
+        'meta.description' | true     | 'A &amp; B &quot;q&quot;' | withHead { t, c -> c.captureMeta([name: 'description', content: 'A & B "q"'], null) }
+        'meta.author'      | true     | 'Ada'                    | withHead { t, c -> c.captureMeta([name: 'author', content: 'Ada', gsp_sm_xmlClosingForEmptyTag: '/'], null) }
+        'meta.author'      | false    | 'Ada'                    | withHead { t, c -> c.captureMeta([NAME: 'author', CONTENT: 'Ada'], null) }
+        'meta.http-equiv.x' | false   | 'Ada'                    | withHead { t, c -> c.captureMeta(['HTTP-EQUIV': 'x', content: 'Ada'], null) }
+        'lang'             | false    | 'en'                     | { t, c -> t.out << '<html lang="en">'; c.captureBody([:]) { 'x' }; t.out << '</html>' }
+        'head.profile'     | false    | 'p'                      | { t, c -> c.captureHead([profile: 'p']) { '<link>' }; c.captureBody([:]) { 'x' } }
+        'title.lang'       | false    | 'en'                     | withHead { t, c -> c.captureTitle([lang: 'en']) { 'Title' } }
+        'title'            | false    | ''                       | withHead { t, c -> t.out << '<title/>' }
+        'sitemesh.aside'   | false    | 'cut'                    | { t, c -> c.captureBody([:]) { 'x<sitemesh:cut id="aside">cut</sitemesh:cut>' } }
+        'body'             | false    | 'x'                      | { t, c -> c.captureBody([:]) { 'x<sitemesh:cut id="aside">cut</sitemesh:cut>' } }
+        'frameset'         | false    | 'true'                   | { t, c -> c.captureBody([:]) { 'x<frameset rows="1"></frameset>' } }
+    }
+
+    void 'a nested layout that keeps its forwarded head out of the output hides no direct meta tag'() {
+        given:
+        Closure layout = { t, c ->
+            c.captureHead([:], tagBody {
+                tagBody { t.layoutHead([:], null) }.call()
+                t.out << '<meta name="author" content="direct">'
+            })
+            c.captureBody([:]) { 'x' }
+        }
+        Closure page = { t, c ->
+            c.captureHead([:], tagBody { c.captureMeta([name: 'author', content: 'discarded'], null) })
+            c.captureBody([:]) { 'page' }
+        }
+
+        expect:
+        applyNested([:], layout, 'meta.author', page) == '<body>direct</body>'
+        !(decorated.last() instanceof Sitemesh3CapturedPage)
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+    }
+
+    void 'the params and body meta tags of a parsed page stay out of the outer layout'() {
+        given:
+        Closure layout = { t, c ->
+            c.captureHead([:], tagBody { t.layoutHead([:], null) })
+            c.captureBody([:]) { 'x' }
+        }
+
+        expect:
+        applyNested([:], layout, 'meta.author', { t, c -> t.out << html },
+                [parse: 'true', params: ['meta.author': 'SecretParam']]) == "<body>${expected}</body>"
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        html                                                                                | expected
+        '<head><link></head><body>page</body>'                                              | 'missing'
+        '<head><link></head><body><meta name="author" content="body">page</body>'           | 'missing'
+        '<head><meta name="author" content="Ada"></head><body>page</body>'                  | 'Ada'
+        '<head><meta name="description" content="Book"></head><body>page</body>'            | 'missing'
+    }
+
+    void 'an attribute is escaped once by #scenario'() {
+        given: 'a page and two layouts which pass its body title on'
+        def request = bindRequest()
+        def (tags, capture) = tagLibs()
+        def layout = { String name ->
+            capture.captureHead([:], tagBody { tags.layoutHead([:], null) })
+            capture.captureBody([title: tagBody { tags.pageProperty([name: 'body.title']) }.call().toString()], tagBody {
+                if (name == 'dialog') {
+                    embedded.call(tags, capture)
+                }
+                tags.out << name << ':'
+                tags.pageProperty([name: 'meta.description'])
+                tags.out << ' '
+                tags.layoutBody([:], null)
+            })
+        }
+        decorateWith(tags, request, [base: { layout('base') }, dialog: { layout('dialog') }, box: {
+            tags.out << '['
+            tags.pageProperty([name: 'body.title'])
+            tags.out << ']'
+        }])
+
+        when:
+        tags.applyLayout([name: names], tagBody {
+            capture.captureHead([:], tagBody { capture.captureMeta([name: 'description', content: 'C & D'], null) })
+            capture.captureBody([title: 'A & B']) { 'text' }
+        })
+        tags.out.flush()
+
+        then:
+        GrailsWebRequest.lookup().out.toString() ==
+                '<head><meta name="description" content="C &amp; D"></head><body title="A &amp; B">' + expected + '</body>'
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        scenario                     | names          | expected                                | embedded
+        'chained decorators'         | 'dialog, base' | 'base:C & D dialog:C & D text'          | { t, c -> }
+        'applyLayout inside a layout' | 'dialog'      | '[E & F]dialog:C & D text'              | { t, c ->
+            t.applyLayout([name: 'box'], tagBody { c.captureBody([title: 'E & F']) { 'inner' } })
+        }
+    }
+
+    void 'custom rules see the output of a nested layout through #processor'() {
+        given:
+        Closure layout = { t, c -> c.captureBody([:]) { 'x<widget>custom</widget>' } }
+
+        expect:
+        applyNested([:], layout, 'widget', { t, c -> c.captureBody([:]) { 'page' } }, [:], custom) == '<body>custom</body>'
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        processor                  | custom
+        'a custom rule bundle'     | new CaptureAwareContentProcessor(new CoreHtmlTagRuleBundle(), new WidgetTagRuleBundle())
+        'a wrapped processor'      | new CaptureAwareContentProcessor(new TagBasedContentProcessor(new CoreHtmlTagRuleBundle(), new WidgetTagRuleBundle()))
+        'a processor of its own'   | new CapturingProcessor()
+    }
+
+    private static class WidgetTagRuleBundle implements TagRuleBundle {
+
+        @Override
+        void install(State state, ContentProperty properties, SiteMeshContext context) {
+            state.addRule('widget', new ExportTagToContentRule(context, properties.getChild('widget'), true))
+        }
+
+        @Override
+        void cleanUp(State state, ContentProperty properties, SiteMeshContext context) {
+        }
+    }
+
+    /** Keeps the page that the capture tags of a layout filled in, as a replacement for the stock processor can. */
+    private static class CapturingProcessor implements ContentProcessor {
+
+        private final ContentProcessor parser =
+                new TagBasedContentProcessor(new CoreHtmlTagRuleBundle(), new WidgetTagRuleBundle())
+
+        @Override
+        Content build(CharBuffer data, SiteMeshContext context) {
+            def page = context.request.getAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE)
+            if (page?.used) {
+                page.setRenderedContent(data)
+                return page
+            }
+            parser.build(data, context)
+        }
+    }
+
+    List<Content> decorated = []
+
+    // Applies an outer layout, which writes the given property, to a nested layout.
+    private String applyNested(Map outerAttrs, Closure layout, String property,
+                               Closure page = { t, c -> c.captureBody([:]) { 'page' } }, Map innerAttrs = [:],
+                               ContentProcessor processor = new CaptureAwareContentProcessor()) {
+        def request = bindRequest()
+        def (tags, capture) = tagLibs(processor)
+        decorateWith(tags, request, [
+                inner: { layout.call(tags, capture) },
+                outer: { capture.captureBody([:], tagBody { tags.pageProperty([name: property, default: 'missing']) }) }
+        ])
+        tags.applyLayout([name: 'outer'] + outerAttrs, tagBody {
+            tags.applyLayout([name: 'inner'] + innerAttrs, tagBody { page.call(tags, capture) })
+        })
+        tags.out.flush()
+        GrailsWebRequest.lookup().out.toString()
+    }
+
+    private static List tagLibs(ContentProcessor processor = new CaptureAwareContentProcessor()) {
+        def codecs = new StandaloneCodecLookup().tap { it.afterPropertiesSet() }
+        [new RenderSitemeshTagLib(contentProcessor: processor, codecLookup: codecs), new Sitemesh3LayoutTagLib(codecLookup: codecs)]
+    }
+
+    private void decorateWith(RenderSitemeshTagLib tags, MockHttpServletRequest request, Map<String, Closure> layouts) {
+        tags.decoratorSelector = { content, context ->
+            decorated << content
+            request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE).split(', ').collect { '/layouts/' + it } as String[]
+        } as DecoratorSelector
+        tags.viewResolver = { String path, Locale locale ->
+            return { model, req, response ->
+                def stack = OutputEncodingStack.currentStack()
+                stack.push(response.writer)
+                try {
+                    layouts[path.substring('/layouts/'.length())].call()
+                } finally {
+                    stack.pop()
+                }
+            } as View
+        } as ViewResolver
+    }
+
+    // A nested layout whose head holds what the given closure writes.
+    private Closure withHead(Closure head) {
+        return { t, c ->
+            c.captureHead([:], tagBody { head.call(t, c) })
+            c.captureBody([:]) { 'x' }
+        }
     }
 
     private static class GeneratedMarkupTagLib implements TagLibrary {

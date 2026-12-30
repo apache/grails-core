@@ -20,8 +20,6 @@ package org.grails.plugins.sitemesh3
 
 import jakarta.servlet.http.HttpServletRequest
 
-import org.sitemesh.webapp.WebAppContext
-
 import org.springframework.beans.factory.annotation.Autowired
 
 import grails.artefact.TagLibrary
@@ -63,7 +61,7 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
     }
 
     private Object writeTagContent(GrailsPrintWriter writer, String tagname, Map attrs, Object body,
-                                   boolean noEndTagForEmpty, Sitemesh3CapturedPage bodyPage) {
+                                   boolean noEndTagForEmpty, Map<Object, String> renderedAttrs) {
         Object content = null
         if (body != null) {
             if (body instanceof Closure) {
@@ -85,7 +83,6 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                 useXmlClosingForEmptyTag = true
             }
             Encoder htmlEncoder = codecLookup?.lookupEncoder('HTML')
-            boolean decorating = bodyPage != null && request.getAttribute(WebAppContext.CONTENT_KEY) != null
             attrs.each { k, v ->
                 writer << ' '
                 writer << k
@@ -93,11 +90,7 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                 Object renderedValue = htmlEncoder != null ? htmlEncoder.encode(v) : v
                 writer << renderedValue
                 writer << '"'
-                if (bodyPage != null && content != null) {
-                    // Reusing a decorator must match parsing its HTML. Keep the original value on a source page.
-                    Object propertyValue = decorating ? renderedValue : v
-                    bodyPage.addProperty("body.${k?.toString()?.toLowerCase()}".toString(), propertyValue?.toString())
-                }
+                renderedAttrs?.put(k, renderedValue == null ? '' : renderedValue.toString())
             }
         }
 
@@ -171,9 +164,20 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
      */
     def captureBody(Map attrs, Closure body) {
         Sitemesh3CapturedPage page = findCapturedPage(request)
-        Object content = writeTagContent(out, 'body', attrs, body, false, page)
+        Map<Object, String> renderedAttrs = page != null && attrs ? new LinkedHashMap<Object, String>() : null
+        Object content = writeTagContent(out, 'body', attrs, body, false, renderedAttrs)
         if (page != null && content != null) {
             page.setBodyBuffer(wrapContentInBuffer(content))
+            if (renderedAttrs) {
+                for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
+                    String name = attr.key.toString()
+                    page.addProperty("body.${name.toLowerCase()}".toString(), attrs.get(attr.key)?.toString(), attr.value)
+                }
+                if (hasMixedCaseName(renderedAttrs)) {
+                    // A parser keeps the case of the name, the capture does not.
+                    page.requireParseOnReuse()
+                }
+            }
         }
     }
 
@@ -221,15 +225,23 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
      * @attr http-equiv optional — the {@code http-equiv} attribute of the meta tag
      */
     def captureMeta(Map attrs, Closure body) {
-        captureTagContent(out, 'meta', attrs, body, true)
         Sitemesh3CapturedPage page = findCapturedPage(request)
-        page?.recordMetaTag()
-        Object val = attrs?.content
-        if (attrs && page != null && val != null) {
-            String valueStr = val.toString()
+        Map<Object, String> renderedAttrs = page != null ? new LinkedHashMap<Object, String>() : null
+        writeTagContent(out, 'meta', attrs, body, true, renderedAttrs)
+        if (page == null) {
+            return
+        }
+        // The lookups below miss a name such as CONTENT, which a parser accepts. Leave
+        // such a tag unrecorded, so that reusing the markup around it needs a parse.
+        if (!hasMixedCaseName(renderedAttrs)) {
+            page.recordMetaTag(openTag('meta', renderedAttrs))
+        }
+        if (renderedAttrs.containsKey('content')) {
+            String valueStr = attrs.content?.toString()
+            String renderedValue = renderedAttrs.get('content')
             if (attrs.name) {
-                page.addProperty("meta.${attrs.name}".toString(), valueStr)
-                page.addProperty("meta.${attrs.name.toString().toLowerCase()}".toString(), valueStr)
+                page.addProperty("meta.${attrs.name}".toString(), valueStr, renderedValue)
+                page.addProperty("meta.${attrs.name.toString().toLowerCase()}".toString(), valueStr, renderedValue)
             } else if (attrs['http-equiv']) {
                 String httpEquiv = attrs['http-equiv'] as String
                 List<String> httpEquivFormats = [httpEquiv, httpEquiv.toLowerCase()]
@@ -237,10 +249,29 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                     httpEquivFormats << 'Content-Type'
                 }
                 for (String format : httpEquivFormats) {
-                    page.addProperty("meta.http-equiv.${format}".toString(), valueStr)
+                    page.addProperty("meta.http-equiv.${format}".toString(), valueStr, renderedValue)
                 }
             }
         }
+    }
+
+    private static boolean hasMixedCaseName(Map<Object, String> renderedAttrs) {
+        for (Object key : renderedAttrs.keySet()) {
+            String name = key.toString()
+            if (name != name.toLowerCase()) {
+                return true
+            }
+        }
+        false
+    }
+
+    // The tag as writeTagContent emits it, up to its closing bracket.
+    private static String openTag(String tagname, Map<Object, String> renderedAttrs) {
+        StringBuilder tag = new StringBuilder('<').append(tagname)
+        for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
+            tag.append(' ').append(attr.key).append('="').append(attr.value).append('"')
+        }
+        tag.toString()
     }
 
     /**

@@ -87,7 +87,7 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         out.toString().contains('&quot;&gt;&lt;script&gt;')
     }
 
-    void 'body properties keep source values but match the rendered HTML when capturing a decorator'() {
+    void 'attribute properties keep source values until the rendered markup is reused'() {
         given:
         def tags = new Sitemesh3LayoutTagLib(codecLookup: codecLookup())
         def page = new Sitemesh3CapturedPage()
@@ -101,23 +101,48 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         RequestContextHolder.setRequestAttributes(webRequest)
 
         when:
-        tags.captureBody([title: 'A & B "sample"']) { 'text' }
+        tags.captureMeta([name: 'Description', content: 'A & B "sample"'], null)
+        tags.captureMeta(['http-equiv': 'refresh', content: '1;url=/?a&b'], null)
+        tags.captureBody([title: 'A & B "sample"', onload: null]) { 'text' }
         tags.out.flush()
+        String output = GrailsWebRequest.lookup().out.toString()
+        if (materialized) {
+            page.extractedProperties
+        }
 
         then:
-        page.extractedProperties.getChild('body').getChild('title').value == expected
-        GrailsWebRequest.lookup().out.toString() == '<body title="A &amp; B &quot;sample&quot;">text</body>'
+        output == '<meta name="Description" content="A &amp; B &quot;sample&quot;">' +
+                '<meta http-equiv="refresh" content="1;url=/?a&amp;b">' +
+                '<body title="A &amp; B &quot;sample&quot;" onload="">text</body>'
+        !materialized || page.extractedProperties.getChild('body').getChild('title').value == 'A & B "sample"'
+        !materialized || page.extractedProperties.getChild('meta').getChild('description').value == 'A & B "sample"'
+
+        when:
+        page.setRenderedContent(output)
+        def parent = new Sitemesh3CapturedPage()
+        parent.rememberLayout(page)
+        def reused = parent.captureFor(output)
+
+        then:
+        reused.is(page)
+        reused.extractedProperties.getChild('body').getChild('title').value == 'A &amp; B &quot;sample&quot;'
+        reused.extractedProperties.getChild('body').getChild('onload').value == ''
+        reused.extractedProperties.getChild('meta').getChild('Description').value == 'A &amp; B &quot;sample&quot;'
+        reused.extractedProperties.getChild('meta').getChild('description').value == 'A &amp; B &quot;sample&quot;'
+        reused.extractedProperties.getChild('meta').getChild('http-equiv').getChild('refresh').value == '1;url=/?a&amp;b'
 
         cleanup:
         RequestContextHolder.resetRequestAttributes()
 
         where:
-        decorating | expected
-        false      | 'A & B "sample"'
-        true       | 'A &amp; B &quot;sample&quot;'
+        decorating | materialized
+        false      | false
+        false      | true
+        true       | false
+        true       | true
     }
 
-    void 'reusing meta tags counts emitted tags independently of aliases and duplicate names'() {
+    void 'reusing meta tags matches emitted tags independently of aliases and duplicate names'() {
         given:
         def tags = new Sitemesh3LayoutTagLib()
         def page = new Sitemesh3CapturedPage()

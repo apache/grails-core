@@ -190,15 +190,16 @@ class RenderSitemeshTagLib implements TagLibrary {
             }
 
             boolean forceParse = externalContent || GrailsStringUtils.toBoolean(attrs.parse?.toString())
-            Sitemesh3CapturedPage captured = forceParse ? null : bodyPage.captureFor(markup)
+            boolean defaultRules = contentProcessor instanceof CaptureAwareContentProcessor && contentProcessor.usesDefaultRules()
+            // Only the stock rules are known to extract what a nested layout captured.
+            Sitemesh3CapturedPage captured = !forceParse && (bodyPage.used || defaultRules) ? bodyPage.captureFor(markup) : null
             Content content
             if (captured != null) {
                 if (captured.bodyBuffer == null) {
                     captured.bodyBuffer = asBuffer(markup)
                 }
                 content = captured
-            } else if (!forceParse && contentProcessor instanceof CaptureAwareContentProcessor &&
-                    contentProcessor.canSkipPlainTextParsing() && isPlainText(markup)) {
+            } else if (!forceParse && defaultRules && isPlainText(markup)) {
                 bodyPage.bodyBuffer = asBuffer(markup)
                 bodyPage.setRenderedContent(markup)
                 content = bodyPage

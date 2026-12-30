@@ -97,14 +97,11 @@ class Sitemesh3CapturedPageSpec extends Specification {
         !layout.extractedProperties.hasChild('body')
     }
 
-    void 'forwarding a parsed head retains nested meta properties'() {
-        given:
+    void 'forwarding a parsed head leaves its properties to the parser: #head'() {
+        given: 'a parsed page, where nothing tells a tag of the head from an applyLayout param'
         def source = new InMemoryContent()
-        String head = '<meta charset="utf-8"><meta name="author" content="Ada"><META http-equiv="Content-Type" content="text/html">'
         source.extractedProperties.getChild('head').setValue(head)
-        def meta = source.extractedProperties.getChild('meta')
-        meta.getChild('author').setValue('Ada')
-        meta.getChild('http-equiv').getChild('Content-Type').setValue('text/html')
+        source.extractedProperties.getChild('meta').getChild('author').setValue('Ada')
         def layout = new Sitemesh3CapturedPage()
         def parent = new Sitemesh3CapturedPage()
         String output = '<head>' + head + '</head><body>text</body>'
@@ -117,9 +114,14 @@ class Sitemesh3CapturedPageSpec extends Specification {
         parent.rememberLayout(layout)
 
         then:
-        parent.captureFor(output).is(layout)
-        layout.extractedProperties.getChild('meta').getChild('author').value == 'Ada'
-        layout.extractedProperties.getChild('meta').getChild('http-equiv').getChild('Content-Type').value == 'text/html'
+        parent.captureFor(output) == (reuse ? layout : null)
+        !layout.extractedProperties.hasChild('meta')
+
+        where:
+        head                                 | reuse
+        '<meta name="author" content="Ada">' | false
+        '<META charset="utf-8">'             | false
+        '<link>'                             | true
     }
 
     void 'only reuse a nested layout when it accounts for the whole output'() {
@@ -163,6 +165,41 @@ class Sitemesh3CapturedPageSpec extends Specification {
         ''                       | '<content tag="nav">links</content>' | false
         ''                       | '<parameter name="x" value="y"/>'    | false
         ''                       | '<metadata/><title-x/><contentbox/>' | true
+        '<html>'                 | '<framesets/><sitemesh-x/>'          | true
+        '<html lang="en">'       | 'text'                               | false
+        '<HTML\nlang="en">'      | 'text'                               | false
+        ''                       | '<title/>'                           | false
+        '<head/>'                | 'text'                               | false
+        ''                       | '<body/>'                            | false
+        ''                       | '<meta/>'                            | false
+        ''                       | '<sitemesh:write property="x"/>'     | false
+        ''                       | '<SiteMesh:decorate decorator="x"/>' | false
+        ''                       | '<frameset>'                         | false
+        ''                       | '<frameset/>'                        | false
+        ''                       | '<FRAMESET rows="1">'                | false
+        ''                       | 'text<'                              | true
+    }
+
+    void 'nested reuse parses #tag even when the section was captured'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.captureTitle(bufferOf('Title'))
+        nested.setHeadBuffer(bufferOf('<title>Title</title>'))
+        nested.setBodyBuffer(bufferOf('text'))
+        String output = head + title + 'Title</title></head><body class="x">text</body>'
+        nested.setRenderedContent(output)
+        parent.rememberLayout(nested)
+
+        expect:
+        parent.captureFor(output) == (reuse ? nested : null)
+
+        where:
+        head                 | title               | reuse
+        '<head>'             | '<title>'           | true
+        '<head profile="p">' | '<title>'           | false
+        '<head>'             | '<title lang="en">' | false
+        tag = head + title
     }
 
     void 'outer captures take precedence over an embedded layout'() {

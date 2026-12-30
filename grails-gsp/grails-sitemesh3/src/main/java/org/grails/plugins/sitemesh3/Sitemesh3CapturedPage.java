@@ -21,8 +21,10 @@ package org.grails.plugins.sitemesh3;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.CharBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.sitemesh.content.Content;
@@ -55,10 +57,14 @@ public class Sitemesh3CapturedPage implements Content {
     private CharSequence titleContent;
     private StreamCharBuffer pageBuffer;
     private CharSequence renderedContent;
-    private int capturedMetaTags;
+    private boolean parseOnReuse;
 
+    // The open tag of each captured <meta>, without its closing bracket.
+    private final List<String> capturedMetaTags = new ArrayList<>();
     private final Map<String, StreamCharBuffer> contentBuffers = new LinkedHashMap<>();
     private final Map<String, String> pageProperties = new HashMap<>();
+    // Attribute values as the markup has them, where encoding changed the original.
+    private final Map<String, String> renderedProperties = new HashMap<>();
 
     // Volatile: a captured page can be passed to an async dispatch thread
     // (Grails 7 supports @Async controller returns and Callable-returning
@@ -82,7 +88,7 @@ public class Sitemesh3CapturedPage implements Content {
         if (used) {
             return this;
         }
-        if (nestedLayout == null) {
+        if (nestedLayout == null || nestedLayout.parseOnReuse) {
             return null;
         }
         // Only whitespace introduced by the enclosing GSP may surround the
@@ -105,14 +111,30 @@ public class Sitemesh3CapturedPage implements Content {
                 return null;
             }
         }
+        nestedLayout.useRenderedProperties();
         return nestedLayout;
     }
 
-    // A tag can write markup directly, bypassing the GSP capture tags.
-    // Check for it during the existing output comparison, so SiteMesh can
-    // extract the missing properties without parsing ordinary layouts.
+    // A source page and chained decorators read the original values. Content that
+    // was written out and is decorated again has the values a parser would find.
+    private void useRenderedProperties() {
+        pageProperties.putAll(renderedProperties);
+        if (propertiesMaterialized) {
+            ContentProperty root = delegate.getExtractedProperties();
+            for (Map.Entry<String, String> entry : renderedProperties.entrySet()) {
+                setByDottedName(root, entry.getKey(), entry.getValue());
+            }
+        }
+        renderedProperties.clear();
+    }
+
+    // A tag can write markup directly, bypassing the GSP capture tags, and a
+    // captured tag can end up outside the output. Check for both during the
+    // existing output comparison, so SiteMesh can extract the missing properties
+    // without parsing ordinary layouts. Markup for which SiteMesh has a rule
+    // that the capture tags do not implement needs parsing as well.
     private boolean matchesLayout(CharSequence output, int start) {
-        int meta = capturedMetaTags;
+        int metas = 0;
         int titles = titleCaptured ? 1 : 0;
         int heads = headBuffer != null ? 1 : 0;
         int bodies = 1;
@@ -124,13 +146,18 @@ public class Sitemesh3CapturedPage implements Content {
             }
             if (c == '<' && i + 1 < length) {
                 boolean uncaptured = switch (Character.toLowerCase(renderedContent.charAt(i + 1))) {
-                    case 'm' -> isOpenTag(renderedContent, i, "<meta") && --meta < 0;
-                    case 't' -> isOpenTag(renderedContent, i, "<title") && --titles < 0;
-                    case 'h' -> isOpenTag(renderedContent, i, "<head") && --heads < 0;
-                    case 'b' -> isOpenTag(renderedContent, i, "<body") && --bodies < 0;
+                    case 'm' -> isTag(renderedContent, i, "<meta") && !isCapturedMeta(i, metas++);
+                    // The capture tags do not record attributes of these.
+                    case 't' -> isTag(renderedContent, i, "<title") && (!isBare(i, "<title") || --titles < 0);
+                    case 'h' -> isTag(renderedContent, i, "<html") && !isBare(i, "<html") ||
+                            isTag(renderedContent, i, "<head") && (!isBare(i, "<head") || --heads < 0);
+                    case 'b' -> isTag(renderedContent, i, "<body") &&
+                            (renderedContent.charAt(i + "<body".length()) == '/' || --bodies < 0);
                     // Captured content and parameters never emit their wrapper tags.
-                    case 'c' -> isOpenTag(renderedContent, i, "<content");
-                    case 'p' -> isOpenTag(renderedContent, i, "<parameter");
+                    case 'c' -> isTag(renderedContent, i, "<content");
+                    case 'p' -> isTag(renderedContent, i, "<parameter");
+                    case 'f' -> isTag(renderedContent, i, "<frameset");
+                    case 's' -> startsWithIgnoreCase(renderedContent, i, "<sitemesh:");
                     default -> false;
                 };
                 if (uncaptured) {
@@ -138,7 +165,35 @@ public class Sitemesh3CapturedPage implements Content {
                 }
             }
         }
-        return meta == 0 && titles == 0 && heads == 0 && bodies == 0;
+        return metas == capturedMetaTags.size() && titles == 0 && heads == 0 && bodies == 0;
+    }
+
+    private boolean isCapturedMeta(int start, int index) {
+        if (index >= capturedMetaTags.size()) {
+            return false;
+        }
+        String tag = capturedMetaTags.get(index);
+        int end = start + tag.length();
+        if (end >= renderedContent.length()) {
+            return false;
+        }
+        for (int i = 0; i < tag.length(); i++) {
+            if (renderedContent.charAt(start + i) != tag.charAt(i)) {
+                return false;
+            }
+        }
+        char boundary = renderedContent.charAt(end);
+        return boundary == '>' || boundary == '/';
+    }
+
+    private boolean isBare(int start, String prefix) {
+        return renderedContent.charAt(start + prefix.length()) == '>';
+    }
+
+    private static boolean isTag(CharSequence markup, int start, String prefix) {
+        int end = start + prefix.length();
+        return isOpenTag(markup, start, prefix) || end < markup.length() && markup.charAt(end) == '/' &&
+                startsWithIgnoreCase(markup, start, prefix);
     }
 
     private static boolean isOpenTag(CharSequence markup, int start, String prefix) {
@@ -147,7 +202,12 @@ public class Sitemesh3CapturedPage implements Content {
             return false;
         }
         char boundary = markup.charAt(end);
-        if (boundary != '>' && !Character.isWhitespace(boundary)) {
+        return (boundary == '>' || Character.isWhitespace(boundary)) && startsWithIgnoreCase(markup, start, prefix);
+    }
+
+    // The prefix is in lower case.
+    private static boolean startsWithIgnoreCase(CharSequence markup, int start, String prefix) {
+        if (start + prefix.length() > markup.length()) {
             return false;
         }
         for (int i = 0; i < prefix.length(); i++) {
@@ -229,50 +289,44 @@ public class Sitemesh3CapturedPage implements Content {
             return;
         }
         pageProperties.put(name, value);
+        renderedProperties.remove(name);
         markUsed();
+    }
+
+    // The original value can be null, for an attribute that is written as empty.
+    void addProperty(String name, String value, String renderedValue) {
+        addProperty(name, value);
+        if (!renderedValue.equals(value)) {
+            renderedProperties.put(name, renderedValue);
+        }
+    }
+
+    void requireParseOnReuse() {
+        parseOnReuse = true;
     }
 
     // One emitted tag can have several property aliases, none (charset),
     // or the same name as an earlier tag.
-    void recordMetaTag() {
-        capturedMetaTags++;
+    void recordMetaTag(String openTag) {
+        capturedMetaTags.add(openTag);
     }
 
+    // A parsed source has no record of which properties its head contributed: they can
+    // also come from its body or from applyLayout params. Reuse then finds the forwarded
+    // tags unrecorded and leaves them to the parser.
     public void copyHeadMetadata(Content source) {
         if (source instanceof Sitemesh3CapturedPage captured) {
-            capturedMetaTags += captured.capturedMetaTags;
+            capturedMetaTags.addAll(captured.capturedMetaTags);
             // Only forward captured tags, not overrides supplied through applyLayout params.
             for (Map.Entry<String, String> entry : captured.pageProperties.entrySet()) {
                 if (entry.getKey().startsWith("meta.")) {
                     addProperty(entry.getKey(), entry.getValue());
                 }
             }
-        } else {
-            ContentProperty root = source.getExtractedProperties();
-            // A previously parsed head has no capture count. Account for its
-            // markup here so forwarding it doesn't force another parse.
-            if (root.hasChild("head")) {
-                String head = root.getChild("head").getNonNullValue();
-                for (int i = head.indexOf('<'); i >= 0; i = head.indexOf('<', i + 1)) {
-                    if (isOpenTag(head, i, "<meta")) {
-                        capturedMetaTags++;
-                    }
+            for (Map.Entry<String, String> entry : captured.renderedProperties.entrySet()) {
+                if (entry.getKey().startsWith("meta.")) {
+                    renderedProperties.put(entry.getKey(), entry.getValue());
                 }
-            }
-            if (root.hasChild("meta")) {
-                copyMetadata(root.getChild("meta"), "meta");
-            }
-        }
-    }
-
-    private void copyMetadata(ContentProperty parent, String prefix) {
-        for (ContentProperty child : parent.getChildren()) {
-            String name = prefix + "." + child.getName();
-            if (child.hasValue()) {
-                addProperty(name, child.getValue());
-            }
-            if (child.hasChildren()) {
-                copyMetadata(child, name);
             }
         }
     }

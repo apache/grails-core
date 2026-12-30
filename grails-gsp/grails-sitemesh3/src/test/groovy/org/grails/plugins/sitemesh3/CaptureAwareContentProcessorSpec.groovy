@@ -49,12 +49,12 @@ class CaptureAwareContentProcessorSpec extends Specification {
         }
     }
 
-    void 'only the stock processor with its default rules skips plain text parsing'() {
+    void 'only the stock processor uses the default rules'() {
         expect:
-        new CaptureAwareContentProcessor().canSkipPlainTextParsing()
-        !processor.canSkipPlainTextParsing()
-        !new CaptureAwareContentProcessor(new CoreHtmlTagRuleBundle()).canSkipPlainTextParsing()
-        !new CaptureAwareContentProcessor() { }.canSkipPlainTextParsing()
+        new CaptureAwareContentProcessor().usesDefaultRules()
+        !processor.usesDefaultRules()
+        !new CaptureAwareContentProcessor(new CoreHtmlTagRuleBundle()).usesDefaultRules()
+        !new CaptureAwareContentProcessor() { }.usesDefaultRules()
     }
 
     void 'returns captured page when populated'() {
@@ -95,13 +95,32 @@ class CaptureAwareContentProcessorSpec extends Specification {
         String output = '\n<body>body</body>\n'
 
         when:
-        Content content = processor.build(CharBuffer.wrap(output), context)
+        Content content = new CaptureAwareContentProcessor().build(CharBuffer.wrap(output), context)
 
         then:
-        0 * fallback._
+        content.is(nested)
         content.data.value == output
         content.extractedProperties.getChild('body').value == 'body'
         content.extractedProperties.getChild('page').getChild('nav').value == 'links'
+    }
+
+    void 'a custom processor parses a view consisting of an applied layout'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('body'))
+        nested.setRenderedContent('<body>body</body>')
+        parent.rememberLayout(nested)
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, parent)
+        CharBuffer output = CharBuffer.wrap('<body>body</body>')
+        Content custom = new InMemoryContent()
+
+        when:
+        Content content = processor.build(output, context)
+
+        then:
+        1 * fallback.build(output, context) >> custom
+        content.is(custom)
     }
 
     void 'a layout with surrounding markup is parsed as a whole'() {
@@ -115,10 +134,11 @@ class CaptureAwareContentProcessorSpec extends Specification {
         CharBuffer output = CharBuffer.wrap('<div><body>body</body></div>')
 
         when:
-        processor.build(output, context)
+        Content content = new CaptureAwareContentProcessor().build(output, context)
 
         then:
-        1 * fallback.build(output, context) >> new InMemoryContent()
+        content instanceof InMemoryContent
+        content.extractedProperties.getChild('body').value == 'body'
     }
 
     void 'falls back when captured page is present but unused'() {

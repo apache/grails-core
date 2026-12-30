@@ -62,15 +62,20 @@ public class CaptureAwareContentProcessor implements ContentProcessor {
         this(new TagBasedContentProcessor(bundles));
     }
 
-    /** A custom processor or rule bundle may extract properties even from plain text. */
-    public boolean canSkipPlainTextParsing() {
+    /**
+     * Whether parsing applies only the default rules. A custom processor or rule bundle may
+     * extract properties even from plain text, or from the output of a nested layout, so
+     * neither may skip it.
+     */
+    public boolean usesDefaultRules() {
         return defaultFallback && getClass() == CaptureAwareContentProcessor.class;
     }
 
     @Override
     public Content build(CharBuffer data, SiteMeshContext context) throws IOException {
         Sitemesh3CapturedPage page = findCapturedPage(context);
-        Sitemesh3CapturedPage captured = page != null ? page.captureFor(data) : null;
+        boolean reusable = page != null && (page.isUsed() || usesDefaultRules());
+        Sitemesh3CapturedPage captured = reusable ? page.captureFor(data) : null;
         if (captured == null) {
             return fallback.build(data, context);
         }
