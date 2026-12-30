@@ -35,8 +35,11 @@ import groovy.lang.MetaClass;
 import groovy.lang.MetaClassImpl;
 import groovy.lang.MetaClassRegistry;
 import groovy.lang.MetaMethod;
+import groovy.lang.MetaProperty;
+import org.codehaus.groovy.reflection.CachedField;
 import org.codehaus.groovy.reflection.ClassInfo;
 import org.codehaus.groovy.runtime.metaclass.MetaClassRegistryImpl;
+import org.codehaus.groovy.runtime.metaclass.MethodMetaProperty;
 import org.codehaus.groovy.util.FastArray;
 
 /**
@@ -85,34 +88,13 @@ final class MissingProperties {
     };
 
     /**
-     * Whether the type comes with a BeanInfo, which can name properties after any method. Looked up where the
-     * {@link Introspector} does, which a MetaClass takes its properties from.
+     * Whether the type comes with a BeanInfo, which can name properties after any method, as far as its own class
+     * loader can tell. The context class loader differs between threads and over time, so it is never part of this.
      */
     private static final ClassValue<Boolean> EXPLICIT_BEAN_INFO = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
-            if (BeanInfo.class.isAssignableFrom(type)) {
-                return true;
-            }
-            String name = type.getName() + "BeanInfo";
-            if (name.startsWith("java.")) {
-                return false;
-            }
-            ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
-            return isBeanInfo(name, type.getClassLoader()) ||
-                    (contextLoader != type.getClassLoader() && isBeanInfo(name, contextLoader));
-        }
-
-        private boolean isBeanInfo(String name, ClassLoader loader) {
-            try {
-                return BeanInfo.class.isAssignableFrom(Class.forName(name, false, loader));
-            }
-            catch (ClassNotFoundException e) {
-                return false;
-            }
-            catch (LinkageError e) {
-                return true;
-            }
+            return BeanInfo.class.isAssignableFrom(type) || isBeanInfoVisible(type, type.getClassLoader());
         }
     };
 
@@ -134,8 +116,13 @@ final class MissingProperties {
                 return false;
             }
         }
+        ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
+        if (contextLoader == null) {
+            // What the Introspector falls back to
+            contextLoader = ClassLoader.getSystemClassLoader();
+        }
         for (ClassInfo info : ClassInfo.getClassInfo(clazz).getCachedClass().getHierarchy()) {
-            if (!isStock(info) || EXPLICIT_BEAN_INFO.get(info.getTheClass())) {
+            if (!isStock(info) || hasExplicitBeanInfo(info.getTheClass(), contextLoader)) {
                 return false;
             }
         }
@@ -209,6 +196,60 @@ final class MissingProperties {
                 (metaClass.getClass() == ExpandoMetaClass.class && !((ExpandoMetaClass) metaClass).isModified());
     }
 
+    // Looks where the Introspector does, which a MetaClass takes its properties from
+    private static boolean hasExplicitBeanInfo(Class<?> type, ClassLoader contextLoader) {
+        return EXPLICIT_BEAN_INFO.get(type) ||
+                (contextLoader != type.getClassLoader() && isBeanInfoVisible(type, contextLoader));
+    }
+
+    private static boolean isBeanInfoVisible(Class<?> type, ClassLoader loader) {
+        String typeName = type.getName();
+        if (typeName.startsWith("java.")) {
+            return false;
+        }
+        try {
+            return BeanInfo.class.isAssignableFrom(Class.forName(typeName + "BeanInfo", false, loader));
+        }
+        catch (ClassNotFoundException e) {
+            return false;
+        }
+        catch (LinkageError e) {
+            return true;
+        }
+    }
+
+    /**
+     * An existing MetaClass keeps the properties of a BeanInfo that was visible when it was created, even if the
+     * search path of the {@link Introspector} or the context class loader has changed since. Only what the MetaClass
+     * holds itself is looked at: {@link MetaClass#getMetaProperty(String)} would answer a miss by creating the
+     * MetaClass of every supertype.
+     *
+     * @return whether the type has a MetaClass that may know the property
+     */
+    private static boolean isKnownToMetaClass(ClassInfo info, String name, boolean onlyStatic) {
+        MetaClass existing = info.getMetaClassForClass();
+        if (existing == null) {
+            return false;
+        }
+        if (!(existing instanceof MetaClassImpl metaClass)) {
+            return true;
+        }
+        Class<?> type = info.getTheClass();
+        // With the class as the receiver, this finds static properties only, and wraps the getter of a bean property
+        MetaProperty property = metaClass.getEffectiveGetMetaProperty(type, type, name, false);
+        if (property instanceof CachedField || property instanceof MethodMetaProperty.GetBeanMethodMetaProperty) {
+            return true;
+        }
+        if (!onlyStatic) {
+            for (MetaProperty candidate : metaClass.getProperties()) {
+                if (name.equals(candidate.getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean isMissing(Class<?> clazz, String name, boolean onlyStatic) {
         if (name == null || name.isEmpty() || clazz.isArray() ||
                 !(GroovySystem.getMetaClassRegistry() instanceof MetaClassRegistryImpl registry)) {
@@ -217,7 +258,7 @@ final class MissingProperties {
         String[] accessors = accessorNames(name);
         for (ClassInfo info : ClassInfo.getClassInfo(clazz).getCachedClass().getHierarchy()) {
             DeclaredNames declared = DECLARED_NAMES.get(info.getTheClass());
-            if (declared == null || declared.mayDeclare(name, accessors, onlyStatic)) {
+            if (declared == null || declared.mayDeclare(name, accessors, onlyStatic) || isKnownToMetaClass(info, name, onlyStatic)) {
                 return false;
             }
         }

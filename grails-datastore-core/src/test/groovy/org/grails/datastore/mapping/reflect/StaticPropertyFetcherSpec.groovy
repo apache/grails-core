@@ -408,28 +408,10 @@ class StaticPropertyFetcherSpec extends Specification {
     void 'a BeanInfo is also found on the search path of the Introspector'() {
         given:
         def searchPath = Introspector.beanInfoSearchPath
-        def loader = compileFixture('''
-            package beaninfos;
-            import java.beans.*;
-            public class Fixture extends SimpleBeanInfo {
-                public static class Bean {
-                    public static String readScope() { return "searched"; }
-                }
-                @Override public PropertyDescriptor[] getPropertyDescriptors() {
-                    try {
-                        return new PropertyDescriptor[] {new PropertyDescriptor("scope", Bean.class.getMethod("readScope"), null)};
-                    } catch (Exception e) {
-                        throw new IllegalStateException(e);
-                    }
-                }
-            }
-        ''')
+        def loader = compileBeanInfoFixture()
         // The BeanInfo of the search path is loaded by the class loader of the bean
         def bean = loader.loadClass('beaninfos.Fixture$Bean')
-        def file = Files.writeString(fixtures.resolve('Fixture$BeanBeanInfo.java'),
-                'package searched; public class Fixture$BeanBeanInfo extends beaninfos.Fixture {}')
-        assert ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none', '-cp', fixtures.toString(),
-                '-d', fixtures.toString(), file.toString()) == 0
+        compileBeanInfo('searched', fixtures)
 
         when:
         Introspector.beanInfoSearchPath = ['searched'] as String[]
@@ -441,6 +423,72 @@ class StaticPropertyFetcherSpec extends Specification {
         cleanup:
         Introspector.beanInfoSearchPath = searchPath
         loader?.close()
+    }
+
+    void 'an existing metaclass keeps the property of a BeanInfo that has left the search path of the Introspector'() {
+        given:
+        def searchPath = Introspector.beanInfoSearchPath
+        def loader = compileBeanInfoFixture()
+        def bean = loader.loadClass('beaninfos.Fixture$Bean')
+        compileBeanInfo('searched', fixtures)
+
+        when: 'the metaclass is created while the BeanInfo is on the search path'
+        Introspector.beanInfoSearchPath = ['searched'] as String[]
+        def before = ClassPropertyFetcher.getStaticPropertyValue(bean, 'scope', String)
+        def metaClass = ClassInfo.getClassInfo(bean).metaClassForClass
+        Introspector.beanInfoSearchPath = searchPath
+
+        then:
+        before == 'searched'
+        metaClass != null
+        ClassPropertyFetcher.getStaticPropertyValue(bean, 'scope', String) == 'searched'
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(bean, 'scope', String) == ['searched']
+        ClassPropertyFetcher.getPropertyType(bean, 'scope') == String
+        ClassPropertyFetcher.getPropertyType(bean, 'level') == Integer
+        ClassPropertyFetcher.forClass(bean).getStaticPropertyValue('scope', String) == 'searched'
+        ClassPropertyFetcher.getStaticPropertyValue(bean, 'missing', String) == null
+        ClassPropertyFetcher.getPropertyType(bean, 'missing') == null
+        ClassInfo.getClassInfo(bean).metaClassForClass.is(metaClass)
+
+        cleanup:
+        Introspector.beanInfoSearchPath = searchPath
+        loader?.close()
+    }
+
+    void 'a BeanInfo of the #owner that only a later context class loader sees is found'() {
+        given:
+        def thread = Thread.currentThread()
+        def contextLoader = thread.contextClassLoader
+        def loader = compileBeanInfoFixture()
+        def type = loader.loadClass(typeName)
+        def beanInfos = Files.createDirectory(fixtures.resolve('visible-to-context-only'))
+        compileBeanInfo('beaninfos', beanInfos)
+        def customLoader = new URLClassLoader([beanInfos.toUri().toURL()] as URL[], loader)
+
+        when: 'the lookup is warm, without a BeanInfo in sight'
+        def before = ClassPropertyFetcher.getStaticPropertyValue(type, 'scope', String)
+        def untouched = ClassInfo.getClassInfo(type).metaClassForClass == null
+
+        then:
+        before == null
+        untouched
+
+        when:
+        thread.contextClassLoader = customLoader
+
+        then:
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'scope', String) == 'searched'
+        ClassPropertyFetcher.getPropertyType(type, 'scope') == String
+
+        cleanup:
+        thread.contextClassLoader = contextLoader
+        customLoader?.close()
+        loader?.close()
+
+        where:
+        owner        | typeName
+        'class'      | 'beaninfos.Fixture$Bean'
+        'superclass' | 'beaninfos.Fixture$Child'
     }
 
     void 'a #failure.simpleName that a static getter #declares reaches the caller as it does from a metaclass'() {
@@ -492,6 +540,38 @@ class StaticPropertyFetcherSpec extends Specification {
         def file = Files.writeString(fixtures.resolve('Fixture.java'), source)
         assert ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none', '-d', fixtures.toString(), file.toString()) == 0
         new URLClassLoader([fixtures.toUri().toURL()] as URL[], getClass().classLoader)
+    }
+
+    // A bean, and the BeanInfo that a class named after the bean has yet to extend to be found
+    private URLClassLoader compileBeanInfoFixture() {
+        compileFixture('''
+            package beaninfos;
+            import java.beans.*;
+            public class Fixture extends SimpleBeanInfo {
+                public static class Bean {
+                    public static String readScope() { return "searched"; }
+                    public Integer readLevel() { return 1; }
+                }
+                public static class Child extends Bean {}
+                @Override public PropertyDescriptor[] getPropertyDescriptors() {
+                    try {
+                        return new PropertyDescriptor[] {
+                            new PropertyDescriptor("scope", Bean.class.getMethod("readScope"), null),
+                            new PropertyDescriptor("level", Bean.class.getMethod("readLevel"), null)
+                        };
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+        ''')
+    }
+
+    private void compileBeanInfo(String packageName, Path target) {
+        def file = Files.writeString(fixtures.resolve('Fixture$BeanBeanInfo.java'),
+                "package $packageName; public class Fixture\$BeanBeanInfo extends beaninfos.Fixture {}")
+        assert ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none', '-cp', fixtures.toString(),
+                '-d', target.toString(), file.toString()) == 0
     }
 
     static class Described {
