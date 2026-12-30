@@ -85,10 +85,11 @@ features: []
         config.reloading.name() == expectedEnum
 
         where:
-        reloadingValue | expectedEnum
-        "devtools"     | "DEVTOOLS"
-        "jrebel"       | "JREBEL"
-        "none"         | "NONE"
+        reloadingValue   | expectedEnum
+        "devtools"       | "DEVTOOLS"
+        "jrebel"         | "JREBEL"
+        "triumph_reload" | "TRIUMPH_RELOAD"
+        "none"           | "NONE"
     }
 
     void "test backwards compatibility with grails-cli.yml filename"() {
