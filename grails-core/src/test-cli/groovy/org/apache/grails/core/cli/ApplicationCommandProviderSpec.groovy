@@ -423,8 +423,8 @@ class ApplicationCommandProviderSpec extends Specification {
         when:
         ApplicationContextCommandRegistry registry = new ApplicationContextCommandRegistry()
 
-        then:
-        registry.missingCommandHint == "file:${plugin.absolutePath}/META-INF/grails.factories has commands of Grails 7, which Grails 10 does not run: " +
+        then: 'the URL as the JDK keeps it, which on Windows has the separators of the path as slashes'
+        registry.missingCommandHint == "file:${plugin.absolutePath.replace('\\', '/')}/META-INF/grails.factories has commands of Grails 7, which Grails 10 does not run: " +
                 'use a version of the plugin for Grails 10'
         !((TrackingFactoryClassLoader) factoryClassLoader).legacyCommandClassLoaded
     }
