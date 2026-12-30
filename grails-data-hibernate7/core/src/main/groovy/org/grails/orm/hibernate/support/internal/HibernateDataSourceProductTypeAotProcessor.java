@@ -18,7 +18,6 @@
  */
 package org.grails.orm.hibernate.support.internal;
 
-import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -29,12 +28,10 @@ import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.aot.generate.GeneratedMethod;
-import org.springframework.asm.Type;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.HierarchicalBeanFactory;
-import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotContribution;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationCode;
@@ -57,7 +54,6 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.EnvironmentCapable;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.core.io.ResourceLoader;
-import org.springframework.core.type.MethodMetadata;
 
 import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean;
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory;
@@ -258,7 +254,6 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
     private static boolean usesStandardDataSourceFactory(
             BeanDefinitionRegistry registry,
             boolean allowAotInstanceSupplier) {
-        ClassLoader classLoader = resolveClassLoader(registry);
         Object candidate = registry instanceof ConfigurableApplicationContext applicationContext ?
                 applicationContext.getBeanFactory() :
                 registry;
@@ -277,7 +272,7 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
                     definitionRegistry.containsBeanDefinition(factoryBeanName)) {
                 BeanDefinition definition = definitionRegistry.getBeanDefinition(factoryBeanName);
                 return isGuaranteedStandardDataSourceFactoryDefinition(
-                        candidate, definitionRegistry, factoryBeanName, definition, classLoader, allowAotInstanceSupplier);
+                        candidate, factoryBeanName, definition, allowAotInstanceSupplier);
             }
             candidate = candidate instanceof HierarchicalBeanFactory hierarchical ?
                     hierarchical.getParentBeanFactory() :
@@ -288,13 +283,10 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
 
     private static boolean isGuaranteedStandardDataSourceFactoryDefinition(
             Object candidate,
-            BeanDefinitionRegistry definitionRegistry,
             String factoryBeanName,
             BeanDefinition definition,
-            @Nullable ClassLoader classLoader,
             boolean allowAotInstanceSupplier) {
-        String declaredClassName = resolveFactoryBeanClassName(candidate, factoryBeanName, definition);
-        if (!isStandardDataSourceFactoryClass(declaredClassName)) {
+        if (definition.getFactoryMethodName() != null) {
             return false;
         }
         if (!allowAotInstanceSupplier &&
@@ -302,126 +294,24 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
                 abstractBeanDefinition.getInstanceSupplier() != null) {
             return false;
         }
-        String factoryMethodName = definition.getFactoryMethodName();
-        if (factoryMethodName == null) {
-            return true;
-        }
-        String ownerBeanName = definition.getFactoryBeanName();
-        String declaringClassName = ownerBeanName != null ?
-                resolveBeanClassName(candidate, definitionRegistry, ownerBeanName) :
-                null;
-        String exactMethodDescriptor = null;
-        if (definition instanceof RootBeanDefinition root && root.getResolvedFactoryMethod() != null) {
-            Method resolvedMethod = root.getResolvedFactoryMethod();
-            if (declaringClassName == null) {
-                declaringClassName = resolvedMethod.getDeclaringClass().getName();
-            }
-            exactMethodDescriptor = Type.getMethodDescriptor(resolvedMethod);
-        }
-        if (declaringClassName == null && definition instanceof AnnotatedBeanDefinition annotated) {
-            MethodMetadata metadata = annotated.getFactoryMethodMetadata();
-            if (metadata != null) {
-                declaringClassName = metadata.getDeclaringClassName();
-            }
-        }
-        if (declaringClassName == null) {
-            declaringClassName = definition.getBeanClassName();
-        }
-        if (declaringClassName == null) {
-            return false;
-        }
-        return StandardDataSourceFactoryMethodVerifier.returnsGuaranteedStandardFactory(
-                classLoader,
-                declaringClassName,
-                factoryMethodName,
-                exactMethodDescriptor,
-                declaredClassName);
-    }
-
-    @Nullable
-    private static String resolveBeanClassName(
-            Object candidate,
-            BeanDefinitionRegistry definitionRegistry,
-            String beanName) {
-        String canonicalName = resolveCanonicalBeanName(candidate, beanName);
-        if (canonicalName == null) {
-            return null;
-        }
-        if (candidate instanceof SingletonBeanRegistry singletonRegistry &&
-                singletonRegistry.containsSingleton(canonicalName)) {
-            Object singleton = singletonRegistry.getSingleton(canonicalName);
-            if (singleton != null) {
-                return singleton.getClass().getName();
-            }
-        }
-        if (definitionRegistry.containsBeanDefinition(canonicalName)) {
-            BeanDefinition ownerDefinition = definitionRegistry.getBeanDefinition(canonicalName);
-            if (ownerDefinition.getBeanClassName() != null) {
-                return ownerDefinition.getBeanClassName();
-            }
-            Class<?> resolved = ownerDefinition.getResolvableType().resolve();
-            if (resolved != null) {
-                return resolved.getName();
-            }
-        }
-        if (candidate instanceof BeanFactory beanFactory) {
-            try {
-                Class<?> type = beanFactory.getType(canonicalName, false);
-                if (type != null) {
-                    return type.getName();
-                }
-            } catch (RuntimeException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    @Nullable
-    private static String resolveFactoryBeanClassName(
-            Object candidate,
-            String factoryBeanName,
-            BeanDefinition definition) {
-        if (definition.getFactoryMethodName() == null) {
-            if (definition.getBeanClassName() != null) {
-                return definition.getBeanClassName();
-            }
+        String className = definition.getBeanClassName();
+        if (className == null) {
             Class<?> resolved = definition.getResolvableType().resolve();
             if (resolved != null) {
-                return resolved.getName();
-            }
-        } else {
-            if (definition instanceof AnnotatedBeanDefinition annotated) {
-                MethodMetadata metadata = annotated.getFactoryMethodMetadata();
-                if (metadata != null && metadata.getReturnTypeName() != null) {
-                    return metadata.getReturnTypeName();
-                }
-            }
-            if (definition instanceof RootBeanDefinition root) {
-                Class<?> targetType = root.getTargetType();
-                if (targetType != null) {
-                    return targetType.getName();
-                }
-                if (root.getResolvedFactoryMethod() != null) {
-                    return root.getResolvedFactoryMethod().getReturnType().getName();
-                }
-            }
-            Class<?> resolved = definition.getResolvableType().resolve();
-            if (resolved != null) {
-                return resolved.getName();
+                className = resolved.getName();
             }
         }
-        if (candidate instanceof BeanFactory beanFactory) {
+        if (className == null && candidate instanceof BeanFactory beanFactory) {
             try {
                 Class<?> predicted = beanFactory.getType(factoryBeanName, false);
                 if (predicted != null) {
-                    return predicted.getName();
+                    className = predicted.getName();
                 }
             } catch (RuntimeException ignored) {
-                return null;
+                return false;
             }
         }
-        return null;
+        return isStandardDataSourceFactoryClass(className);
     }
 
     private static boolean isStandardDataSourceFactoryClass(@Nullable String className) {

@@ -50,10 +50,11 @@ import org.grails.orm.hibernate.support.internal.HibernateDataSourceProductTypeA
  * <p>Additional connections always expose {@link SessionFactoryImplementor} and
  * {@link GrailsHibernateTransactionManager}. For registrar-created {@link DataSource} beans, the
  * declared product type is derived from the effective {@code DataSourceConnectionSourceFactory}
- * proxy and builder settings (including flattened {@code dataSources.dataSource.*} properties and
- * unproxied pool or non-pooled implementations) when the standard factory is in use, and falls
- * back to {@link DataSource} otherwise. Ahead-of-time generated contexts recompute these product
- * types against the runtime environment before eager dependency resolution.</p>
+ * proxy and builder settings when the framework-owned or direct standard factory is in use, and
+ * falls back conservatively to {@link DataSource} for user {@code @Bean} factory methods,
+ * custom suppliers, and custom factory subclasses unless explicitly overridden. Ahead-of-time
+ * generated contexts recompute these product types against the runtime environment before eager
+ * dependency resolution.</p>
  *
  * @author Graeme Rocher
  * @since 6.0.6
