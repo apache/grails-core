@@ -1105,6 +1105,16 @@ With GORM for Hibernate 5, `id generator: 'assigned', length: 20` in `MappingBui
 - A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, throw an `InvalidDataAccessResourceUsageException` that names the form, and so do `inList` and `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does, and so does a comparison against a subquery, also under `not`: `where { age != max(age) }` leaves out a row with no `age`, where the literal `where { age != 40 }` lists it. A subquery over a sum compares with the sum MongoDB returns, `0` when no row has a value. A subquery runs on the connection of its own criteria, so for a query on another connection build the subquery with `withConnection`.
 - `deleteAll()` and `updateAll()` of such a query run the subquery too, so they select the rows a `list()` of the same query finds. `where { age != max(age) }.deleteAll()` deleted every row.
 
+## `unique` constraint and a save that names a connection
+
+For a domain class mapped to several data sources, a `save()` that names a connection (`book.second.save()`, `Book.second.save(book)`, `Book.second.insert(book)`) checked the `unique` constraint against the default data source, whichever connection it named. As of 7.0.19 the check runs on the connection the save names, and on the default connection for a save that names none.
+
+- A value that existed only on the default data source is no longer reported as a duplicate while saving to the second, and one that existed only on the second is now found, where the save used to fail at the unique index or, with MongoDB, store a second copy.
+- Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so their check does too.
+- Search for code that relied on one value being unique across every data source and enforce that yourself, for example with a check in a service that queries each connection.
+- An instance is validated again when Hibernate flushes it, on the connection of the session that flushes it: also one saved without a flush, a change never passed to `save()`, and a subclass or child saved through a cascade. A rename on the second connection to a value that exists only on the default connection is persisted with or without `flush: true`, and a duplicate on the second connection is refused at the flush.
+- A `MultiTenant` class is checked for the current tenant, as before, and `SCHEMA` multi-tenancy is unchanged.
+
 ## GORM for Hibernate 5: a tenant schema that cannot map an association fails with a message that names it
 
 With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate cannot build because an association of a `MultiTenant` entity refers to an entity that the schema does not map fails, as of 7.0.19, with a message that names the schema: `Multi-tenancy mode SCHEMA could not map the tenant schema [t1]: An association from the table ... refers to an unmapped class: ...`, followed by the ways out. Before, the message named the table and the class only. It happens at startup for a schema that the `AllTenantsResolver` returns and from `addTenantForSchema` for a schema added later.
@@ -1122,6 +1132,12 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 - Where validation never reached the value, the application ran and now fails to start: a to-one that was null at every validation, an entity never validated or validated with `deepValidate: false`, and the `id` or a property that is not an association in a `mapping` block. `MappingBuilder.define` still reads the `id` entry without checking it.
 - A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
 - Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
+
+## Spring Security REST: unknown tokens
+
+- With Redis or Grails cache, check clients and tests that expect 200 from logout (`/api/logout` by default) for an unknown, expired or already removed token. Logout now returns 404, as documented and as it already does with GORM and memcached. Treat 404 from logout as already logged out.
+- Search for direct calls to `removeToken` and handle `TokenNotFoundException` when the token may be missing. To keep returning 200, provide a `tokenStorageService` bean that catches this exception when delegating `removeToken`. There is no compatibility setting.
+- With memcached, update tests for tokens longer than 250 bytes: instead of 500, expect 404 on logout and 401 by default on validation. With bearer tokens disabled, check `grails.plugin.springsecurity.rest.login.failureStatusCode` for the validation status. An empty or absent token still gives 400 on logout.
 
 ## Spring Security Core: a request without a certificate reaches the login form with X.509
 
@@ -1177,6 +1193,11 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - The success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication` behaves as it did, with or without `super`.
 - Search for a custom `authenticationSuccessHandler` that relied on a remember-me login of a non-GET or Ajax request: it is not called for such a request now. Override `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, for logic that such a login needs.
 
+## Negated conditions on an embedded value in MongoDB
+
+- A negated condition on an embedded value (`address { ne('city', x) }`, `not { address { eq('city', x) } }`, `where { address.city != x }`) also matches an owner with no embedded value on MongoDB (issue #17187). This is unchanged by default.
+- `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
+- With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
 # After the Upgrade
 

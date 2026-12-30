@@ -1707,7 +1707,20 @@ As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifi
 
 `Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
 
-A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is not run, and behaves as before. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
+A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is run too. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
+
+==== A `unique` Constraint Checks the Connection a Save Names
+
+For a domain class mapped to several data sources, a `save()` that names a connection, such as `book.second.save()`, `Book.second.save(book)` or `Book.second.insert(book)`, checked the `unique` constraint against the *default* data source, whichever connection it named.
+
+* A value that existed only on the default data source was reported as a duplicate while saving to the second, and one that existed only on the second was not found, so the save failed at the unique index with a `DuplicateKeyException` (or, with MongoDB, stored a second copy).
+
+The check now runs on the connection the save names, and on the default connection for a save that names none. Unqualified calls inside a connection block, such as `Book.second.withTransaction { }`, still go to the default connection on 7.0.x, so the check does too. If you relied on one value being unique across every data source, enforce that yourself, for example with a check in a service that queries each connection.
+
+As of Grails 7.0.19 the check runs when the save runs, and again when Hibernate flushes the instance, on the connection of the session that flushes it. This holds for an instance saved without a flush, for a change that is never passed to `save()`, and for a subclass or a child saved through a cascade. A rename on the second connection to a value that exists only on the default connection is therefore persisted with or without `flush: true`, and a duplicate on the second connection is refused at the flush.
+
+* A `MultiTenant` class is checked for the current tenant, as before. With `SCHEMA` multi-tenancy the check of a class that is not `MultiTenant` and is flushed by the session of a tenant schema is unchanged too.
+* There is no setting to restore the earlier check.
 
 ==== With SCHEMA multi-tenancy, a tenant schema that cannot map an association fails with a message that names the schema
 
@@ -1726,6 +1739,21 @@ Before, such a value was not checked when the mapping was read:
 * A GString that names no mode was ignored in `MappingBuilder.define` and in the `mapping` block of the other GORM datastores, such as MongoDB, and is refused now. In a Hibernate `mapping` block it was stored like a String.
 
 Name one of the four modes, or remove the option to get the default. A value that names a mode is read as before, however it is written.
+
+==== Unknown tokens in Spring Security REST
+
+*Redis and Grails cache.* The logout endpoint (`/api/logout` by default) now returns 404 instead of 200 for a token
+that was never issued, has expired or was already removed. A stored token still returns 200 on logout.
+`TokenStorageService.removeToken` now throws `TokenNotFoundException` for a missing token with these backends.
+There is no compatibility setting: the plugin guide specifies 404, and GORM and memcached already return it.
+
+Clients that only need to know the token is no longer valid should treat 404 from logout as success.
+If clients require 200, provide a `tokenStorageService` bean that delegates to the storage service and catches
+`TokenNotFoundException` in `removeToken`. Direct callers of `removeToken` should handle the exception too.
+
+*Memcached.* A token longer than 250 bytes now counts as missing. Instead of 500, logout returns 404 and validation
+returns 401 by default. With bearer tokens disabled, `grails.plugin.springsecurity.rest.login.failureStatusCode`
+sets the validation failure status. Logout still returns 400 for an empty or absent token.
 
 ==== A Request Without a Certificate Reaches the Login Form With X.509 (Spring Security Core)
 
@@ -1879,6 +1907,25 @@ Now only a GET that is not an Ajax call and not the request for the login form i
 The filter skips the request cache for a request with another method, an Ajax call and a request for the login form. A GET page request is still saved, also when a subclass or a bean of the application's own sets no success handler and the request goes on down the chain. A request that changes data and carries only the remember-me cookie now can run its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
 
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
+
+==== Negated conditions on an embedded value in MongoDB
+
+A negated condition on a property of an embedded value, such as `address { ne('city', 'Paris') }`, `not { address { eq('city', 'Paris') } }` or `where { address.city != 'Paris' }`, also matches an owner that has no embedded value on MongoDB, because `$ne`, `$nin`, `$not` and `$nor` match a missing field (issue https://github.com/apache/grails-core/issues/17187[#17187]). Hibernate does not return such an owner. As of 7.0.19 an application can turn that off:
+
+[source,yaml]
+----
+grails:
+    mongodb:
+        requireEmbeddedValueForNegation: true
+----
+
+The setting is `false` by default in Grails 7 and 8, so these queries return what they returned before. Grails 9 turns it on by default and Grails 10 removes it. With `true`, the query requires the embedded value, in the `or` branch that holds the negation and not in the whole query. An owner whose embedded value exists but has the property unset, `address` with no `city`, still matches, as MongoDB treats a plain property that is missing or null. `deleteAll()` and `updateAll()` select the same rows as `list()`. To keep the owners without an embedded value in one query with the setting on, ask for them: `or { isNull('address'); address { ne('city', 'Paris') } }`. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+Three changes need no setting:
+
+* A `not` or an `or` inside an embedded block, `address { not { eq('city', 'Paris') } }`, matched no owner; it now returns the owners that satisfy it.
+* A subquery inside an association block is run.
+* A comparison of two properties inside an embedded block, such as `address { eqProperty('city', 'zip') }`, matched no owner, even where the two are equal. It now throws an `UnsupportedOperationException`.
 
 ==== A formula property of a joined or union subclass
 
