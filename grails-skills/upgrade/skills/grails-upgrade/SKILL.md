@@ -1058,6 +1058,21 @@ A formula property of a joined or union subclass was mapped to a column of its t
 - An association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object, a formula property of an embedded joined or union subclass, and a property that a unique group or a natural id names, keep their column as before.
 - Where the application embeds such a subclass, a new object of the subclass itself still needs a value for the property, or `nullable: true`.
 
+## GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
+
+`merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
+
+An instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole have all of their properties written.
+
+Search the application for `merge` calls with arguments, and check these:
+
+- A call that only attaches an instance again, such as one kept in the HTTP session. If the instance was changed before, the changes are now written. Call `discard()` on it, or load it again, to keep the row as it is.
+- A call on a new instance with the id of a stored row. Where the class has `version false`, the row is now overwritten. With a version, the call is refused as before, unless the insert of that row is still pending in the session: then the newer values are written.
+- Changes of associated instances, such as the children of a detached parent, are still not written. `save(flush: true)` of the parent writes them.
+- An instance that the session already manages is returned as it is.
+
+GORM for Hibernate 5 only. No setting restores the old result.
+
 ## A detached MongoDB instance with an assigned id is updated
 
 - With `id generator: 'assigned'`, `save()` and `merge()` of an instance that the session does not hold now update it when it has a `version` and its row is stored. Both used to insert it and fail with a duplicate key error. An entity with `version false` or an unacknowledged write concern behaves as before.
