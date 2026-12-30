@@ -39,7 +39,8 @@ class ReadOperationSpec extends GrailsDataTckSpec<GrailsDataHibernate7TckManager
 
         expect:
         TestEntity.count() == 1
-        TestEntity.read(te.id) != null
+        TestEntity.read(te.id).is(te)
+        !manager.hibernateSession.isReadOnly(te)
         TestEntity.exists(te.id)
         !TestEntity.exists(10)
     }
