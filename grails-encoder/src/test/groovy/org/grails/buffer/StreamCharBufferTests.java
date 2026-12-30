@@ -37,6 +37,7 @@ import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
 import org.grails.encoder.EncodedAppenderWriter;
 import org.grails.encoder.Encoder;
+import org.grails.encoder.EncodesToWriterAdapter;
 import org.grails.encoder.EncodingStateRegistry;
 import org.grails.encoder.StreamingEncoder;
 import org.grails.encoder.impl.HTMLEncoder;
@@ -626,6 +627,61 @@ public class StreamCharBufferTests {
         body.getWriter().write("&");
         body.getWriter().flush();
         assertEquals("&lt;a&gt;&amp;", page.toString());
+    }
+
+    @Test
+    public void encodingToWriterKeepsEncodingStatesOfPartiallyReadSubBuffer() throws IOException {
+        StreamCharBuffer page = new StreamCharBuffer();
+        appendTo(page).append(mixedEncodingBuffer("ab")).append('>');
+        Reader reader = page.getReader(true);
+
+        assertEquals('a', reader.read());
+        assertRemaining("b&lt;<i>&amp;>", page);
+        assertEquals("b&lt;&lt;i&gt;&amp;&gt;", encodeToWriter(page));
+
+        // continues in the middle of the encoded part
+        assertEquals(2, reader.skip(2));
+        assertRemaining("lt;<i>&amp;>", page);
+        assertEquals("lt;&lt;i&gt;&amp;&gt;", encodeToWriter(page));
+
+        // only the last encoded part of the sub-buffer remains
+        assertEquals(6, reader.skip(6));
+        assertRemaining("&amp;>", page);
+        assertEquals("&amp;&gt;", encodeToWriter(page));
+    }
+
+    @Test
+    public void encodingToWriterKeepsEncodingStatesOfSnapshots() throws IOException {
+        StreamCharBuffer source = mixedEncodingBuffer("ab");
+        assertEquals("ab&lt;&lt;i&gt;&amp;", encodeToWriter(source));
+        assertEquals("ab&lt;&lt;i&gt;&amp;", encodeToWriter(source.clone()));
+
+        // a buffer appended to itself is detached and large snapshots are linked instead of copied
+        for (int length : new int[] {1, 2000}) {
+            String prefix = "x".repeat(length);
+            StreamCharBuffer page = mixedEncodingBuffer(prefix);
+            appendTo(page).append(page);
+            String expected = prefix + "&lt;&lt;i&gt;&amp;";
+            assertEquals(expected + expected, encodeToWriter(page));
+        }
+    }
+
+    /**
+     * @return a buffer with the content prefix + "&amp;lt;&lt;i&gt;&amp;amp;", where the entities have been HTML encoded already
+     */
+    private static StreamCharBuffer mixedEncodingBuffer(String prefix) throws IOException {
+        StreamCharBuffer buffer = subChunkBuffer(prefix);
+        Writer htmlWriter = buffer.getWriterForEncoder(new HTMLEncoder(), null);
+        htmlWriter.write("<");
+        buffer.getWriter().write("<i>");
+        htmlWriter.write("&");
+        return buffer;
+    }
+
+    private static String encodeToWriter(StreamCharBuffer buffer) throws IOException {
+        StringWriter writer = new StringWriter();
+        buffer.encodeTo(writer, new EncodesToWriterAdapter(new HTMLEncoder()));
+        return writer.toString();
     }
 
     private static Writer streamingEncoderWriter(StreamCharBuffer buffer) {

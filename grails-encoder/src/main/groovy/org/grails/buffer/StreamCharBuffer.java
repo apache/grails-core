@@ -2002,6 +2002,21 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             }
         }
 
+        @Override
+        public void encodeTo(Writer writer, EncodesToWriter encoder) throws IOException {
+            if (firstPart != null) {
+                EncodingStatePart current = firstPart;
+                int offset = this.offset;
+                while (current != null) {
+                    encoder.encodeToWriter(buffer, offset, current.len, writer, current.encodingState);
+                    offset += current.len;
+                    current = current.next;
+                }
+            } else {
+                super.encodeTo(writer, encoder);
+            }
+        }
+
         public MultipartStringChunk asStringChunk() {
             String str = StringCharArrayAccessor.createString(buffer);
             MultipartStringChunk chunk = new MultipartStringChunk(str);
