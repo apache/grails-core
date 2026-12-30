@@ -23,6 +23,7 @@ import java.util.List;
 
 import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCollection;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 
 import org.grails.datastore.mapping.model.MappingContext;
@@ -36,25 +37,65 @@ class RecordingMongoCodecSession extends MongoCodecSession {
     final List<MongoCollection<?>> reads = new ArrayList<>();
     final List<Boolean> bound = new ArrayList<>();
     private final String persisterCollectionOverride;
+    private final String plainPersisterCollectionOverride;
+    private final String plainSessionCollectionOverride;
+    int getCollectionCalls = 0;
 
     RecordingMongoCodecSession(MongoDatastore datastore) {
-        this(datastore, null);
+        this(datastore, null, null, null);
     }
 
     RecordingMongoCodecSession(MongoDatastore datastore, String persisterCollectionOverride) {
+        this(datastore, persisterCollectionOverride, null, null);
+    }
+
+    static RecordingMongoCodecSession withPlainPersisterCollection(MongoDatastore datastore, String collectionName) {
+        return new RecordingMongoCodecSession(datastore, null, collectionName, null);
+    }
+
+    static RecordingMongoCodecSession withPlainSessionCollection(MongoDatastore datastore, String collectionName) {
+        return new RecordingMongoCodecSession(datastore, null, null, collectionName);
+    }
+
+    private RecordingMongoCodecSession(
+            MongoDatastore datastore,
+            String persisterCollectionOverride,
+            String plainPersisterCollectionOverride,
+            String plainSessionCollectionOverride) {
         super(datastore, datastore.getMappingContext(), datastore.getApplicationEventPublisher());
         this.persisterCollectionOverride = persisterCollectionOverride;
+        this.plainPersisterCollectionOverride = plainPersisterCollectionOverride;
+        this.plainSessionCollectionOverride = plainSessionCollectionOverride;
+    }
+
+    @Override
+    public MongoCollection<Document> getCollection(PersistentEntity entity) {
+        getCollectionCalls++;
+        if (plainSessionCollectionOverride != null) {
+            return getNativeInterface().getDatabase(getDatabase(entity)).getCollection(plainSessionCollectionOverride);
+        }
+        return super.getCollection(entity);
     }
 
     @Override
     @SuppressWarnings("rawtypes")
     protected MongoCodecEntityPersister createPersister(Class cls, MappingContext mappingContext) {
-        if (persisterCollectionOverride == null) {
+        if (persisterCollectionOverride == null && plainPersisterCollectionOverride == null) {
             return super.createPersister(cls, mappingContext);
         }
         PersistentEntity entity = mappingContext.getPersistentEntity(cls.getName());
         if (entity == null) {
             return null;
+        }
+        if (plainPersisterCollectionOverride != null) {
+            return new MongoCodecEntityPersister(mappingContext, entity, this, publisher, cacheAdapterRepository) {
+                @Override
+                protected MongoCollection getMongoCollection(PersistentEntity pe) {
+                    return mongoSession.getNativeInterface()
+                            .getDatabase(mongoSession.getDatabase(pe))
+                            .getCollection(plainPersisterCollectionOverride);
+                }
+            };
         }
         return new MongoCodecEntityPersister(mappingContext, entity, this, publisher, cacheAdapterRepository) {
             @Override

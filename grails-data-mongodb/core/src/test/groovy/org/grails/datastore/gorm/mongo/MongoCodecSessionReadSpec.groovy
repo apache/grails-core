@@ -21,6 +21,7 @@ package org.grails.datastore.gorm.mongo
 import java.lang.reflect.Proxy
 
 import com.mongodb.ReadConcern
+import com.mongodb.client.MongoCollection
 import org.bson.Document
 import org.bson.types.ObjectId
 import spock.lang.AutoCleanup
@@ -34,7 +35,9 @@ import org.grails.datastore.gorm.GormStaticApi
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.Session
 import org.grails.datastore.mapping.core.SessionCallback
+import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.mongo.MongoDatastore
+import org.grails.datastore.mapping.mongo.engine.MongoCodecEntityPersister
 
 class MongoCodecSessionReadSpec extends AutoStartedMongoSpec {
 
@@ -49,7 +52,7 @@ class MongoCodecSessionReadSpec extends AutoStartedMongoSpec {
     boolean shouldInitializeDatastore() { false }
 
     void setupSpec() {
-        datastore = new MongoDatastore(['grails.mongodb.url': dbContainer.getReplicaSetUrl('codecReads')], CodecReadBook)
+        datastore = new MongoDatastore(['grails.mongodb.url': dbContainer.getReplicaSetUrl('codecReads')], CodecReadBook, CodecReadAuthor)
         datastore.start()
         key = CodecReadBook.withNewSession {
             new CodecReadBook(title: 'original').save(flush: true, failOnError: true).id
@@ -150,6 +153,79 @@ class MongoCodecSessionReadSpec extends AutoStartedMongoSpec {
         datastore.mongoClient.getDatabase(database).getCollection('alternateBooks').drop()
     }
 
+    void 'overriding persister getMongoCollection with a plain Document collection still decodes typed entities'() {
+        given:
+        String database = datastore.defaultDatabase
+        datastore.mongoClient.getDatabase(database)
+                .getCollection('plainPersisterBooks')
+                .insertOne(new Document('_id', key).append('title', 'from-plain-persister'))
+        def session = RecordingMongoCodecSession.withPlainPersisterCollection(datastore, 'plainPersisterBooks')
+
+        when:
+        CodecReadBook book = session.retrieve(CodecReadBook, key) as CodecReadBook
+
+        then:
+        book instanceof CodecReadBook
+        book.id == key
+        book.title == 'from-plain-persister'
+
+        cleanup:
+        session.disconnect()
+        datastore.mongoClient.getDatabase(database).getCollection('plainPersisterBooks').drop()
+    }
+
+    void 'overriding session getCollection with a plain Document collection decodes queries via codec without redirecting retrieve'() {
+        given:
+        String database = datastore.defaultDatabase
+        datastore.mongoClient.getDatabase(database)
+                .getCollection('overrideQueryBooks')
+                .insertOne(new Document('_id', key).append('title', 'from-session-override'))
+        def session = RecordingMongoCodecSession.withPlainSessionCollection(datastore, 'overrideQueryBooks')
+
+        when:
+        List<CodecReadBook> queried = session.createQuery(CodecReadBook).list() as List<CodecReadBook>
+        CodecReadBook single = session.createQuery(CodecReadBook).eq('title', 'from-session-override').singleResult() as CodecReadBook
+        session.clear()
+        int callsBeforeRetrieve = session.getCollectionCalls
+        CodecReadBook retrieved = session.retrieve(CodecReadBook, key) as CodecReadBook
+
+        then:
+        queried.size() == 1
+        queried[0] instanceof CodecReadBook
+        queried[0].title == 'from-session-override'
+        single instanceof CodecReadBook
+        single.title == 'from-session-override'
+        and: 'retrieve(id) uses non-overridable collection resolution matching 10.0.x'
+        retrieved instanceof CodecReadBook
+        retrieved.title == 'original'
+        callsBeforeRetrieve >= 2
+        session.getCollectionCalls == callsBeforeRetrieve
+
+        cleanup:
+        session.disconnect()
+        datastore.mongoClient.getDatabase(database).getCollection('overrideQueryBooks').drop()
+    }
+
+    void 'getMongoCollection(otherEntity) returns the document class of the requested entity'() {
+        given:
+        def session = new RecordingMongoCodecSession(datastore)
+        PersistentEntity bookEntity = datastore.mappingContext.getPersistentEntity(CodecReadBook.name)
+        PersistentEntity authorEntity = datastore.mappingContext.getPersistentEntity(CodecReadAuthor.name)
+        MongoCodecEntityPersister bookPersister = session.getPersister(CodecReadBook) as MongoCodecEntityPersister
+
+        when:
+        MongoCollection bookCollection = bookPersister.getMongoCollection(bookEntity)
+        MongoCollection authorCollection = bookPersister.getMongoCollection(authorEntity)
+
+        then:
+        bookCollection.documentClass == CodecReadBook
+        authorCollection.documentClass == CodecReadAuthor
+        authorCollection.namespace.collectionName == session.getCollectionName(authorEntity)
+
+        cleanup:
+        session.disconnect()
+    }
+
     void 'static API calls pass concrete callbacks to execute and preserve session scope and results'() {
         given:
         def api = new RecordingStaticApi(datastore)
@@ -190,4 +266,10 @@ class MongoCodecSessionReadSpec extends AutoStartedMongoSpec {
 class CodecReadBook {
     ObjectId id
     String title
+}
+
+@Entity
+class CodecReadAuthor {
+    ObjectId id
+    String name
 }

@@ -18,9 +18,12 @@
  */
 package org.grails.datastore.gorm
 
+import java.lang.reflect.UndeclaredThrowableException
+
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
+import org.codehaus.groovy.runtime.ScriptBytecodeAdapter
 
 import jakarta.persistence.FlushModeType
 import jakarta.persistence.LockModeType
@@ -86,7 +89,20 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
         @Override
         T doInSession(Session session) {
-            return callable.call(session)
+            try {
+                return callable.call(session)
+            } catch (Throwable t) {
+                Throwable failure = t instanceof GroovyRuntimeException
+                        ? ScriptBytecodeAdapter.unwrap((GroovyRuntimeException) t)
+                        : t
+                if (failure instanceof RuntimeException) {
+                    throw (RuntimeException) failure
+                }
+                if (failure instanceof Error) {
+                    throw (Error) failure
+                }
+                throw new UndeclaredThrowableException(failure)
+            }
         }
     }
 

@@ -27,6 +27,7 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.ReturnDocument
 import org.bson.Document
+import org.bson.codecs.configuration.CodecRegistry
 import org.bson.types.ObjectId
 
 import org.springframework.context.ApplicationEventPublisher
@@ -93,8 +94,20 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
     protected boolean hasNumericalIdentifier = false
     protected boolean hasStringIdentifier = false
     protected final EntityReflector fastClassData
-    private MongoCollection<Document> sourceCollection
-    private MongoCollection typedCollection
+    private volatile CachedTypedCollection cachedTypedCollection
+
+    @CompileStatic
+    private static final class CachedTypedCollection {
+        final MongoCollection source
+        final MongoCollection typed
+        final CodecRegistry registry
+
+        CachedTypedCollection(MongoCollection source, MongoCollection typed, CodecRegistry registry) {
+            this.source = source
+            this.typed = typed
+            this.registry = registry
+        }
+    }
 
     MongoCodecEntityPersister(MappingContext mappingContext, PersistentEntity entity, MongoCodecSession session, ApplicationEventPublisher publisher, TPCacheAdapterRepository<Object> cacheAdapterRepository) {
         super(mappingContext, entity, session, publisher, cacheAdapterRepository)
@@ -160,7 +173,7 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
         if (cancelLoad(pe, null)) {
             return null
         } else {
-            MongoCollection mongoCollection = getMongoCollection(pe)
+            MongoCollection mongoCollection = codecCollection(getMongoCollection(pe), pe)
             Document idQuery = createIdQuery(coerceIdToStoredType(key, pe))
             if (!pe.isRoot()) {
                 idQuery.putAll(MongoQuery.createClassFieldQuery(pe))
@@ -587,25 +600,41 @@ class MongoCodecEntityPersister extends ThirdPartyCacheEntityPersister<Object> {
 
     protected MongoCollection getMongoCollection(PersistentEntity pe) {
         String collectionName = getCollectionName(pe)
-        if (pe.isRoot() || mongoSession.getDatabase(pe) == mongoSession.getDatabase(pe.rootEntity)) {
-            MongoCollection<Document> sessionCollection = mongoSession.getCollection(pe)
+        if (pe.is(persistentEntity) && (pe.isRoot() || mongoSession.getDatabase(pe) == mongoSession.getDatabase(pe.rootEntity))) {
+            MongoCollection<Document> sessionCollection = mongoSession.resolveCollection(pe)
             if (collectionName == sessionCollection.namespace.collectionName) {
                 return codecCollection(sessionCollection)
             }
         }
-        // An identifier lookup can have a database override on the subclass itself, or a
-        // persister subclass may override getCollectionName(pe) to target another collection.
+        // An identifier lookup can have a database override on the subclass itself, a
+        // persister subclass may override getCollectionName(pe), or a caller may pass
+        // another entity than this persister's own persistentEntity.
         return mongoSession.nativeInterface.getDatabase(mongoSession.getDatabase(pe))
                 .getCollection(collectionName, pe.javaClass)
                 .withCodecRegistry(mongoDatastore.codecRegistry)
     }
 
-    MongoCollection codecCollection(MongoCollection<Document> collection) {
-        if (sourceCollection !== collection) {
-            typedCollection = collection.withDocumentClass(persistentEntity.javaClass)
-            sourceCollection = collection
+    MongoCollection codecCollection(MongoCollection collection) {
+        return codecCollection(collection, persistentEntity)
+    }
+
+    private MongoCollection codecCollection(MongoCollection collection, PersistentEntity pe) {
+        CodecRegistry registry = mongoDatastore.codecRegistry
+        if (pe.is(persistentEntity)) {
+            CachedTypedCollection cached = this.cachedTypedCollection
+            if (cached != null && cached.registry === registry && (cached.typed === collection || cached.source === collection)) {
+                return cached.typed
+            }
+            MongoCollection typed = collection.documentClass == pe.javaClass && registry != null && collection.codecRegistry === registry
+                    ? collection
+                    : collection.withDocumentClass(pe.javaClass).withCodecRegistry(registry)
+            this.cachedTypedCollection = new CachedTypedCollection(collection, typed, registry)
+            return typed
         }
-        return typedCollection
+        if (collection.documentClass == pe.javaClass && registry != null && collection.codecRegistry === registry) {
+            return collection
+        }
+        return collection.withDocumentClass(pe.javaClass).withCodecRegistry(registry)
     }
 
     protected String getCollectionName(PersistentEntity pe) {

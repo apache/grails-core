@@ -18,10 +18,20 @@
  */
 package org.grails.datastore.mapping.core
 
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
 import spock.lang.Specification
 
 import org.grails.datastore.mapping.core.impl.PendingDelete
 import org.grails.datastore.mapping.core.impl.PendingInsert
+import org.grails.datastore.mapping.core.impl.PendingInsertAdapter
 import org.grails.datastore.mapping.core.impl.PendingUpdate
 import org.grails.datastore.mapping.engine.EntityPersister
 import org.grails.datastore.mapping.engine.Persister
@@ -60,7 +70,9 @@ class AbstractSessionPendingOperationsSpec extends Specification {
 
         then:
         !session.hasPendingOperations()
-        session.requestedCaches == []
+        session.pendingInsertsForFlush().is(Collections.emptyMap())
+        session.pendingUpdatesForFlush().is(Collections.emptyMap())
+        session.pendingDeletesForFlush().is(Collections.emptyMap())
     }
 
     void 'a subclass can clean up every protected collection before the first lookup'() {
@@ -70,7 +82,9 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         then:
         noExceptionThrown()
         !session.hasPendingOperations()
-        session.requestedCaches == []
+        session.pendingInsertsForFlush().is(Collections.emptyMap())
+        session.pendingUpdatesForFlush().is(Collections.emptyMap())
+        session.pendingDeletesForFlush().is(Collections.emptyMap())
 
         when: 'the session is used after the cleanup'
         session.cacheEntry(entity, 1L, 'entry')
@@ -97,7 +111,9 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         session."${method}"(operation)
 
         then:
-        session.requestedCaches == [kind]
+        session.pendingInsertsForFlush().is(Collections.emptyMap()) == (kind != 'insert')
+        session.pendingUpdatesForFlush().is(Collections.emptyMap()) == (kind != 'update')
+        session.pendingDeletesForFlush().is(Collections.emptyMap()) == (kind != 'delete')
         session.hasPendingOperations()
         session.isPendingAlready('saved')
 
@@ -109,13 +125,163 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         1 * operation.run()
         !session.hasPendingOperations()
         !session.isPendingAlready('saved')
-        session.requestedCaches == [kind]
+        session.pendingInsertsForFlush().is(Collections.emptyMap()) == (kind != 'insert')
+        session.pendingUpdatesForFlush().is(Collections.emptyMap()) == (kind != 'update')
+        session.pendingDeletesForFlush().is(Collections.emptyMap()) == (kind != 'delete')
 
         where:
         operationType | method             | kind
         PendingInsert | 'addPendingInsert' | 'insert'
         PendingUpdate | 'addPendingUpdate' | 'update'
         PendingDelete | 'addPendingDelete' | 'delete'
+    }
+
+    void 'subclass with custom getPendingInserts and addPendingInsert flushes custom entries'() {
+        given:
+        def customSession = new CustomPendingInsertsSession(Stub(Datastore), Stub(MappingContext), persister)
+        def insert = Mock(PendingInsert) {
+            getEntity() >> entity
+            getObject() >> 'custom'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+
+        when:
+        customSession.addPendingInsert(insert)
+
+        then:
+        customSession.hasPendingOperations()
+        customSession.pendingInsertsForFlush().is(customSession.customInserts)
+        customSession.pendingUpdatesForFlush().is(Collections.emptyMap())
+        customSession.pendingDeletesForFlush().is(Collections.emptyMap())
+
+        when:
+        customSession.flush()
+
+        then:
+        1 * insert.run()
+        !customSession.hasPendingOperations()
+    }
+
+    void 'subclass returning unmodifiableMap from getPending getters still accepts writes and flushes'() {
+        given:
+        def unmodifiableSession = new UnmodifiablePendingSession(Stub(Datastore), Stub(MappingContext), persister)
+        def insert = Mock(PendingInsert) {
+            getEntity() >> entity
+            getObject() >> 'i'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        def update = Mock(PendingUpdate) {
+            getEntity() >> entity
+            getObject() >> 'u'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        def delete = Mock(PendingDelete) {
+            getEntity() >> entity
+            getObject() >> 'd'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+
+        when:
+        unmodifiableSession.addPendingInsert(insert)
+        unmodifiableSession.addPendingUpdate(update)
+        unmodifiableSession.addPendingDelete(delete)
+
+        then:
+        noExceptionThrown()
+        unmodifiableSession.hasPendingOperations()
+
+        when:
+        unmodifiableSession.getPendingInserts().clear()
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        when:
+        unmodifiableSession.flush()
+
+        then:
+        1 * insert.run()
+        1 * update.run()
+        1 * delete.run()
+        !unmodifiableSession.hasPendingOperations()
+    }
+
+    void 'flush invokes all three flushPending hooks even when only inserts exist'() {
+        given:
+        def hookSession = new RecordingFlushHooksSession(Stub(Datastore), Stub(MappingContext), persister)
+        def insert = Mock(PendingInsert) {
+            getEntity() >> entity
+            getObject() >> 'only-insert'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        hookSession.addPendingInsert(insert)
+
+        when:
+        hookSession.flush()
+
+        then:
+        1 * insert.run()
+        hookSession.flushedHooks == ['inserts', 'updates', 'deletes']
+        hookSession.updatesMapPassed.isEmpty()
+        hookSession.deletesMapPassed.isEmpty()
+    }
+
+    void 'concurrent first pending inserts across threads never lose entries'() {
+        given:
+        int threads = 8
+        int iterations = 25
+        def pool = Executors.newFixedThreadPool(threads)
+        def concurrentPersister = new PersisterStub(Stub(MappingContext), entity)
+
+        when:
+        boolean allMatched = true
+        try {
+            iterations.times { int round ->
+                def sharedSession = new TestSession(Stub(Datastore), Stub(MappingContext), concurrentPersister)
+                def executed = new AtomicInteger()
+                def ready = new CountDownLatch(threads)
+                def start = new CountDownLatch(1)
+                List<Future<?>> futures = (0..<threads).collect { int idx ->
+                    String id = "item-${round}-${idx}"
+                    PendingInsert insert = new PendingInsertAdapter<String, String>(entity, id, id, null) {
+                        @Override
+                        Object getObject() {
+                            id
+                        }
+
+                        @Override
+                        void run() {
+                            executed.incrementAndGet()
+                        }
+                    }
+                    pool.submit({
+                        ready.countDown()
+                        start.await(5, TimeUnit.SECONDS)
+                        sharedSession.addPendingInsert(insert)
+                    } as Callable<Void>)
+                }
+                assert ready.await(5, TimeUnit.SECONDS)
+                start.countDown()
+                futures.each { it.get(5, TimeUnit.SECONDS) }
+
+                assert sharedSession.pendingInsertsForFlush().get(entity).size() == threads
+                (0..<threads).each { int idx ->
+                    assert sharedSession.isPendingAlready("item-${round}-${idx}".toString())
+                }
+                sharedSession.flush()
+                assert executed.get() == threads
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        then:
+        allMatched
     }
 
     void 'clear discards pending work, transient identities, attributes and entries but keeps session properties'() {
@@ -179,7 +345,6 @@ class AbstractSessionPendingOperationsSpec extends Specification {
     }
 
     private static class TestSession extends AbstractSession<Object> {
-        final List<String> requestedCaches = []
         private final Persister persister
 
         TestSession(Datastore datastore, MappingContext context, Persister persister) {
@@ -200,24 +365,6 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         }
 
         @Override
-        Map getPendingInserts() {
-            requestedCaches.add('insert')
-            super.getPendingInserts()
-        }
-
-        @Override
-        Map getPendingUpdates() {
-            requestedCaches.add('update')
-            super.getPendingUpdates()
-        }
-
-        @Override
-        Map getPendingDeletes() {
-            requestedCaches.add('delete')
-            super.getPendingDeletes()
-        }
-
-        @Override
         protected Persister createPersister(Class type, MappingContext context) { persister }
 
         @Override
@@ -225,5 +372,119 @@ class AbstractSessionPendingOperationsSpec extends Specification {
 
         @Override
         Object getNativeInterface() { null }
+    }
+
+    private static class CustomPendingInsertsSession extends TestSession {
+        final Map<PersistentEntity, Collection<PendingInsert>> customInserts = new ConcurrentHashMap<>()
+
+        CustomPendingInsertsSession(Datastore datastore, MappingContext context, Persister persister) {
+            super(datastore, context, persister)
+        }
+
+        @Override
+        void addPendingInsert(PendingInsert insert) {
+            customInserts.computeIfAbsent(insert.entity, { new ConcurrentLinkedQueue<>() }).add(insert)
+        }
+
+        @Override
+        Map<PersistentEntity, Collection<PendingInsert>> getPendingInserts() {
+            customInserts
+        }
+
+        @Override
+        protected void clearPendingOperations() {
+            customInserts.clear()
+            super.clearPendingOperations()
+        }
+    }
+
+    private static class UnmodifiablePendingSession extends TestSession {
+        UnmodifiablePendingSession(Datastore datastore, MappingContext context, Persister persister) {
+            super(datastore, context, persister)
+        }
+
+        @Override
+        Map<PersistentEntity, Collection<PendingInsert>> getPendingInserts() {
+            Collections.unmodifiableMap(super.getPendingInserts())
+        }
+
+        @Override
+        Map<PersistentEntity, Collection<PendingUpdate>> getPendingUpdates() {
+            Collections.unmodifiableMap(super.getPendingUpdates())
+        }
+
+        @Override
+        Map<PersistentEntity, Collection<PendingDelete>> getPendingDeletes() {
+            Collections.unmodifiableMap(super.getPendingDeletes())
+        }
+    }
+
+    private static class RecordingFlushHooksSession extends TestSession {
+        final List<String> flushedHooks = []
+        Map<PersistentEntity, Collection<PendingUpdate>> updatesMapPassed
+        Map<PersistentEntity, Collection<PendingDelete>> deletesMapPassed
+
+        RecordingFlushHooksSession(Datastore datastore, MappingContext context, Persister persister) {
+            super(datastore, context, persister)
+        }
+
+        @Override
+        protected void flushPendingInserts(Map<PersistentEntity, Collection<PendingInsert>> inserts) {
+            flushedHooks.add('inserts')
+            super.flushPendingInserts(inserts)
+        }
+
+        @Override
+        protected void flushPendingUpdates(Map<PersistentEntity, Collection<PendingUpdate>> updates) {
+            flushedHooks.add('updates')
+            updatesMapPassed = updates
+            super.flushPendingUpdates(updates)
+        }
+
+        @Override
+        protected void flushPendingDeletes(Map<PersistentEntity, Collection<PendingDelete>> deletes) {
+            flushedHooks.add('deletes')
+            deletesMapPassed = deletes
+            super.flushPendingDeletes(deletes)
+        }
+    }
+
+    private static class PersisterStub extends EntityPersister {
+        PersisterStub(MappingContext mappingContext, PersistentEntity entity) {
+            super(mappingContext, entity, null, null)
+        }
+
+        @Override
+        Serializable getObjectIdentifier(Object obj) { obj instanceof Serializable ? (Serializable) obj : null }
+
+        @Override
+        void setObjectIdentifier(Object obj, Serializable id) { }
+
+        @Override
+        protected List<Object> retrieveAllEntities(PersistentEntity pe, Serializable[] keys) { [] }
+
+        @Override
+        protected List<Object> retrieveAllEntities(PersistentEntity pe, Iterable<Serializable> keys) { [] }
+
+        @Override
+        protected List<Serializable> persistEntities(PersistentEntity pe, Iterable objs) { [] }
+
+        @Override
+        protected Object retrieveEntity(PersistentEntity pe, Serializable key) { null }
+
+        @Override
+        protected Serializable persistEntity(PersistentEntity pe, Object obj) { null }
+
+        @Override
+        protected void deleteEntity(PersistentEntity pe, Object obj) { }
+
+        @Override
+        protected void deleteEntities(PersistentEntity pe, Iterable objects) { }
+
+        @Override
+        Serializable refresh(Object o) { null }
+
+        @Override
+        org.grails.datastore.mapping.query.Query createQuery() { null }
     }
 }

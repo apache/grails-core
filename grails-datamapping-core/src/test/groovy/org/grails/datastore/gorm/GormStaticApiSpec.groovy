@@ -51,6 +51,17 @@ import spock.lang.Specification
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.lang.reflect.UndeclaredThrowableException
+
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.annotation.EnableTransactionManagement
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.AbstractPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionStatus
 
 class GormStaticApiSpec extends Specification {
 
@@ -1255,8 +1266,175 @@ class GormStaticApiSpec extends Specification {
         api.withNewSession(ConnectionSource.DEFAULT) { Session session -> session != null } == true
     }
 
+    void "session callback methods wrap checked exceptions in UndeclaredThrowableException and unwrap GroovyRuntimeException"() {
+        given:
+        def registry = new GormRegistry()
+        registry.registerEntityDatastore(GormStaticApiThing.name, ConnectionSource.DEFAULT, datastore)
+        def api = new GormStaticApi(GormStaticApiThing, datastore.mappingContext, [], { datastore } as DatastoreResolver, ConnectionSource.DEFAULT, registry)
+        IOException checked = new IOException('io-failure')
+        IllegalStateException cause = new IllegalStateException('unwrapped-failure')
+        AssertionError error = new AssertionError('error-failure')
+
+        when:
+        api.withSession { throw checked }
+
+        then:
+        UndeclaredThrowableException e1 = thrown()
+        e1.undeclaredThrowable.is(checked)
+
+        when:
+        api.withNewSession { throw checked }
+
+        then:
+        UndeclaredThrowableException e2 = thrown()
+        e2.undeclaredThrowable.is(checked)
+
+        when:
+        api.withDatastoreSession { throw checked }
+
+        then:
+        UndeclaredThrowableException e3 = thrown()
+        e3.undeclaredThrowable.is(checked)
+
+        def plainDs = Stub(Datastore) {
+            getMappingContext() >> datastore.mappingContext
+        }
+        plainDs.connect() >> Stub(Session) {
+            getDatastore() >> plainDs
+        }
+        def plainRegistry = new GormRegistry()
+        plainRegistry.registerEntityDatastore(GormStaticApiThing.name, ConnectionSource.DEFAULT, plainDs)
+        def plainApi = new GormStaticApi(GormStaticApiThing, datastore.mappingContext, [], { plainDs } as DatastoreResolver, ConnectionSource.DEFAULT, plainRegistry)
+
+        when:
+        plainApi.withId(ConnectionSource.DEFAULT) { throw checked }
+
+        then:
+        UndeclaredThrowableException e4 = thrown()
+        e4.undeclaredThrowable.is(checked)
+
+        when:
+        api.withNewSession(ConnectionSource.DEFAULT) { throw checked }
+
+        then:
+        UndeclaredThrowableException e5 = thrown()
+        e5.undeclaredThrowable.is(checked)
+
+        when:
+        api.withSession { throw new GroovyRuntimeException(cause) }
+
+        then:
+        IllegalStateException unwrapped1 = thrown()
+        unwrapped1.is(cause)
+
+        when:
+        api.withNewSession { throw new GroovyRuntimeException(cause) }
+
+        then:
+        IllegalStateException unwrapped2 = thrown()
+        unwrapped2.is(cause)
+
+        when:
+        api.withSession { throw error }
+
+        then:
+        AssertionError thrownError = thrown()
+        thrownError.is(error)
+    }
+
+    void "checked exception thrown in withSession or withNewSession rolls back a Spring @Transactional method"() {
+        given:
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def txManager = new RecordingTransactionManager()
+        def context = new AnnotationConfigApplicationContext()
+        context.registerBean(PlatformTransactionManager, { -> txManager })
+        context.registerBean(GormStaticApi, { -> api })
+        context.register(SpringTransactionalCallbackConfig)
+        context.refresh()
+        def service = context.getBean(SpringTransactionalCallbackService)
+
+        when:
+        service.failInWithSession()
+
+        then:
+        UndeclaredThrowableException e1 = thrown()
+        e1.undeclaredThrowable instanceof IOException
+        txManager.rollbacks == 1
+        txManager.commits == 0
+
+        when:
+        service.failInWithNewSession()
+
+        then:
+        UndeclaredThrowableException e2 = thrown()
+        e2.undeclaredThrowable instanceof IOException
+        txManager.rollbacks == 2
+        txManager.commits == 0
+
+        cleanup:
+        context?.close()
+    }
+
     interface MultipleConnectionSourceDatastoreForTest extends Datastore, MultipleConnectionSourceCapableDatastore {}
     interface MultiTenantDatastoreForTest extends Datastore, MultiTenantCapableDatastore {}
+}
+
+@Configuration
+@EnableTransactionManagement
+class SpringTransactionalCallbackConfig {
+
+    @Bean
+    SpringTransactionalCallbackService springTransactionalCallbackService(GormStaticApi<GormStaticApiThing> api) {
+        new SpringTransactionalCallbackService(api)
+    }
+}
+
+class SpringTransactionalCallbackService {
+
+    private final GormStaticApi<GormStaticApiThing> api
+
+    SpringTransactionalCallbackService(GormStaticApi<GormStaticApiThing> api) {
+        this.api = api
+    }
+
+    @Transactional
+    void failInWithSession() {
+        api.withSession {
+            throw new IOException('io')
+        }
+    }
+
+    @Transactional
+    void failInWithNewSession() {
+        api.withNewSession {
+            throw new IOException('io')
+        }
+    }
+}
+
+class RecordingTransactionManager extends AbstractPlatformTransactionManager {
+
+    int commits = 0
+    int rollbacks = 0
+
+    @Override
+    protected Object doGetTransaction() {
+        new Object()
+    }
+
+    @Override
+    protected void doBegin(Object transaction, TransactionDefinition definition) {
+    }
+
+    @Override
+    protected void doCommit(DefaultTransactionStatus status) {
+        commits++
+    }
+
+    @Override
+    protected void doRollback(DefaultTransactionStatus status) {
+        rollbacks++
+    }
 }
 
 @Entity
