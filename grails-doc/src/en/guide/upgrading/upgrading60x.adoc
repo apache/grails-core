@@ -1914,6 +1914,12 @@ The filter skips the request cache for a request with another method, an Ajax ca
 
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
 
+==== Standalone HibernateCriteriaBuilder supports pagination without setting conversionService
+
+Previously, constructing a standalone `new HibernateCriteriaBuilder(DomainClass, sessionFactory)` without manually calling `setConversionService(...)` threw a `NullPointerException` when calling `list(max: ...) { }` or `list(offset: ...) { }` and creating the `PagedResultList` (issue https://github.com/apache/grails-core/issues/17566[#17566]).
+
+Standalone `HibernateCriteriaBuilder` now handles `max` and `offset` (including string values) and returns a `PagedResultList` with `totalCount` without calling `setConversionService(...)`. Passing `null` to `setConversionService(...)` restores the default conversion service, and an explicitly supplied service is still honored. Workarounds that explicitly passed `DefaultConversionService` are no longer required.
+
 ==== Negated conditions on an embedded value in MongoDB
 
 A negated condition on a property of an embedded value, such as `address { ne('city', 'Paris') }`, `not { address { eq('city', 'Paris') } }` or `where { address.city != 'Paris' }`, also matches an owner that has no embedded value on MongoDB, because `$ne`, `$nin`, `$not` and `$nor` match a missing field (issue https://github.com/apache/grails-core/issues/17187[#17187]). Hibernate does not return such an owner. As of 7.0.19 an application can turn that off:
