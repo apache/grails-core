@@ -1797,6 +1797,23 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
+==== The Spring Security OAuth2 plugin keeps what the other Spring Security plugins register
+
+When the Spring Security OAuth2 plugin started after the ACL, CAS, LDAP or REST plugin, it set up the security configuration
+of Spring Security Core again and dropped what that plugin had registered: the `authenticationManager` was built without
+`runAsAuthenticationProvider` (ACL with `useRunAs`), `casAuthenticationProvider`, `ldapAuthProvider` or
+`restAuthenticationProvider`, and the filter chain without the CAS and REST filters, unless the application listed them in
+`grails.plugin.springsecurity.providerNames` and `filterChain.filterNames` itself (issue
+https://github.com/apache/grails-core/issues/17543[#17543]). In an application deployed as a WAR it also dropped the default
+settings that those plugins add. Which plugin starts first follows the order in which Grails finds the plugins, so this
+happened in some applications and not in others, mostly in applications without the Hibernate plugin.
+
+As of Grails 7.0.19 the OAuth2 plugin reads the configuration that Spring Security Core set up without setting it up again,
+as the other Spring Security plugins do, so what those plugins register and add is kept whichever plugin starts first. An
+application that listed the providers and filters in `providerNames` or `filterChain.filterNames` only to get them back can
+keep or remove those settings. An application that ran without them gets them now: if it relied on one being left out, list
+the providers and filters it wants in those two settings.
+
 ==== The total of a paged criteria with groupProperty counts the groups
 
 With Hibernate 5, the `totalCount` of a paged criteria result that uses a `groupProperty` projection, for example
