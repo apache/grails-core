@@ -271,16 +271,26 @@ class GrailsApplicationBuilder {
     }
 
     private static void assertImportableTestClass(Class<?> testClass, ResourceLoader resourceLoader) {
-        for (Class<?> current = testClass; current != null && !current.name.startsWith('java.'); current = current.superclass) {
-            String resourcePath = ClassUtils.convertClassNameToResourcePath(current.name) + ClassUtils.CLASS_FILE_SUFFIX
-            if (!resourceLoader.getResource(ResourceLoader.CLASSPATH_URL_PREFIX + resourcePath).exists()) {
-                throw new IllegalStateException(
-                        'A test that has @Import must have compiled .class resources on the classpath, ' +
-                                "but ${resourcePath} was not found for ${current.name}"
-                )
-            }
-        }
+        Set<Class<?>> visited = new HashSet<>()
+        assertClassResourcesPresent(testClass, resourceLoader, visited)
         assertHasNoBeanMethods(testClass)
+    }
+
+    private static void assertClassResourcesPresent(Class<?> type, ResourceLoader resourceLoader, Set<Class<?>> visited) {
+        if (type == null || type.name.startsWith('java.') || !visited.add(type)) {
+            return
+        }
+        String resourcePath = ClassUtils.convertClassNameToResourcePath(type.name) + ClassUtils.CLASS_FILE_SUFFIX
+        if (!resourceLoader.getResource(ResourceLoader.CLASSPATH_URL_PREFIX + resourcePath).exists()) {
+            throw new IllegalStateException(
+                    'A test that has @Import must have compiled .class resources on the classpath, ' +
+                            "but ${resourcePath} was not found for ${type.name}"
+            )
+        }
+        for (Class<?> iface : type.interfaces) {
+            assertClassResourcesPresent(iface, resourceLoader, visited)
+        }
+        assertClassResourcesPresent(type.superclass, resourceLoader, visited)
     }
 
     private static void assertHasNoBeanMethods(Class<?> testClass) {

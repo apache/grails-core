@@ -205,7 +205,10 @@ trait GrailsUnitTest {
      * configurations are read before the classes this returns (even when a nested class is annotated
      * {@code @Order}), so a {@code @Bean} method of a nested class or the {@code beans} block wins a
      * bean name it shares with an imported configuration's {@code @Bean} method. Beans declared by
-     * ordinary test imports replace harness stand-ins such as {@code messageSource}; a configuration
+     * ordinary test imports replace harness stand-ins such as {@code messageSource} (beans
+     * discovered by {@code @ComponentScan} on an imported configuration do not replace stand-ins,
+     * just as scanned components on a nested configuration do not — use {@code @Bean}, {@code beans}
+     * or {@link #beanRegistrar()} to replace a stand-in); a configuration
      * imported by both the test and a nested class counts as the test's import even when a condition
      * skips the test's path to it. Ordinary {@code @Configuration} classes returned by a
      * {@code DeferredImportSelector} load last, after auto-configurations, as in Spring (while an
@@ -222,15 +225,16 @@ trait GrailsUnitTest {
      * {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
      *
      * <p>Because Spring parses an importing test class itself as a configuration source (as in Spring
-     * Boot), three limits apply when a test carries {@code @Import}: (1) annotating the test with
-     * {@code @Component} or a meta-annotated stereotype such as {@code @Configuration} lets Spring
-     * discover its nested {@code @Configuration} classes even when this method excludes them (and
-     * processes {@code @ComponentScan}, {@code @PropertySource} and {@code @ImportResource} on the
-     * test class); (2) a directly imported {@code ImportBeanDefinitionRegistrar} or
-     * {@code BeanRegistrar} runs before Grails removes the temporary test-class bean definition, so
-     * an importing test class should not implement a collaborator interface checked by such a
-     * registrar; and (3) the test class and its non-JDK superclasses must have compiled
-     * {@code .class} resources on the classpath (in-memory {@code GroovyClassLoader} specs without
+     * Boot), three limits apply when a test carries {@code @Import}: (1) Spring processes
+     * {@code @ComponentScan}, {@code @PropertySource} and {@code @ImportResource} declared on any
+     * importing test class, and annotating the test with {@code @Component} or a meta-annotated
+     * stereotype such as {@code @Configuration} also lets Spring discover its nested
+     * {@code @Configuration} classes even when this method excludes them; (2) a directly imported
+     * {@code ImportBeanDefinitionRegistrar} or {@code BeanRegistrar} runs before Grails removes the
+     * temporary test-class bean definition, so an importing test class should not implement a
+     * collaborator interface checked by such a registrar; and (3) the test class, its non-JDK
+     * superclasses and its implemented interfaces/traits must have compiled {@code .class} resources
+     * on the classpath (in-memory {@code GroovyClassLoader} specs or interfaces without
      * {@code .class} resources are refused with {@code IllegalStateException}).</p>
      *
      * @since 8.0

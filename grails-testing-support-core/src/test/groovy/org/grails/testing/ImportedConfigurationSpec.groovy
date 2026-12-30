@@ -23,7 +23,11 @@ import java.lang.annotation.Inherited
 import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
+import java.nio.file.Files
+import java.nio.file.Path
 
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
@@ -1403,6 +1407,62 @@ class InMemoryImportingTestRefusedSpec extends Specification {
         }
         Holders.clear()
         childLoader.close()
+    }
+
+    void "a compiled test class implementing an in-memory @Import interface without a .class resource is refused"() {
+        given:
+        GroovyClassLoader childLoader = new GroovyClassLoader(SelectedConfiguration.classLoader)
+        Class<?> inMemoryInterface = childLoader.parseClass('''
+            package org.grails.testing.inmemory
+            import org.grails.testing.SelectedConfiguration
+            import org.springframework.context.annotation.Import
+
+            @Import(SelectedConfiguration)
+            interface InMemoryImportingInterface {
+            }
+        ''')
+        Path classesDir = Files.createTempDirectory('compiled-spec-inmemory-iface')
+        CompilerConfiguration compilerConfig = new CompilerConfiguration()
+        compilerConfig.targetDirectory = classesDir.toFile()
+        CompilationUnit unit = new CompilationUnit(compilerConfig, null, childLoader)
+        unit.addSource('CompiledSpecWithInMemoryInterface.groovy', '''
+            package org.grails.testing.inmemory
+            import org.grails.testing.GrailsUnitTest
+            import spock.lang.Specification
+
+            class CompiledSpecWithInMemoryInterface extends Specification
+                    implements GrailsUnitTest, InMemoryImportingInterface {
+            }
+        ''')
+        unit.compile()
+        URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], childLoader)
+        Class<?> compiledSpec = runtimeLoader.loadClass('org.grails.testing.inmemory.CompiledSpecWithInMemoryInterface')
+        ClassLoader previousTccl = Thread.currentThread().contextClassLoader
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: compiledSpec,
+                configurationClasses: [] as Set<Class<?>>
+        )
+
+        when: 'the compiled spec itself has a .class resource on the context class loader, while its interface does not'
+        Thread.currentThread().contextClassLoader = runtimeLoader
+        assert runtimeLoader.getResource(compiledSpec.name.replace('.', '/') + '.class') != null
+        builder.build()
+
+        then:
+        IllegalStateException e = thrown()
+        e.message.contains('@Import')
+        e.message.contains('.class')
+        e.message.contains(inMemoryInterface.name)
+
+        cleanup:
+        Thread.currentThread().contextClassLoader = previousTccl
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+        runtimeLoader.close()
+        childLoader.close()
+        classesDir.toFile().deleteDir()
     }
 }
 
