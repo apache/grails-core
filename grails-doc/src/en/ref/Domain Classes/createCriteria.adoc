@@ -71,6 +71,23 @@ println "Rendering ${results.size()} Accounts of ${results.totalCount}"
 ----
 
 
+A collection of basic values, such as an enum collection declared with `hasMany`, is queried with a nested block whose criteria address the values through the `elements` property:
+
+[source,groovy]
+----
+def contacts = Contact.createCriteria().list {
+    kinds {
+        eq('elements', ContactKind.EMAIL)
+    }
+}
+----
+
+Inside such a block `eq`, `in` and `inList` are available. The query returns every `Contact` that has at least one matching value.
+Several restrictions in one block test the same value, so `eq('elements', ContactKind.EMAIL)` and `eq('elements', ContactKind.PHONE)` in one `kinds` block match no `Contact`.
+The block joins the collection, as a block of an association does. Inside `or` and `not` it tests the joined values, so `not { kinds { eq('elements', ContactKind.EMAIL) } }` returns a `Contact` that has a value other than `EMAIL`, and no `Contact` without values.
+With Hibernate 5, a `Contact` is listed once for each value that matches.
+
+
 === Description
 
 
