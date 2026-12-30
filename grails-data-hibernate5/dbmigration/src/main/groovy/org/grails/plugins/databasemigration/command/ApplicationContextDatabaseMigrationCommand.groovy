@@ -42,7 +42,6 @@ import org.grails.plugins.databasemigration.liquibase.GormDatabase
 import org.grails.plugins.databasemigration.liquibase.GroovyChangeLogParser
 
 import static org.grails.plugins.databasemigration.DatabaseMigrationGrailsPlugin.isDefaultDataSource
-import static org.grails.plugins.databasemigration.PluginConstants.DEFAULT_DATASOURCE_NAME
 
 @CompileStatic
 trait ApplicationContextDatabaseMigrationCommand implements DatabaseMigrationCommand {
@@ -61,7 +60,7 @@ trait ApplicationContextDatabaseMigrationCommand implements DatabaseMigrationCom
         this.commandLine = executionContext.commandLine
         this.contexts = optionValue('contexts')
         this.defaultSchema = optionValue('defaultSchema')
-        this.dataSource = optionValue('dataSource') ?: DEFAULT_DATASOURCE_NAME
+        this.dataSource = resolveDataSourceOption()
     }
 
     abstract void handle()

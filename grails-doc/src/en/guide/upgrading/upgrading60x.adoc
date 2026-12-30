@@ -1666,6 +1666,8 @@ params.order = params.order?.toLowerCase() in ['asc', 'desc'] ? params.order : '
 
 Only the first `=` separates an option name from its value. `--features=` now supplies an empty string instead of failing during parsing. `--token=a=b` now supplies `a=b` instead of `a`. If a script needs the old value, pass `--token=a` explicitly.
 
+Database migration commands reject `--dataSource=`. Omit the option to use the default database, or pass `--dataSource=name` to select a named database.
+
 ==== Saving a detached MongoDB instance with an assigned identifier
 
 With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:

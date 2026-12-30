@@ -1084,6 +1084,7 @@ GORM for Hibernate 5 only. No setting restores the old result.
 ## Command-line option values containing `=`
 
 - Check scripts that pass options in `--name=value` form. `--features=` now supplies an empty string instead of failing during parsing. `--token=a=b` now supplies `a=b` instead of `a`; pass `--token=a` explicitly if the script needs the old value.
+- For database migration commands, omit `--dataSource` only when the default database is intended. An explicitly empty `--dataSource=` is rejected.
 
 ## A detached MongoDB instance with an assigned id is updated
 
