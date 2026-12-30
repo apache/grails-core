@@ -18,3 +18,5 @@
 #
 org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor=\
 org.grails.orm.hibernate.support.internal.HibernateDataSourceProductTypeAotProcessor
+org.springframework.beans.factory.aot.BeanRegistrationAotProcessor=\
+org.grails.orm.hibernate.support.internal.HibernateDataSourceProductTypeAotProcessor

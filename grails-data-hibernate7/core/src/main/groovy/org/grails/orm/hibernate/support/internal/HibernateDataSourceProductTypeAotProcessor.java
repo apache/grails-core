@@ -21,6 +21,7 @@ package org.grails.orm.hibernate.support.internal;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import javax.lang.model.element.Modifier;
 import javax.sql.DataSource;
@@ -28,6 +29,7 @@ import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.aot.generate.GeneratedMethod;
+import org.springframework.aot.generate.GenerationContext;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.FactoryBean;
@@ -35,6 +37,10 @@ import org.springframework.beans.factory.HierarchicalBeanFactory;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotContribution;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationAotProcessor;
 import org.springframework.beans.factory.aot.BeanFactoryInitializationCode;
+import org.springframework.beans.factory.aot.BeanRegistrationAotContribution;
+import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor;
+import org.springframework.beans.factory.aot.BeanRegistrationCode;
+import org.springframework.beans.factory.aot.BeanRegistrationCodeFragmentsDecorator;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -43,6 +49,7 @@ import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RegisteredBean;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.AliasRegistry;
@@ -54,6 +61,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.EnvironmentCapable;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.javapoet.CodeBlock;
 
 import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean;
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory;
@@ -74,7 +82,8 @@ import org.grails.datastore.gorm.jdbc.connections.internal.DataSourceConnectionC
  *
  * @since 8.0.3
  */
-public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryInitializationAotProcessor, Ordered {
+public class HibernateDataSourceProductTypeAotProcessor
+        implements BeanFactoryInitializationAotProcessor, BeanRegistrationAotProcessor, Ordered {
 
     public static final String DATA_SOURCE_NAME_ATTRIBUTE =
             HibernateDataSourceProductTypeAotProcessor.class.getName() + ".dataSourceName";
@@ -88,8 +97,45 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
 
     @Override
     @Nullable
+    public BeanRegistrationAotContribution processAheadOfTime(RegisteredBean registeredBean) {
+        RootBeanDefinition beanDefinition = registeredBean.getMergedBeanDefinition();
+        Object attribute = beanDefinition.getAttribute(DATA_SOURCE_NAME_ATTRIBUTE);
+        if (!(attribute instanceof String dataSourceName) || !isInstanceFactoryBeanDefinition(beanDefinition)) {
+            return null;
+        }
+        BeanDefinitionRegistry registry = registeredBean.getBeanFactory() instanceof BeanDefinitionRegistry definitionRegistry ?
+                definitionRegistry :
+                null;
+        if (registry != null) {
+            if (!usesStandardDataSourceFactory(registry, false)) {
+                return null;
+            }
+            if (hasExplicitProductTypeOverride(beanDefinition, resolveDataSourceType(registry, null, dataSourceName))) {
+                return null;
+            }
+        }
+        return BeanRegistrationAotContribution.withCustomCodeFragments(fragments ->
+                new BeanRegistrationCodeFragmentsDecorator(fragments) {
+                    @Override
+                    public CodeBlock generateSetBeanDefinitionPropertiesCode(
+                            GenerationContext generationContext,
+                            BeanRegistrationCode beanRegistrationCode,
+                            RootBeanDefinition targetBeanDefinition,
+                            Predicate<String> attributeFilter) {
+                        return super.generateSetBeanDefinitionPropertiesCode(
+                                generationContext,
+                                beanRegistrationCode,
+                                targetBeanDefinition,
+                                attributeName -> DATA_SOURCE_NAME_ATTRIBUTE.equals(attributeName) ||
+                                        attributeFilter.test(attributeName));
+                    }
+                });
+    }
+
+    @Override
+    @Nullable
     public BeanFactoryInitializationAotContribution processAheadOfTime(ConfigurableListableBeanFactory beanFactory) {
-        Map<String, String> registrarDataSources = collectRegistrarDataSources(beanFactory);
+        Map<String, RegistrarDataSourceEntry> registrarDataSources = collectRegistrarDataSources(beanFactory);
         if (registrarDataSources.isEmpty()) {
             return null;
         }
@@ -143,24 +189,26 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
             DefaultListableBeanFactory beanFactory,
             Environment environment,
             ResourceLoader resourceLoader,
-            Map<String, String> registrarDataSources) {
-        refreshDataSourceProductTypes(beanFactory, environment, registrarDataSources);
+            Map<String, String> registrarDataSources,
+            Map<String, Class<? extends DataSource>> buildTimeTypes) {
+        RuntimeRefreshState state = new RuntimeRefreshState(registrarDataSources, buildTimeTypes);
+        refreshDataSourceProductTypes(beanFactory, environment, state);
         if (resourceLoader instanceof ConfigurableApplicationContext applicationContext) {
             applicationContext.addBeanFactoryPostProcessor(
-                    new RuntimeDataSourceProductTypeRefresher(applicationContext, registrarDataSources));
+                    new RuntimeDataSourceProductTypeRefresher(applicationContext, state));
         }
     }
 
     private static void refreshDataSourceProductTypes(
             DefaultListableBeanFactory beanFactory,
             @Nullable PropertyResolver fallbackEnvironment,
-            Map<String, String> registrarDataSources) {
+            RuntimeRefreshState state) {
         PropertyResolver environment = resolveEnvironment(beanFactory);
         if (environment == null) {
             environment = fallbackEnvironment;
         }
         boolean updated = false;
-        for (Map.Entry<String, String> entry : registrarDataSources.entrySet()) {
+        for (Map.Entry<String, String> entry : state.registrarDataSources.entrySet()) {
             String beanName = entry.getKey();
             String dataSourceName = entry.getValue();
             if (!beanFactory.containsBeanDefinition(beanName) || beanFactory.containsSingleton(beanName)) {
@@ -173,9 +221,33 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
             if (!isInstanceFactoryBeanDefinition(rootBeanDefinition)) {
                 continue;
             }
+            if (!dataSourceName.equals(rootBeanDefinition.getAttribute(DATA_SOURCE_NAME_ATTRIBUTE))) {
+                continue;
+            }
+            BeanDefinition trackedDefinition = state.trackedDefinitions.get(beanName);
+            if (trackedDefinition != null && trackedDefinition != rootBeanDefinition) {
+                continue;
+            }
+            Class<? extends DataSource> previouslyApplied = state.lastAppliedTypes.get(beanName);
+            if (previouslyApplied != null) {
+                if (hasExplicitProductTypeOverride(rootBeanDefinition, previouslyApplied)) {
+                    continue;
+                }
+            }
+            else {
+                if (rootBeanDefinition.getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) != null) {
+                    continue;
+                }
+                Class<? extends DataSource> buildTimeType = state.buildTimeTypes.get(beanName);
+                if (buildTimeType != null && hasExplicitProductTypeOverride(rootBeanDefinition, buildTimeType)) {
+                    continue;
+                }
+            }
             Class<? extends DataSource> productType =
                     resolveDataSourceType(beanFactory, environment, dataSourceName, true);
             applyDataSourceProductType(rootBeanDefinition, productType);
+            state.trackedDefinitions.put(beanName, rootBeanDefinition);
+            state.lastAppliedTypes.put(beanName, productType);
             updated = true;
         }
         if (updated) {
@@ -183,24 +255,27 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
         }
     }
 
-    private static Map<String, String> collectRegistrarDataSources(ConfigurableListableBeanFactory beanFactory) {
+    private static Map<String, RegistrarDataSourceEntry> collectRegistrarDataSources(
+            ConfigurableListableBeanFactory beanFactory) {
         BeanDefinitionRegistry registry = beanFactory instanceof BeanDefinitionRegistry definitionRegistry ?
                 definitionRegistry :
                 null;
         if (registry != null && !usesStandardDataSourceFactory(registry, false)) {
             return Collections.emptyMap();
         }
-        Map<String, String> registrarDataSources = new LinkedHashMap<>();
+        Map<String, RegistrarDataSourceEntry> registrarDataSources = new LinkedHashMap<>();
         for (String beanName : beanFactory.getBeanDefinitionNames()) {
             BeanDefinition beanDefinition = beanFactory.getBeanDefinition(beanName);
             Object attribute = beanDefinition.getAttribute(DATA_SOURCE_NAME_ATTRIBUTE);
             if (attribute instanceof String dataSourceName &&
                     isInstanceFactoryBeanDefinition(beanDefinition)) {
-                if (registry != null &&
-                        hasExplicitProductTypeOverride(beanDefinition, resolveDataSourceType(registry, null, dataSourceName))) {
+                Class<? extends DataSource> buildTimeType = registry != null ?
+                        resolveDataSourceType(registry, null, dataSourceName) :
+                        DataSource.class;
+                if (registry != null && hasExplicitProductTypeOverride(beanDefinition, buildTimeType)) {
                     continue;
                 }
-                registrarDataSources.put(beanName, dataSourceName);
+                registrarDataSources.put(beanName, new RegistrarDataSourceEntry(dataSourceName, buildTimeType));
             }
         }
         return registrarDataSources;
@@ -229,7 +304,7 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
     }
 
     private static void contribute(
-            Map<String, String> registrarDataSources,
+            Map<String, RegistrarDataSourceEntry> registrarDataSources,
             BeanFactoryInitializationCode beanFactoryInitializationCode) {
         GeneratedMethod method = beanFactoryInitializationCode.getMethods()
                 .add("refreshHibernateDataSourceProductTypes", builder -> {
@@ -241,10 +316,14 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
                     builder.addParameter(ResourceLoader.class, "resourceLoader");
                     builder.addStatement("$T<$T, $T> dataSources = new $T<>()",
                             Map.class, String.class, String.class, LinkedHashMap.class);
-                    for (Map.Entry<String, String> entry : registrarDataSources.entrySet()) {
-                        builder.addStatement("dataSources.put($S, $S)", entry.getKey(), entry.getValue());
+                    builder.addStatement("$T<$T, $T<? extends $T>> buildTimeTypes = new $T<>()",
+                            Map.class, String.class, Class.class, DataSource.class, LinkedHashMap.class);
+                    for (Map.Entry<String, RegistrarDataSourceEntry> entry : registrarDataSources.entrySet()) {
+                        builder.addStatement("dataSources.put($S, $S)", entry.getKey(), entry.getValue().dataSourceName());
+                        builder.addStatement("buildTimeTypes.put($S, $T.class)",
+                                entry.getKey(), entry.getValue().buildTimeType());
                     }
-                    builder.addStatement("$T.registerRuntimeProductTypeRefresher($L, environment, resourceLoader, dataSources)",
+                    builder.addStatement("$T.registerRuntimeProductTypeRefresher($L, environment, resourceLoader, dataSources, buildTimeTypes)",
                             HibernateDataSourceProductTypeAotProcessor.class,
                             BeanFactoryInitializationCode.BEAN_FACTORY_VARIABLE);
                 });
@@ -384,17 +463,35 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
         return null;
     }
 
+    private record RegistrarDataSourceEntry(String dataSourceName, Class<? extends DataSource> buildTimeType) {
+    }
+
+    private static final class RuntimeRefreshState {
+
+        private final Map<String, String> registrarDataSources;
+        private final Map<String, Class<? extends DataSource>> buildTimeTypes;
+        private final Map<String, BeanDefinition> trackedDefinitions = new LinkedHashMap<>();
+        private final Map<String, Class<? extends DataSource>> lastAppliedTypes = new LinkedHashMap<>();
+
+        private RuntimeRefreshState(
+                Map<String, String> registrarDataSources,
+                Map<String, Class<? extends DataSource>> buildTimeTypes) {
+            this.registrarDataSources = registrarDataSources;
+            this.buildTimeTypes = buildTimeTypes;
+        }
+    }
+
     private static final class RuntimeDataSourceProductTypeRefresher
             implements BeanDefinitionRegistryPostProcessor, PriorityOrdered {
 
         private final ConfigurableApplicationContext applicationContext;
-        private final Map<String, String> registrarDataSources;
+        private final RuntimeRefreshState state;
 
         private RuntimeDataSourceProductTypeRefresher(
                 ConfigurableApplicationContext applicationContext,
-                Map<String, String> registrarDataSources) {
+                RuntimeRefreshState state) {
             this.applicationContext = applicationContext;
-            this.registrarDataSources = registrarDataSources;
+            this.state = state;
         }
 
         @Override
@@ -403,7 +500,7 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
                 refreshDataSourceProductTypes(
                         defaultListableBeanFactory,
                         this.applicationContext.getEnvironment(),
-                        this.registrarDataSources);
+                        this.state);
             }
         }
 
@@ -413,7 +510,7 @@ public class HibernateDataSourceProductTypeAotProcessor implements BeanFactoryIn
                 refreshDataSourceProductTypes(
                         defaultListableBeanFactory,
                         this.applicationContext.getEnvironment(),
-                        this.registrarDataSources);
+                        this.state);
             }
         }
 

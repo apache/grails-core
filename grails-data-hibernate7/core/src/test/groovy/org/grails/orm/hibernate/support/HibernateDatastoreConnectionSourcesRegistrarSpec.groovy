@@ -1247,6 +1247,280 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         context?.close()
     }
 
+    def "Hibernate-first initialization does not leak default credentials to a named data source with a different URL"() {
+        given:
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment = standardEnvironment([
+                'dataSource.url': 'jdbc:h2:mem:hibCredMain;DB_CLOSE_DELAY=-1',
+                'dataSource.username': 'mainuser',
+                'dataSource.password': 'mainpass',
+                'dataSources.books.url': 'jdbc:h2:mem:hibCredBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.books.pooled': false,
+                'dataSources.books.lazy': false,
+                'dataSources.books.transactionAware': false
+        ])
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        registerDatastoreInfrastructure(context, [ConnectionSource.DEFAULT, 'books'])
+        context.registerBeanDefinition('booksConsumer', new RootBeanDefinition(OptionalBooksConsumer))
+
+        when:
+        context.refresh()
+        OptionalBooksConsumer consumer = context.getBean('booksConsumer', OptionalBooksConsumer)
+        DataSource booksDataSource = context.getBean('dataSource_books', DataSource)
+        String actualUser = booksDataSource.connection.withCloseable { it.metaData.userName }
+
+        then:
+        produces(context.getBeanDefinition('dataSource_books')) == DriverManagerDataSource
+        consumer.driverManagerBooks != null
+        consumer.driverManagerBooks.is(booksDataSource)
+        actualUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+
+        cleanup:
+        context?.close()
+    }
+
+    @Unroll
+    def "qualified destination switching between dataSource and dataSources.dataSource predicts #expectedType (#scenario)"() {
+        given:
+        def registry = new DefaultListableBeanFactory()
+        registry.registerSingleton('environment', standardEnvironment(props))
+        def registrar = new HibernateDatastoreConnectionSourcesRegistrar([ConnectionSource.DEFAULT])
+
+        when:
+        registrar.postProcessBeanDefinitionRegistry(registry)
+        def definition = registry.getBeanDefinition('dataSource')
+
+        then:
+        produces(definition) == expectedType
+        definition.getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == expectedType
+
+        where:
+        scenario                                         | props                                                                                                                                                                                    || expectedType
+        'qualified JDBC URL supersedes base jndiName'    | ['dataSource.jndiName': 'java:comp/env/jdbc/legacy', 'dataSources.dataSource.url': 'jdbc:h2:mem:qualJdbc', 'dataSources.dataSource.transactionAware': false, 'dataSources.dataSource.lazy': false, 'dataSources.dataSource.type': HikariDataSource.name] || HikariDataSource
+        'qualified jndiName supersedes base JDBC URL'    | ['dataSource.url': 'jdbc:h2:mem:baseJdbc', 'dataSource.transactionAware': false, 'dataSource.lazy': false, 'dataSource.type': HikariDataSource.name, 'dataSources.dataSource.jndiName': 'java:comp/env/jdbc/qual']                                      || DataSource
+    }
+
+    @Unroll
+    def "higher-priority nested map and root dataSources map agree across prediction, direct creation, and Hibernate when #order initializes first (#scenario)"() {
+        given:
+        GenericApplicationContext context = new GenericApplicationContext()
+        StandardEnvironment environment = new StandardEnvironment()
+        configureEnv(environment, order)
+        context.environment = environment
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        if (consumerFirst) {
+            context.registerBeanDefinition('booksConsumer', new RootBeanDefinition(OptionalBooksConsumer))
+            registerDatastoreInfrastructure(context, [ConnectionSource.DEFAULT, 'books'])
+        } else {
+            registerDatastoreInfrastructure(context, [ConnectionSource.DEFAULT, 'books'])
+            context.registerBeanDefinition('booksConsumer', new RootBeanDefinition(OptionalBooksConsumer))
+        }
+
+        when:
+        context.refresh()
+        OptionalBooksConsumer consumer = context.getBean('booksConsumer', OptionalBooksConsumer)
+        DataSource booksDataSource = context.getBean('dataSource_books', DataSource)
+        String actualUrl = booksDataSource.connection.withCloseable { it.metaData.URL }
+
+        then:
+        produces(context.getBeanDefinition('dataSource_books')) == LazyConnectionDataSourceProxy
+        context.getBeanDefinition('dataSource_books').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == LazyConnectionDataSourceProxy
+        consumer.transactionAwareBooks == null
+        consumer.lazyBooks != null
+        consumer.lazyBooks.is(booksDataSource)
+        actualUrl.toLowerCase(Locale.ROOT).contains("${expectedDbPrefix}_${order}".toLowerCase(Locale.ROOT))
+
+        cleanup:
+        context?.close()
+
+        where:
+        scenario                              | order       | consumerFirst | expectedDbPrefix | configureEnv
+        'nested map beats named parent map'   | 'consumer'  | true          | 'highNestedMap'  | { StandardEnvironment e, String o ->
+            e.propertySources.addFirst(new MapPropertySource('low', ['dataSource.url': "jdbc:h2:mem:defNest_${o};DB_CLOSE_DELAY=-1", 'dataSources.books': [dataSource: [url: "jdbc:h2:mem:lowNestedMap_${o};DB_CLOSE_DELAY=-1", transactionAware: true]]]))
+            e.propertySources.addFirst(new MapPropertySource('high', ['dataSources.books.dataSource': [url: "jdbc:h2:mem:highNestedMap_${o};DB_CLOSE_DELAY=-1", transactionAware: false]]))
+        }
+        'nested map beats named parent map'   | 'hibernate' | false         | 'highNestedMap'  | { StandardEnvironment e, String o ->
+            e.propertySources.addFirst(new MapPropertySource('low', ['dataSource.url': "jdbc:h2:mem:defNest_${o};DB_CLOSE_DELAY=-1", 'dataSources.books': [dataSource: [url: "jdbc:h2:mem:lowNestedMap_${o};DB_CLOSE_DELAY=-1", transactionAware: true]]]))
+            e.propertySources.addFirst(new MapPropertySource('high', ['dataSources.books.dataSource': [url: "jdbc:h2:mem:highNestedMap_${o};DB_CLOSE_DELAY=-1", transactionAware: false]]))
+        }
+        'root dataSources map'                | 'consumer'  | true          | 'rootDsBooks'    | { StandardEnvironment e, String o ->
+            e.propertySources.addFirst(new MapPropertySource('root', ['dataSource.url': "jdbc:h2:mem:defRoot_${o};DB_CLOSE_DELAY=-1", 'dataSources': [books: [url: "jdbc:h2:mem:rootDsBooks_${o};DB_CLOSE_DELAY=-1", transactionAware: false]]]))
+        }
+        'root dataSources map'                | 'hibernate' | false         | 'rootDsBooks'    | { StandardEnvironment e, String o ->
+            e.propertySources.addFirst(new MapPropertySource('root', ['dataSource.url': "jdbc:h2:mem:defRoot_${o};DB_CLOSE_DELAY=-1", 'dataSources': [books: [url: "jdbc:h2:mem:rootDsBooks_${o};DB_CLOSE_DELAY=-1", transactionAware: false]]]))
+        }
+    }
+
+    @Unroll
+    def "DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUMPOOLSIZE applies to HikariDataSource while preserving dataSource.url when #order initializes first"() {
+        given:
+        GenericApplicationContext context = new GenericApplicationContext()
+        StandardEnvironment environment = new StandardEnvironment()
+        String expectedDb = "hikariEnvPool_${order}"
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': "jdbc:h2:mem:${expectedDb};DB_CLOSE_DELAY=-1",
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.transactionAware': false
+        ]))
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUMPOOLSIZE': '5'
+        ]))
+        context.environment = environment
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        if (consumerFirst) {
+            context.registerBeanDefinition('consumer', new RootBeanDefinition(OptionalRuntimeOverrideConsumer))
+            registerDatastoreInfrastructure(context, [ConnectionSource.DEFAULT])
+        } else {
+            registerDatastoreInfrastructure(context, [ConnectionSource.DEFAULT])
+            context.registerBeanDefinition('consumer', new RootBeanDefinition(OptionalRuntimeOverrideConsumer))
+        }
+
+        when:
+        context.refresh()
+        OptionalRuntimeOverrideConsumer consumer = context.getBean('consumer', OptionalRuntimeOverrideConsumer)
+        DataSource dataSource = context.getBean('dataSource', DataSource)
+        DataSource unwrapped = dataSource instanceof LazyConnectionDataSourceProxy ? ((LazyConnectionDataSourceProxy) dataSource).targetDataSource : dataSource
+        String actualUrl = dataSource.connection.withCloseable { it.metaData.URL }
+
+        then:
+        produces(context.getBeanDefinition('dataSource')) == LazyConnectionDataSourceProxy
+        consumer.transactionAwareDataSource == null
+        consumer.lazyDataSource.is(dataSource)
+        unwrapped instanceof HikariDataSource
+        ((HikariDataSource) unwrapped).maximumPoolSize == 5
+        actualUrl.toLowerCase(Locale.ROOT).contains(expectedDb.toLowerCase(Locale.ROOT))
+        !actualUrl.toLowerCase(Locale.ROOT).contains('grailsdb')
+
+        cleanup:
+        context?.close()
+
+        where:
+        order       | consumerFirst
+        'consumer'  | true
+        'hibernate' | false
+    }
+
+    @Unroll
+    def "AOT runtime refresh does not overwrite a runtime #overrideKind on dataSource installed after initialize"() {
+        given:
+        GenericApplicationContext buildContext = new GenericApplicationContext()
+        buildContext.environment = standardEnvironment([
+                'dataSource.url': "jdbc:h2:mem:aotRuntimeGuardBuild_${key};DB_CLOSE_DELAY=-1"
+        ])
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(buildContext)
+        registerDatastoreInfrastructure(buildContext, [ConnectionSource.DEFAULT], true)
+
+        InMemoryGeneratedFiles generatedFiles = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generationContext = new DefaultGenerationContext(
+                new ClassNameGenerator(ClassName.get('org.grails.orm.hibernate.support', "AotRuntimeGuard_${key}")),
+                generatedFiles)
+        ClassName initializerClass = new ApplicationContextAotGenerator()
+                .processAheadOfTime(buildContext, generationContext)
+        generationContext.writeGeneratedContent()
+        ClassLoader compiled = compileGeneratedSources(generatedFiles, "aot-runtime-guard-${key}")
+        ApplicationContextInitializer<GenericApplicationContext> initializer =
+                compiled.loadClass(initializerClass.canonicalName()).getDeclaredConstructor().newInstance()
+        buildContext.close()
+
+        and: 'a runtime context where a user replaces or overrides the dataSource definition after initialize'
+        GenericApplicationContext runtimeContext = new GenericApplicationContext()
+        runtimeContext.classLoader = compiled
+        runtimeContext.environment = standardEnvironment([
+                'dataSource.url': "jdbc:h2:mem:aotRuntimeGuardRun_${key};DB_CLOSE_DELAY=-1",
+                'dataSource.transactionAware': false
+        ])
+        initializer.initialize(runtimeContext)
+        applyOverride(runtimeContext)
+        runtimeContext.addBeanFactoryPostProcessor({ bf ->
+            for (String name : bf.beanDefinitionNames) {
+                if (name.startsWith('dataSource') || name == 'hibernateDatastore') {
+                    bf.getBeanDefinition(name).lazyInit = true
+                }
+            }
+        })
+
+        when:
+        runtimeContext.refresh()
+
+        then:
+        produces(runtimeContext.getBeanDefinition('dataSource')) == expectedType
+        runtimeContext.getBeanDefinition('dataSource').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == expectedAttribute
+        runtimeContext.getBeanNamesForType(expectedType) as List == ['dataSource']
+
+        cleanup:
+        runtimeContext?.close()
+
+        where:
+        overrideKind                      | key            | expectedType                  | expectedAttribute             | applyOverride
+        'explicit metadata override'      | 'meta'         | DriverManagerDataSource       | DriverManagerDataSource       | { GenericApplicationContext ctx ->
+            RootBeanDefinition dsDef = (RootBeanDefinition) ctx.getBeanDefinition('dataSource')
+            dsDef.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, DriverManagerDataSource))
+            dsDef.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, DriverManagerDataSource)
+        }
+        'targetType-only override'        | 'targetOnly'   | DriverManagerDataSource       | null                          | { GenericApplicationContext ctx ->
+            RootBeanDefinition dsDef = (RootBeanDefinition) ctx.getBeanDefinition('dataSource')
+            dsDef.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, DriverManagerDataSource))
+        }
+        'attribute-only build-time pin'   | 'attrPin'      | TransactionAwareDataSourceProxy | TransactionAwareDataSourceProxy | { GenericApplicationContext ctx ->
+            RootBeanDefinition dsDef = (RootBeanDefinition) ctx.getBeanDefinition('dataSource')
+            dsDef.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, TransactionAwareDataSourceProxy)
+        }
+        'bean definition replacement'     | 'replace'      | DriverManagerDataSource       | DriverManagerDataSource       | { GenericApplicationContext ctx ->
+            RootBeanDefinition replacement = new RootBeanDefinition(InstanceFactoryBean)
+            replacement.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, DriverManagerDataSource))
+            replacement.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, DriverManagerDataSource)
+            replacement.setInstanceSupplier({ new InstanceFactoryBean(new DriverManagerDataSource('jdbc:h2:mem:replaced'), DriverManagerDataSource) })
+            ctx.registerBeanDefinition('dataSource', replacement)
+        }
+        'same-type definition replacement' | 'sameReplace' | TransactionAwareDataSourceProxy | null                        | { GenericApplicationContext ctx ->
+            RootBeanDefinition replacement = new RootBeanDefinition(InstanceFactoryBean)
+            replacement.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, TransactionAwareDataSourceProxy))
+            replacement.setInstanceSupplier({ new InstanceFactoryBean(new TransactionAwareDataSourceProxy(new DriverManagerDataSource('jdbc:h2:mem:replacedSame')), TransactionAwareDataSourceProxy) })
+            ctx.registerBeanDefinition('dataSource', replacement)
+        }
+    }
+
+    def "user @Bean factory with explicit product-type metadata supports eager required concrete proxy injection"() {
+        given:
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment = standardEnvironment([
+                'dataSource.url': 'jdbc:h2:mem:beanExplicitMetadata;DB_CLOSE_DELAY=-1'
+        ])
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        context.registerBeanDefinition('requiredProxyConsumer', new RootBeanDefinition(RequiredTransactionAwareConsumer))
+        context.registerBeanDefinition('factoryConfig', new RootBeanDefinition(CachedFactoryBeanConfig))
+        def connectionSourceFactoryDef = new RootBeanDefinition(HibernateConnectionSourceFactory)
+        connectionSourceFactoryDef.constructorArgumentValues.addIndexedArgumentValue(0, new Class[0])
+        connectionSourceFactoryDef.propertyValues.add('dataSourceConnectionSourceFactory', new RuntimeBeanReference('dataSourceConnectionSourceFactory'))
+        context.registerBeanDefinition('hibernateConnectionSourceFactory', connectionSourceFactoryDef)
+        context.registerBeanDefinition('grailsDatastoreEventPublisher', new RootBeanDefinition(DefaultApplicationEventPublisher))
+        def datastoreDef = new RootBeanDefinition(HibernateDatastore)
+        datastoreDef.constructorArgumentValues.addIndexedArgumentValue(0, new RuntimeBeanReference('environment'))
+        datastoreDef.constructorArgumentValues.addIndexedArgumentValue(1, new RuntimeBeanReference('hibernateConnectionSourceFactory'))
+        datastoreDef.constructorArgumentValues.addIndexedArgumentValue(2, new RuntimeBeanReference('grailsDatastoreEventPublisher'))
+        context.registerBeanDefinition('hibernateDatastore', datastoreDef)
+        def registrarDef = new RootBeanDefinition(HibernateDatastoreConnectionSourcesRegistrar)
+        registrarDef.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT])
+        context.registerBeanDefinition('hibernateDatastoreConnectionSourcesRegistrar', registrarDef)
+        context.addBeanFactoryPostProcessor({ bf ->
+            RootBeanDefinition dsDef = (RootBeanDefinition) bf.getBeanDefinition('dataSource')
+            dsDef.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, TransactionAwareDataSourceProxy))
+            dsDef.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, TransactionAwareDataSourceProxy)
+        })
+
+        when:
+        context.refresh()
+        RequiredTransactionAwareConsumer consumer = context.getBean('requiredProxyConsumer', RequiredTransactionAwareConsumer)
+
+        then:
+        produces(context.getBeanDefinition('dataSource')) == TransactionAwareDataSourceProxy
+        context.getBeanDefinition('dataSource').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == TransactionAwareDataSourceProxy
+        consumer.transactionAwareDataSource.is(context.getBean('dataSource', DataSource))
+
+        cleanup:
+        context?.close()
+    }
+
     @Unroll
     def "user @Bean factory method (#scenario) keeps conservative DataSource metadata without BeanNotOfRequiredTypeException"() {
         given:
@@ -1725,6 +1999,13 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         @Autowired(required = false)
         @Qualifier('dataSource_books')
         DriverManagerDataSource driverManagerBooks
+    }
+
+    static class RequiredTransactionAwareConsumer {
+
+        @Autowired
+        @Qualifier('dataSource')
+        TransactionAwareDataSourceProxy transactionAwareDataSource
     }
 
     static class OptionalRuntimeOverrideConsumer {
