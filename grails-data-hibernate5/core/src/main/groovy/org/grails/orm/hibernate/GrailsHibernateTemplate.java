@@ -210,12 +210,7 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                 }
                 finally {
                     if (releaseSchemaTarget) {
-                        ConnectionHolder targetHolder = unbindConnectionHolder(schemaTarget);
-                        // Once unbound, a transaction-aware proxy still using the target will
-                        // release it on close. Only an idle target needs releasing here.
-                        if (targetHolder != null && !targetHolder.isOpen()) {
-                            releaseConnection(targetHolder, schemaTarget);
-                        }
+                        releaseSchemaTarget(schemaTarget);
                     }
                 }
             }
@@ -242,6 +237,41 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     private static ConnectionHolder unbindConnectionHolder(DataSource source) {
         return (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(source);
+    }
+
+    private static void releaseSchemaTarget(DataSource source) {
+        ConnectionHolder holder = unbindConnectionHolder(source);
+        if (holder == null || !holder.isOpen()) {
+            releaseConnection(holder, source);
+            return;
+        }
+
+        // The last borrower closes its own connection once unbound. Count only the releases
+        // before that one, keeping the target shared until a single borrower remains.
+        holder.released();
+        if (holder.isOpen()) {
+            ConnectionHolder shared = new ConnectionHolder(holder.getConnection()) {
+                @Override
+                public void requested() {
+                    holder.requested();
+                }
+
+                @Override
+                public void released() {
+                    holder.released();
+                    if (!holder.isOpen()) {
+                        TransactionSynchronizationManager.unbindResource(source);
+                    }
+                }
+
+                @Override
+                public boolean isOpen() {
+                    return holder.isOpen();
+                }
+            };
+            shared.setSynchronizedWithTransaction(holder.isSynchronizedWithTransaction());
+            TransactionSynchronizationManager.bindResource(source, shared);
+        }
     }
 
     private static void releaseConnection(ConnectionHolder holder, DataSource source) {

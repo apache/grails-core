@@ -214,6 +214,62 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
     }
 
     @RestoreSystemProperties
+    void 'independent SCHEMA readers and a request transaction release their shared connection (requestClosesFirst=#requestClosesFirst)'() {
+        given:
+        def tenant = openSchemaTenant('independentReader', ['dataSource.properties.maxActive': '1'])
+        def target = datastore.dataSource.targetDataSource
+        def pool = unwrap(target).pool
+        def jdbc = new JdbcTemplate(target)
+        jdbc.execute('create table public.request_write (id integer)')
+        requestSession = tenant.openSession()
+        requestSession.disconnect()
+        TransactionSynchronizationManager.bindResource(tenant.sessionFactory, new SessionHolder(requestSession))
+        List<org.hibernate.Session> readers = []
+
+        when:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            tenant.withNewSession {
+                assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
+                2.times {
+                    def reader = tenant.openSession()
+                    readers << reader
+                    assert reader.createNativeQuery('select 1').uniqueResult() == 1
+                }
+                requestSession.beginTransaction()
+                requestSession.createNativeQuery('insert into public.request_write values (1)').executeUpdate()
+            }
+        }
+        readers.first().close()
+        assert pool.active == 1
+        if (!requestClosesFirst) {
+            readers.last().close()
+            assert pool.active == 1
+        }
+        requestSession.transaction.rollback()
+        requestSession.close()
+        requestSession = null
+        if (requestClosesFirst) {
+            assert pool.active == 1
+            assert readers.last().createNativeQuery('select count(*) from public.request_write').uniqueResult() == 0
+            readers.last().close()
+        }
+
+        then:
+        !TransactionSynchronizationManager.hasResource(target)
+        pool.active == 0
+        jdbc.queryForObject('select count(*) from public.request_write', Integer) == 0
+
+        cleanup:
+        readers?.findAll { it.open }?.each { it.close() }
+        TransactionSynchronizationManager.unbindResourceIfPossible(tenant.sessionFactory)
+        ConnectionHolder leaked = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(target)
+        leaked?.connectionHandle?.connection?.close()
+
+        where:
+        requestClosesFirst << [false, true]
+    }
+
+    @RestoreSystemProperties
     void 'SCHEMA withNewSession removes an empty target holder resumed after REQUIRED'() {
         given:
         def tenant = openSchemaTenant('resumedTarget', [:])
