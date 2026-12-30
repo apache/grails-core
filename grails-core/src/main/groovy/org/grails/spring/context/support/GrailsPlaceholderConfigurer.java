@@ -38,6 +38,7 @@ import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationProperty;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -127,7 +128,8 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
      * one in the annotation of a request parameter is on each request, is not bound again. It is read
      * afresh after any change to the property sources of the environment, be it a source, a key or a
      * value, also within a {@code CompositePropertySource}. Nothing is remembered while the environment
-     * has a property source of a type whose changes cannot be noticed, such as an application's own.</p>
+     * has a property source whose changes cannot be noticed: one, or a map behind one, of a type that can read
+     * its values from elsewhere, such as an application's own, or one for the arguments of the command line.</p>
      */
     @Override
     protected ConfigurablePropertyResolver createPropertyResolver(MutablePropertySources propertySources) {
@@ -174,10 +176,17 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
     /**
      * Presents each list of plain values in the environment under the name of the list, its elements
      * joined by commas.
+     *
+     * <p>The value returned the first time is the one bound from the environment. It is remembered only when binding
+     * a {@link PropertySourcesSnapshot} gives the same, so what is remembered is always what the contents of the
+     * snapshot say. The two differ when the environment changed while it was bound, or when Spring Boot answers from
+     * mappings that an application asked it to keep with {@code ConfigurationPropertyCaching}.</p>
      */
     private static final class ConfigurationListPropertySource extends PropertySource<ConfigurableEnvironment> {
 
         private static final Object NO_LIST = new Object();
+
+        private final Iterable<ConfigurationPropertySource> sources;
 
         private final Binder binder;
 
@@ -185,48 +194,53 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
         ConfigurationListPropertySource(ConfigurableEnvironment environment) {
             super(CONFIGURATION_LISTS_PROPERTY_SOURCE_NAME, environment);
+            this.sources = ConfigurationPropertySources.get(environment);
             // without a placeholder resolver: the placeholders in the elements are resolved with the joined value
-            this.binder = new Binder(ConfigurationPropertySources.get(environment));
+            this.binder = new Binder(this.sources);
         }
 
         @Override
         public Object getProperty(String name) {
             Lookups current = this.lookups;
             if (current == null || !current.snapshot.isCurrent()) {
-                // taken before binding, so a change made while binding discards what is read here
-                PropertySourcesSnapshot snapshot = PropertySourcesSnapshot.of(this.source.getPropertySources());
+                PropertySourcesSnapshot snapshot = PropertySourcesSnapshot.of(this.sources);
                 current = snapshot == null ? null : new Lookups(snapshot);
                 this.lookups = current;
             }
             Object value = current == null ? null : current.values.get(name);
             if (value == null) {
-                value = bindList(name, current);
+                value = readList(name, current);
             }
             return value == NO_LIST ? null : value;
         }
 
-        private Object bindList(String name, Lookups current) {
+        private Object readList(String name, Lookups current) {
             // adapted rather than validated: a placeholder names the list in any form the binder matches,
             // such as grails.cors.allowedOrigins, which is not in Spring Boot's canonical form
             ConfigurationPropertyName propertyName = ConfigurationPropertyName.adapt(name, '.');
             if (propertyName.isEmpty()) {
                 return NO_LIST;
             }
-            ReadValues readValues = new ReadValues();
-            Object value;
+            Object value = bindList(this.binder, propertyName, new ReadValues());
+            if (current != null && current.values.size() < Lookups.MAXIMUM_SIZE && !isRandom(propertyName)) {
+                ReadValues readValues = new ReadValues();
+                Object captured = bindList(current.binder, propertyName, readValues);
+                if (!readValues.canChange && value.equals(captured)) {
+                    current.values.put(name, captured);
+                }
+            }
+            return value;
+        }
+
+        private static Object bindList(Binder binder, ConfigurationPropertyName name, ReadValues readValues) {
             try {
-                List<String> elements = this.binder.bind(propertyName, Bindable.listOf(String.class), readValues).orElse(null);
-                value = elements == null || elements.isEmpty() ?
-                        NO_LIST : StringUtils.collectionToCommaDelimitedString(elements);
+                List<String> elements = binder.bind(name, Bindable.listOf(String.class), readValues).orElse(null);
+                return elements == null || elements.isEmpty() ? NO_LIST : StringUtils.collectionToCommaDelimitedString(elements);
             }
             catch (BindException ex) {
                 // a list holding objects, whose elements are not plain values
-                value = NO_LIST;
+                return NO_LIST;
             }
-            if (current != null && !readValues.canChange && !isRandom(propertyName)) {
-                current.put(name, value);
-            }
-            return value;
         }
 
         /**
@@ -246,17 +260,13 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
 
         private final PropertySourcesSnapshot snapshot;
 
+        private final Binder binder;
+
         private final Map<String, Object> values = new ConcurrentHashMap<>();
 
         Lookups(PropertySourcesSnapshot snapshot) {
             this.snapshot = snapshot;
-        }
-
-        void put(String name, Object value) {
-            // asked again, as the value read is another one when the property sources changed meanwhile
-            if (this.values.size() < MAXIMUM_SIZE && this.snapshot.isCurrent()) {
-                this.values.put(name, value);
-            }
+            this.binder = new Binder(snapshot.getCapturedSources());
         }
     }
 
@@ -287,8 +297,9 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
         }
 
         private static boolean isImmutable(Object value) {
-            return value instanceof String || value instanceof BigDecimal || value instanceof BigInteger ||
-                    ClassUtils.isPrimitiveWrapper(value.getClass());
+            Class<?> type = value.getClass();
+            // of the exact type, as BigDecimal and BigInteger can be extended by a type that changes
+            return type == String.class || type == BigDecimal.class || type == BigInteger.class || ClassUtils.isPrimitiveWrapper(type);
         }
     }
 }

@@ -28,13 +28,19 @@ import org.grails.spring.context.support.GrailsPlaceholderConfigurer
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.support.BeanDefinitionBuilder
 import org.springframework.boot.SpringApplication
+import org.springframework.boot.WebApplicationType
+import org.springframework.boot.context.properties.source.ConfigurationPropertyCaching
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources
 import org.springframework.boot.convert.ApplicationConversionService
 import org.springframework.boot.env.OriginTrackedMapPropertySource
+import org.springframework.boot.env.PropertySourceInfo
 import org.springframework.boot.env.RandomValuePropertySource
+import org.springframework.boot.origin.Origin
+import org.springframework.boot.origin.OriginLookup
 import org.springframework.boot.origin.OriginTrackedValue
 import org.springframework.boot.support.SystemEnvironmentPropertySourceEnvironmentPostProcessor
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer
@@ -45,12 +51,17 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.MutablePropertySources
 import org.springframework.core.env.PropertySource
 import org.springframework.core.env.SimpleCommandLinePropertySource
+import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.ByteArrayResource
 import spock.lang.Issue
 import spock.lang.Specification
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.function.Consumer
 
 /**
@@ -309,34 +320,24 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
 
     void "a placeholder resolved again is not bound again, from #where, with the configurationProperties source #description"() {
         given:
-        def source = new CountingMap(['app.names[0]': 'first', 'app.names[1]': 'second'])
+        def counting = new CountingEnvironment()
         def runner = contextRunner(load('app.other: value'))
                 .withInitializer { context ->
-                    addSources(context.environment, new MapPropertySource('counting', source))
+                    context.environment = counting
+                    addSources(counting, new MapPropertySource('mutable', ['app.names[0]': 'first', 'app.all-names[0]': 'second']))
                     if (attached) {
                         // as SpringApplication attaches it
-                        ConfigurationPropertySources.attach(context.environment)
+                        ConfigurationPropertySources.attach(counting)
                     }
                 }
 
         expect:
         runner.run { context ->
             assert !context.startupFailure
-            def beanFactory = context.beanFactory
-            assert beanFactory.resolveEmbeddedValue('${app.names}') == 'first,second'
-            assert beanFactory.resolveEmbeddedValue('${app.missing}') == '${app.missing}'
-            assert beanFactory.resolveEmbeddedValue('${app.missing:none}') == 'none'
-            assert source.reads('app.names[0]') > 0
-            assert source.reads('app.missing[0]') > 0
-
-            source.forgetReads()
-            3.times {
-                assert beanFactory.resolveEmbeddedValue('${app.names}') == 'first,second'
-                assert beanFactory.resolveEmbeddedValue('${app.missing}') == '${app.missing}'
-                assert beanFactory.resolveEmbeddedValue('${app.missing:none}') == 'none'
-            }
-            assert source.reads('app.names[0]') == 0
-            assert source.reads('app.missing[0]') == 0
+            assertBoundOnce(context, counting, '${app.names}', 'first')
+            assertBoundOnce(context, counting, '${app.allNames}', 'second')
+            assertBoundOnce(context, counting, '${app.missing}', '${app.missing}')
+            assertBoundOnce(context, counting, '${app.allMissing:none}', 'none')
         }
 
         where:
@@ -356,6 +357,31 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
                 [true, false]
         ].combinations().collect { it.flatten() }
         description = attached ? 'attached' : 'not attached'
+    }
+
+    void "a placeholder resolved again is not bound again in an application that Spring Boot runs"() {
+        given:
+        def environment = new CountingEnvironment()
+        def application = new SpringApplication(PlaceholderConfiguration)
+        application.webApplicationType = WebApplicationType.NONE
+        application.environment = environment
+        application.addInitializers { initialized ->
+            initialized.environment.propertySources.addLast(load('app.names: [first, second]\napp.allNames: [third]'))
+            new PropertySourcesConfig(initialized.environment.propertySources)
+        }
+
+        when:
+        def context = application.run()
+
+        then:
+        environment.propertySources.any { ConfigurationPropertySources.isAttachedConfigurationPropertySource(it) }
+        assertBoundOnce(context, environment, '${app.names}', 'first,second')
+        assertBoundOnce(context, environment, '${app.all-names}', 'third')
+        assertBoundOnce(context, environment, '${app.missing:none}', 'none')
+        assertBoundOnce(context, environment, '${app.allMissing:none}', 'none')
+
+        cleanup:
+        context?.close()
     }
 
     void "a placeholder resolved again follows changes to the property sources"() {
@@ -616,6 +642,235 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         where = "${inComposite ? 'in a composite' : 'by itself'}, ${attached ? 'attached' : 'not attached'}"
     }
 
+    void "a placeholder resolved again follows a value that is made up by #description"() {
+        given:
+        def value = 'one'
+        def configuration = map { Object key -> key == 'app.allnames' ? value : null }
+
+        expect:
+        environmentRunner(attached) { it.addFirst(new MapPropertySource('dynamic', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            assert allNames() == 'one'
+
+            // no entry changes
+            value = 'two'
+            assert allNames() == 'two'
+
+            value = null
+            assert allNames() == 'none'
+        }
+
+        where:
+        [description, map, attached] << [
+                [
+                        ['a map with a default', { Closure values -> [:].withDefault(false, false, values) }],
+                        ['a subclass of LinkedHashMap', { Closure values -> new ComputingMap(values) }],
+                        ['a map within an unmodifiable one', { Closure values -> Collections.unmodifiableMap(new ComputingMap(values)) }]
+                ],
+                [true, false]
+        ].combinations().collect { it.flatten() }
+    }
+
+    void "a placeholder resolved again follows the parent of the environment, whose attached source it reads"() {
+        given:
+        def parent = new StandardEnvironment()
+        Map<String, Object> configuration = ['app.other': 'value']
+        parent.propertySources.addFirst(new MapPropertySource('mutable', configuration))
+        ConfigurationPropertySources.attach(parent)
+
+        expect:
+        contextRunner(load('app.unrelated: value')).withInitializer { context ->
+            detach(context.environment)
+            context.environment.merge(parent)
+        }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            assert names() == 'none'
+            assert allNames() == 'none'
+
+            // in a source both environments have
+            configuration['app.names[0]'] = 'one'
+            configuration['app.all-names[0]'] = 'two'
+            assert names() == 'one'
+            assert allNames() == 'two'
+
+            // in sources only the parent has
+            parent.propertySources.addFirst(load('app.names: [added]\napp.all-names: [too]', 'added'))
+            assert names() == 'added'
+            assert allNames() == 'too'
+
+            parent.propertySources.replace('added', load('app.names: [replaced]\napp.all-names: [as well]', 'added'))
+            assert names() == 'replaced'
+            assert allNames() == 'as well'
+
+            parent.propertySources.remove('added')
+            assert names() == 'one'
+            assert allNames() == 'two'
+        }
+    }
+
+    void "a value that a list had only at the moment it was read is not remembered, with the configurationProperties source #description"() {
+        given:
+        Map<String, Object> configuration = new ConcurrentHashMap<>(['app.all-names[0]': 'one', 'app.names[0]': 'other'])
+        def source = new ChangingPropertySource('app.all-names[0]', configuration)
+
+        expect:
+        environmentRunner(attached) { it.addFirst(source) }.run { context ->
+            assert !context.startupFailure
+            assert context.beanFactory.resolveEmbeddedValue('${app.names}') == 'other'
+
+            // another thread writes it just before it is read, and writes the former value back just after
+            source.changeWhileRead('two')
+            assert context.beanFactory.resolveEmbeddedValue('${app.allNames}') == 'two'
+            assert configuration['app.all-names[0]'] == 'one'
+
+            assert context.beanFactory.resolveEmbeddedValue('${app.allNames}') == 'one'
+        }
+
+        cleanup:
+        source.close()
+
+        where:
+        attached << [true, false]
+        description = attached ? 'attached' : 'not attached'
+    }
+
+    void "a value written over and over while a list is read is not remembered, with the configurationProperties source #description"() {
+        given:
+        def rounds = 150
+        Map<String, Object> configuration = new ConcurrentHashMap<>()
+        def barrier = new CyclicBarrier(2)
+        def executor = Executors.newSingleThreadExecutor()
+
+        expect:
+        environmentRunner(attached) { it.addFirst(new MapPropertySource('mutable', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def writer = executor.submit {
+                rounds.times { round ->
+                    String key = "app.names${round}[0]"
+                    configuration[key] = 'one'
+                    barrier.await(30, TimeUnit.SECONDS)
+                    200.times {
+                        configuration[key] = 'two'
+                        configuration[key] = 'one'
+                    }
+                    barrier.await(30, TimeUnit.SECONDS)
+                    // read by the other thread, while nothing is written
+                    barrier.await(30, TimeUnit.SECONDS)
+                }
+            }
+            rounds.times { round ->
+                def names = { context.beanFactory.resolveEmbeddedValue('${app.names' + round + ':none}') }
+                barrier.await(30, TimeUnit.SECONDS)
+                10.times { assert names() in ['one', 'two'] }
+                barrier.await(30, TimeUnit.SECONDS)
+                assert names() == 'one'
+                barrier.await(30, TimeUnit.SECONDS)
+            }
+            writer.get(30, TimeUnit.SECONDS)
+        }
+
+        cleanup:
+        executor.shutdownNow()
+
+        where:
+        attached << [true, false]
+        description = attached ? 'attached' : 'not attached'
+    }
+
+    void "a placeholder resolved again follows Spring Boot's caching of the names it mapped, for #scope, until it is #ended"() {
+        given:
+        Map<String, Object> configuration = ['app.other': 'value']
+        def source = new MapPropertySource('mutable', configuration)
+
+        expect:
+        environmentRunner(true) { it.addFirst(source) }.run { context ->
+            assert !context.startupFailure
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            def caching = ofSource ? ConfigurationPropertyCaching.get(context.environment, source) :
+                    ConfigurationPropertyCaching.get(context.environment)
+            caching.enable()
+            assert allNames() == 'none'
+
+            // the name is not mapped as long as Spring Boot keeps the names it has
+            configuration['app.allNames[0]'] = 'new'
+            assert allNames() == 'none'
+            assert allNames() == 'none'
+
+            end(caching)
+            assert allNames() == 'new'
+            assert allNames() == 'new'
+        }
+
+        where:
+        [ofSource, ended, end] << [
+                [true, false],
+                [['cleared', { it.clear() }], ['disabled', { it.disable() }]]
+        ].combinations().collect { it.flatten() }
+        scope = ofSource ? 'a source' : 'all sources'
+    }
+
+    void "reading a placeholder does not have Spring Boot keep the names it mapped any longer"() {
+        given:
+        Map<String, Object> configuration = ['app.other': 'value']
+
+        expect:
+        environmentRunner(true) { it.addFirst(new MapPropertySource('mutable', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            def caching = ConfigurationPropertyCaching.get(context.environment)
+            caching.enable()
+            assert allNames() == 'none'
+
+            // binding leaves the names cleared, so they are mapped again by the next use
+            caching.clear()
+            assert allNames() == 'none'
+            configuration['app.allNames[0]'] = 'new'
+            assert allNames() == 'new'
+        }
+    }
+
+    void "a placeholder resolved again follows the name of the non-option arguments of the command line"() {
+        given:
+        def commandLine = new SimpleCommandLinePropertySource('--app.other=value', 'one', 'two')
+
+        expect:
+        environmentRunner(attached) { it.addFirst(commandLine) }.run { context ->
+            assert !context.startupFailure
+            def allNames = { context.beanFactory.resolveEmbeddedValue('${app.allNames:none}') }
+            assert allNames() == 'none'
+
+            commandLine.nonOptionArgsPropertyName = 'app.allnames'
+            assert allNames() == 'one,two'
+
+            commandLine.nonOptionArgsPropertyName = 'app.other-names'
+            assert allNames() == 'none'
+        }
+
+        where:
+        attached << [true, false]
+    }
+
+    void "a placeholder resolved again follows a change inside a #type.simpleName, which extends an immutable type"() {
+        given:
+        def number = type.getConstructor().newInstance()
+
+        expect:
+        environmentRunner(attached) { it.addFirst(new MapPropertySource('mutable', ['app.names[0]': number])) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == '1'
+
+            number.text = '2'
+            assert names() == '2'
+        }
+
+        where:
+        [type, attached] << [[MutableDecimal, MutableInteger], [true, false]].combinations()
+    }
+
     void "a placeholder resolved again follows the values set for the Grails environment"() {
         given:
         def key = "environments.${grails.util.Environment.current.name}.app.names[0]".toString()
@@ -733,7 +988,29 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
                 // as SpringApplication attaches it
                 ConfigurationPropertySources.attach(context.environment)
             }
+            else {
+                detach(context.environment)
+            }
         }
+    }
+
+    /**
+     * Binding iterates the property sources several times, and comparing them with what they held does so once.
+     */
+    private static void assertBoundOnce(ConfigurableApplicationContext context, CountingEnvironment environment, String placeholder, String value) {
+        def iterations = {
+            int before = environment.propertySources.iterations
+            assert context.beanFactory.resolveEmbeddedValue(placeholder) == value
+            environment.propertySources.iterations - before
+        }
+        int first = iterations()
+        3.times { assert iterations() < first }
+    }
+
+    // the context runner attaches the source too
+    private static void detach(ConfigurableEnvironment environment) {
+        environment.propertySources.findAll { ConfigurationPropertySources.isAttachedConfigurationPropertySource(it) }
+                .each { environment.propertySources.remove(it.name) }
     }
 
     private static CompositePropertySource composite(String name, PropertySource<?>... children) {
@@ -746,10 +1023,11 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
     private static void addApplicationSources(ConfigurableEnvironment environment) {
         def plugin = load('plugin.enabled: true', 'plugin')
         environment.propertySources.with {
-            addFirst(new SimpleCommandLinePropertySource('--app.argument=value'))
             addFirst(new PropertySource.StubPropertySource('servletContextInitParams'))
             addLast(new RandomValuePropertySource())
             addLast(new OriginTrackedMapPropertySource('tracked', ['app.tracked': OriginTrackedValue.of('value')]))
+            // as Spring Boot loads a configuration file
+            addLast(new OriginTrackedMapPropertySource('loaded', Collections.unmodifiableMap(['app.loaded': OriginTrackedValue.of('value')]), true))
             addLast(new PrefixedMapPropertySource('grails.plugins.sample', plugin))
             addLast(plugin)
         }
@@ -829,26 +1107,129 @@ class TestBean {
     String name
 }
 
-class CountingMap extends LinkedHashMap<String, Object> {
+class CountingEnvironment extends StandardEnvironment {
 
-    private final Map<String, Integer> readsByName = new ConcurrentHashMap<>()
+    CountingEnvironment() {
+        super(new CountingPropertySources())
+    }
+}
 
-    CountingMap(Map<String, Object> entries) {
-        super(entries)
+class CountingPropertySources extends MutablePropertySources {
+
+    int iterations
+
+    @Override
+    Iterator<PropertySource<?>> iterator() {
+        iterations++
+        super.iterator()
+    }
+}
+
+/**
+ * Finds values that none of its entries hold.
+ */
+class ComputingMap extends LinkedHashMap<String, Object> {
+
+    private final Closure values
+
+    ComputingMap(Closure values) {
+        this.values = values
     }
 
     @Override
-    Object get(Object name) {
-        readsByName.merge((String) name, 1) { previous, one -> previous + one }
-        super.get(name)
+    Object get(Object key) {
+        values.call(key)
+    }
+}
+
+/**
+ * Has another thread change a value between the moment Spring Boot looks for the names of the source and the moment it
+ * reads the value, and change it back right after, when Spring Boot asks where the value comes from.
+ */
+class ChangingPropertySource extends MapPropertySource implements PropertySourceInfo, OriginLookup<String>, Closeable {
+
+    private final String key
+    private final Map<String, Object> entries
+    private final CyclicBarrier barrier = new CyclicBarrier(2)
+    private final ExecutorService writer = Executors.newSingleThreadExecutor()
+    private volatile boolean changing
+    private volatile boolean changed
+
+    ChangingPropertySource(String key, Map<String, Object> entries) {
+        super('changing', entries)
+        this.key = key
+        this.entries = entries
     }
 
-    int reads(String name) {
-        readsByName.getOrDefault(name, 0)
+    void changeWhileRead(String value) {
+        changing = true
+        // by local names, as a property source looks up its own properties by getProperty, which Groovy calls for a field in a closure
+        def (map, name, turns) = [entries, key, barrier]
+        def former = map.get(name)
+        writer.submit {
+            [value, former].each {
+                turns.await(30, TimeUnit.SECONDS)
+                map.put(name, it)
+                turns.await(30, TimeUnit.SECONDS)
+            }
+        }
     }
 
-    void forgetReads() {
-        readsByName.clear()
+    private void letWrite() {
+        barrier.await(30, TimeUnit.SECONDS)
+        barrier.await(30, TimeUnit.SECONDS)
+    }
+
+    @Override
+    boolean isImmutable() {
+        if (changing) {
+            changing = false
+            letWrite()
+            changed = true
+        }
+        false
+    }
+
+    @Override
+    Origin getOrigin(String name) {
+        if (changed && name == key) {
+            changed = false
+            letWrite()
+        }
+        null
+    }
+
+    @Override
+    void close() {
+        writer.shutdownNow()
+    }
+}
+
+class MutableDecimal extends BigDecimal {
+
+    String text = '1'
+
+    MutableDecimal() {
+        super(1)
+    }
+
+    @Override
+    String toString() {
+        text
+    }
+}
+
+class MutableInteger extends BigInteger {
+
+    String text = '1'
+
+    MutableInteger() {
+        super('1')
+    }
+
+    @Override
+    String toString() {
+        text
     }
 }
 
