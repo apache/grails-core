@@ -41,7 +41,9 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.ImportNode
 import org.codehaus.groovy.ast.InnerClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -49,6 +51,7 @@ import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
@@ -585,7 +588,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         MethodCallExpression call = (MethodCallExpression) ((ExpressionStatement) statement).expression
         if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS ||
-                hasEnclosingMethod(classNode, call.methodAsString)) {
+                hasEnclosingMethod(classNode, call)) {
             return null
         }
         List<Expression> arguments = positionalArguments(call)
@@ -596,23 +599,41 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         last instanceof ClosureExpression && looksUpBean((ClosureExpression) last) ? call : null
     }
 
-    private static boolean hasEnclosingMethod(ClassNode classNode, String methodName) {
-        hasMethodInHierarchy(classNode, methodName, new HashSet<ClassNode>())
+    private static boolean hasEnclosingMethod(ClassNode classNode, MethodCallExpression call) {
+        List<Expression> rawArgs = call.arguments instanceof TupleExpression ?
+                ((TupleExpression) call.arguments).expressions : [call.arguments]
+        boolean hasSpread = rawArgs.any { Expression arg -> arg instanceof SpreadExpression }
+        hasMethodInHierarchy(classNode, call.methodAsString, rawArgs.size(), hasSpread, new HashSet<ClassNode>())
     }
 
-    private static boolean hasMethodInHierarchy(@Nullable ClassNode type, String methodName, Set<ClassNode> visited) {
+    private static boolean hasMethodInHierarchy(@Nullable ClassNode type, String methodName, int argCount,
+            boolean hasSpread, Set<ClassNode> visited) {
         if (type == null || !visited.add(type)) {
             return false
         }
-        if (!type.getMethods(methodName).isEmpty()) {
-            return true
-        }
-        for (ClassNode iface : type.interfaces) {
-            if (hasMethodInHierarchy(iface, methodName, visited)) {
+        for (MethodNode method : type.getMethods(methodName)) {
+            if (hasSpread || matchesArity(method, argCount)) {
                 return true
             }
         }
-        hasMethodInHierarchy(type.superClass, methodName, visited)
+        for (ClassNode iface : type.interfaces) {
+            if (hasMethodInHierarchy(iface, methodName, argCount, hasSpread, visited)) {
+                return true
+            }
+        }
+        hasMethodInHierarchy(type.superClass, methodName, argCount, hasSpread, visited)
+    }
+
+    private static boolean matchesArity(MethodNode method, int argCount) {
+        Parameter[] params = method.parameters
+        boolean varargs = params.length > 0 && params[params.length - 1].type.isArray()
+        int minArgs = 0
+        for (int i = 0; i < params.length; i++) {
+            if (!params[i].hasInitialExpression() && !(varargs && i == params.length - 1)) {
+                minArgs++
+            }
+        }
+        argCount >= minArgs && (varargs || argCount <= params.length)
     }
 
     /** The leading named-argument map Groovy gathers for named properties, or {@code null} when absent/empty. */

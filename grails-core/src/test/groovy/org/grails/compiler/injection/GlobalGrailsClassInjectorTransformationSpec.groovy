@@ -1121,6 +1121,7 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     void register(Object... values) { }
                     void configure(Closure body) { }
                     Object lookup(Class<?> type) { null }
+                    Object lookupWithDefault(Class<?> type, String label = 'default') { null }
                 }
             """
 
@@ -1135,12 +1136,42 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
         where:
             body << [
                     "register('greeting', 3600)",
+                    "register(String)",
                     "configure { 'no reference to another bean' }",
                     "lookup(String)",
+                    "lookupWithDefault(String)",
                     "inheritedLookup(String)",
                     "Mock(Runnable)",
                     "String.valueOf(3600)",
                     "println 'not the DSL'"
+            ]
+    }
+
+    void "an incompatible same-name method on the spec does not suppress a bean builder migration error (#methodDecl)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/SameNameIncompatibleAritySpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class SameNameIncompatibleAritySpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    ${methodDecl}
+                    def beans = {
+                        greeting(String)
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('greeting(...) is a bean builder definition')
+            e.message.contains("bean('greeting', String)")
+
+        where:
+            methodDecl << [
+                    'void greeting() { }',
+                    'void greeting(Class<?> type, String label) { }'
             ]
     }
 
