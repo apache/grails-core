@@ -1081,9 +1081,9 @@ Search the application for `merge` calls with arguments, and check these:
 
 GORM for Hibernate 5 only. No setting restores the old result.
 
-## Indexed access to lazy GORM query results
+## Indexed access to lazy MongoDB entity finder results
 
-- Check calls to `get(index)` on lazy query result lists, such as those returned by MongoDB finders. On a fresh list, `get(1)` could return the first row; it now returns the second, as it already did on a fully read list. If the application needs the first row, use `get(0)`. There is no compatibility setting.
+- Check calls to `get(index)` on lazy lists of entities returned by MongoDB finders. On a fresh list, `get(1)` used to return the first entity; it now returns the second. If the application needs the first entity, use `get(0)`. There is no compatibility setting. MongoDB criteria queries that project property values instead of returning entities are unchanged.
 
 ## A detached MongoDB instance with an assigned id is updated
 
