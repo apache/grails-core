@@ -39,6 +39,12 @@ ext {
 
 dependencies {
     api platform(gradleBomPlatformDependencies['log4j2-bom'])
+    // spring-boot-buildpack-platform, which the Spring Boot Gradle plugin uses for bootBuildImage, depends on
+    // Jackson and httpclient5. Manage both at the versions grails-bom overrides them to, so that the plugins get
+    // those versions also in a build that does not put grails-bom on its classpath. jackson-bom is imported
+    // before spring-boot-dependencies, as in grails-base-bom, because Maven keeps the first import that manages
+    // an artifact.
+    api platform(gradleBomPlatformDependencies['jackson-bom'])
     api platform(gradleBomPlatformDependencies['spring-boot-bom']), {
         exclude group: 'org.apache.groovy'
         exclude group: 'org.spockframework'

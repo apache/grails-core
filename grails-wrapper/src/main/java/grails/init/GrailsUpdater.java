@@ -174,37 +174,49 @@ public class GrailsUpdater {
         final String remoteJarFilename = snapshotVersion != null ? GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + snapshotVersion + "-all" : GrailsWrapperHome.CLI_COMBINED_PROJECT_NAME + "-" + version.version + "-all";
         final String jarFileExtension = ".jar";
 
+        File downloadedJar = null;
         try {
-            File downloadedJar = File.createTempFile(localJarFilename, jarFileExtension);
+            downloadedJar = File.createTempFile(localJarFilename, jarFileExtension);
             String wrapperUrl = repo.getFileUrl(version, remoteJarFilename + jarFileExtension);
             if (snapshotVersion != null) {
                 System.out.println("... Using Snapshot URL: " + wrapperUrl);
             }
 
-            long contentLength = -1;
-            InputStream inputStream;
             if (repo.isFile) {
                 File jarFile = new File(wrapperUrl);
                 if (!jarFile.exists()) {
                     throw new IllegalStateException("Could not determine local metadata file from local maven repository: " + jarFile.getAbsolutePath() + " does not exist");
                 }
-                inputStream = Files.newInputStream(jarFile.toPath());
-                contentLength = jarFile.length();
+                // the size of a local jar only drives the progress: the jar is copied as it is read, as a jar that is
+                // still being written or replaced in the repository can change size after it is measured
+                success = downloadWrapperJar(version, downloadedJar, Files.newInputStream(jarFile.toPath()), jarFile.length(), true);
             } else {
                 HttpURLConnection conn = createHttpURLConnection(wrapperUrl);
-                contentLength = conn.getContentLengthLong();
-                inputStream = conn.getInputStream();
+                long contentLength = conn.getContentLengthLong();
+                success = downloadWrapperJar(version, downloadedJar, conn.getInputStream(), contentLength, false);
             }
-
-            success = downloadWrapperJar(version, downloadedJar, inputStream, contentLength, repo.isFile);
         } catch (Exception e) {
             System.err.println("There was an error downloading the wrapper jar from [" + repo.getUrl() + "]");
             e.printStackTrace();
+            deleteIncompleteDownload(downloadedJar);
         }
         return success;
     }
 
-    private void transfer(File downloadJarLocation, InputStream inputStream, long expectedSize) throws IOException {
+    private static void deleteIncompleteDownload(File downloadedJar) {
+        if (downloadedJar == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(downloadedJar.toPath());
+        } catch (Exception e) {
+            // a download that cannot be deleted does not keep the next repository from being tried
+            System.err.println("Unable to delete the incomplete download [" + downloadedJar.getAbsolutePath() + "]");
+            e.printStackTrace();
+        }
+    }
+
+    private void transfer(File downloadJarLocation, InputStream inputStream, long expectedSize, boolean verifySize) throws IOException {
         try (inputStream; FileOutputStream fos = new FileOutputStream(downloadJarLocation)) {
             byte[] buffer = new byte[8192];
             int bytesRead;
@@ -241,6 +253,11 @@ public class GrailsUpdater {
                 }
             }
             System.out.print("\n");
+
+            // a remote download that ends early ends like a complete one, so its size is compared with the announced one
+            if (verifySize && expectedSize >= 0 && totalBytesRead != expectedSize) {
+                throw new IOException("Download size mismatch for the Grails wrapper jar: received " + totalBytesRead + " of " + expectedSize + " bytes");
+            }
         }
     }
 
@@ -263,7 +280,7 @@ public class GrailsUpdater {
     }
 
     private boolean downloadWrapperJar(GrailsVersion version, File downloadJarLocation, InputStream inputStream, long expectedSize, boolean isLocal) throws IOException {
-        transfer(downloadJarLocation, inputStream, expectedSize);
+        transfer(downloadJarLocation, inputStream, expectedSize, !isLocal);
 
         try {
             grailsWrapperHome.cleanupOtherVersions(version);

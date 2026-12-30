@@ -60,7 +60,14 @@ class GrailsCacheTokenStorageService implements TokenStorageService {
 
     @Override
     void removeToken(String tokenValue) throws TokenNotFoundException {
+        boolean stored = cache.get(tokenValue) != null
+        // Even on a miss, a transaction-aware cache may have a put queued for commit.
         cache.evict(tokenValue)
+        if (!stored) {
+            def tokenNotFoundMsg = "No principal found for token $tokenValue"
+            log.debug tokenNotFoundMsg
+            throw new TokenNotFoundException(tokenNotFoundMsg)
+        }
         log.debug "Removed principal for token ${tokenValue}"
     }
 
