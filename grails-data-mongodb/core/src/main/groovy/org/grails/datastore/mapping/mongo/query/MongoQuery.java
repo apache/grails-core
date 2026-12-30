@@ -906,7 +906,14 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         }
 
         populateMongoQuery(queryEncoder, query, criteria, entity);
-        requireEmbeddedValuesOfNegations(entity, query);
+        if (requiresEmbeddedValueForNegation(session)) {
+            requireEmbeddedValuesOfNegations(entity, query);
+        }
+    }
+
+    private static boolean requiresEmbeddedValueForNegation(AbstractMongoSession session) {
+        return session.getDatastore().getConnectionSources()
+                .getDefaultConnectionSource().getSettings().isRequireEmbeddedValueForNegation();
     }
 
     @SuppressWarnings("unchecked")
@@ -996,7 +1003,7 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     }
 
     /**
-     * Pushes a {@code $nor} over an {@code $and}, an {@code $or} or several fields down to the conditions it holds, as
+     * Pushes a {@code $nor} over another {@code $nor}, an {@code $and}, an {@code $or} or several fields down to the conditions it holds, as
      * De Morgan does: the negation of a conjunction is a disjunction of the negations, and of a disjunction a conjunction
      * of them. A negated condition on an embedded property requires the embedded value, and that requirement belongs to
      * the one condition, not to the whole negated group: {@code not { and { eq('name', 'Bob'); eq('address.city', 'Paris') } }}
@@ -1042,6 +1049,10 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             return null;
         }
         Document group = (Document) element;
+        if (group.size() == 1 && group.get(NOR_OPERATOR) instanceof List) {
+            // two negations cancel: one of the conditions of the inner one holds
+            return List.of(new Document("$or", new ArrayList<>((List<?>) group.get(NOR_OPERATOR))));
+        }
         if (group.size() == 1 && group.get("$and") instanceof List) {
             return List.of(new Document("$or", negationsOf((List<?>) group.get("$and"))));
         }

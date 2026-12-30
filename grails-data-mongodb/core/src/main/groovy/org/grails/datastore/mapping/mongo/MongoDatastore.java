@@ -164,6 +164,12 @@ public class MongoDatastore extends AbstractDatastore implements MappingContext.
 
         final ConnectionSource<MongoClient, MongoConnectionSourceSettings> defaultConnectionSource = connectionSources.getDefaultConnectionSource();
         MongoConnectionSourceSettings settings = defaultConnectionSource.getSettings();
+        if (Boolean.FALSE.equals(connectionSources.getBaseConfiguration().getProperty("grails.mongodb.requireEmbeddedValueForNegation", Boolean.class)) &&
+                !(connectionSources instanceof SingletonConnectionSources)) {
+            LOG.warn("grails.mongodb.requireEmbeddedValueForNegation is explicitly false. Grails 9 turns it on by default " +
+                    "and Grails 10 removes this compatibility setting; " +
+                    "enable it and review the results of negated conditions on embedded values before upgrading.");
+        }
         MultiTenancySettings multiTenancySettings = settings.getMultiTenancy();
 
         this.mongo = defaultConnectionSource.getSource();

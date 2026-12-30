@@ -38,6 +38,7 @@ import spock.lang.Unroll
 class CriteriaEmbeddedNegationSpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
+        manager.configuration.put('grails.mongodb.requireEmbeddedValueForNegation', true)
         manager.domainClasses.addAll([NegationOwner])
     }
 
@@ -116,6 +117,22 @@ class CriteriaEmbeddedNegationSpec extends GrailsDataTckSpec<GrailsDataMongoTckM
         ['an or beside a name that matches the owner without an address', { -> labels(NegationOwner.createCriteria().list { or { eq('name', 'Nina'); not { and { eq('name', 'Bob'); eq('address.city', 'Paris') } } } }) },
             ['Amelie/Paris', 'Bob/Rome', 'Nina/-']],
         ['two conditions in one not, each of which is negated', { -> labels(NegationOwner.createCriteria().list { not { eq('name', 'Bob'); eq('address.city', 'Paris') } }) }, []],
+        ['two nots around an or of a name and a dotted property', { -> labels(NegationOwner.createCriteria().list { not { not { or { eq('name', 'Nina'); eq('address.city', 'Paris') } } } }) },
+            ['Amelie/Paris', 'Bob/Paris', 'Nina/-']],
+        ['two nots around an or of a name and a block with eq', { -> labels(NegationOwner.createCriteria().list { not { not { or { eq('name', 'Nina'); address { eq('city', 'Paris') } } } } }) },
+            ['Amelie/Paris', 'Bob/Paris', 'Nina/-']],
+        ['two nots around an or of a name and a block with ne', { -> labels(NegationOwner.createCriteria().list { not { not { or { eq('name', 'Nina'); address { ne('city', 'Paris') } } } } }) },
+            ['Bob/Rome', 'Nina/-']],
+        ['two nots around two conditions', { -> labels(NegationOwner.createCriteria().list { not { not { eq('name', 'Nina'); eq('address.city', 'Paris') } } }) },
+            ['Amelie/Paris', 'Bob/Paris', 'Nina/-']],
+        ['two nots around an and of a name and a dotted property', { -> labels(NegationOwner.createCriteria().list { not { not { and { eq('name', 'Bob'); eq('address.city', 'Paris') } } } }) },
+            ['Bob/Paris']],
+        ['three nots around an or', { -> labels(NegationOwner.createCriteria().list { not { not { not { or { eq('name', 'Amelie'); eq('address.city', 'Rome') } } } } }) },
+            ['Bob/Paris']],
+        ['a not of an and that holds a not', { -> labels(NegationOwner.createCriteria().list { not { and { eq('name', 'Bob'); not { eq('address.city', 'Paris') } } } }) },
+            ['Amelie/Paris', 'Bob/Paris', 'Nina/-']],
+        ['a not of an or that holds a not', { -> labels(NegationOwner.createCriteria().list { not { or { eq('name', 'Bob'); not { eq('address.city', 'Paris') } } } }) },
+            ['Amelie/Paris']],
     ]
 
     private static final List<List> QUERIES = [
