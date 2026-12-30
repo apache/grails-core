@@ -511,7 +511,8 @@ class GrailsAppRecompileSpec extends Specification {
         Path appProject = Files.createDirectories(tempDir.resolve('app'))
         Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
         recordServicesOptIn(appProject.resolve('build'), appProject, 'false')
-        recordServicesOptIn(pluginProject.resolve('output'), pluginProject, 'true')
+        recordServicesOptIn(pluginProject.resolve('output'), pluginProject, 'true',
+                pluginProject.resolve('output/classes/groovy/main'))
         System.setProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES, [
                 appProject.resolve('build').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString(),
                 pluginProject.resolve('output').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString()
@@ -621,17 +622,99 @@ class GrailsAppRecompileSpec extends Specification {
         pluginLoader?.close()
     }
 
+    void 'a custom options file path outside the project does not redirect classes unless classes.directory is explicitly recorded'() {
+        given: 'an options file placed at a custom location outside the project'
+        Path project = Files.createDirectories(tempDir.resolve('shop'))
+        Path customDir = Files.createDirectories(tempDir.resolve('custom-metadata'))
+        Path optionsFile = customDir.resolve('options.properties')
+        Files.writeString(optionsFile, """\
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}
+            ${CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY}=true
+        """.stripIndent())
+        System.setProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES, optionsFile.toAbsolutePath().toString())
+
+        Path validSource = writeSource(project.resolve('grails-app/services/demo/CustomPathService.groovy'), '''
+            package demo
+
+            class CustomPathService {
+                String ok() {
+                    'ok'
+                }
+            }
+        ''')
+        CompilerConfiguration configWithoutClassesDir = new CompilerConfiguration()
+
+        when: 'recompiling without classes.directory recorded in the custom options file'
+        new GrailsApp(Object).recompile(validSource.toFile(), configWithoutClassesDir, project.toString())
+
+        then: 'compiled classes go to the project default classes dir, never under custom-metadata/'
+        configWithoutClassesDir.targetDirectory.canonicalFile == project.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(project.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/CustomPathService.class'))
+        !Files.exists(customDir.resolve('classes'))
+
+        when: 'classes.directory IS explicitly recorded in the custom options file'
+        Path explicitClassesDir = tempDir.resolve('explicit-classes/main')
+        Files.writeString(optionsFile, """\
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${explicitClassesDir.toString().replace(File.separator, '/')}
+            ${CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY}=true
+        """.stripIndent())
+        CompilerConfiguration configWithClassesDir = new CompilerConfiguration()
+        new GrailsApp(Object).recompile(validSource.toFile(), configWithClassesDir, project.toString())
+
+        then: 'compiled classes target the recorded classes.directory independently of the options file parent'
+        configWithClassesDir.targetDirectory.canonicalFile == explicitClassesDir.toFile().canonicalFile
+        Files.isRegularFile(explicitClassesDir.resolve('demo/CustomPathService.class'))
+        !Files.exists(customDir.resolve('classes'))
+    }
+
+    void 'a malformed compileStatic options file from another project does not interrupt unrelated reloads'() {
+        given: 'a malformed properties file listed before the valid project options file'
+        Path brokenMetadata = tempDir.resolve('other-project/build/grails-compile-static.properties')
+        Files.createDirectories(brokenMetadata.parent)
+        Files.writeString(brokenMetadata, 'project.directory=\\uZZZZ\n')
+
+        Path project = Files.createDirectories(tempDir.resolve('shop'))
+        recordServicesOptIn(project.resolve('output'), project, 'true',
+                project.resolve('output/classes/groovy/main'))
+        System.setProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES, [
+                brokenMetadata.toAbsolutePath().toString(),
+                project.resolve('output').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString()
+        ].join(File.pathSeparator))
+
+        Path brokenSource = writeSource(project.resolve('grails-app/services/demo/ResilientService.groovy'), '''
+            package demo
+
+            class ResilientService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+
+        when: 'the valid project reloads despite the earlier malformed file'
+        new GrailsApp(Object).recompile(brokenSource.toFile(), new CompilerConfiguration(), project.toString())
+
+        then: 'the malformed file is skipped and the valid project options are enforced'
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+    }
+
     private static Path writeSource(Path path, String source) {
         Files.createDirectories(path.parent)
         Files.writeString(path, source.stripIndent())
         path
     }
 
-    private static void recordServicesOptIn(Path buildDirectory, Path project, String optIn) {
+    private static void recordServicesOptIn(Path buildDirectory, Path project, String optIn, Path classesDirectory = null) {
         Files.createDirectories(buildDirectory)
-        Files.writeString(buildDirectory.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), """\
-            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}
-            ${CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY}=${optIn}
-        """.stripIndent())
+        StringBuilder content = new StringBuilder()
+        content.append("${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}\n")
+        if (classesDirectory != null) {
+            content.append("${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDirectory.toString().replace(File.separator, '/')}\n")
+        }
+        content.append("${CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY}=${optIn}\n")
+        Files.writeString(buildDirectory.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), content.toString())
     }
 }

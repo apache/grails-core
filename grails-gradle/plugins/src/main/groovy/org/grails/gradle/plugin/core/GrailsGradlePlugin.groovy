@@ -417,6 +417,9 @@ class GrailsGradlePlugin implements Plugin<Project> {
                 extractCompileStaticJvmArgs(compile?.groovyOptions?.forkOptions?.jvmArgs)
             })
             t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
+            t.classesDirectory.set(project.providers.provider {
+                mainGroovyClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
+            })
             t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
         }
         project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->

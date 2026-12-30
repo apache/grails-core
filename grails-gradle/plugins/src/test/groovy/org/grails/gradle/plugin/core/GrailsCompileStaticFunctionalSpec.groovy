@@ -108,7 +108,10 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
 
         then: 'classes and options are written under plugin/output (not plugin/build)'
         new File(projectDir, 'plugin/output/classes/groovy/main/demo/ValidPluginInterceptor.class').file
-        new File(projectDir, 'plugin/output/grails-compile-static.properties').file
+        File pluginOptionsFile = new File(projectDir, 'plugin/output/grails-compile-static.properties')
+        pluginOptionsFile.file
+        new File(loadProperties(pluginOptionsFile).getProperty('classes.directory')).canonicalFile ==
+                new File(projectDir, 'plugin/output/classes/groovy/main').canonicalFile
         !new File(projectDir, 'plugin/build').exists()
 
         and: 'the forked application JVM receives the plugin options file under plugin/output'

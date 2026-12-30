@@ -66,12 +66,24 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
     @Input
     abstract Property<String> getProjectDirectory()
 
+    /**
+     * The compiled classes directory of the project's main Groovy sources, with forward slashes, so
+     * development reloading targets the exact output directory independently of where this file is placed.
+     */
+    @Optional
+    @Input
+    abstract Property<String> getClassesDirectory()
+
     @OutputFile
     abstract RegularFileProperty getOutputFile()
 
     @TaskAction
     void writeOptions() {
         List<String> lines = ["${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${projectDirectory.get()}".toString()]
+        String classesDir = classesDirectory.getOrNull()
+        if (classesDir) {
+            lines.add("${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir}".toString())
+        }
         Map<String, Boolean> effective = new LinkedHashMap<>(compilerOptIns.getOrElse([:]))
         effective.putAll(artefacts.get().configuredOptIns)
         effective.each { String property, Boolean optedIn ->

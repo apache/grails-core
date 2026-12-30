@@ -458,22 +458,13 @@ class GrailsApp extends SpringApplication {
             if (watchedClasses != null) {
                 return watchedClasses
             }
-            File configuredBuildDir = ProjectCompilerConfiguration.findConfiguredBuildDirectory(projectDirectory)
-            if (configuredBuildDir != null) {
-                File defaultBuildDir = resolveProjectBuildDirectory(projectDirectory)
-                if (configuredBuildDir.canonicalFile != defaultBuildDir.canonicalFile) {
-                    return new File(configuredBuildDir, 'classes/groovy/main')
-                }
+            File recordedClasses = ProjectCompilerConfiguration.findRecordedClassesDirectory(projectDirectory)
+            if (recordedClasses != null) {
+                return recordedClasses
             }
         }
         String baseFileLocation = projectDirectory?.absolutePath ?: location
         new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH)
-    }
-
-    private static File resolveProjectBuildDirectory(File projectDirectory) {
-        String targetDir = System.getProperty(BuildSettings.PROJECT_TARGET_DIR) ?: 'build'
-        File dir = new File(targetDir)
-        dir.absolute ? dir : new File(projectDirectory, targetDir)
     }
 
     /**

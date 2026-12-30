@@ -21,6 +21,7 @@ package org.grails.compiler.injection
 import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
+import groovy.util.logging.Slf4j
 import org.codehaus.groovy.control.CompilerConfiguration
 
 import grails.util.BuildSettings
@@ -33,6 +34,7 @@ import grails.util.BuildSettings
  *
  * @since 9.0
  */
+@Slf4j
 @CompileStatic
 class ProjectCompilerConfiguration extends CompilerConfiguration {
 
@@ -67,24 +69,13 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     }
 
     /**
-     * Returns the build directory holding a project's {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE}
-     * when explicitly supplied via {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES}, or {@code null}.
+     * Returns the compiled classes directory explicitly recorded in a project's
+     * {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE}, or {@code null} when not recorded.
      */
-    static File findConfiguredBuildDirectory(File projectDirectory) {
-        String configuredFiles = System.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)
-        if (!configuredFiles) {
-            return null
-        }
-        for (String path in configuredFiles.split(Pattern.quote(File.pathSeparator))) {
-            if (!path) {
-                continue
-            }
-            File file = new File(path)
-            if (loadIfOwned(file, projectDirectory) != null) {
-                return file.parentFile
-            }
-        }
-        null
+    static File findRecordedClassesDirectory(File projectDirectory, File classesDirectory = null) {
+        Properties options = recordedOptions(projectDirectory, classesDirectory)
+        String recorded = options?.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+        recorded ? new File(recorded) : null
     }
 
     /**
@@ -155,9 +146,22 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
             return null
         }
         Properties options = new Properties()
-        file.withReader('UTF-8') { Reader reader -> options.load(reader) }
+        try {
+            file.withReader('UTF-8') { Reader reader -> options.load(reader) }
+        } catch (IOException | IllegalArgumentException e) {
+            log.warn('Ignoring unreadable or malformed compileStatic options file [{}]: {}', file, e.message)
+            return null
+        }
         // A build directory outside the project can be found from another project too
         String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
-        owner && new File(owner).canonicalFile == projectDirectory.canonicalFile ? options : null
+        if (!owner) {
+            return null
+        }
+        try {
+            return new File(owner).canonicalFile == projectDirectory.canonicalFile ? options : null
+        } catch (IOException e) {
+            log.warn('Ignoring compileStatic options file [{}] with invalid project directory [{}]: {}', file, owner, e.message)
+            return null
+        }
     }
 }

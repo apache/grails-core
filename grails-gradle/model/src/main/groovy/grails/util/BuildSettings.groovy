@@ -220,6 +220,15 @@ class BuildSettings {
     public static final String COMPILE_STATIC_OPTIONS_PROJECT = 'project.directory'
 
     /**
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the compiled classes directory
+     * of the project, used by development reloading when the project's output layout differs from the
+     * application's.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_CLASSES = 'classes.directory'
+
+    /**
      * System property listing the {@link #COMPILE_STATIC_OPTIONS_FILE} locations of the application and
      * any Grails plugin projects in the build, separated by {@link File#pathSeparator}. Development
      * reloading checks these paths before falling back to {@link #PROJECT_TARGET_DIR} and {@code build},
