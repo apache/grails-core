@@ -151,7 +151,8 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
         boolean stopAtFirstMatch = stopAtFirstMatch()
         for (InterceptedUrl iu in rules) {
 
-            if (requestMethod && iu.httpMethod && !iu.httpMethod.name().equals(requestMethod)) {
+            // HttpMethod.valueOf ignores the case of standard methods only. Comparing names would let 'post' skip a POST rule.
+            if (requestMethod && iu.httpMethod && iu.httpMethod != HttpMethod.valueOf(requestMethod)) {
                 if (log.debugEnabled) {
                     log.debug "Request '{} {}' doesn't match '{} {}'", requestMethod, url, iu.httpMethod, iu.pattern
                 }

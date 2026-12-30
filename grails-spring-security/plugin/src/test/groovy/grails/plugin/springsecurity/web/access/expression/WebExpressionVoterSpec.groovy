@@ -31,6 +31,7 @@ import org.springframework.security.access.SecurityConfig
 import org.springframework.security.access.expression.ExpressionUtils
 import org.springframework.security.access.expression.SecurityExpressionHandler
 import org.springframework.security.access.expression.SecurityExpressionOperations
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy
 import org.springframework.security.authentication.AnonymousAuthenticationToken
 import org.springframework.security.authentication.AuthenticationTrustResolver
 import org.springframework.security.authentication.AuthenticationTrustResolverImpl
@@ -142,6 +143,32 @@ class WebExpressionVoterSpec extends Specification {
 
         then:
         voter.vote(admin, invocation, [user]) == ACCESS_DENIED
+    }
+
+    void '#rule fails for null authorities as it does in Spring, with role hierarchy: #withHierarchy'() {
+        given:
+        def user = Stub(Authentication) {
+            isAuthenticated() >> true
+            getAuthorities() >> (withHierarchy ? authorities : null)
+        }
+        handler.roleHierarchy = withHierarchy ? Stub(RoleHierarchy) { getReachableGrantedAuthorities(_) >> null } : null
+        def expression = handler.expressionParser.parseExpression(rule)
+
+        when:
+        ExpressionUtils.evaluateAsBoolean(expression, handler.createEvaluationContext(user, invocation))
+
+        then:
+        thrown(NullPointerException)
+
+        when:
+        voter.vote(user, invocation, [new WebExpressionConfigAttribute(expression)])
+
+        then:
+        thrown(NullPointerException)
+
+        where:
+        [rule, withHierarchy] << [["hasRole('ADMIN')", "hasAnyRole('ADMIN', 'USER')", "hasAuthority('read')",
+                                   "hasAnyAuthority('read', 'write')"], [false, true]].combinations()
     }
 
     void 'trust checks use the configured resolver for #rule'() {

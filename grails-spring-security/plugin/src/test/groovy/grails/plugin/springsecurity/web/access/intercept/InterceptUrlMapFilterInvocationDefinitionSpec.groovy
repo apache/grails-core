@@ -91,6 +91,64 @@ class InterceptUrlMapFilterInvocationDefinitionSpec extends AbstractUnitSpec {
         fid.getAttributes(invocation)*.attribute == ['ROLE_NEW']
     }
 
+    void 'the request method #method resolves to #expected like HttpMethod.valueOf'() {
+        given:
+        ReflectionUtils.setConfigProperty('interceptUrlMap',
+                [[pattern: '/secure/**', access: 'ROLE_ADMIN', httpMethod: 'POST'],
+                 [pattern: '/secure/**', access: 'ROLE_CUSTOM', httpMethod: 'CUSTOM'],
+                 [pattern: '/**', access: 'permitAll']])
+        request.requestURI = '/secure/item'
+        request.method = method
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+
+        expect:
+        fid.getAttributes(invocation)*.toString() == [expected]
+
+        where:
+        method     || expected
+        'POST'     || 'ROLE_ADMIN'
+        'post'     || 'ROLE_ADMIN'
+        'Post'     || 'ROLE_ADMIN'
+        'PO\uFB06' || 'ROLE_ADMIN'
+        'get'      || 'permitAll'
+        'CUSTOM'   || 'ROLE_CUSTOM'
+        'custom'   || 'permitAll'
+        'Custom'   || 'permitAll'
+    }
+
+    void 'cached results are kept apart for request methods that differ only in case, starting with #methods'() {
+        given:
+        ReflectionUtils.setConfigProperty('interceptUrlMap',
+                [[pattern: '/secure/**', access: 'ROLE_ADMIN', httpMethod: 'POST'],
+                 [pattern: '/secure/**', access: 'ROLE_CUSTOM', httpMethod: 'CUSTOM'],
+                 [pattern: '/**', access: 'permitAll']])
+        request.requestURI = '/secure/item'
+        def invocation = new FilterInvocation(request, response, new MockFilterChain())
+        def expected = [POST: 'ROLE_ADMIN', post: 'ROLE_ADMIN', CUSTOM: 'ROLE_CUSTOM', custom: 'permitAll']
+
+        when:
+        def resolved = (methods + methods).collect { String method ->
+            request.method = method
+            fid.getAttributes(invocation)*.toString()
+        }
+
+        then:
+        resolved == (methods + methods).collect { String method -> [expected[method]] }
+
+        when:
+        ReflectionUtils.setConfigProperty('interceptUrlMap', [[pattern: '/**', access: 'ROLE_NEW']])
+        fid.reset()
+
+        then:
+        methods.every { String method ->
+            request.method = method
+            fid.getAttributes(invocation)*.attribute == ['ROLE_NEW']
+        }
+
+        where:
+        methods << [['POST', 'post', 'CUSTOM', 'custom'], ['custom', 'CUSTOM', 'post', 'POST']]
+    }
+
     void 'an in-flight lookup cannot restore a stale rule after reset'() {
         given:
         def started = new CountDownLatch(1)

@@ -94,6 +94,10 @@ class DefaultWebSecurityExpressionHandler extends AbstractSecurityExpressionHand
         if (roleHierarchy != null) {
             authorities = roleHierarchy.getReachableGrantedAuthorities(authorities)
         }
+        // Groovy skips a loop over null. Leave the failure to the expression root instead of denying access.
+        if (authorities == null) {
+            return null
+        }
         for (GrantedAuthority granted : authorities) {
             String authority = granted.authority
             if (authority == null || !authority.startsWith(prefix)) {
