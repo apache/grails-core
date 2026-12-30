@@ -80,6 +80,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
 
 import org.grails.datastore.gorm.GormEnhancer;
+import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -1895,7 +1896,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             throwRuntimeException(new IllegalArgumentException("Call to [order] with propertyName [" +
                     propertyName + "]not allowed here."));
         }
-        Function<String, Order> orderFactory = direction.equals(ORDER_DESCENDING) ? Order::desc : Order::asc;
+        Function<String, Order> orderFactory = DynamicFinder.ORDER_DESC.equals(DynamicFinder.sortDirection(propertyName, direction)) ? Order::desc : Order::asc;
         requestOrder(propertyName, orderFactory);
         return this;
     }
@@ -2201,9 +2202,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                         if (caseArg instanceof Boolean) {
                             ignoreCase = (Boolean) caseArg;
                         }
-                        final String orderParam = (String) argMap.get(HibernateQueryConstants.ARGUMENT_ORDER);
-                        final String order = HibernateQueryConstants.ORDER_DESC.equalsIgnoreCase(orderParam) ?
-                                HibernateQueryConstants.ORDER_DESC : HibernateQueryConstants.ORDER_ASC;
+                        final Object orderParam = argMap.get(HibernateQueryConstants.ARGUMENT_ORDER);
+                        final String order = DynamicFinder.sortDirection(sort, orderParam);
                         int lastPropertyPos = sort.lastIndexOf('.');
                         // the association path of the sort, also when the sort starts with an alias
                         String associationForOrdering = lastPropertyPos >= 0 ? getWholeAssociationPath(sort.substring(0, lastPropertyPos)) : null;
