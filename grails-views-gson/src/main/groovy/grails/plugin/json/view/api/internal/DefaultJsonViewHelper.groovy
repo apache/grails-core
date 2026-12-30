@@ -57,9 +57,10 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
     public static final List<String> DEFAULT_VALIDATEABLE_EXCLUDES = DEFAULT_EXCLUDES + ['errors']
     public static final List<String> DEFAULT_GORM_EXCLUDES = DEFAULT_VALIDATEABLE_EXCLUDES + ['version', 'attached', 'dirty']
 
-    private static final IncludeExcludeSupport<String> SIMPLE_SUPPORT = new SharedIncludeExcludeSupport(DEFAULT_EXCLUDES)
-    private static final IncludeExcludeSupport<String> VALIDATEABLE_SUPPORT = new SharedIncludeExcludeSupport(DEFAULT_VALIDATEABLE_EXCLUDES)
-    private static final IncludeExcludeSupport<String> GORM_SUPPORT = new SharedIncludeExcludeSupport(DEFAULT_GORM_EXCLUDES)
+    /**
+     * Marks an include and exclude support that was neither used nor set yet, since null can be set. Never exposed.
+     */
+    private static final IncludeExcludeSupport<String> UNINITIALIZED_SUPPORT = new IncludeExcludeSupport<String>()
 
     /**
      * The expand parameter
@@ -73,17 +74,55 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
 
     protected static final Set<String> TO_STRING_TYPES = Collections.singleton('org.bson.types.ObjectId')
 
-    protected static final JsonOutput.JsonWritable NULL_OUTPUT = new JsonOutput.JsonWritable() {
-        @Override
-        Writer writeTo(Writer out) throws IOException {
-            out.write(JsonOutput.NULL_VALUE)
-            return out
+    private JsonOutput.JsonWritable nullOutput
+
+    IncludeExcludeSupport<String> simpleIncludeExcludeSupport = UNINITIALIZED_SUPPORT
+    IncludeExcludeSupport<String> validateableIncludeExcludeSupport = UNINITIALIZED_SUPPORT
+    IncludeExcludeSupport<String> includeExcludeSupport = UNINITIALIZED_SUPPORT
+
+    /**
+     * @return the writable that writes null, which is mutable and therefore belongs to this helper alone
+     */
+    protected JsonOutput.JsonWritable getNULL_OUTPUT() {
+        if (this.nullOutput == null) {
+            this.nullOutput = new JsonOutput.JsonWritable() {
+                @Override
+                Writer writeTo(Writer out) throws IOException {
+                    out.write(JsonOutput.NULL_VALUE)
+                    return out
+                }
+            }
         }
+        return this.nullOutput
     }
 
-    IncludeExcludeSupport<String> simpleIncludeExcludeSupport = SIMPLE_SUPPORT
-    IncludeExcludeSupport<String> validateableIncludeExcludeSupport = VALIDATEABLE_SUPPORT
-    IncludeExcludeSupport<String> includeExcludeSupport = GORM_SUPPORT
+    IncludeExcludeSupport<String> getSimpleIncludeExcludeSupport() {
+        if (this.simpleIncludeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {
+            this.simpleIncludeExcludeSupport = createIncludeExcludeSupport(DEFAULT_EXCLUDES)
+        }
+        return this.simpleIncludeExcludeSupport
+    }
+
+    IncludeExcludeSupport<String> getValidateableIncludeExcludeSupport() {
+        if (this.validateableIncludeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {
+            this.validateableIncludeExcludeSupport = createIncludeExcludeSupport(DEFAULT_VALIDATEABLE_EXCLUDES)
+        }
+        return this.validateableIncludeExcludeSupport
+    }
+
+    IncludeExcludeSupport<String> getIncludeExcludeSupport() {
+        if (this.includeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {
+            this.includeExcludeSupport = createIncludeExcludeSupport(DEFAULT_GORM_EXCLUDES)
+        }
+        return this.includeExcludeSupport
+    }
+
+    /**
+     * The excludes are copied, so that adding to those of one view does not change those of others
+     */
+    private static IncludeExcludeSupport<String> createIncludeExcludeSupport(List<String> defaultExcludes) {
+        new DefaultJsonViewIncludeExcludeSupport(null, new ArrayList<String>(defaultExcludes))
+    }
 
     List<String> getIncludes(Map arguments) {
         ViewUtils.getStringListFromMap(IncludeExcludeSupport.INCLUDES_PROPERTY, arguments, null)
@@ -288,28 +327,6 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
 
     groovy.json.JsonGenerator getGenerator() {
         ((JsonView) view).generator
-    }
-
-    /**
-     * The default includes and excludes, which all views share and which are therefore immutable. A view that needs
-     * others sets another instance on its helper.
-     */
-    @CompileStatic
-    private static class SharedIncludeExcludeSupport extends DefaultJsonViewIncludeExcludeSupport {
-
-        SharedIncludeExcludeSupport(List<String> defaultExcludes) {
-            super(null, Collections.unmodifiableList(new ArrayList<String>(defaultExcludes)))
-        }
-
-        @Override
-        void setDefaultIncludes(List<String> defaultIncludes) {
-            throw new UnsupportedOperationException('The default includes are shared by all JSON views')
-        }
-
-        @Override
-        void setDefaultExcludes(List<String> defaultExcludes) {
-            throw new UnsupportedOperationException('The default excludes are shared by all JSON views')
-        }
     }
 
 }

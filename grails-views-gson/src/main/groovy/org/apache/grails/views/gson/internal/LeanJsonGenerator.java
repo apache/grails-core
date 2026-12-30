@@ -22,12 +22,10 @@ import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Timestamp;
-import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 import groovy.json.DefaultJsonGenerator;
 import groovy.json.JsonGenerator;
@@ -94,16 +92,14 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
      */
     private final Set<Class<?>> directTypes = new HashSet<>();
 
-    /**
-     * A formatter that is taken while it is in use, since {@link SimpleDateFormat} is not thread safe.
-     */
-    private final AtomicReference<SimpleDateFormat> idleDateFormat = new AtomicReference<>();
+    private final DateFormatter dateFormatter;
 
     /**
      * @param options the generator options
      */
     public LeanJsonGenerator(JsonGenerator.Options options) {
         super(options);
+        this.dateFormatter = new DateFormatter(dateFormat, dateLocale, timezone);
         this.converterArray = converters.toArray(new Converter[0]);
         this.stock = getClass() == JsonViewGenerator.class || getClass() == LeanJsonGenerator.class;
         // calls no method that a subclass can override, since the fields of the subclass are not initialized yet
@@ -125,7 +121,7 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
                 }
             }
             else if (object instanceof Date date) {
-                return '"' + formatDate(date) + '"';
+                return '"' + dateFormatter.format(date) + '"';
             }
             else if (isFinite(object)) {
                 return object.toString();
@@ -190,22 +186,7 @@ public class LeanJsonGenerator extends DefaultJsonGenerator {
 
     @Override
     protected void writeDate(Date date, CharBuf buffer) {
-        buffer.addQuoted(formatDate(date));
-    }
-
-    /**
-     * @param date a date
-     * @return the date in the date format, time zone and locale of the generator options
-     */
-    protected String formatDate(Date date) {
-        SimpleDateFormat formatter = idleDateFormat.getAndSet(null);
-        if (formatter == null) {
-            formatter = new SimpleDateFormat(dateFormat, dateLocale);
-            formatter.setTimeZone(timezone);
-        }
-        String formatted = formatter.format(date);
-        idleDateFormat.set(formatter);
-        return formatted;
+        buffer.addQuoted(dateFormatter.format(date));
     }
 
     private static boolean isFinite(Object value) {

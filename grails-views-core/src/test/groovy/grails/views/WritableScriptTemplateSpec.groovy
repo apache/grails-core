@@ -21,6 +21,8 @@ package grails.views
 import spock.lang.Specification
 
 import grails.views.api.GrailsView
+import grails.views.api.http.Parameters
+import grails.views.api.internal.EmptyParameters
 
 class WritableScriptTemplateSpec extends Specification {
 
@@ -72,6 +74,50 @@ class WritableScriptTemplateSpec extends Specification {
         view.g != null
         view.g.is(view.g)
         view.g.message(default: 'Hello') == 'Hello'
+    }
+
+    void 'the meta class of the empty parameters of one view does not affect another view'() {
+        given:
+        GrailsViewTemplate template = new GrailsViewTemplate(GreetingView)
+        GrailsView first = (GrailsView) template.make()
+        GrailsView second = (GrailsView) template.make()
+        ExpandoMetaClass metaClass = new ExpandoMetaClass(EmptyParameters, false, true)
+        metaClass.get = { String name -> 'leaked' }
+        metaClass.initialize()
+
+        when:
+        ((GroovyObject) first.getParams()).setMetaClass(metaClass)
+
+        then:
+        first.getParams().is(first.getParams())
+        first.getParams().get('id') == 'leaked'
+        !second.getParams().is(first.getParams())
+        second.getParams().get('id') == null
+    }
+
+    void 'the parameters that are set on a view are returned, even if they are null'() {
+        given:
+        GrailsView view = (GrailsView) new GrailsViewTemplate(GreetingView).make()
+        Parameters parameters = new EmptyParameters()
+
+        when:
+        view.setParams(parameters)
+
+        then:
+        view.getParams().is(parameters)
+
+        when:
+        view.setParams(null)
+
+        then:
+        view.getParams() == null
+
+        when: 'null is set before the parameters are used'
+        GrailsView unused = (GrailsView) new GrailsViewTemplate(GreetingView).make()
+        unused.setParams(null)
+
+        then:
+        unused.getParams() == null
     }
 
     private static String text(Writable writable) {

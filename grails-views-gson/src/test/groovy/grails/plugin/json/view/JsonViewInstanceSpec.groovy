@@ -27,7 +27,11 @@ import groovy.text.Template
 import spock.lang.Requires
 import spock.lang.Specification
 
+import grails.plugin.json.builder.JsonOutput
+import grails.plugin.json.view.api.GrailsJsonViewHelper
 import grails.plugin.json.view.api.JsonView
+import grails.plugin.json.view.api.internal.DefaultGrailsJsonViewHelper
+import grails.plugin.json.view.api.internal.DefaultJsonViewHelper
 import grails.views.json.test.JsonViewUnitTest
 
 /**
@@ -92,27 +96,146 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         view.tmpl.is(other.tmpl)
     }
 
-    void 'the default excludes that views share cannot be changed through a view'() {
+    void 'a view can override its helper with one that uses the other helpers'() {
+        given:
+        JsonView view = new HelperOverridingView()
+
+        expect:
+        view.g != null
+        view.g.is(view.tmpl.jsonViewHelper)
+        view.g.is(view.hal.viewHelper)
+        view.g.is(view.jsonapi.viewHelper)
+    }
+
+    void 'a view that overrides its helper still builds its other helpers on the default one'() {
+        given:
+        GrailsJsonViewHelper custom = Stub(GrailsJsonViewHelper)
+        JsonView view = new HelperReplacingView(replacement: custom)
+
+        expect:
+        view.g.is(custom)
+        view.tmpl.jsonViewHelper instanceof DefaultGrailsJsonViewHelper
+        view.hal.viewHelper.is(view.tmpl.jsonViewHelper)
+        view.jsonapi.viewHelper.is(view.tmpl.jsonViewHelper)
+    }
+
+    void 'the #name helper stays null once it is set to null, #state'() {
         given:
         JsonView view = (JsonView) templateEngine.createTemplate('json(1)').make()
+        if (used) {
+            assert view[name] != null
+        }
 
         when:
-        view.g.simpleIncludeExcludeSupport.defaultExcludes = ['name']
+        view[name] = null
 
         then:
-        thrown(UnsupportedOperationException)
+        view[name] == null
+        view[name] == null
+
+        and: 'the other helpers are not affected'
+        view.g != null
+        (['hal', 'jsonapi', 'tmpl'] - name).every { view[it] != null }
+
+        where:
+        [name, used] << [['hal', 'jsonapi', 'tmpl'], [false, true]].combinations()
+        state = used ? 'after it was used' : 'before it is used'
+    }
+
+    void 'the default excludes and includes of #support can be changed for a single view'() {
+        given:
+        Template template = templateEngine.createTemplate('json(1)')
+        JsonView first = (JsonView) template.make()
+        JsonView second = (JsonView) template.make()
+        List<String> defaults = DefaultJsonViewHelper[constant] as List<String>
+        List<String> unchanged = new ArrayList<>(defaults)
+
+        expect:
+        first.g[support].is(first.g[support])
+        first.g[support].defaultIncludes == null
+        first.g[support].defaultExcludes == defaults
 
         when:
-        view.g.includeExcludeSupport.defaultIncludes = ['name']
+        first.g[support].defaultExcludes = ['name']
+        first.g[support].defaultIncludes = ['title']
 
         then:
-        thrown(UnsupportedOperationException)
+        first.g[support].defaultExcludes == ['name']
+        first.g[support].defaultIncludes == ['title']
+        second.g[support].defaultExcludes == defaults
+        second.g[support].defaultIncludes == null
+
+        when: 'the list itself is changed'
+        second.g[support].defaultExcludes.add('name')
+
+        then:
+        ((JsonView) template.make()).g[support].defaultExcludes == unchanged
+        defaults == unchanged
 
         when:
-        view.g.validateableIncludeExcludeSupport.defaultExcludes.add('name')
+        second.g[support] = null
 
         then:
-        thrown(UnsupportedOperationException)
+        second.g[support] == null
+
+        where:
+        support                             | constant
+        'simpleIncludeExcludeSupport'       | 'DEFAULT_EXCLUDES'
+        'validateableIncludeExcludeSupport' | 'DEFAULT_VALIDATEABLE_EXCLUDES'
+        'includeExcludeSupport'             | 'DEFAULT_GORM_EXCLUDES'
+    }
+
+    void 'the default excludes that a template changes apply to that template only'() {
+        given:
+        String model = '''
+            import grails.plugin.json.view.JsonViewInstanceSpec.Person
+            import grails.plugin.json.view.api.internal.DefaultGrailsJsonViewHelper
+            model {
+                Person person
+            }
+        '''
+        Template customized = templateEngine.createTemplate(model + '''
+            ((DefaultGrailsJsonViewHelper) g).simpleIncludeExcludeSupport.defaultExcludes = ['name', 'metaClass']
+            json g.render(person)
+        ''')
+        Template plain = templateEngine.createTemplate(model + 'json g.render(person)')
+        Map binding = [person: new Person(name: 'Ada', title: 'Countess')]
+
+        expect:
+        text(customized, binding) == '{"title":"Countess"}'
+        text(plain, binding) == '{"name":"Ada","title":"Countess"}'
+    }
+
+    void 'changing the writable for null of one view does not change that of another'() {
+        given:
+        Template template = templateEngine.createTemplate('json(1)')
+        JsonView first = (JsonView) template.make()
+        JsonView second = (JsonView) template.make()
+        JsonOutput.JsonWritable changed = first.jsonapi.render(null)
+        ExpandoMetaClass metaClass = new ExpandoMetaClass(changed.getClass(), false, true)
+        metaClass.leaked = { -> true }
+        metaClass.initialize()
+
+        when:
+        changed.setFirst(false)
+        changed.setInline(true)
+        ((GroovyObject) changed).setMetaClass(metaClass)
+        JsonOutput.JsonWritable other = second.jsonapi.render(null)
+
+        then:
+        changed.leaked()
+        first.jsonapi.render(null).is(changed)
+        !other.is(changed)
+        other.@first
+        !other.@inline
+        !((GroovyObject) other).metaClass.is(metaClass)
+        other.toString() == 'null'
+
+        when:
+        other.leaked()
+
+        then:
+        thrown(MissingMethodException)
     }
 
     void 'a template renders each model it is given'() {
@@ -174,6 +297,39 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         StringWriter writer = new StringWriter()
         template.make(model).writeTo(writer)
         writer.toString()
+    }
+
+    static class HelperOverridingView extends JsonViewWritableScript {
+
+        @Override
+        GrailsJsonViewHelper getG() {
+            getTmpl().jsonViewHelper
+        }
+
+        @Override
+        Object run() {
+            null
+        }
+    }
+
+    static class HelperReplacingView extends JsonViewWritableScript {
+
+        GrailsJsonViewHelper replacement
+
+        @Override
+        GrailsJsonViewHelper getG() {
+            replacement
+        }
+
+        @Override
+        Object run() {
+            null
+        }
+    }
+
+    static class Person {
+        String name
+        String title
     }
 
     static class Totals {

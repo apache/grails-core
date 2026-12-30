@@ -30,6 +30,7 @@ import groovy.json.JsonGenerator
 import groovy.transform.CompileStatic
 import org.apache.groovy.json.internal.CharBuf
 
+import org.apache.grails.views.gson.internal.DateFormatter
 import org.apache.grails.views.gson.internal.LeanJsonGenerator
 import org.grails.web.json.JsonDateFormat
 
@@ -45,11 +46,14 @@ import org.grails.web.json.JsonDateFormat
 @CompileStatic
 class JsonViewGenerator extends LeanJsonGenerator {
 
+    private final DateFormatter keyFormatter
+
     /**
      * @param options the generator options
      */
     JsonViewGenerator(JsonGenerator.Options options) {
         super(options)
+        this.keyFormatter = new DateFormatter(dateFormat, dateLocale, timezone)
     }
 
     /**
@@ -76,10 +80,10 @@ class JsonViewGenerator extends LeanJsonGenerator {
      */
     String formatMapKey(Object key) {
         if (key instanceof Date) {
-            return formatDate((Date) key)
+            return keyFormatter.format((Date) key)
         }
         if (key instanceof Calendar) {
-            return formatDate(((Calendar) key).time)
+            return keyFormatter.format(((Calendar) key).time)
         }
         JsonDateFormat.formatKey(key)
     }

@@ -222,6 +222,23 @@ class JsonViewGeneratorSpec extends Specification {
         generator.toJson([amount: 7L]) == '{"amount":7}'
     }
 
+    void 'a method of a subclass that is named formatDate does not change how dates are written'() {
+        given:
+        JsonGenerator.Options options = new JsonGenerator.Options().dateFormat('yyyy-MM-dd')
+        JsonViewGenerator generator = new DateFormattingGenerator(options)
+        Date date = new Date(0)
+        Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone('UTC'))
+        calendar.time = date
+
+        expect:
+        generator.formatDate(date) == 'custom'
+        generator.toJson(date) == '"1970-01-01"'
+        generator.toJson([at: date]) == '{"at":"1970-01-01"}'
+        generator.toJson([(date): 1]) == '{"1970-01-01":1}'
+        generator.toJson([(calendar): calendar]) == '{"1970-01-01":"1970-01-01"}'
+        generator.formatMapKey(date) == '1970-01-01'
+    }
+
     void 'dates are formatted correctly while several threads use the generator'() {
         given:
         JsonGenerator.Options options = new JsonGenerator.Options().dateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
@@ -274,6 +291,17 @@ class CustomConverterGenerator extends JsonViewGenerator {
     @Override
     JsonGenerator.Converter findConverter(Class<?> type) {
         custom.get(type) ?: super.findConverter(type)
+    }
+}
+
+class DateFormattingGenerator extends JsonViewGenerator {
+
+    DateFormattingGenerator(JsonGenerator.Options options) {
+        super(options)
+    }
+
+    String formatDate(Date date) {
+        'custom'
     }
 }
 

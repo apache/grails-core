@@ -70,6 +70,14 @@ trait JsonView extends GrailsView {
      */
     @Override
     GrailsJsonViewHelper getG() {
+        return defaultViewHelper()
+    }
+
+    /**
+     * The helper that the other helpers of the view build on, even if the view overrides {@link #getG()}, which may
+     * itself use one of them
+     */
+    private GrailsJsonViewHelper defaultViewHelper() {
         if (this.viewHelper == null) {
             this.viewHelper = new DefaultGrailsJsonViewHelper(this)
         }
@@ -81,11 +89,19 @@ trait JsonView extends GrailsView {
      */
     HalViewHelper hal
 
+    private boolean halInitialized
+
     HalViewHelper getHal() {
-        if (this.hal == null) {
-            this.hal = new DefaultHalViewHelper(this, getG())
+        if (!this.halInitialized) {
+            this.hal = new DefaultHalViewHelper(this, defaultViewHelper())
+            this.halInitialized = true
         }
         return this.hal
+    }
+
+    void setHal(HalViewHelper hal) {
+        this.hal = hal
+        this.halInitialized = true
     }
 
     /**
@@ -93,11 +109,19 @@ trait JsonView extends GrailsView {
      */
     JsonApiViewHelper jsonapi
 
+    private boolean jsonapiInitialized
+
     JsonApiViewHelper getJsonapi() {
-        if (this.jsonapi == null) {
-            this.jsonapi = new DefaultJsonApiViewHelper(this, getG())
+        if (!this.jsonapiInitialized) {
+            this.jsonapi = new DefaultJsonApiViewHelper(this, defaultViewHelper())
+            this.jsonapiInitialized = true
         }
         return this.jsonapi
+    }
+
+    void setJsonapi(JsonApiViewHelper jsonapi) {
+        this.jsonapi = jsonapi
+        this.jsonapiInitialized = true
     }
 
     /**
@@ -105,11 +129,19 @@ trait JsonView extends GrailsView {
      */
     TemplateRenderer tmpl
 
+    private boolean tmplInitialized
+
     TemplateRenderer getTmpl() {
-        if (this.tmpl == null) {
-            this.tmpl = new TemplateRenderer(getG())
+        if (!this.tmplInitialized) {
+            this.tmpl = new TemplateRenderer(defaultViewHelper())
+            this.tmplInitialized = true
         }
         return this.tmpl
+    }
+
+    void setTmpl(TemplateRenderer tmpl) {
+        this.tmpl = tmpl
+        this.tmplInitialized = true
     }
 
     void setGenerator(JsonGenerator jsonGenerator) {
