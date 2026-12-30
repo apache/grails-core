@@ -70,6 +70,7 @@ import org.grails.datastore.mapping.model.types.ManyToOne
 import org.grails.datastore.mapping.model.types.OneToMany
 import org.grails.datastore.mapping.model.types.OneToOne
 import org.grails.datastore.mapping.model.types.Simple
+import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.web.databinding.DataBindingEventMulticastListener
 import org.grails.web.databinding.DefaultASTDatabindingHelper
 import org.grails.web.databinding.GrailsWebDataBindingListener
@@ -106,12 +107,12 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     void bind(obj, DataBindingSource source) {
-        bind(obj, source, null, takeBindingIncludeList(obj), null, null)
+        bindWithChildOrDefaultIncludes(obj, source, null)
     }
 
     @Override
     void bind(obj, DataBindingSource source, DataBindingListener listener) {
-        bind(obj, source, null, takeBindingIncludeList(obj), null, listener)
+        bindWithChildOrDefaultIncludes(obj, source, listener)
     }
 
     @Override
@@ -138,15 +139,36 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         }
     }
 
-    private List takeBindingIncludeList(Object target) {
+    private void bindWithChildOrDefaultIncludes(Object target, DataBindingSource source, DataBindingListener listener) {
         PendingChildBind pending = pendingChildBind.get()
-        if (pending != null && target.is(pending.target())) {
-            pendingChildBind.remove()
-            if (pending.includes() != null) {
-                return pending.includes()
-            }
+        if (pending == null) {
+            bind(target, source, null, getBindingIncludeList(target), null, listener)
+            return
         }
-        getBindingIncludeList(target)
+        // Callbacks inside bind start independent binds; the short override can delegate again after it returns.
+        pendingChildBind.remove()
+        try {
+            List includes = pending.includes() != null && isChildTarget(target, pending.target())
+                    ? pending.includes()
+                    : getBindingIncludeList(target)
+            bind(target, source, null, includes, null, listener)
+        } finally {
+            pendingChildBind.set(pending)
+        }
+    }
+
+    private boolean isChildTarget(Object target, Object child) {
+        if (target.is(child)) {
+            return true
+        }
+        ProxyHandler handler
+        try {
+            handler = grailsApplication?.mappingContext?.proxyHandler
+        } catch (GrailsConfigurationException ignored) {
+            return false // No datastore has initialized the mapping context.
+        }
+        // Do not initialize a lazy child merely because an override bound an unrelated target.
+        handler != null && handler.isProxy(child) && handler.isInitialized(child) && target.is(handler.unwrap(child))
     }
 
     private static record PendingChildBind(Object target, List includes) { }

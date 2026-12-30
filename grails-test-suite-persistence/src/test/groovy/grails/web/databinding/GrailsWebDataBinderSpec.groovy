@@ -39,6 +39,7 @@ import grails.databinding.DataBindingSource
 import grails.databinding.SimpleMapDataBindingSource
 import grails.databinding.converters.ValueConverter
 import grails.databinding.errors.BindingError
+import grails.databinding.events.DataBindingListener
 import grails.databinding.events.DataBindingListenerAdapter
 import grails.persistence.Entity
 import grails.testing.gorm.DataTest
@@ -495,6 +496,69 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         parent.child.is(child)
         parent.child.name == 'Allowed'
         !parent.child.admin
+    }
+
+    void 'the second pass of a child bind keeps the explicit parent selection: #includes'() {
+        given:
+        grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)
+        def parent = new GeneratedBindingParent(child: new GeneratedBindingChild(name: 'Original'))
+        def splitBinder = new GrailsWebDataBinder(grailsApplication) {
+            @Override
+            void bind(Object target, DataBindingSource source, DataBindingListener listener) {
+                if (target instanceof GeneratedBindingChild) {
+                    for (String key : source.propertyNames) {
+                        super.bind(target, new SimpleMapDataBindingSource([(key): source.getPropertyValue(key)]), listener)
+                    }
+                } else {
+                    super.bind(target, source, listener)
+                }
+            }
+        }
+
+        when:
+        splitBinder.bind(parent, new SimpleMapDataBindingSource([child: input]), includes)
+
+        then:
+        parent.child.admin
+        parent.child.name == expectedName
+
+        where:
+        input                         | includes                      | expectedName
+        [name: 'Changed', admin: true] | ['child.name', 'child.admin'] | 'Changed'
+        [admin: true, name: 'Changed'] | ['child.admin']               | 'Original'
+    }
+
+    void 'delegation to the backing instance of an existing proxy child keeps the parent selection'() {
+        given:
+        grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)
+        def mappingContext = grailsApplication.mappingContext
+        def originalProxyFactory = mappingContext.proxyFactory
+        mappingContext.proxyFactory = new GroovyProxyFactory()
+        def id = new GeneratedBindingChild(name: 'Original').save(flush: true, failOnError: true).id
+        datastore.currentSession.clear()
+        def proxy = GeneratedBindingChild.proxy(id)
+        def parent = new GeneratedBindingParent(child: proxy)
+        def unwrappingBinder = new GrailsWebDataBinder(grailsApplication) {
+            @Override
+            void bind(Object target, DataBindingSource source, DataBindingListener listener) {
+                super.bind(mappingContext.proxyHandler.unwrap(target), source, listener)
+            }
+        }
+
+        expect:
+        mappingContext.proxyHandler.isProxy(parent.child)
+
+        when:
+        unwrappingBinder.bind(parent, new SimpleMapDataBindingSource([child: [name: 'Changed', admin: true]]), ['child.admin'])
+
+        then:
+        def backing = mappingContext.proxyHandler.unwrap(proxy)
+        !backing.is(proxy)
+        backing.admin
+        backing.name == 'Original'
+
+        cleanup:
+        mappingContext.proxyFactory = originalProxyFactory
     }
 
     void 'Test generated allowlist applies to persisted domain instances in typed arrays'() {
