@@ -364,6 +364,41 @@ class GormApiResolverSpec extends Specification {
         'getDatastore(String, String)'   | RoutingRegistry
     }
 
+    void "a registry that overrides how entity names are normalized resolves the APIs, datastore and entity of a class"() {
+        given: 'a registry that lowercases the names it is given, and an entity with a datastore of its own'
+        def registry = new LowerCaseRegistry()
+        def persistentEntity = Stub(PersistentEntity)
+        def mappingContext = Stub(MappingContext) {
+            getMappingFactory() >> null
+            getPersistentEntity(_) >> { String name -> name == PlainEntity.name ? persistentEntity : null }
+        }
+        def datastore = Stub(Datastore) {
+            getMappingContext() >> mappingContext
+        }
+        def datastoreResolver = Stub(DatastoreResolver) {
+            resolve() >> datastore
+        }
+        def staticApi = new GormStaticApi(PlainEntity, mappingContext, [], datastoreResolver, ConnectionSource.DEFAULT, registry)
+        def instanceApi = new GormInstanceApi(PlainEntity, mappingContext, datastoreResolver, registry)
+        def validationApi = new GormValidationApi(PlainEntity, mappingContext, datastoreResolver, registry)
+
+        when:
+        registry.registerDatastore(Stub(Datastore))
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, datastore)
+        registry.registerApi(PlainEntity.name, staticApi, instanceApi, validationApi)
+
+        then:
+        verifyAll {
+            registry.normalizeEntityKey(PlainEntity) == PlainEntity.name.toLowerCase(Locale.ENGLISH)
+            registry.resolveStaticApi(PlainEntity).is(staticApi)
+            registry.resolveInstanceApi(PlainEntity).is(instanceApi)
+            registry.resolveValidationApi(PlainEntity).is(validationApi)
+            registry.getDatastore(PlainEntity).is(datastore)
+            registry.apiResolver.findDatastore(PlainEntity).is(datastore)
+            registry.apiResolver.findEntity(PlainEntity).is(persistentEntity)
+        }
+    }
+
     void "#method does not keep the class it is given, or its class loader, in memory"() {
         given:
         def registry = new GormRegistry()
@@ -1342,6 +1377,15 @@ class GormApiResolverSpec extends Specification {
         @Override
         Datastore getDatastore(String className, String qualifier) {
             className == PlainEntity.name ? books : super.getDatastore(className, qualifier)
+        }
+    }
+
+    static class LowerCaseRegistry extends GormRegistry {
+
+        @Override
+        String normalizeEntityKey(Object entityKey) {
+            String normalized = super.normalizeEntityKey(entityKey)
+            entityKey instanceof String ? normalized?.toLowerCase(Locale.ENGLISH) : normalized
         }
     }
 

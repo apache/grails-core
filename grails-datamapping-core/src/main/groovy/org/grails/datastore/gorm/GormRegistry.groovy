@@ -910,7 +910,10 @@ class GormRegistry {
             return null
         }
         if (entityKey instanceof Class) {
-            return NORMALIZED_ENTITY_KEYS.get((Class) entityKey)
+            Class entityClass = (Class) entityKey
+            // A subclass may override how a name is normalized, so it is asked for the name of the class too.
+            return getClass() == GormRegistry ? NORMALIZED_ENTITY_KEYS.get(entityClass) :
+                    normalizeEntityKey(NameUtils.getClassName(entityClass))
         } else {
             String className = entityKey.toString()
             String existing = normalizedEntityKeysByName.get(className)

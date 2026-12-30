@@ -193,7 +193,9 @@ class GormApiResolver {
 
     PersistentEntity findEntity(Class entity, String qualifier = null) {
         String resolvedQualifier = qualifier != null && !qualifier.isEmpty() ? qualifier : findTenantId(entity)
-        return findDatastore(entity, resolvedQualifier)?.mappingContext?.getPersistentEntity(registry.normalizeEntityKey(entity))
+        // The mapping context knows the entity by its class name, which is not the key of a registry that overrides it.
+        String className = entity != null ? NameUtils.getClassName(entity) : null
+        return findDatastore(entity, resolvedQualifier)?.mappingContext?.getPersistentEntity(className)
     }
 
     private String findTenantId(Class entity) {
