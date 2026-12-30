@@ -125,6 +125,56 @@ class GrailsCompileStaticOptionsFilesProviderSpec extends Specification {
         normalized.any { String entry -> entry.endsWith('|invalid') && entry.contains('bad') }
     }
 
+    void 'resolves relative explicit override paths against task workingDir while normalizing keys relative to projectDir'() {
+        given:
+        Path appDir = tempDir.resolve('app')
+        Path customWorkingDir = Files.createDirectories(appDir.resolve('run-cwd'))
+        Path relativeOptionsPath = customWorkingDir.resolve('custom/options.properties')
+        writeOptionsFile(relativeOptionsPath, appDir, appDir.resolve('build/classes/groovy/main'),
+                [(BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'true'])
+
+        Project project = ProjectBuilder.builder().withProjectDir(appDir.toFile()).build()
+        Map<String, Object> taskProps = [(BuildSettings.COMPILE_STATIC_OPTIONS_FILES): 'custom/options.properties']
+        GrailsCompileStaticOptionsFilesProvider provider = new GrailsCompileStaticOptionsFilesProvider(
+                appDir.toFile(), project.files(), taskProps, project.providers.provider { customWorkingDir.toFile() })
+
+        when:
+        List<String> initialKey = provider.normalizedOptIns.get()
+        writeOptionsFile(relativeOptionsPath, appDir, appDir.resolve('build/classes/groovy/main'),
+                [(BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'false'])
+        List<String> updatedKey = provider.normalizedOptIns.get()
+
+        then:
+        provider.asArguments().toList() == []
+        initialKey == ['run-cwd/custom/options.properties|project.directory=|classes.directory=build/classes/groovy/main|grails.compile.artefacts.interceptors.static=true']
+        updatedKey == ['run-cwd/custom/options.properties|project.directory=|classes.directory=build/classes/groovy/main|grails.compile.artefacts.interceptors.static=false']
+    }
+
+    void 'distinguishes missing project.directory from project.directory equal to projectDir'() {
+        given:
+        Path appDir = tempDir.resolve('app')
+        Path optionsPath = appDir.resolve('build/grails-compile-static.properties')
+        Files.createDirectories(optionsPath.parent)
+        optionsPath.toFile().setText("${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true\n", 'UTF-8')
+
+        Project project = ProjectBuilder.builder().withProjectDir(appDir.toFile()).build()
+        GrailsCompileStaticOptionsFilesProvider provider = new GrailsCompileStaticOptionsFilesProvider(
+                appDir.toFile(), project.files(optionsPath.toFile()), [:])
+
+        when:
+        List<String> missingOwnerKey = provider.normalizedOptIns.get()
+        optionsPath.toFile().setText("""\
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${appDir.toAbsolutePath().toString().replace(File.separator, '/')}
+            ${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true
+        """.stripIndent(), 'UTF-8')
+        List<String> baseDirOwnerKey = provider.normalizedOptIns.get()
+
+        then:
+        missingOwnerKey == ['build/grails-compile-static.properties|project.directory=<missing>|classes.directory=<missing>|grails.compile.artefacts.interceptors.static=true']
+        baseDirOwnerKey == ['build/grails-compile-static.properties|project.directory=|classes.directory=<missing>|grails.compile.artefacts.interceptors.static=true']
+        missingOwnerKey != baseDirOwnerKey
+    }
+
     void 'normalizedOptIns omits absolute machine paths so identical checkouts produce identical cache keys'() {
         given:
         Path checkoutA = tempDir.resolve('workspace-a/app')

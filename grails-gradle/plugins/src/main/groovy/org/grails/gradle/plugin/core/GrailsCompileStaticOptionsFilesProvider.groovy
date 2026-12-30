@@ -56,6 +56,9 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
     final File projectDir
 
     @Internal
+    final Provider<File> workingDir
+
+    @Internal
     final FileCollection optionsFiles
 
     @Internal
@@ -66,11 +69,13 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
 
     GrailsCompileStaticOptionsFilesProvider(File projectDir,
                                             FileCollection optionsFiles,
-                                            Map<String, ?> taskSystemProperties) {
+                                            Map<String, ?> taskSystemProperties,
+                                            Provider<File> workingDir = null) {
         this.projectDir = projectDir
+        this.workingDir = workingDir
         this.optionsFiles = optionsFiles
         this.taskSystemProperties = taskSystemProperties
-        this.normalizedOptIns = buildNormalizedOptIns(projectDir, optionsFiles, taskSystemProperties)
+        this.normalizedOptIns = buildNormalizedOptIns(projectDir, workingDir, optionsFiles, taskSystemProperties)
     }
 
     @Override
@@ -83,12 +88,14 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
     }
 
     private static Provider<List<String>> buildNormalizedOptIns(File baseDir,
+                                                                Provider<File> workingDirProvider,
                                                                 FileCollection optionsFiles,
                                                                 Map<String, ?> systemProps) {
         optionsFiles.elements.map { Set<FileSystemLocation> locations ->
             if (systemProps.containsKey(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)) {
+                File resolveBase = workingDirProvider?.getOrNull() ?: baseDir
                 List<File> explicitFiles = GrailsCompileStaticOptionsFilesProvider.parseExplicitOptionsFiles(
-                        baseDir, systemProps.get(BuildSettings.COMPILE_STATIC_OPTIONS_FILES))
+                        resolveBase, systemProps.get(BuildSettings.COMPILE_STATIC_OPTIONS_FILES))
                 return GrailsCompileStaticOptionsFilesProvider.normalizeOptionsFiles(baseDir, explicitFiles)
             }
             List<File> resolvedFiles = locations.collect { FileSystemLocation location -> location.asFile }
@@ -136,18 +143,26 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
             }
             String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
             String normalizedOwner
-            try {
-                normalizedOwner = owner ? normalizePath(basePath, new File(owner)) : ''
-            } catch (InvalidPathException ignored) {
-                entries.add("${relativeFile}|invalid".toString())
-                continue
+            if (!owner) {
+                normalizedOwner = '<missing>'
+            } else {
+                try {
+                    normalizedOwner = normalizePath(basePath, new File(owner))
+                } catch (InvalidPathException ignored) {
+                    entries.add("${relativeFile}|invalid".toString())
+                    continue
+                }
             }
             String classesDir = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
             String normalizedClasses
-            try {
-                normalizedClasses = classesDir ? normalizePath(basePath, new File(classesDir)) : ''
-            } catch (InvalidPathException ignored) {
-                normalizedClasses = '<invalid>'
+            if (!classesDir) {
+                normalizedClasses = '<missing>'
+            } else {
+                try {
+                    normalizedClasses = normalizePath(basePath, new File(classesDir))
+                } catch (InvalidPathException ignored) {
+                    normalizedClasses = '<invalid>'
+                }
             }
             List<String> parts = [
                     relativeFile,

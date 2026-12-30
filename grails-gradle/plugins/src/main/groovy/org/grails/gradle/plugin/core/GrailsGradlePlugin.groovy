@@ -1166,7 +1166,8 @@ ${importStatements}
             // so development reloading finds an exploded plugin's options even when its layout.buildDirectory
             // differs from the application's
             task.jvmArgumentProviders.add(new GrailsCompileStaticOptionsFilesProvider(
-                    project.projectDir, compileStaticOptionsFiles(project, (Task) task), task.systemProperties))
+                    project.projectDir, compileStaticOptionsFiles(project, (Task) task), task.systemProperties,
+                    project.providers.provider { task.workingDir }))
             // query-tail capture settings given as Gradle properties reach every forked application and test
             // JVM under their own names: ./gradlew bootRun -Pgrails.gorm.queryTail.enabled
             task.jvmArgumentProviders.add(new GrailsPropertyArgumentProvider(
