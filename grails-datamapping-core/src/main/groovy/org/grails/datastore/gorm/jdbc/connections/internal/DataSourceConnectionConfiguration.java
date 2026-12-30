@@ -369,18 +369,27 @@ public final class DataSourceConnectionConfiguration {
         }
         String qualifiedUrl = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".url", String.class);
         String qualifiedDriver = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".driverClassName", String.class);
-        boolean hasQualifiedUrl = qualifiedUrl != null && !qualifiedUrl.isEmpty();
-        boolean hasQualifiedJdbcDestination = hasQualifiedUrl || (qualifiedDriver != null && !qualifiedDriver.isEmpty());
+        Set<String> qualifiedUrls = new LinkedHashSet<>();
+        if (qualifiedUrl != null && !qualifiedUrl.isEmpty()) {
+            qualifiedUrls.add(qualifiedUrl);
+        }
+        collectUrlsFromProperties(
+                readPropertiesMapSafely(effectiveResolver, QUALIFIED_DEFAULT_PREFIX + ".properties"),
+                qualifiedUrls);
+        boolean hasQualifiedJdbcDestination = !qualifiedUrls.isEmpty() ||
+                (qualifiedDriver != null && !qualifiedDriver.isEmpty());
         if (!hasQualifiedJdbcDestination) {
             return baseSettings;
         }
         DataSourceSettings adjusted = cloneDataSourceSettings(baseSettings);
         boolean hadBaseJndi = baseSettings.getJndiName() != null && !baseSettings.getJndiName().isEmpty();
         adjusted.setJndiName(null);
-        String basePropertiesUrl = extractUrlFromProperties(baseSettings.getProperties());
-        boolean urlChanged = hasQualifiedUrl &&
-                (!qualifiedUrl.equals(baseSettings.getUrl()) ||
-                        (basePropertiesUrl != null && !qualifiedUrl.equals(basePropertiesUrl)));
+        Set<String> baseUrls = new LinkedHashSet<>();
+        if (baseSettings.getUrl() != null && !baseSettings.getUrl().isEmpty()) {
+            baseUrls.add(baseSettings.getUrl());
+        }
+        collectUrlsFromProperties(baseSettings.getProperties(), baseUrls);
+        boolean urlChanged = hasDestinationUrlChange(baseUrls, qualifiedUrls);
         if (urlChanged || hadBaseJndi) {
             adjusted.setUsername(null);
             adjusted.setPassword(null);
@@ -390,23 +399,101 @@ public final class DataSourceConnectionConfiguration {
     }
 
     @Nullable
-    private static String extractUrlFromProperties(@Nullable Map<?, ?> properties) {
-        if (properties == null || properties.isEmpty()) {
+    private static Map<?, ?> readPropertiesMapSafely(PropertyResolver resolver, String key) {
+        try {
+            return resolver.getProperty(key, Map.class);
+        } catch (RuntimeException ignored) {
             return null;
+        }
+    }
+
+    private static boolean hasDestinationUrlChange(Set<String> baseUrls, Set<String> qualifiedUrls) {
+        if (qualifiedUrls.isEmpty()) {
+            return false;
+        }
+        for (String qualified : qualifiedUrls) {
+            if (baseUrls.isEmpty()) {
+                return true;
+            }
+            for (String base : baseUrls) {
+                if (!qualified.equals(base)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void collectUrlsFromProperties(@Nullable Map<?, ?> properties, Set<String> target) {
+        if (properties == null || properties.isEmpty()) {
+            return;
         }
         for (Map.Entry<?, ?> entry : properties.entrySet()) {
             if (entry.getKey() == null || entry.getValue() == null) {
                 continue;
             }
-            String normalized = normalizePoolKey(entry.getKey().toString());
+            String keyStr = entry.getKey().toString();
+            String normalized = normalizePoolKey(keyStr);
+            Object value = entry.getValue();
             if ("url".equals(normalized) || "jdbcurl".equals(normalized)) {
-                String value = entry.getValue().toString();
-                if (!value.isEmpty()) {
-                    return value;
+                addNonEmptyUrl(value, target);
+                continue;
+            }
+            int dot = keyStr.indexOf('.');
+            if (dot > 0) {
+                String parentNorm = normalizePoolKey(keyStr.substring(0, dot));
+                String childNorm = normalizePoolKey(keyStr.substring(dot + 1));
+                if (NESTED_DRIVER_PROPERTY_KEYS.contains(parentNorm) &&
+                        ("url".equals(childNorm) || "jdbcurl".equals(childNorm))) {
+                    addNonEmptyUrl(value, target);
+                }
+                continue;
+            }
+            if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalized)) {
+                if (value instanceof Map<?, ?> nestedMap) {
+                    collectUrlsFromNestedMap(nestedMap, target);
+                }
+                else if (value instanceof String strVal && "connectionproperties".equals(normalized)) {
+                    collectUrlsFromConnectionPropertiesString(strVal, target);
                 }
             }
         }
-        return null;
+    }
+
+    private static void collectUrlsFromNestedMap(Map<?, ?> nestedMap, Set<String> target) {
+        for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            String normalized = normalizePoolKey(entry.getKey().toString());
+            if ("url".equals(normalized) || "jdbcurl".equals(normalized)) {
+                addNonEmptyUrl(entry.getValue(), target);
+            }
+        }
+    }
+
+    private static void collectUrlsFromConnectionPropertiesString(String raw, Set<String> target) {
+        for (String segment : raw.split(";")) {
+            String trimmed = segment.trim();
+            int eq = trimmed.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String propKey = normalizePoolKey(trimmed.substring(0, eq).trim());
+            if ("url".equals(propKey) || "jdbcurl".equals(propKey)) {
+                String val = trimmed.substring(eq + 1).trim();
+                if (!val.isEmpty()) {
+                    target.add(val);
+                }
+            }
+        }
+    }
+
+    private static void addNonEmptyUrl(Object value, Set<String> target) {
+        String str = value.toString();
+        if (!str.isEmpty()) {
+            target.add(str);
+        }
     }
 
     @Nullable
@@ -804,15 +891,47 @@ public final class DataSourceConnectionConfiguration {
         if (overlayProperties == baseProperties || overlayProperties == null || overlayProperties.isEmpty()) {
             return;
         }
-        Map<Object, Object> merged = new LinkedHashMap<>(baseProperties);
-        for (Map.Entry<Object, Object> entry : overlayProperties.entrySet()) {
+        Map<Object, Object> merged = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : baseProperties.entrySet()) {
             Object key = entry.getKey();
-            Object existingKey = key != null ? findMatchingPoolKey(merged, normalizePoolKey(key.toString())) : null;
-            if (existingKey != null) {
-                merged.put(existingKey, entry.getValue());
+            Object value = entry.getValue();
+            if (key != null && value instanceof Map<?, ?> nestedMap &&
+                    NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(key.toString()))) {
+                merged.put(key, new LinkedHashMap<>(nestedMap));
             }
             else {
-                merged.put(key, entry.getValue());
+                merged.put(key, value);
+            }
+        }
+        for (Map.Entry<Object, Object> entry : overlayProperties.entrySet()) {
+            Object key = entry.getKey();
+            Object value = entry.getValue();
+            String keyStr = key != null ? key.toString() : null;
+            Object existingKey = keyStr != null ? findMatchingPoolKey(merged, normalizePoolKey(keyStr)) : null;
+            if (existingKey != null &&
+                    NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(keyStr)) &&
+                    merged.get(existingKey) instanceof Map<?, ?> existingNested &&
+                    value instanceof Map<?, ?> overlayNested) {
+                Map<Object, Object> mergedNested = new LinkedHashMap<>(existingNested);
+                for (Map.Entry<?, ?> nestedEntry : overlayNested.entrySet()) {
+                    Object nestedKey = nestedEntry.getKey();
+                    Object existingNestedKey = nestedKey != null ?
+                            findMatchingPoolKey(mergedNested, normalizePoolKey(nestedKey.toString())) :
+                            null;
+                    if (existingNestedKey != null) {
+                        mergedNested.put(existingNestedKey, nestedEntry.getValue());
+                    }
+                    else {
+                        mergedNested.put(nestedKey, nestedEntry.getValue());
+                    }
+                }
+                merged.put(existingKey, mergedNested);
+            }
+            else if (existingKey != null) {
+                merged.put(existingKey, value);
+            }
+            else {
+                merged.put(key, value);
             }
         }
         settings.setProperties(merged);
@@ -1196,9 +1315,38 @@ public final class DataSourceConnectionConfiguration {
                 flattenPropertySources(propertySource, sources);
             }
             String prefix = propertiesKey + '.';
+            Set<String> discoveredRelatives = discoverFlattenedPropertyRelatives(sources, propertiesKey, prefix);
             Map<String, Object> merged = new LinkedHashMap<>();
             Set<String> seenNormalizedKeys = new LinkedHashSet<>();
             Object firstNonMapValue = null;
+            for (PropertySource<?> source : sources) {
+                for (String relative : discoveredRelatives) {
+                    Object value = source.getProperty(prefix + relative);
+                    if (value != null) {
+                        mergePropertyEntry(merged, seenNormalizedKeys, relative, value);
+                    }
+                }
+                Object candidate = lookupInPropertySource(source, propertiesKey);
+                if (candidate instanceof Map<?, ?> map) {
+                    for (Map.Entry<?, ?> entry : map.entrySet()) {
+                        if (entry.getKey() == null || entry.getValue() == null) {
+                            continue;
+                        }
+                        mergePropertyEntry(merged, seenNormalizedKeys, entry.getKey().toString(), entry.getValue());
+                    }
+                }
+                else if (candidate != null && firstNonMapValue == null) {
+                    firstNonMapValue = candidate;
+                }
+            }
+            return !merged.isEmpty() ? merged : firstNonMapValue;
+        }
+
+        private static Set<String> discoverFlattenedPropertyRelatives(
+                List<PropertySource<?>> sources,
+                String propertiesKey,
+                String prefix) {
+            Set<String> discovered = new LinkedHashSet<>();
             for (PropertySource<?> source : sources) {
                 if (source instanceof EnumerablePropertySource<?> enumerable) {
                     String[] names;
@@ -1209,20 +1357,8 @@ public final class DataSourceConnectionConfiguration {
                     }
                     if (names != null) {
                         for (String name : names) {
-                            if (name == null || !name.startsWith(prefix)) {
-                                continue;
-                            }
-                            String relative = name.substring(prefix.length());
-                            if (relative.isEmpty()) {
-                                continue;
-                            }
-                            Object value = source.getProperty(name);
-                            if (value == null) {
-                                continue;
-                            }
-                            String normalizedKey = normalizePoolKey(relative);
-                            if (!normalizedKey.isEmpty() && seenNormalizedKeys.add(normalizedKey)) {
-                                merged.put(relative, resolvePlaceholderIfString(value));
+                            if (name != null && name.startsWith(prefix) && name.length() > prefix.length()) {
+                                discovered.add(name.substring(prefix.length()));
                             }
                         }
                     }
@@ -1230,21 +1366,85 @@ public final class DataSourceConnectionConfiguration {
                 Object candidate = lookupInPropertySource(source, propertiesKey);
                 if (candidate instanceof Map<?, ?> map) {
                     for (Map.Entry<?, ?> entry : map.entrySet()) {
-                        if (entry.getKey() == null || entry.getValue() == null) {
+                        if (entry.getKey() == null) {
                             continue;
                         }
                         String keyStr = entry.getKey().toString();
-                        String normalizedKey = normalizePoolKey(keyStr);
-                        if (!normalizedKey.isEmpty() && seenNormalizedKeys.add(normalizedKey)) {
-                            merged.put(keyStr, resolvePlaceholderIfString(entry.getValue()));
+                        if (keyStr.isEmpty()) {
+                            continue;
+                        }
+                        if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(keyStr)) &&
+                                entry.getValue() instanceof Map<?, ?> nestedMap) {
+                            for (Object nestedKey : nestedMap.keySet()) {
+                                if (nestedKey != null && !nestedKey.toString().isEmpty()) {
+                                    discovered.add(keyStr + '.' + nestedKey);
+                                }
+                            }
+                        }
+                        else {
+                            discovered.add(keyStr);
                         }
                     }
                 }
-                else if (candidate != null && firstNonMapValue == null) {
-                    firstNonMapValue = candidate;
+            }
+            return discovered;
+        }
+
+        @SuppressWarnings("unchecked")
+        private void mergePropertyEntry(
+                Map<String, Object> merged,
+                Set<String> seenNormalizedKeys,
+                String keyStr,
+                Object value) {
+            String normalizedKey = normalizePoolKey(keyStr);
+            if (normalizedKey.isEmpty()) {
+                return;
+            }
+            if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) && value instanceof Map<?, ?> nestedMap) {
+                Map<Object, Object> container = getOrCreateNestedDriverContainer(merged, keyStr, normalizedKey);
+                for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) {
+                        continue;
+                    }
+                    String childKey = entry.getKey().toString();
+                    String childNorm = normalizePoolKey(childKey);
+                    if (!childNorm.isEmpty() && findMatchingPoolKey(container, childNorm) == null) {
+                        container.put(childKey, resolvePlaceholderIfString(entry.getValue()));
+                    }
+                }
+                return;
+            }
+            int dot = keyStr.indexOf('.');
+            if (dot > 0) {
+                String parentKey = keyStr.substring(0, dot);
+                String childKey = keyStr.substring(dot + 1);
+                String parentNorm = normalizePoolKey(parentKey);
+                String childNorm = normalizePoolKey(childKey);
+                if (NESTED_DRIVER_PROPERTY_KEYS.contains(parentNorm) && !childNorm.isEmpty()) {
+                    Map<Object, Object> container = getOrCreateNestedDriverContainer(merged, parentKey, parentNorm);
+                    if (findMatchingPoolKey(container, childNorm) == null) {
+                        container.put(childKey, resolvePlaceholderIfString(value));
+                    }
+                    return;
                 }
             }
-            return !merged.isEmpty() ? merged : firstNonMapValue;
+            if (seenNormalizedKeys.add(normalizedKey)) {
+                merged.put(keyStr, resolvePlaceholderIfString(value));
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<Object, Object> getOrCreateNestedDriverContainer(
+                Map<String, Object> merged,
+                String keyStr,
+                String normalizedKey) {
+            Object existingKey = findMatchingPoolKey(merged, normalizedKey);
+            if (existingKey != null && merged.get(existingKey) instanceof Map<?, ?> existingMap) {
+                return (Map<Object, Object>) existingMap;
+            }
+            Map<Object, Object> container = new LinkedHashMap<>();
+            merged.put(keyStr, container);
+            return container;
         }
 
         private Object resolvePlaceholderIfString(Object value) {

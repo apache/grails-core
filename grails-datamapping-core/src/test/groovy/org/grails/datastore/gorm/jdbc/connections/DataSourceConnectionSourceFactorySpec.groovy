@@ -1116,6 +1116,164 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         fromPrepared?.close()
     }
 
+    void "create detects destination URL change regardless of url vs jdbcUrl map insertion order"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        String sameUrl = 'jdbc:h2:mem:sameBaseUrl;DB_CLOSE_DELAY=-1'
+        String otherUrl = 'jdbc:h2:mem:otherBaseUrl;DB_CLOSE_DELAY=-1'
+        Map<String, Object> urlFirst = new LinkedHashMap<>()
+        urlFirst.put('url', sameUrl)
+        urlFirst.put('jdbcUrl', otherUrl)
+        urlFirst.put('username', 'mainuser')
+        urlFirst.put('password', 'mainpass')
+
+        Map<String, Object> jdbcUrlFirst = new LinkedHashMap<>()
+        jdbcUrlFirst.put('jdbcUrl', otherUrl)
+        jdbcUrlFirst.put('url', sameUrl)
+        jdbcUrlFirst.put('username', 'mainuser')
+        jdbcUrlFirst.put('password', 'mainpass')
+
+        def env1 = new StandardEnvironment()
+        env1.propertySources.addFirst(new MapPropertySource('app', [
+                'dataSource': [
+                        url: sameUrl,
+                        type: HikariDataSource.name,
+                        username: 'mainuser',
+                        password: 'mainpass',
+                        properties: urlFirst
+                ],
+                'dataSources.dataSource.url': sameUrl,
+                'dataSources.dataSource.lazy': false,
+                'dataSources.dataSource.transactionAware': false
+        ]))
+
+        def env2 = new StandardEnvironment()
+        env2.propertySources.addFirst(new MapPropertySource('app', [
+                'dataSource': [
+                        url: sameUrl,
+                        type: HikariDataSource.name,
+                        username: 'mainuser',
+                        password: 'mainpass',
+                        properties: jdbcUrlFirst
+                ],
+                'dataSources.dataSource.url': sameUrl,
+                'dataSources.dataSource.lazy': false,
+                'dataSources.dataSource.transactionAware': false
+        ]))
+
+        when:
+        def cs1 = factory.create(ConnectionSource.DEFAULT, env1)
+        def cs2 = factory.create(ConnectionSource.DEFAULT, env2)
+        HikariDataSource ds1 = (HikariDataSource) cs1.source
+        HikariDataSource ds2 = (HikariDataSource) cs2.source
+
+        then:
+        ds1.username == null
+        ds1.password == null
+        ds2.username == null
+        ds2.password == null
+
+        cleanup:
+        cs1?.close()
+        cs2?.close()
+    }
+
+    void "create honors higher-priority non-enumerable PropertySource override on pool properties"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:nonEnumPoolProps;DB_CLOSE_DELAY=-1',
+                        type: HikariDataSource.name,
+                        properties: [
+                                maximumPoolSize: 20,
+                                connectionTimeout: 3000
+                        ]
+                ]
+        ]))
+        Map<String, Object> nonEnumOverrides = [
+                'dataSources.books.properties.maximumPoolSize': 5
+        ]
+        environment.propertySources.addFirst(new PropertySource<Map<String, Object>>('highNonEnum', nonEnumOverrides) {
+            @Override
+            Object getProperty(String name) {
+                return getSource().get(name)
+            }
+        })
+
+        when:
+        def cs = factory.create('books', environment)
+        HikariDataSource ds = (HikariDataSource) unwrap(cs.source)
+
+        then:
+        ds.maximumPoolSize == 5
+        ds.connectionTimeout == 3000
+
+        cleanup:
+        cs?.close()
+    }
+
+    void "create merges nested dataSourceProperties per normalized leaf key across map and flattened sources"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def mapOverMap = new StandardEnvironment()
+        mapOverMap.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:nestedDriverMapOverMap;DB_CLOSE_DELAY=-1',
+                        type: HikariDataSource.name,
+                        properties: [
+                                dataSourceProperties: [
+                                        prepStmtCacheSize: '100',
+                                        cachePrepStmts: 'true'
+                                ]
+                        ]
+                ]
+        ]))
+        mapOverMap.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books': [
+                        properties: [
+                                dataSourceProperties: [
+                                        prepStmtCacheSize: '500'
+                                ]
+                        ]
+                ]
+        ]))
+
+        def flatOverMap = new StandardEnvironment()
+        flatOverMap.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:nestedDriverFlatOverMap;DB_CLOSE_DELAY=-1',
+                        type: HikariDataSource.name,
+                        properties: [
+                                dataSourceProperties: [
+                                        prepStmtCacheSize: '100',
+                                        cachePrepStmts: 'true'
+                                ]
+                        ]
+                ]
+        ]))
+        flatOverMap.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books.properties.dataSourceProperties.prepStmtCacheSize': '750'
+        ]))
+
+        when:
+        def cs1 = factory.create('books', mapOverMap)
+        def cs2 = factory.create('books', flatOverMap)
+        HikariDataSource ds1 = (HikariDataSource) unwrap(cs1.source)
+        HikariDataSource ds2 = (HikariDataSource) unwrap(cs2.source)
+
+        then:
+        ds1.dataSourceProperties.getProperty('prepStmtCacheSize') == '500'
+        ds1.dataSourceProperties.getProperty('cachePrepStmts') == 'true'
+        ds2.dataSourceProperties.getProperty('prepStmtCacheSize') == '750'
+        ds2.dataSourceProperties.getProperty('cachePrepStmts') == 'true'
+
+        cleanup:
+        cs1?.close()
+        cs2?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()
