@@ -25,7 +25,9 @@ import java.util.Collection;
 
 import org.hibernate.InstantiationException;
 import org.hibernate.PropertyAccessException;
+import org.hibernate.bytecode.enhance.spi.LazyPropertyInitializer;
 import org.hibernate.bytecode.spi.ReflectionOptimizer;
+import org.hibernate.engine.spi.Managed;
 import org.hibernate.property.access.spi.Getter;
 import org.hibernate.property.access.spi.GetterMethodImpl;
 import org.hibernate.property.access.spi.PropertyAccess;
@@ -105,12 +107,28 @@ final class ExceptionTranslatingReflectionOptimizer implements ReflectionOptimiz
         private final AccessOptimizer generated;
         private final Getter[] getters;
         private final Setter[] setters;
+        // The type a value needs for the generated class to pass it to the setter, boxed for a primitive property, and
+        // null for a property that has no setter to call
+        private final Class<?>[] valueTypes;
+        private final boolean[] primitives;
+        // Whether the generated class leaves out the properties of an enhanced class that have not been fetched
+        private final boolean skipsUnfetched;
 
         private TranslatingAccess(Class<?> type, Collection<PropertyAccess> accesses, AccessOptimizer generated) {
             this.type = type;
             this.generated = generated;
             this.getters = accesses.stream().map(PropertyAccess::getGetter).toArray(Getter[]::new);
             this.setters = accesses.stream().map(PropertyAccess::getSetter).toArray(Setter[]::new);
+            this.valueTypes = new Class<?>[setters.length];
+            this.primitives = new boolean[setters.length];
+            for (int i = 0; i < setters.length; i++) {
+                Class<?> propertyType = propertyType(setters[i]);
+                if (propertyType != null) {
+                    this.valueTypes[i] = ClassUtils.resolvePrimitiveIfNecessary(propertyType);
+                    this.primitives[i] = propertyType.isPrimitive();
+                }
+            }
+            this.skipsUnfetched = Managed.class.isAssignableFrom(type);
         }
 
         @Override
@@ -131,23 +149,23 @@ final class ExceptionTranslatingReflectionOptimizer implements ReflectionOptimiz
             }
         }
 
+        /**
+         * The generated class converts each value just before it calls the setter, and the exception of a failed
+         * conversion cannot be told from one that a setter throws. It is therefore only called with values it can
+         * convert, so that whatever it throws comes from a setter. Reflection reports the other values, or accepts
+         * them, as an Integer for a property of type long.
+         */
         @Override
         public void setPropertyValues(Object object, Object[] values) {
+            if (!isConvertible(object, values)) {
+                setReflectively(object, values);
+                return;
+            }
             try {
                 generated.setPropertyValues(object, values);
             }
             catch (Exception e) {
-                int running = runningAccessor(e, setterNames());
-                int rejected = running == NOT_FOUND && isConversionFailure(e) ? firstRejected(object, values) : NOT_FOUND;
-                if (rejected == NOT_FOUND) {
-                    throw accessorFailure(e, running, true);
-                }
-                // The generated class failed to convert this value, so its setter was not called, and those before it
-                // were. Carrying on from here calls no setter twice, and the reflective setter reports the value, or
-                // accepts it, as an Integer for a property of type long.
-                for (int i = rejected; i < setters.length; i++) {
-                    setters[i].set(object, values[i]);
-                }
+                throw accessorFailure(e, runningAccessor(e, setterNames()), true);
             }
         }
 
@@ -159,30 +177,36 @@ final class ExceptionTranslatingReflectionOptimizer implements ReflectionOptimiz
             return values;
         }
 
-        private static boolean isConversionFailure(Exception e) {
-            return e instanceof NullPointerException || e instanceof ClassCastException;
+        private void setReflectively(Object object, Object[] values) {
+            for (int i = 0; i < setters.length; i++) {
+                if (!isSkipped(values[i])) {
+                    setters[i].set(object, values[i]);
+                }
+            }
+        }
+
+        private boolean isSkipped(Object value) {
+            return skipsUnfetched && value == LazyPropertyInitializer.UNFETCHED_PROPERTY;
         }
 
         /**
-         * @return The index of the first property whose value the generated class cannot convert to its type
+         * Runs for every loaded instance, so it must not allocate.
          */
-        private int firstRejected(Object object, Object[] values) {
+        private boolean isConvertible(Object object, Object[] values) {
             if (!type.isInstance(object)) {
-                return 0;
+                return false;
             }
-            for (int i = 0; i < setters.length; i++) {
-                Class<?> propertyType = propertyType(setters[i]);
-                if (propertyType == null) {
+            for (int i = 0; i < valueTypes.length; i++) {
+                Class<?> valueType = valueTypes[i];
+                Object value = values[i];
+                if (valueType == null || isSkipped(value)) {
                     continue;
                 }
-                boolean accepted = values[i] == null ?
-                        !propertyType.isPrimitive() :
-                        ClassUtils.resolvePrimitiveIfNecessary(propertyType).isInstance(values[i]);
-                if (!accepted) {
-                    return i;
+                if (value == null ? primitives[i] : !valueType.isInstance(value)) {
+                    return false;
                 }
             }
-            return NOT_FOUND;
+            return true;
         }
 
         private static Class<?> propertyType(Setter setter) {

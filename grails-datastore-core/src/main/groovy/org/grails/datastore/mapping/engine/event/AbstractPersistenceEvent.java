@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.mapping.engine.event;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +37,9 @@ import org.grails.datastore.mapping.model.PersistentEntity;
 @SuppressWarnings("serial")
 public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
+    // The value computed for this class before it was declared, which events written by earlier releases carry
+    private static final long serialVersionUID = 299172175376368427L;
+
     public static final String ONLOAD_EVENT = "onLoad";
     public static final String ONLOAD_SAVE = "onSave";
     public static final String BEFORE_LOAD_EVENT = "beforeLoad";
@@ -48,7 +53,8 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     private final PersistentEntity entity;
     private final Object entityObject;
-    private final MappingContext mappingContext;
+    // Not serializable, and like the source not there after deserialization
+    private final transient MappingContext mappingContext;
     private volatile EntityAccess entityAccess;
     private boolean cancelled;
     private List<String> excludedListenerNames;
@@ -136,4 +142,12 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
     }
 
     public abstract EventType getEventType();
+
+    /**
+     * Creates the entity access first, as it cannot be created any more once the event is read back.
+     */
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        getEntityAccess();
+        out.defaultWriteObject();
+    }
 }

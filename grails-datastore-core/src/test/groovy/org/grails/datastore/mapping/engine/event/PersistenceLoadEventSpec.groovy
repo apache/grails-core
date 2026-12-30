@@ -18,6 +18,9 @@
  */
 package org.grails.datastore.mapping.engine.event
 
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
@@ -32,6 +35,7 @@ import spock.lang.Specification
 
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.engine.EntityAccess
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.proxy.ProxyHandler
@@ -145,6 +149,57 @@ class PersistenceLoadEventSpec extends Specification {
         0 * mappingContext.createEntityAccess(_, _)
     }
 
+    def 'a #type.simpleName for an object that is not an entity can be serialized'() {
+        given:
+        def keyValueContext = new KeyValueMappingContext('test')
+        def event = type.newInstance(Stub(Datastore) { getMappingContext() >> keyValueContext }, 'loaded')
+        event.addExcludedListenerName('excluded')
+        event.nativeEvent = 'native'
+        event.cancel()
+
+        when:
+        def restored = roundTrip(event)
+
+        then:
+        restored.getClass() == type
+        restored.entityObject == 'loaded'
+        restored.entity == null
+        restored.entityAccess == null
+        restored.nativeEvent == 'native'
+        restored.cancelled
+        restored.isListenerExcluded('excluded')
+
+        where:
+        type << [PreLoadEvent, PostLoadEvent]
+    }
+
+    def 'a serialized event takes its entity access along, whether it was asked for or not'() {
+        given:
+        def entity = SerializableAnswers.of(PersistentEntity, [getName: 'entity'])
+        def access = SerializableAnswers.of(EntityAccess, [getEntity: 'loaded'])
+        mappingContext.getPersistentEntity(String.name) >> entity
+        mappingContext.createEntityAccess(entity, 'loaded') >> access
+        def event = new PostLoadEvent(datastore, 'loaded')
+        if (asked) {
+            event.entityAccess
+        }
+
+        when:
+        def restored = roundTrip(event)
+
+        then:
+        restored.entity.name == 'entity'
+        restored.entityAccess.entity == 'loaded'
+
+        where:
+        asked << [false, true]
+    }
+
+    def 'the serialized form of an event is the one of earlier releases'() {
+        expect:
+        ObjectStreamClass.lookup(AbstractPersistenceEvent).serialVersionUID == 299172175376368427L
+    }
+
     def 'a listener is excluded only after its name is added'() {
         given:
         def event = new PreLoadEvent(datastore, 'loaded')
@@ -191,6 +246,38 @@ class PersistenceLoadEventSpec extends Specification {
         preLoad.received == [events[0]]
         postLoad.received == [events[1], events[2]]
         subclassed.received == [events[2]]
+    }
+
+    private static AbstractPersistenceEvent roundTrip(AbstractPersistenceEvent event) {
+        def bytes = new ByteArrayOutputStream()
+        new ObjectOutputStream(bytes).withCloseable { it.writeObject(event) }
+        new ByteArrayInputStream(bytes.toByteArray()).withObjectInputStream(PersistenceLoadEventSpec.classLoader) {
+            it.readObject() as AbstractPersistenceEvent
+        }
+    }
+}
+
+class SerializableAnswers implements InvocationHandler, Serializable {
+
+    private static final long serialVersionUID = 1
+
+    private final HashMap<String, Object> answers
+
+    private SerializableAnswers(Map<String, Object> answers) {
+        this.answers = new HashMap<>(answers)
+    }
+
+    static <T> T of(Class<T> type, Map<String, Object> answers) {
+        type.cast(Proxy.newProxyInstance(type.classLoader, [type, Serializable] as Class[], new SerializableAnswers(answers)))
+    }
+
+    @Override
+    Object invoke(Object proxy, Method method, Object[] args) {
+        switch (method.name) {
+            case 'equals': return proxy.is(args[0])
+            case 'hashCode': return System.identityHashCode(proxy)
+            default: return answers[method.name]
+        }
     }
 }
 

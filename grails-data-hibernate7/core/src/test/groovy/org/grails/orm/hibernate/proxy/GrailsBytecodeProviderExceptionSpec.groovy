@@ -19,6 +19,9 @@
 package org.grails.orm.hibernate.proxy
 
 import java.lang.reflect.InvocationTargetException
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.Types
 
 import grails.gorm.annotation.Entity
 import jakarta.persistence.EntityNotFoundException
@@ -27,11 +30,15 @@ import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.support.hibernate7.HibernateSystemException
 import org.hibernate.InstantiationException
 import org.hibernate.PropertyAccessException
+import org.hibernate.bytecode.enhance.spi.LazyPropertyInitializer
 import org.hibernate.bytecode.spi.ReflectionOptimizer
+import org.hibernate.engine.spi.Managed
 import org.hibernate.engine.spi.SessionFactoryImplementor
 import org.hibernate.metamodel.internal.EntityInstantiatorPojoOptimized
 import org.hibernate.property.access.internal.PropertyAccessStrategyBasicImpl
 import org.hibernate.property.access.spi.PropertyAccess
+import org.hibernate.type.descriptor.WrapperOptions
+import org.hibernate.usertype.UserType
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
@@ -41,7 +48,10 @@ import spock.lang.Specification
  */
 class GrailsBytecodeProviderExceptionSpec extends Specification {
 
-    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(ProviderFailingEntity)
+    @Shared @AutoCleanup HibernateDatastore datastore = new HibernateDatastore(
+            ProviderFailingEntity, ProviderIntegerForLongEntity, ProviderNullForIntEntity)
+
+    private static final NullPointerException CREATED_BEFORE = new NullPointerException('created before')
 
     def cleanup() {
         ProviderFailures.clear()
@@ -90,6 +100,48 @@ class GrailsBytecodeProviderExceptionSpec extends Specification {
             datastore.sessionFactory.currentSession
                     .createNativeMutationQuery('delete from provider_failing_entity').executeUpdate()
         }
+    }
+
+    def "a setter that throws an exception created before is reported although a later value is #description"() {
+        given:
+        def id = type.withTransaction {
+            def saved = type.newInstance(alpha: 'a', omega: 1).save(failOnError: true, flush: true).id
+            datastore.sessionFactory.currentSession.createNativeMutationQuery(update).executeUpdate()
+            saved
+        }
+        ProviderFailures.calls.clear()
+        ProviderFailures.instances.setAlpha = CREATED_BEFORE
+
+        when:
+        type.withNewSession { type.get(id) }
+
+        then:
+        def e = thrown(HibernateSystemException)
+        def cause = e.cause as PropertyAccessException
+        cause.message == "Exception occurred inside: '${type.name}.alpha' (setter)"
+        cause.cause.is(CREATED_BEFORE)
+
+        and: 'no later setter ran'
+        ProviderFailures.calls == ['setAlpha']
+
+        where:
+        type                         | description              | update
+        ProviderIntegerForLongEntity | 'an Integer for a long'  | 'update provider_integer_for_long_entity set omega = 2'
+        ProviderNullForIntEntity     | 'a null for an int'      | 'update provider_null_for_int_entity set omega = null'
+    }
+
+    def "an Integer is loaded into a property of type long"() {
+        given:
+        def id = ProviderIntegerForLongEntity.withTransaction {
+            new ProviderIntegerForLongEntity(alpha: 'a', omega: 5).save(failOnError: true, flush: true).id
+        }
+
+        when:
+        def loaded = ProviderIntegerForLongEntity.withNewSession { ProviderIntegerForLongEntity.get(id) }
+
+        then:
+        loaded.alpha == 'a'
+        loaded.omega == 5L
     }
 
     def "an entity whose constructor throws #type.simpleName cannot be instantiated"() {
@@ -189,6 +241,10 @@ class GrailsBytecodeProviderExceptionSpec extends Specification {
         null        | null                                     | ['a', 1, 2, 'b', 'c']
         'setLast'   | { new IllegalStateException('x') }       | ['a', 1, 2, 'b', 'c']
         'setFirst'  | { new NullPointerException('x') }        | ['a', null, 2L, 'b', 'c']
+        'setFirst'  | { CREATED_BEFORE }                       | ['a', 1, 2, 'b', 'c']
+        'setFirst'  | { CREATED_BEFORE }                       | ['a', null, 2L, 'b', 'c']
+        'setAmount' | { CREATED_BEFORE }                       | ['a', 1, null, 'b', 'c']
+        'setTotal'  | { new ClassCastException('x') }          | ['a', 1, 2, 'b', 'c']
         null        | null                                     | [null, 1, 2L, null, null]
     }
 
@@ -215,6 +271,22 @@ class GrailsBytecodeProviderExceptionSpec extends Specification {
         'getLast'   | { new IllegalStateException('x') }
         'getHidden' | { new IllegalStateException('x') }
         'getLast'   | { new AssertionError((Object) 'x') }
+    }
+
+    def "a property of an enhanced class that was not fetched is left alone, with #total for a long"() {
+        given:
+        def target = new ProviderManagedTarget()
+        def unfetched = LazyPropertyInitializer.UNFETCHED_PROPERTY
+
+        when:
+        optimizer(standardAccesses(ProviderManagedTarget), ProviderManagedTarget).accessOptimizer
+                .setPropertyValues(target, [unfetched, unfetched, total, 'b', 'c'] as Object[])
+
+        then:
+        target.calls == ['setTotal', 'setHidden', 'setLast']
+
+        where:
+        total << [2L, 2]
     }
 
     def "an object of another class is rejected as with reflection"() {
@@ -298,14 +370,15 @@ class GrailsBytecodeProviderExceptionSpec extends Specification {
         }
     }
 
-    private static Map<String, PropertyAccess> standardAccesses() {
+    private static Map<String, PropertyAccess> standardAccesses(Class<?> type = ProviderAccessorTarget) {
         ['first', 'amount', 'total', 'hidden', 'last'].collectEntries {
-            [it, PropertyAccessStrategyBasicImpl.INSTANCE.buildPropertyAccess(ProviderAccessorTarget, it, true)]
+            [it, PropertyAccessStrategyBasicImpl.INSTANCE.buildPropertyAccess(type, it, true)]
         }
     }
 
-    private static ReflectionOptimizer optimizer(Map<String, PropertyAccess> accesses) {
-        def optimizer = new GrailsBytecodeProvider().getReflectionOptimizer(ProviderAccessorTarget, accesses)
+    private static ReflectionOptimizer optimizer(
+            Map<String, PropertyAccess> accesses, Class<?> type = ProviderAccessorTarget) {
+        def optimizer = new GrailsBytecodeProvider().getReflectionOptimizer(type, accesses)
         assert optimizer != null
         optimizer
     }
@@ -313,9 +386,15 @@ class GrailsBytecodeProviderExceptionSpec extends Specification {
 
 class ProviderFailures {
     static final Map<String, Class<? extends Throwable>> types = [:]
+    static final Map<String, Throwable> instances = [:]
+    static final List<String> calls = []
     static Throwable thrown
 
     static void check(String member) {
+        calls << member
+        if (instances[member] != null) {
+            throw instances[member]
+        }
         Class<? extends Throwable> type = types[member]
         if (type != null) {
             thrown = type.getDeclaredConstructor().newInstance()
@@ -325,6 +404,8 @@ class ProviderFailures {
 
     static void clear() {
         types.clear()
+        instances.clear()
+        calls.clear()
         thrown = null
     }
 }
@@ -348,6 +429,80 @@ class ProviderFailingEntity {
     void setTitle(String title) {
         ProviderFailures.check('setTitle')
         this.title = title
+    }
+}
+
+@Entity
+class ProviderIntegerForLongEntity {
+    String alpha
+    long omega
+
+    static mapping = {
+        omega type: IntegerReadingType
+    }
+
+    void setAlpha(String alpha) {
+        ProviderFailures.check('setAlpha')
+        this.alpha = alpha
+    }
+
+    void setOmega(long omega) {
+        ProviderFailures.check('setOmega')
+        this.omega = omega
+    }
+}
+
+@Entity
+class ProviderNullForIntEntity {
+    String alpha
+    int omega
+
+    static constraints = {
+        omega nullable: true
+    }
+
+    void setAlpha(String alpha) {
+        ProviderFailures.check('setAlpha')
+        this.alpha = alpha
+    }
+
+    void setOmega(int omega) {
+        ProviderFailures.check('setOmega')
+        this.omega = omega
+    }
+}
+
+/** Reads an Integer for a property of type long. */
+class IntegerReadingType implements UserType<Object> {
+
+    @Override
+    int getSqlType() {
+        Types.BIGINT
+    }
+
+    @Override
+    Class returnedClass() {
+        Long
+    }
+
+    @Override
+    Object nullSafeGet(ResultSet rs, int position, WrapperOptions options) {
+        rs.getInt(position)
+    }
+
+    @Override
+    void nullSafeSet(PreparedStatement st, Object value, int position, WrapperOptions options) {
+        st.setLong(position, (value as Number).longValue())
+    }
+
+    @Override
+    Object deepCopy(Object value) {
+        value
+    }
+
+    @Override
+    boolean isMutable() {
+        false
     }
 }
 
@@ -415,4 +570,8 @@ class ProviderAccessorTarget extends ProviderAccessorParent {
         called('setLast')
         onSetLast?.call()
     }
+}
+
+/** Looks like a class enhanced by Hibernate. */
+class ProviderManagedTarget extends ProviderAccessorTarget implements Managed {
 }
