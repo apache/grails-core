@@ -1066,13 +1066,13 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             List<PendingMemberDump> pendingGroupDumps) {
         if (!(statement instanceof ExpressionStatement) ||
                 !(((ExpressionStatement) statement).getExpression() instanceof MethodCallExpression)) {
-            addError(statement, source, "Each 'beans' statement must be a bean(...), field(...), or method(...) call");
+            addError(statement, source, "Each 'beans' statement must be a bean(...), field(...), method(...), or group(...) call");
             return;
         }
 
         MethodCallExpression outerCall = (MethodCallExpression) ((ExpressionStatement) statement).getExpression();
 
-        // Walk from the outermost (last-written) call back to the bean(...)/field(...)/method(...)
+        // Walk from the outermost (last-written) call back to the bean(...)/field(...)/method(...)/group(...)
         // call at the root, collecting any chained qualifiers along the way.
         List<MethodCallExpression> qualifierCalls = new ArrayList<>();
         MethodCallExpression baseCall = outerCall;
@@ -1080,7 +1080,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             if (!ALL_QUALIFIER_CALL_NAMES.contains(baseCall.getMethodAsString()) ||
                     !(baseCall.getObjectExpression() instanceof MethodCallExpression)) {
                 addError(statement, source, "Expected bean([\"name\", ] Type) { ... }, field([\"name\", ] Type), " +
-                        "or method([\"name\", ] Type) { ... }, optionally chained with qualifiers");
+                        "method([\"name\", ] Type) { ... }, or group([\"name\"]) { ... }, optionally chained with qualifiers");
                 return;
             }
             qualifierCalls.add(0, baseCall);
@@ -1093,7 +1093,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         if (!baseCall.isImplicitThis() && baseCall.getObjectExpression() instanceof MethodCallExpression) {
             addError(statement, source, baseCall.getMethodAsString() + "(...) cannot be chained onto " +
                     ((MethodCallExpression) baseCall.getObjectExpression()).getMethodAsString() +
-                    "(...) - each bean(...), field(...) and method(...) declaration is its own statement");
+                    "(...) - each bean(...), field(...), method(...) and group(...) declaration is its own statement");
             return;
         }
 

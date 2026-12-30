@@ -55,12 +55,15 @@ import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Primary
 import org.springframework.context.annotation.PropertySource
 import org.springframework.context.annotation.PropertySources
+import org.springframework.context.annotation.ScannedGenericBeanDefinition
 import org.springframework.context.annotation.Scope
 import org.springframework.context.annotation.ScopedProxyMode
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.MapPropertySource
 import org.springframework.context.annotation.Conditional
 import org.springframework.core.type.AnnotatedTypeMetadata
+import org.springframework.core.type.classreading.CachingMetadataReaderFactory
+import org.springframework.core.type.classreading.MetadataReader
 import org.springframework.context.annotation.ConditionContext
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -4251,7 +4254,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
 
         where:
         description                                  | statement                                                          | expectedMessage
-        'a statement that is not a method call'       | 'def notACall = 1'                                                 | "Each 'beans' statement must be a bean(...), field(...), or method(...) call"
+        'a statement that is not a method call'       | 'def notACall = 1'                                                 | "Each 'beans' statement must be a bean(...), field(...), method(...), or group(...) call"
         'a method call that is not bean(...)'         | "someOtherMethod(String) { 'x' }"                                  | 'Expected bean(["name", ] Type) { ... }'
         'bean(...) with a name but no type, and a body that constructs nothing' | "bean('NotAType') { 'x' }"              | 'bean("NotAType") { ... } names no type'
         'bean(...) with neither a type nor a constant name' | "bean(someVariable) { 'x' }"                                 | 'bean(...) requires a type'
@@ -7156,10 +7159,17 @@ class GrailsBeansASTTransformationSpec extends Specification {
         unit.compile()
         URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
 
-        when:
-        def context = refreshed(runtimeLoader, runtimeLoader.loadClass('example.composedimport.BytecodeImporter'))
+        when: "registered via ScannedGenericBeanDefinition so Spring parses via ASM SimpleAnnotationMetadata rather than reflection"
+        MetadataReader reader = new CachingMetadataReaderFactory(runtimeLoader)
+                .getMetadataReader('example.composedimport.BytecodeImporter')
+        ScannedGenericBeanDefinition definition = new ScannedGenericBeanDefinition(reader)
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+        context.classLoader = runtimeLoader
+        context.registerBeanDefinition('bytecodeImporter', definition)
+        context.refresh()
 
         then:
+        definition.metadata.class.simpleName == 'SimpleAnnotationMetadata'
         context.containsBean('helper')
         context.getBean('service').helper.is(context.getBean('helper'))
 
