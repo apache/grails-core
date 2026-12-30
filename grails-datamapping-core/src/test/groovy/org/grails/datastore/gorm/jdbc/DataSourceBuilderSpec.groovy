@@ -204,6 +204,32 @@ class DataSourceBuilderSpec extends Specification {
         ds?.close()
     }
 
+    def "a HikariCP pool configured with #properties has readOnly #expected"() {
+        when:
+        HikariDataSource ds = (HikariDataSource) DataSourceBuilder.create()
+                .type(HikariDataSource)
+                .url("jdbc:h2:mem:hikariExplicitReadOnlyTest;DB_CLOSE_DELAY=-1")
+                .driverClassName("org.h2.Driver")
+                .properties(properties)
+                .build()
+
+        then:
+        ds.readOnly == expected
+
+        cleanup:
+        ds?.close()
+
+        where:
+        properties                                       || expected
+        [defaultReadOnly: 'true']                        || true
+        [defaultReadOnly: 'false']                       || false
+        [defaultReadOnly: 'false', readOnly: 'true']     || true
+        [defaultReadOnly: 'true', readOnly: 'false']     || false
+        [defaultReadOnly: 'false', 'read-only': 'true']  || true
+        [defaultReadOnly: 'true', 'read-only': 'false']  || false
+        [defaultReadOnly: 'false', 'read_only': 'true']  || true
+    }
+
     def "build with readOnly and non-pooled creates ReadOnlyDriverManagerDataSource"() {
         given:
         def builder = DataSourceBuilder.create()

@@ -112,14 +112,26 @@ public class DataSourceBuilder {
             coerceDbProperties("dataSourceProperties");
         }
         MutablePropertyValues properties = new MutablePropertyValues(this.properties);
-        new RelaxedDataBinder(result).withAlias("url", "jdbcUrl")
+        RelaxedDataBinder dataBinder = new RelaxedDataBinder(result).withAlias("url", "jdbcUrl")
                 .withAlias("username", "user")
-                // readOnly is passed as defaultReadOnly, which is what HikariCP calls readOnly
-                .withAlias("defaultReadOnly", "readOnly")
                 // The HikariConfig's property name is dataSourceProperties, not dbProperties so support both or either way being defined in config
                 .withAlias("dbProperties", "dataSourceProperties")
-                .withAlias("dataSourceProperties", "dbProperties")
-                .bind(properties);
+                .withAlias("dataSourceProperties", "dbProperties");
+        if (!hasProperty("readOnly")) {
+            // readOnly is passed as defaultReadOnly, which is what HikariCP calls readOnly. The binder keeps only one
+            // value for a property, so the alias must not compete with a readOnly pool property.
+            dataBinder.withAlias("defaultReadOnly", "readOnly");
+        }
+        dataBinder.bind(properties);
+    }
+
+    private boolean hasProperty(String name) {
+        for (String candidate : new RelaxedNames(name)) {
+            if (this.properties.containsKey(candidate)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public DataSourceBuilder properties(Map<String, String> properties) {
