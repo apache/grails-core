@@ -68,6 +68,39 @@ class OrderBySpec extends GrailsDataTckSpec<GrailsDataCoreTckManager> {
         TestEntity.countByAgeGreaterThanEquals(40, [max: 0]) == 6
     }
 
+    def 'Test max zero preserves the scalar #aggregate projection'() {
+        when:
+        def result = TestEntity.createCriteria().get {
+            maxResults(0)
+            projections { "$aggregate"('age') }
+        }
+
+        then:
+        result == expected
+
+        where:
+        aggregate       | expected
+        'sum'           | 255
+        'max'           | 45
+        'min'           | 40
+        'avg'           | 42.5
+        'countDistinct' | 6
+    }
+
+    def 'Test max zero hides an existing match from single-entity finders'() {
+        expect:
+        TestEntity.findByName('Bob', [max: 0]) == null
+        TestEntity.createCriteria().get { eq('name', 'Bob'); maxResults(0) } == null
+        TestEntity.where { name == 'Bob' }.find(max: 0) == null
+
+        when:
+        def created = TestEntity.findOrCreateByName('Bob', [max: 0])
+
+        then:
+        created.name == 'Bob'
+        created.id == null
+    }
+
     def 'Test max zero returns no projected count rows'() {
         expect:
         new DetachedCriteria<>(TestEntity).projections { count() }.list(max: 0).empty

@@ -1102,6 +1102,7 @@ In 7.0.19, the datastore rejects the mapping at startup with a `MappingException
 
 - Check unit tests that use the GORM in-memory datastore. A finder such as `Book.findAllByAuthor(author, [offset: 1, max: 0])` could return books before 7.0.19; now expect an empty list. If the test needs rows, use a positive `max` or omit the limit.
 - To get the total number of matches, use a count query such as `Book.countByAuthor(author, [max: 0])`, which still returns that number. Do not expect the total from `criteria.projections { count() }.list(max: 0)`: it returns an empty page of projected rows.
+- With `max: 0`, expect `null` from a `findBy` dynamic finder, a criteria `get` for an instance, or a where-query `find`. Remove the zero limit from `findOrCreateBy` if it should reuse a match: otherwise it returns a new, unsaved instance even when a match exists. A criteria `get` for a single aggregate still returns its value.
 
 ## In-memory datastore: a block on an association that is mapped under another key
 
