@@ -270,27 +270,22 @@ class JpaQueryContextSpec extends Specification {
         values[parameter] == 'abc'
     }
 
-    def "test a context says whether it has parameter values, also for its subqueries"() {
+    def "test a context has parameter values once one is bound, also through its subqueries"() {
         given:
         def context = new JpaQueryContext(Mock(From))
         def subContext = JpaQueryContext.forSubquery(context, null)
+        def parameter = Mock(ParameterExpression)
 
         expect:
-        !context.hasParameterValues()
-        !subContext.hasParameterValues()
-
-        when: 'the map is created without a value'
-        context.getParameterValues()
-
-        then:
-        !context.hasParameterValues()
+        context.getParameterValues().isEmpty()
+        subContext.getParameterValues().isEmpty()
 
         when:
-        subContext.bindParameter(Mock(ParameterExpression), 'abc')
+        subContext.bindParameter(parameter, 'abc')
 
         then:
-        context.hasParameterValues()
-        subContext.hasParameterValues()
+        context.getParameterValues() == [(parameter): 'abc']
+        subContext.getParameterValues() == [(parameter): 'abc']
     }
 
     def "test parameter values are recorded in order"() {

@@ -171,6 +171,66 @@ class DetachedCriteriaQueryExecutionSpec extends Specification {
         expect:
         new DetachedCriteriaExecutionPage(DetachedCriteriaExecutionProduct).list(sort: 'title')*.title == ['B']
     }
+
+    void 'a subclass of the criteria that overrides the target class with an untyped getter queries that class'() {
+        given:
+        DetachedCriteriaExecutionProduct.newInstance(title: 'Lamp').save(flush: true)
+        DetachedCriteriaExecutionProductBook.newInstance(title: 'Novel').save(flush: true)
+        final criteria = new DetachedCriteriaExecutionUntypedProductBooks(DetachedCriteriaExecutionProduct)
+
+        expect:
+        criteria.list()*.title == ['Novel']
+        criteria.count() == 1
+        criteria.get().title == 'Novel'
+        !criteria.asBoolean { eq('title', 'Lamp') }
+    }
+
+    void 'a subclass of the criteria that overrides the default max and offset with primitive getters pages by them'() {
+        expect:
+        new DetachedCriteriaExecutionPrimitivePage(DetachedCriteriaExecutionBook).list(sort: 'title')*.title == ['Beta']
+    }
+
+    void 'getters added to the meta class of a criteria instance apply to that instance only'() {
+        given:
+        ['A', 'B'].each {
+            DetachedCriteriaExecutionProduct.newInstance(title: it).save(flush: true)
+        }
+        final criteria = new DetachedCriteria(DetachedCriteriaExecutionProduct)
+
+        when:
+        criteria.metaClass.getTargetClass = { -> DetachedCriteriaExecutionBook }
+
+        then:
+        criteria.getClass() == DetachedCriteria
+        criteria.count() == 4
+        criteria.list(sort: 'title')*.title == ['Alpha', 'Beta', 'Delta', 'Gamma']
+
+        when:
+        criteria.metaClass.getDefaultMax = { -> 1 }
+
+        then:
+        criteria.list(sort: 'title')*.title == ['Alpha']
+
+        when:
+        criteria.metaClass.getDefaultOffset = { -> 2 }
+
+        then:
+        criteria.list(sort: 'title')*.title == ['Delta']
+
+        and: 'another instance still uses its own values'
+        new DetachedCriteria(DetachedCriteriaExecutionProduct).list(sort: 'title')*.title == ['A', 'B']
+    }
+
+    void 'getters of an active category apply to the criteria'() {
+        given:
+        final criteria = books()
+
+        expect:
+        use(DetachedCriteriaExecutionCategory) { criteria.list(sort: 'title')*.title } == ['Alpha']
+
+        and: 'only while the category is active'
+        criteria.list().size() == 4
+    }
 }
 
 @Entity
@@ -196,6 +256,39 @@ class DetachedCriteriaExecutionProductBooks extends DetachedCriteria<DetachedCri
 
     Class getTargetClass() {
         DetachedCriteriaExecutionProductBook
+    }
+}
+
+class DetachedCriteriaExecutionUntypedProductBooks extends DetachedCriteria<DetachedCriteriaExecutionProduct> {
+
+    DetachedCriteriaExecutionUntypedProductBooks(Class<DetachedCriteriaExecutionProduct> targetClass) {
+        super(targetClass)
+    }
+
+    def getTargetClass() {
+        DetachedCriteriaExecutionProductBook
+    }
+}
+
+class DetachedCriteriaExecutionPrimitivePage<T> extends DetachedCriteria<T> {
+
+    DetachedCriteriaExecutionPrimitivePage(Class<T> targetClass) {
+        super(targetClass)
+    }
+
+    int getDefaultMax() {
+        1
+    }
+
+    int getDefaultOffset() {
+        1
+    }
+}
+
+class DetachedCriteriaExecutionCategory {
+
+    static Integer getDefaultMax(DetachedCriteria self) {
+        1
     }
 }
 

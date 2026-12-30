@@ -19,10 +19,14 @@
 
 package grails.gorm
 
+import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import jakarta.persistence.criteria.JoinType
+
+import org.codehaus.groovy.runtime.GroovyCategorySupport
+import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.gorm.GormStaticApi
@@ -737,43 +741,16 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         return new DetachedCriteria(targetClass).build((Closure) queryClosure)
     }
 
-    /**
-     * The class that the criteria query. A subclass can override it to query another class.
-     *
-     * @return The class to query
-     */
-    protected Class getTargetClass() {
-        this.@targetClass
-    }
-
-    /**
-     * The maximum number of results of a query that is given no {@code max} argument. A subclass can override it.
-     *
-     * @return The default max, or {@code null} if there is none
-     */
-    protected Integer getDefaultMax() {
-        this.@defaultMax
-    }
-
-    /**
-     * The offset of a query that is given no {@code offset} argument. A subclass can override it.
-     *
-     * @return The default offset, or {@code null} if there is none
-     */
-    protected Integer getDefaultOffset() {
-        this.@defaultOffset
-    }
-
     private GormStaticApi resolveStaticApi() {
         GormRegistry.instance.findStaticApi(targetClass, connectionName)
     }
 
     private Query createPopulatedQuery(Session session, Map args, Closure additionalCriteria) {
         applyLazyCriteria()
-        // inside this class the plain names read the fields, so the getters are called for a subclass that overrides them
-        Class queriedClass = getTargetClass()
-        Integer max = getDefaultMax()
-        Integer offset = getDefaultOffset()
+        boolean direct = usesDirectQueryMetadata()
+        Class queriedClass = direct ? this.targetClass : resolveTargetClass()
+        Integer max = direct ? this.defaultMax : resolveDefaultMax()
+        Integer offset = direct ? this.defaultOffset : resolveDefaultOffset()
         Query query
         // the alias of the queried class, where the query is given one, so that a sort key can start with it
         String rootAlias = null
@@ -805,6 +782,31 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         DynamicFinder.populateArgumentsForCriteria(queriedClass, query, args, rootAlias)
 
         return query
+    }
+
+    /**
+     * Whether the target class, default max and default offset can only come from the fields. A subclass, a changed
+     * meta class or an active category can supply a getter for them, which only a dynamic property read finds.
+     */
+    private boolean usesDirectQueryMetadata() {
+        // getMetaClass() is compiled to the Groovy extension method, which wraps the meta class in a HandleMetaClass
+        getClass() === DetachedCriteria && InvokerHelper.getMetaClass(this).getClass() === MetaClassImpl &&
+                !GroovyCategorySupport.hasCategoryInCurrentThread()
+    }
+
+    @CompileDynamic
+    private Class resolveTargetClass() {
+        this.targetClass
+    }
+
+    @CompileDynamic
+    private Integer resolveDefaultMax() {
+        this.defaultMax
+    }
+
+    @CompileDynamic
+    private Integer resolveDefaultOffset() {
+        this.defaultOffset
     }
 
     protected void applyLazyCriteria() {
