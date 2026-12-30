@@ -18,6 +18,7 @@
  */
 package org.grails.compiler.injection
 
+import java.nio.file.InvalidPathException
 import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
@@ -75,7 +76,17 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     static File findRecordedClassesDirectory(File projectDirectory, File classesDirectory = null) {
         Properties options = recordedOptions(projectDirectory, classesDirectory)
         String recorded = options?.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
-        recorded ? new File(recorded) : null
+        if (!recorded) {
+            return null
+        }
+        try {
+            File dir = new File(recorded)
+            dir.toPath()
+            return dir
+        } catch (InvalidPathException e) {
+            log.warn('Ignoring invalid recorded classes directory [{}] for project [{}]: {}', recorded, projectDirectory, e.message)
+            return null
+        }
     }
 
     /**
@@ -142,6 +153,15 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     }
 
     private static Properties loadIfOwned(File file, File projectDirectory) {
+        if (file == null || projectDirectory == null) {
+            return null
+        }
+        try {
+            file.toPath()
+        } catch (InvalidPathException e) {
+            log.warn('Ignoring invalid compileStatic options file path [{}]: {}', file, e.message)
+            return null
+        }
         if (!file.file) {
             return null
         }
@@ -158,8 +178,10 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
             return null
         }
         try {
-            return new File(owner).canonicalFile == projectDirectory.canonicalFile ? options : null
-        } catch (IOException e) {
+            File ownerFile = new File(owner)
+            ownerFile.toPath()
+            return ownerFile.canonicalFile == projectDirectory.canonicalFile ? options : null
+        } catch (IOException | InvalidPathException e) {
             log.warn('Ignoring compileStatic options file [{}] with invalid project directory [{}]: {}', file, owner, e.message)
             return null
         }

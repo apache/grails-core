@@ -187,11 +187,12 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
                 .getProperty('grails.compile.artefacts.services.static') == expectedRecorded
 
         where:
-        description                                  | arguments                                                | shouldFail | expectedRecorded
-        'unset DSL, no compiler JVM arg'             | []                                                       | false      | null
-        'unset DSL, compiler-only JVM arg true'      | ['-PfixtureJvmServices=true']                            | true       | 'true'
-        'explicit false, compiler-only JVM arg true' | ['-PfixtureServices=false', '-PfixtureJvmServices=true'] | false      | 'false'
-        'explicit true, no compiler JVM arg'         | ['-PfixtureServices=true']                               | true       | 'true'
+        description                                             | arguments                                                | shouldFail | expectedRecorded
+        'unset DSL, no compiler JVM arg'                        | []                                                       | false      | null
+        'unset DSL, compiler-only JVM arg true'                 | ['-PfixtureJvmServices=true']                            | true       | 'true'
+        'unset DSL, compiler JVM arg ignored when fork = false' | ['-PfixtureFork=false', '-PfixtureJvmServices=true']     | false      | null
+        'explicit false, compiler-only JVM arg true'            | ['-PfixtureServices=false', '-PfixtureJvmServices=true'] | false      | 'false'
+        'explicit true, no compiler JVM arg'                    | ['-PfixtureServices=true']                               | true       | 'true'
     }
 
     void 'a compiler-only JVM arg recorded into grails-compile-static.properties reaches a forked app JVM that does not set it'() {

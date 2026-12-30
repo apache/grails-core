@@ -436,7 +436,9 @@ class GrailsGradlePlugin implements Plugin<Project> {
             t.artefacts.set(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic))
             t.compilerOptIns.set(project.providers.provider {
                 GroovyCompile compile = (GroovyCompile) project.tasks.findByName('compileGroovy')
-                extractCompileStaticJvmArgs(compile?.groovyOptions?.forkOptions?.jvmArgs)
+                compile?.groovyOptions?.fork
+                        ? extractCompileStaticJvmArgs(compile.groovyOptions.forkOptions?.jvmArgs)
+                        : Collections.<String, Boolean> emptyMap()
             })
             t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
             t.classesDirectory.set(project.providers.provider {

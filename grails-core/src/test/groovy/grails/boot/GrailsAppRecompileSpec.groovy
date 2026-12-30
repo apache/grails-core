@@ -701,6 +701,63 @@ class GrailsAppRecompileSpec extends Specification {
         e.message.contains('noSuchMethodHere')
     }
 
+    void 'options files with NUL path values do not fail unrelated reloads or break default classes directory fallback'() {
+        given: 'an unrelated options file whose project.directory contains a NUL character'
+        Path nulOwnerMetadata = tempDir.resolve('other-nul/build/grails-compile-static.properties')
+        Files.createDirectories(nulOwnerMetadata.parent)
+        Files.writeString(nulOwnerMetadata, "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=bad\\u0000path\n")
+
+        and: 'a valid project options file whose classes.directory contains a NUL character'
+        Path project = Files.createDirectories(tempDir.resolve('shop'))
+        Path validMetadata = project.resolve('output').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE)
+        Files.createDirectories(validMetadata.parent)
+        Files.writeString(validMetadata, """\
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=bad\\u0000classes
+            ${CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY}=true
+        """.stripIndent())
+        System.setProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES, [
+                "bad\u0000entry",
+                nulOwnerMetadata.toAbsolutePath().toString(),
+                validMetadata.toAbsolutePath().toString()
+        ].join(File.pathSeparator))
+
+        Path validSource = writeSource(project.resolve('grails-app/services/demo/NulSafeService.groovy'), '''
+            package demo
+
+            class NulSafeService {
+                String ok() {
+                    'ok'
+                }
+            }
+        ''')
+        CompilerConfiguration validConfig = new CompilerConfiguration()
+
+        when: 'recompiling a valid service in the project'
+        new GrailsApp(Object).recompile(validSource.toFile(), validConfig, project.toString())
+
+        then: 'the NUL entries are ignored cleanly and classes fall back to the default project classes directory'
+        validConfig.targetDirectory.canonicalFile == project.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalFile
+        Files.isRegularFile(project.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/NulSafeService.class'))
+
+        when: 'recompiling a broken service in the same project'
+        Path brokenSource = writeSource(project.resolve('grails-app/services/demo/NulCheckedService.groovy'), '''
+            package demo
+
+            class NulCheckedService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        new GrailsApp(Object).recompile(brokenSource.toFile(), new CompilerConfiguration(), project.toString())
+
+        then: 'the valid project opt-in is still enforced'
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+    }
+
     private static Path writeSource(Path path, String source) {
         Files.createDirectories(path.parent)
         Files.writeString(path, source.stripIndent())

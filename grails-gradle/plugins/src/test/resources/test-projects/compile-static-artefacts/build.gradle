@@ -11,6 +11,9 @@ dependencies {
 
 tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
     c.groovyOptions.configurationScript = file('verify-compile-static.groovy')
+    if (providers.gradleProperty('fixtureFork').present) {
+        c.groovyOptions.fork = providers.gradleProperty('fixtureFork').get().toBoolean()
+    }
     if (providers.gradleProperty('fixtureJvmServices').present) {
         c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.services.static=${providers.gradleProperty('fixtureJvmServices').get()}".toString()
     }
