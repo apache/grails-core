@@ -210,6 +210,28 @@ class ValidationSupportSpec extends Specification {
         ConfigurableCommand.rules = null
     }
 
+    void 'the error of an inList of its own kind keeps that list'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def allowed = new CaseInsensitiveList(['a'])
+        ConfigurableCommand.rules = { name inList: allowed }
+        def constrained = ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand).name
+        def command = new ConfigurableCommand(name: 'b')
+        def errors = new ValidationErrors(command)
+
+        when:
+        constrained.validate(command, command.name, errors)
+        def fieldError = errors.getFieldError('name')
+
+        then:
+        fieldError.code == 'not.inList'
+        fieldError.arguments[3].is(allowed)
+        ((List) fieldError.arguments[3]).contains('A')
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
     void 'the attributes that a constraints block gives keep the way they compare their keys'() {
         given:
         useApplicationContext(new DefaultConstraintEvaluator())
