@@ -82,6 +82,34 @@ class GrailsFlashScopeSpec extends Specification {
         populated.isEmpty()
     }
 
+    void 'views of an empty flash scope are mutable and leave backing maps unallocated'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        def keys = flash.keySet()
+        def values = flash.values()
+        def entries = flash.entrySet()
+
+        when:
+        boolean keyAdded = keys.add('x')
+        boolean valueAdded = values.add('x')
+        boolean entryAdded = entries.add(new AbstractMap.SimpleEntry<>('x', 'y'))
+
+        then:
+        keyAdded
+        valueAdded
+        entryAdded
+        keys == ['x'] as Set
+        values == ['x']
+        entries == [new AbstractMap.SimpleEntry<>('x', 'y')] as Set
+        flash.isEmpty()
+        flash.size() == 0
+        flash.keySet().isEmpty()
+        flash.values().isEmpty()
+        flash.entrySet().isEmpty()
+        flash.@current == null
+        flash.@next == null
+    }
+
     void 'an unused flash retains concurrent map null checks for #operation'() {
         given:
         def flash = new GrailsFlashScope(false)

@@ -162,7 +162,7 @@ public class GrailsFlashScope implements FlashScope {
 
     public Collection<Object> values() {
         if (isEmpty()) {
-            return Collections.emptyList();
+            return new ArrayList<>();
         }
         Collection c = new ArrayList();
         c.addAll(currentOrEmpty().values());
@@ -178,7 +178,7 @@ public class GrailsFlashScope implements FlashScope {
 
     public Set<Map.Entry<String, Object>> entrySet() {
         if (isEmpty()) {
-            return Collections.emptySet();
+            return new HashSet<>();
         }
         Set entrySet = new HashSet();
         entrySet.addAll(currentOrEmpty().entrySet());
@@ -188,7 +188,7 @@ public class GrailsFlashScope implements FlashScope {
 
     public Set<String> keySet() {
         if (isEmpty()) {
-            return Collections.emptySet();
+            return new HashSet<>();
         }
         Set keySet = new HashSet();
         keySet.addAll(currentOrEmpty().keySet());

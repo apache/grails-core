@@ -18,10 +18,17 @@
  */
 package org.grails.web.mime
 
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.function.Supplier
+
 import grails.web.mime.MimeType
 import grails.config.Config
 import grails.core.DefaultGrailsApplication
 import org.grails.config.PropertySourcesConfig
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.annotation.Order
@@ -34,6 +41,7 @@ import org.springframework.web.accept.ContentNegotiationManager
 import org.springframework.web.accept.FixedContentNegotiationStrategy
 import org.springframework.web.accept.MappingMediaTypeFileExtensionResolver
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext
+import org.springframework.web.context.support.GenericWebApplicationContext
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.servlet.config.annotation.ContentNegotiationConfigurer
 import org.springframework.web.servlet.config.annotation.EnableWebMvc
@@ -52,22 +60,81 @@ class GrailsContentNegotiationStrategySpec extends Specification {
             MimeType.ALL
     ] as MimeType[]
 
-    void 'a missing manager falls back to the header only until MVC becomes available'() {
+    void 'a missing manager falls back to the header only and observes subsequent manager replacements'() {
         given:
-        def manager = new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
-        manager.addFileExtensionResolvers(new MappingMediaTypeFileExtensionResolver([books: APPLICATION_ALIAS]))
-        int lookups = 0
+        def xmlManager = new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        xmlManager.addFileExtensionResolvers(new MappingMediaTypeFileExtensionResolver([books: APPLICATION_ALIAS]))
+        def htmlManager = new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.TEXT_HTML))
+        ContentNegotiationManager current = null
         def negotiation = new GrailsContentNegotiationStrategy(MIME_TYPES, config(['grails.mime.negotiation.spring': true]),
-                { ++lookups == 1 ? null : manager })
+                { current })
         def request = new MockHttpServletRequest()
         request.addHeader('Accept', 'application/json')
 
-        expect:
+        expect: 'falls back to Accept header when no manager is available yet'
         negotiation.resolveAcceptedMimeTypes(request)*.extension == ['json']
+
+        when: 'a manager becomes available'
+        current = xmlManager
+
+        then:
         negotiation.springMediaTypesOf('BOOKS') == [APPLICATION_ALIAS]
         negotiation.configuredMediaTypes.contains(APPLICATION_ALIAS)
         negotiation.resolveAcceptedMimeTypes(request)*.extension == ['xml']
-        lookups == 2
+
+        when: 'the manager is replaced'
+        current = htmlManager
+
+        then:
+        negotiation.resolveAcceptedMimeTypes(request)*.extension == ['html']
+    }
+
+    void 'concurrent negotiation does not deadlock when a lazy bean holds the Spring singleton lock'() {
+        given:
+        def context = new GenericWebApplicationContext(new MockServletContext())
+        def managerDefinition = new RootBeanDefinition(ContentNegotiationManager, {
+            new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        } as Supplier<ContentNegotiationManager>)
+        managerDefinition.lazyInit = true
+        context.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER, managerDefinition)
+
+        def lazyBeanHoldingLock = new CountDownLatch(1)
+        def concurrentCallerInSupplier = new CountDownLatch(1)
+        GrailsContentNegotiationStrategy negotiation = null
+        negotiation = new GrailsContentNegotiationStrategy(MIME_TYPES, config(['grails.mime.negotiation.spring': true]), {
+            concurrentCallerInSupplier.countDown()
+            context.containsBean(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER) ?
+                    context.getBean(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER, ContentNegotiationManager) :
+                    null
+        })
+
+        def lazyBeanDefinition = new RootBeanDefinition(List, {
+            lazyBeanHoldingLock.countDown()
+            assert concurrentCallerInSupplier.await(5, TimeUnit.SECONDS)
+            negotiation.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension
+        } as Supplier<List>)
+        lazyBeanDefinition.lazyInit = true
+        context.registerBeanDefinition('lazyNegotiatingBean', lazyBeanDefinition)
+        context.refresh()
+
+        def executor = Executors.newFixedThreadPool(2)
+
+        when:
+        def fromLazyBean = executor.submit({
+            context.getBean('lazyNegotiatingBean', List)
+        } as Callable<List<String>>)
+        def fromConcurrentRequest = executor.submit({
+            assert lazyBeanHoldingLock.await(5, TimeUnit.SECONDS)
+            negotiation.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension
+        } as Callable<List<String>>)
+
+        then:
+        fromLazyBean.get(10, TimeUnit.SECONDS) == ['xml']
+        fromConcurrentRequest.get(10, TimeUnit.SECONDS) == ['xml']
+
+        cleanup:
+        executor.shutdownNow()
+        context.close()
     }
 
     void 'version selection and wildcard deduplication retain only the first parameters for each match'() {

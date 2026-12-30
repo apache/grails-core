@@ -84,7 +84,6 @@ class GrailsContentNegotiationStrategy {
     private final List<Pattern> disableForUserAgents
     private final boolean springNegotiation
     private final Supplier<ContentNegotiationManager> managerSupplier
-    private volatile ContentNegotiationManager resolvedManager
 
     /** The media type of each configured MIME type, in its place, or {@code null} for one Spring cannot read. */
     private final MediaType[] mediaTypes
@@ -97,7 +96,7 @@ class GrailsContentNegotiationStrategy {
      * @param mimeTypes the MIME types the formats are resolved against
      * @param config the application's configuration
      * @param contentNegotiationManager supplies Spring MVC's content negotiation manager, which, with
-     *        {@code grails.mime.negotiation.spring}, the formats are resolved with; asked until available, since
+     *        {@code grails.mime.negotiation.spring}, the formats are resolved with; asked for each request, since
      *        the strategy is created before it; or {@code null}, or one that supplies none, for one that reads the
      *        {@code Accept} header alone, as Spring MVC's default does
      * @since 9.0
@@ -381,18 +380,7 @@ class GrailsContentNegotiationStrategy {
     }
 
     private ContentNegotiationManager negotiationManager() {
-        ContentNegotiationManager manager = resolvedManager
-        if (manager == null && managerSupplier != null) {
-            synchronized (this) {
-                manager = resolvedManager
-                if (manager == null) {
-                    // MVC may still be starting. Retry a missing manager on the next lookup.
-                    manager = managerSupplier.get()
-                    resolvedManager = manager
-                }
-            }
-        }
-        return manager
+        return managerSupplier != null ? managerSupplier.get() : null
     }
 
     /**
