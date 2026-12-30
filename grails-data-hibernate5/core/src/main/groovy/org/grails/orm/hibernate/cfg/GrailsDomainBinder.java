@@ -1564,8 +1564,8 @@ public class GrailsDomainBinder implements MetadataContributor {
             if (tenantId != null) {
                 Property tenantProperty = getProperty(persistentClass, tenantId.getName());
                 if (tenantProperty.getColumnSpan() > 1) {
-                    throw new MappingException("Discriminator tenant identifier [" + entity.getName() + "." + tenantId.getName()
-                            + "] must map to a single column, but maps to " + tenantProperty.getColumnSpan());
+                    throw new MappingException("Discriminator tenant identifier [" + entity.getName() + "." + tenantId.getName() +
+                            "] must map to a single column, but maps to " + tenantProperty.getColumnSpan());
                 }
                 String filterCondition = getMultiTenantFilterCondition(sessionFactoryBeanName, entity);
 

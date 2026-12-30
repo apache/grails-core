@@ -52,7 +52,7 @@ class Book implements MultiTenant<Book> {
 }
 ----
 
-The tenant identifier can have a different property name or type, but it must map to a single database column. This also applies to custom Hibernate `UserType` mappings. For example:
+The tenant identifier can have a different property name or type, but it must map to a single column with the default column name for that property. This also applies to custom Hibernate `UserType` mappings. For example:
 
 [source,groovy]
 ----
