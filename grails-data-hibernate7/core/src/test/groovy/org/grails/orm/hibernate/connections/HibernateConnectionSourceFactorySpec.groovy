@@ -255,6 +255,45 @@ class HibernateConnectionSourceFactorySpec extends HibernateGormDatastoreSpec {
         settings.dataSource.lazy
     }
 
+    void "buildSettings for named datasource strips default credentials and jndiName while inheriting Hibernate and proxy settings"() {
+        given:
+        def factory = new HibernateConnectionSourceFactory(Foo)
+        def environment = new org.springframework.core.env.StandardEnvironment()
+        environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:hibNamedMain;DB_CLOSE_DELAY=-1',
+                'dataSource.username': 'mainuser',
+                'dataSource.password': 'mainpass',
+                'dataSource.transactionAware': false,
+                'dataSource.dbCreate': 'create-drop',
+                'dataSource.dialect': H2Dialect.name,
+                'dataSources.books.url': 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1'
+        ]))
+        def defaultFallback = new HibernateConnectionSourceSettings()
+        defaultFallback.dataSource.username = 'mainuser'
+        defaultFallback.dataSource.password = 'mainpass'
+        defaultFallback.dataSource.jndiName = 'java:comp/env/jdbc/mainOnly'
+        defaultFallback.dataSource.transactionAware = false
+        defaultFallback.dataSource.dbCreate = 'create-drop'
+        defaultFallback.dataSource.dialect = H2Dialect
+
+        when:
+        def withFallback = factory.buildSettings('books', environment, defaultFallback, false)
+        def withoutFallback = factory.buildSettings('books', environment, null, false)
+
+        then:
+        withFallback.dataSource.url == 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1'
+        withFallback.dataSource.username == null
+        withFallback.dataSource.password == null
+        withFallback.dataSource.jndiName == null
+        !withFallback.dataSource.transactionAware
+        withFallback.dataSource.dbCreate == 'create-drop'
+        withFallback.dataSource.dialect == H2Dialect
+        withoutFallback.dataSource.url == 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1'
+        withoutFallback.dataSource.username == null
+        withoutFallback.dataSource.password == null
+        !withoutFallback.dataSource.transactionAware
+    }
+
     void "buildSettings for named datasource builds settings with datasource prefix"() {
         given:
         def factory = new HibernateConnectionSourceFactory(Foo)

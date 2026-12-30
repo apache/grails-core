@@ -589,8 +589,11 @@ public abstract class DatastoreUtils {
         }
         for (String dsPrefix : dataSourcePrefixes) {
             probeDataSourceSettingKeys(env, dsPrefix, discoveredKeys, keyPrefixes);
+            probeSystemEnvPoolProperties(enumerableSources, dsPrefix, discoveredKeys, keyPrefixes);
             if (dsPrefix.startsWith(DATA_SOURCES_DOT_PREFIX) && !QUALIFIED_DEFAULT_PREFIX.equals(dsPrefix)) {
-                probeDataSourceSettingKeys(env, dsPrefix + '.' + DATA_SOURCE_PREFIX, discoveredKeys, keyPrefixes);
+                String nestedPrefix = dsPrefix + '.' + DATA_SOURCE_PREFIX;
+                probeDataSourceSettingKeys(env, nestedPrefix, discoveredKeys, keyPrefixes);
+                probeSystemEnvPoolProperties(enumerableSources, nestedPrefix, discoveredKeys, keyPrefixes);
             }
         }
     }
@@ -606,6 +609,50 @@ public abstract class DatastoreUtils {
                     !discoveredKeys.contains(candidateKey) &&
                     readEffectiveProperty(env, candidateKey) != null) {
                 discoveredKeys.add(candidateKey);
+            }
+        }
+    }
+
+    private static void probeSystemEnvPoolProperties(
+            List<EnumerablePropertySource<?>> enumerableSources,
+            String dsPrefix,
+            Set<String> discoveredKeys,
+            String... keyPrefixes) {
+        String dotPropertiesPrefix = dsPrefix + ".properties.";
+        if (!matchesAnyPrefix(dotPropertiesPrefix, keyPrefixes)) {
+            return;
+        }
+        String envDotPrefix = dotPropertiesPrefix.toLowerCase(Locale.ROOT);
+        String envUnderscorePrefix = envDotPrefix.replace('.', '_');
+        for (EnumerablePropertySource<?> eps : enumerableSources) {
+            if (!(eps instanceof SystemEnvironmentPropertySource)) {
+                continue;
+            }
+            String[] propertyNames;
+            try {
+                propertyNames = eps.getPropertyNames();
+            } catch (UnsupportedOperationException | IllegalStateException ignored) {
+                continue;
+            }
+            for (String propertyName : propertyNames) {
+                if (propertyName == null) {
+                    continue;
+                }
+                String lower = propertyName.toLowerCase(Locale.ROOT);
+                String suffix = null;
+                if (lower.startsWith(envUnderscorePrefix)) {
+                    suffix = lower.substring(envUnderscorePrefix.length());
+                }
+                else if (lower.startsWith(envDotPrefix)) {
+                    suffix = lower.substring(envDotPrefix.length());
+                }
+                if (suffix == null || suffix.isEmpty() || eps.getProperty(propertyName) == null) {
+                    continue;
+                }
+                String candidateKey = dotPropertiesPrefix + suffix;
+                if (!containsIgnoreCase(discoveredKeys, candidateKey)) {
+                    discoveredKeys.add(candidateKey);
+                }
             }
         }
     }

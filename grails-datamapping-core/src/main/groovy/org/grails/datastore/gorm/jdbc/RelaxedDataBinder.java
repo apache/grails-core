@@ -19,6 +19,7 @@
 
 package org.grails.datastore.gorm.jdbc;
 
+import java.beans.PropertyDescriptor;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -33,6 +34,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.NonNull;
 
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.BeanWrapper;
 import org.springframework.beans.BeanWrapperImpl;
 import org.springframework.beans.InvalidPropertyException;
@@ -341,7 +343,58 @@ class RelaxedDataBinder extends DataBinder {
                 }
             }
         }
+        for (String nameOrAlias : names) {
+            String matched = resolveNormalizedPropertyName(target, prefix, nameOrAlias);
+            if (matched != null) {
+                return matched;
+            }
+        }
         return null;
+    }
+
+    private String resolveNormalizedPropertyName(BeanWrapper target, String prefix, String name) {
+        String normalizedTarget = normalizePropertyName(name);
+        if (normalizedTarget.isEmpty()) {
+            return null;
+        }
+        PropertyDescriptor[] descriptors;
+        if (!StringUtils.hasLength(prefix)) {
+            if (target.getWrappedInstance() instanceof MapHolder) {
+                return null;
+            }
+            descriptors = target.getPropertyDescriptors();
+        }
+        else {
+            Class<?> ownerType;
+            try {
+                ownerType = target.getPropertyType(prefix);
+            }
+            catch (InvalidPropertyException ex) {
+                return null;
+            }
+            if (ownerType == null || Map.class.isAssignableFrom(ownerType)) {
+                return null;
+            }
+            descriptors = BeanUtils.getPropertyDescriptors(ownerType);
+        }
+        for (PropertyDescriptor descriptor : descriptors) {
+            if (descriptor.getWriteMethod() != null &&
+                    normalizePropertyName(descriptor.getName()).equals(normalizedTarget)) {
+                return descriptor.getName();
+            }
+        }
+        return null;
+    }
+
+    private static String normalizePropertyName(String name) {
+        StringBuilder normalized = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c != '_' && c != '-' && c != '.') {
+                normalized.append(Character.toLowerCase(c));
+            }
+        }
+        return normalized.toString();
     }
 
     private String joinString(String prefix, String name) {

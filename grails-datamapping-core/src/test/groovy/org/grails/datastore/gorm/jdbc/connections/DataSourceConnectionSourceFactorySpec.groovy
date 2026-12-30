@@ -817,6 +817,143 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         connectionSource?.close()
     }
 
+    void "create applies qualified SystemEnvironmentPropertySource pool override while preserving dataSource.url"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:mainSysEnvPoolProp;DB_CLOSE_DELAY=-1',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.transactionAware': false
+        ]))
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUMPOOLSIZE': '5'
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+        def dataSource = unwrap(connectionSource.source)
+
+        then:
+        connectionSource.settings.url == 'jdbc:h2:mem:mainSysEnvPoolProp;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        dataSource instanceof HikariDataSource
+        ((HikariDataSource) dataSource).maximumPoolSize == 5
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create strips credentials and jndiName even when an explicit DataSourceSettings fallback is passed"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSources.books.url': 'jdbc:h2:mem:explicitFallbackBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.books.pooled': false
+        ]))
+        def explicitFallback = new DataSourceSettings(
+                url: 'jdbc:h2:mem:explicitFallbackMain;DB_CLOSE_DELAY=-1',
+                username: 'mainuser',
+                password: 'mainpass',
+                jndiName: 'java:comp/env/jdbc/mainOnly',
+                transactionAware: false,
+                lazy: true)
+
+        when:
+        def books = factory.create('books', environment, explicitFallback)
+        String actualUser = books.source.connection.withCloseable { it.metaData.userName }
+
+        then:
+        books.settings.url == 'jdbc:h2:mem:explicitFallbackBooks;DB_CLOSE_DELAY=-1'
+        books.settings.username == null
+        books.settings.password == null
+        books.settings.jndiName == null
+        !books.settings.transactionAware
+        books.source instanceof LazyConnectionDataSourceProxy
+        actualUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+
+        cleanup:
+        books?.close()
+    }
+
+    void "create clears base jndiName and credentials when qualified dataSources.dataSource specifies a new JDBC URL"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.jndiName': 'java:comp/env/jdbc/legacyMain',
+                'dataSource.username': 'mainuser',
+                'dataSource.password': 'mainpass',
+                'dataSources.dataSource.url': 'jdbc:h2:mem:qualifiedSupersedesJndi;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.pooled': false,
+                'dataSources.dataSource.lazy': false,
+                'dataSources.dataSource.transactionAware': false
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+        String actualUrl = connectionSource.source.connection.withCloseable { it.metaData.URL }
+        String actualUser = connectionSource.source.connection.withCloseable { it.metaData.userName }
+
+        then:
+        connectionSource.settings.jndiName == null
+        connectionSource.settings.username == null
+        connectionSource.settings.password == null
+        connectionSource.settings.url == 'jdbc:h2:mem:qualifiedSupersedesJndi;DB_CLOSE_DELAY=-1'
+        actualUrl.toLowerCase(Locale.ROOT).contains('qualifiedsupersedesjndi')
+        actualUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create respects higher-priority nested map over lower-priority named parent map and resolves root dataSources map"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def nestedEnv = new StandardEnvironment()
+        nestedEnv.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        dataSource: [
+                                url: 'jdbc:h2:mem:lowNestedBooks;DB_CLOSE_DELAY=-1',
+                                transactionAware: true
+                        ]
+                ]
+        ]))
+        nestedEnv.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books.dataSource': [
+                        url: 'jdbc:h2:mem:highNestedBooks;DB_CLOSE_DELAY=-1',
+                        transactionAware: false
+                ]
+        ]))
+        def rootMapEnv = new StandardEnvironment()
+        rootMapEnv.propertySources.addFirst(new MapPropertySource('root', [
+                'dataSources': [
+                        books: [
+                                url: 'jdbc:h2:mem:rootMapBooks;DB_CLOSE_DELAY=-1',
+                                transactionAware: false
+                        ]
+                ]
+        ]))
+
+        when:
+        def highBooks = factory.create('books', nestedEnv)
+        def rootBooks = factory.create('books', rootMapEnv)
+
+        then:
+        highBooks.settings.url == 'jdbc:h2:mem:highNestedBooks;DB_CLOSE_DELAY=-1'
+        !highBooks.settings.transactionAware
+        highBooks.source instanceof LazyConnectionDataSourceProxy
+        rootBooks.settings.url == 'jdbc:h2:mem:rootMapBooks;DB_CLOSE_DELAY=-1'
+        !rootBooks.settings.transactionAware
+        rootBooks.source instanceof LazyConnectionDataSourceProxy
+
+        cleanup:
+        highBooks?.close()
+        rootBooks?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

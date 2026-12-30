@@ -312,7 +312,7 @@ public class HibernateConnectionSourceFactory
             settings.setDataSource(new DataSourceSettingsBuilder(configuration, prefix, dsFallback).build());
         }
         else {
-            settings.setDataSource(DataSourceConnectionConfiguration.buildPrefixedSettings(
+            settings.setDataSource(DataSourceConnectionConfiguration.buildHibernateNamedSettings(
                     prefix, configuration, dsFallback));
         }
         return settings;
