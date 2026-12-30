@@ -492,6 +492,176 @@ public class StreamCharBufferTests {
         doRemoveChunksAfterReadingTesting(buf);
     }
 
+    @Test
+    public void testRepeatedSubBufferRollbackPreservesEarlierChunk() throws IOException {
+        StreamCharBuffer child = new StreamCharBuffer();
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.getWriter().write("child");
+
+        StreamCharBuffer out = new StreamCharBuffer();
+        child.writeTo(out.getWriter());
+
+        StreamCharBuffer.ContentMark mark = out.beginAppend();
+        assertNotNull(mark);
+        child.writeTo(out.getWriter());
+        out.truncateTo(mark);
+        out.endAppend(mark);
+
+        assertEquals(5, out.size());
+        assertEquals("child", out.toString());
+    }
+
+    @Test
+    public void testRepeatedSubBufferRollbackWithHeadAndTail() throws IOException {
+        StreamCharBuffer child = new StreamCharBuffer();
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.getWriter().write("child");
+
+        StreamCharBuffer out = new StreamCharBuffer();
+        out.getWriter().write("head:");
+        child.writeTo(out.getWriter());
+
+        StreamCharBuffer.ContentMark mark = out.beginAppend();
+        assertNotNull(mark);
+        child.writeTo(out.getWriter());
+        out.getWriter().write(":tail");
+        out.truncateTo(mark);
+        out.endAppend(mark);
+
+        assertEquals(10, out.size());
+        assertEquals("head:child", out.toString());
+    }
+
+    @Test
+    public void testRepeatedSubBufferSucceedsWithoutIndexOutOfBounds() throws IOException {
+        StreamCharBuffer child = new StreamCharBuffer();
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.getWriter().write("child");
+
+        StreamCharBuffer out = new StreamCharBuffer();
+        child.writeTo(out.getWriter());
+
+        StreamCharBuffer.ContentMark mark = out.beginAppend();
+        assertNotNull(mark);
+        child.writeTo(out.getWriter());
+        out.endAppend(mark);
+
+        assertEquals(10, out.size());
+        assertEquals("childchild", out.toString());
+    }
+
+    @Test
+    public void testRepeatedSubBufferGrowthAndFlushUpdatesAllChunks() throws IOException {
+        StreamCharBuffer child = new StreamCharBuffer();
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.getWriter().write("child");
+
+        StreamCharBuffer out = new StreamCharBuffer();
+        child.writeTo(out.getWriter());
+
+        StreamCharBuffer.ContentMark mark = out.beginAppend();
+        assertNotNull(mark);
+        child.writeTo(out.getWriter());
+        out.endAppend(mark);
+
+        assertEquals(10, out.size());
+
+        child.getWriter().write("-grown");
+        child.getWriter().flush();
+
+        assertEquals(22, out.size());
+        assertEquals("child-grownchild-grown", out.toString());
+    }
+
+    @Test
+    public void testRollbackAfterBodyClearsOuterBuffer() throws IOException {
+        StreamCharBuffer out = new StreamCharBuffer();
+        out.getWriter().write("original-prefix");
+
+        StreamCharBuffer.ContentMark mark = out.beginAppend();
+        assertNotNull(mark);
+        out.clear();
+        assertFalse(out.hasContentSince(mark));
+
+        out.getWriter().write("x");
+        assertTrue(out.hasContentSince(mark));
+
+        out.truncateTo(mark);
+        out.endAppend(mark);
+
+        assertEquals(0, out.size());
+        assertEquals("", out.toString());
+    }
+
+    @Test
+    public void testRollbackAfterBodyDrainsOuterBuffer() throws IOException {
+        StreamCharBuffer out = new StreamCharBuffer();
+        out.getWriter().write("original-prefix");
+
+        StreamCharBuffer.ContentMark mark = out.beginAppend();
+        assertNotNull(mark);
+        StringWriter drained = new StringWriter();
+        out.writeTo(drained, false, true);
+        assertEquals("original-prefix", drained.toString());
+        assertFalse(out.hasContentSince(mark));
+
+        out.getWriter().write("x");
+        assertTrue(out.hasContentSince(mark));
+
+        out.truncateTo(mark);
+        out.endAppend(mark);
+
+        assertEquals(0, out.size());
+        assertEquals("", out.toString());
+    }
+
+    @Test
+    public void testRollbackAfterBodyFlushesNotifiesParentBuffer() throws IOException {
+        StreamCharBuffer child = new StreamCharBuffer();
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.getWriter().write("before");
+
+        StreamCharBuffer parent = new StreamCharBuffer();
+        parent.getWriter().write("[");
+        child.writeTo(parent.getWriter());
+        parent.getWriter().write("]");
+        assertEquals(8, parent.size());
+
+        StreamCharBuffer.ContentMark mark = child.beginAppend();
+        assertNotNull(mark);
+        child.getWriter().write("partial");
+        child.getWriter().flush();
+        assertEquals(15, parent.size());
+
+        child.truncateTo(mark);
+        child.endAppend(mark);
+
+        assertEquals(6, child.size());
+        assertEquals(8, parent.size());
+        assertEquals("[before]", parent.toString());
+    }
+
+    @Test
+    public void testRemoveAfterReadingKeepsSecondRepeatedSubBuffer() throws IOException {
+        StreamCharBuffer child = new StreamCharBuffer();
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.getWriter().write("child");
+
+        StreamCharBuffer out = new StreamCharBuffer();
+        child.writeTo(out.getWriter());
+        child.writeTo(out.getWriter());
+
+        Reader reader = out.getReader(true);
+        char[] first = new char[5];
+        assertEquals(5, reader.read(first));
+        assertEquals("child", new String(first));
+
+        char[] second = new char[5];
+        assertEquals(5, reader.read(second));
+        assertEquals("child", new String(second));
+        assertEquals(-1, reader.read());
+    }
+
     private int copy(Reader input, Writer output, int bufSize) throws IOException {
         char[] buffer = new char[bufSize];
         int count = 0;

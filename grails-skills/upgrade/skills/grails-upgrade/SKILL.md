@@ -44,6 +44,7 @@ Each change is listed under the release that first carried it. A change that add
 ### 10.0.0
 
 - **`g:link`** invokes `createLink` statically on `ApplicationTagLib`. Subclass overrides continue to work. Replacing `ApplicationTagLib.metaClass.createLink` at runtime no longer intercepts `g:link`.
+- **`g:link`, `g:img`, and `ApplicationTagLib.attrsToString`** encode standard attribute value types (`CharSequence`, `Number`, and `Boolean`) directly through the HTML encoder. Custom types with their own `encodeAsHTML()` method still use dynamic dispatch, while runtime overrides such as `String.metaClass.encodeAsHTML` are no longer consulted for standard types.
 
 ## Primary Sources
 

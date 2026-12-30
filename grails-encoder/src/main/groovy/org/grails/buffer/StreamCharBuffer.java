@@ -287,7 +287,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     private int totalCharsInDynamicChunks;
     private int sizeAtLeast;
     private StreamCharBufferKey bufferKey = new StreamCharBufferKey();
-    private Map<StreamCharBufferKey, StreamCharBufferSubChunk> dynamicChunkMap;
+    private Map<StreamCharBufferKey, List<StreamCharBufferSubChunk>> dynamicChunkMap;
 
     private Set<SoftReference<StreamCharBufferKey>> parentBuffers;
     int allocatedBufferIdSequence = 0;
@@ -553,6 +553,10 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     /**
      * Creates a new Reader instance for reading/consuming data from the buffer.
      * Each call creates a new instance that will keep it's reading state. There can be several readers on the buffer. (single thread only supported)
+     * <p>
+     * While an append begun by {@link #beginAppend()} is active (such as during a streamed tag body),
+     * the returned reader reads a snapshot of the committed content preceding the outermost active
+     * append rather than unfinalized output written during the append.
      *
      * @return the Reader
      */
@@ -562,6 +566,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     /**
      * Like getReader(), but when removeAfterReading is true, the read data will be removed from the buffer.
+     * <p>
+     * While an append begun by {@link #beginAppend()} is active (such as during a streamed tag body),
+     * the returned reader reads a snapshot of the committed content preceding the outermost active
+     * append rather than unfinalized output written during the append, and {@code removeAfterReading}
+     * applies only to that snapshot rather than mutating this buffer.
      *
      * @param removeAfterReading
      * @return the Reader
@@ -579,6 +588,9 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     private StreamCharBuffer copyBefore(ContentMark mark) {
         StreamCharBuffer copy = new StreamCharBuffer();
         copy.setAllowSubBuffers(false);
+        if (mark.resetCounter != resetCounter) {
+            return copy;
+        }
         try {
             if (mark.lastChunk != null) {
                 for (AbstractChunk chunk = firstChunk; chunk != null; chunk = chunk.next) {
@@ -684,6 +696,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     protected void emptyAfterReading() {
+        resetCounter++;
         firstChunk = null;
         lastChunk = null;
         totalCharsInList = 0;
@@ -882,8 +895,10 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         int total = totalCharsInList;
         if (totalCharsInDynamicChunks == -1) {
             totalCharsInDynamicChunks = 0;
-            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
-                totalCharsInDynamicChunks += chunk.size();
+            for (List<StreamCharBufferSubChunk> chunks : dynamicChunkMap.values()) {
+                for (StreamCharBufferSubChunk chunk : chunks) {
+                    totalCharsInDynamicChunks += chunk.size();
+                }
             }
         }
         total += totalCharsInDynamicChunks;
@@ -907,9 +922,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             return true;
         }
         if (totalCharsInDynamicChunks == -1) {
-            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
-                if (chunk.getSourceBuffer().isNotEmpty()) {
-                    return true;
+            for (List<StreamCharBufferSubChunk> chunks : dynamicChunkMap.values()) {
+                for (StreamCharBufferSubChunk chunk : chunks) {
+                    if (chunk.getSourceBuffer().isNotEmpty()) {
+                        return true;
+                    }
                 }
             }
         }
@@ -948,8 +965,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     /**
      * Marks the end of the content appended so far, for {@link #hasContentSince} to tell whether any was
-     * appended after it, and for {@link #truncateTo} to discard content appended after it. The buffer must
-     * not be connected to another writer, as that empties it.
+     * appended after it. To roll back appended content with {@link #truncateTo}, use {@link #beginAppend()}
+     * instead. The buffer must not be connected to another writer, as that empties it.
      *
      * @return the mark
      * @since 10.0
@@ -999,20 +1016,26 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     /**
-     * Discards all content appended to this buffer since {@code mark} was taken. Does nothing if the buffer
-     * has been connected to another writer, reset, or read since the mark was taken.
+     * Discards all content appended to this buffer since {@code mark} was taken. This method is only valid
+     * with a mark returned by {@link #beginAppend()}. If the buffer has been reset or emptied since the mark
+     * was taken, clears the buffer to discard any content written afterward. Does nothing if the buffer has
+     * been connected to another writer or read since the mark was taken.
      *
-     * @param mark a mark taken from this buffer
+     * @param mark a mark returned by {@link #beginAppend()} for this buffer
      * @since 10.0
      */
     public void truncateTo(ContentMark mark) {
-        if (mark == null || !canRollback() || mark.resetCounter != resetCounter) {
+        if (mark == null || !canRollback()) {
+            return;
+        }
+        if (mark.resetCounter != resetCounter) {
+            clear();
             return;
         }
         AbstractChunk dropped = mark.lastChunk != null ? mark.lastChunk.next : firstChunk;
         while (dropped != null) {
-            if (dropped instanceof StreamCharBufferSubChunk subChunk && dynamicChunkMap != null) {
-                dynamicChunkMap.remove(subChunk.getSourceBuffer().bufferKey);
+            if (dropped instanceof StreamCharBufferSubChunk subChunk) {
+                removeDynamicChunk(subChunk);
             }
             dropped = dropped.next;
         }
@@ -1031,16 +1054,20 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         allocBuffer.chunkStart = mark.allocChunkStart;
         allocBuffer.encodingState = mark.allocEncodingState;
         allocBuffer.nextEncoders = mark.allocNextEncoders;
-        markBufferChanged();
+        notifyBufferChange();
     }
 
     /**
-     * @param mark a mark taken from this buffer, which has not been reset or emptied since
-     * @return whether any character was appended after the mark; as for {@link #isEmpty()}, writing an empty
-     *         value or an empty buffer does not count
+     * @param mark a mark taken from this buffer
+     * @return whether any character was appended after the mark (or, if the buffer was reset or emptied
+     *         since the mark was taken, whether the buffer is currently non-empty); as for {@link #isEmpty()},
+     *         writing an empty value or an empty buffer does not count
      * @since 10.0
      */
     public boolean hasContentSince(ContentMark mark) {
+        if (mark.resetCounter != resetCounter) {
+            return isNotEmpty();
+        }
         if (totalCharsInList + allocBuffer.charsUsed() > mark.charCount) {
             return true;
         }
@@ -1112,14 +1139,16 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
                 return true;
             }
         } else {
-            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
-                int remaining = minSize - total;
-                if (!chunk.hasCachedSize() && (chunk.getSourceBuffer().isSizeLarger(remaining) || (chunk.getEncodedBuffer() != chunk.getSourceBuffer() && chunk.getEncodedBuffer().isSizeLarger(remaining)))) {
-                    return true;
-                }
-                total += chunk.size();
-                if (total > minSize) {
-                    return true;
+            for (List<StreamCharBufferSubChunk> chunks : dynamicChunkMap.values()) {
+                for (StreamCharBufferSubChunk chunk : chunks) {
+                    int remaining = minSize - total;
+                    if (!chunk.hasCachedSize() && (chunk.getSourceBuffer().isSizeLarger(remaining) || (chunk.getEncodedBuffer() != chunk.getSourceBuffer() && chunk.getEncodedBuffer().isSizeLarger(remaining)))) {
+                        return true;
+                    }
+                    total += chunk.size();
+                    if (total > minSize) {
+                        return true;
+                    }
                 }
             }
         }
@@ -1185,12 +1214,32 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
         if (newChunk instanceof StreamCharBufferSubChunk) {
             StreamCharBufferSubChunk bufSubChunk = (StreamCharBufferSubChunk) newChunk;
-            dynamicChunkMap.put(bufSubChunk.getSourceBuffer().bufferKey, bufSubChunk);
+            dynamicChunkMap.computeIfAbsent(bufSubChunk.getSourceBuffer().bufferKey, k -> new ArrayList<>(1))
+                    .add(bufSubChunk);
         }
         else {
             totalCharsInList += newChunk.size();
         }
         return newChunk;
+    }
+
+    private void removeDynamicChunk(StreamCharBufferSubChunk subChunk) {
+        if (dynamicChunkMap == null) {
+            return;
+        }
+        StreamCharBufferKey key = subChunk.getSourceBuffer().bufferKey;
+        List<StreamCharBufferSubChunk> chunks = dynamicChunkMap.get(key);
+        if (chunks != null) {
+            for (int i = chunks.size() - 1; i >= 0; i--) {
+                if (chunks.get(i) == subChunk) {
+                    chunks.remove(i);
+                    break;
+                }
+            }
+            if (chunks.isEmpty()) {
+                dynamicChunkMap.remove(key);
+            }
+        }
     }
 
     public boolean isConnectedMode() {
@@ -2362,7 +2411,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         @Override
         public void subtractFromTotalCount() {
             totalCharsInDynamicChunks = -1;
-            dynamicChunkMap.remove(sourceBuffer.bufferKey);
+            removeDynamicChunk(this);
         }
 
         @Override
@@ -2824,13 +2873,19 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     protected boolean bufferChanged(StreamCharBuffer buffer) {
         markBufferChanged();
 
-        StreamCharBufferSubChunk subChunk = dynamicChunkMap.get(buffer.bufferKey);
-        if (subChunk == null) {
+        List<StreamCharBufferSubChunk> subChunks = dynamicChunkMap.get(buffer.bufferKey);
+        if (subChunks == null || subChunks.isEmpty()) {
             // buffer isn't a subchunk in this buffer any more
             return false;
         }
         // reset cached size;
-        if (subChunk.resetSubBuffer()) {
+        boolean anyReset = false;
+        for (StreamCharBufferSubChunk subChunk : subChunks) {
+            if (subChunk.resetSubBuffer()) {
+                anyReset = true;
+            }
+        }
+        if (anyReset || sizeAtLeast != -1) {
             totalCharsInDynamicChunks = -1;
             sizeAtLeast = -1;
             // notify parents too

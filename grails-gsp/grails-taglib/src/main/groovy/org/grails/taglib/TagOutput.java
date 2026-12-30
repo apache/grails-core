@@ -188,7 +188,7 @@ public class TagOutput {
      * @since 10.0
      */
     public static void writeBody(Writer out, Closure<?> body) throws IOException {
-        if (body instanceof TagBodyClosure) {
+        if (body != null && body.getClass() == TagBodyClosure.class) {
             ((TagBodyClosure) body).writeTo(out);
         } else {
             writeResult(out, body.call());

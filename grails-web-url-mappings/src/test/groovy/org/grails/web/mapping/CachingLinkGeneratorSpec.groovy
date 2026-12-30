@@ -236,6 +236,62 @@ class CachingLinkGeneratorSpec extends Specification {
         GroovySystem.metaClassRegistry.removeMetaClass(ReviewResource)
     }
 
+    void 'cached and uncached resource links honor active Groovy categories in both orders'() {
+        given:
+        def mapping = new KeyValueMappingContext('')
+        mapping.addPersistentEntity(CategoryResource)
+        def resource = new CategoryResource(id: 1)
+
+        when: 'plain is called before use(SlugCategory)'
+        def uncachedPlainFirst = configured(new DefaultLinkGenerator('http://localhost', ''))
+        def cachedPlainFirst = configured(new CachingLinkGenerator('http://localhost', ''))
+        uncachedPlainFirst.mappingContext = mapping
+        cachedPlainFirst.mappingContext = mapping
+
+        def plain1 = cachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+        def expectedPlain1 = uncachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+        def cat1
+        def expectedCat1
+        use(SlugCategory) {
+            cat1 = cachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+            expectedCat1 = uncachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+        }
+        def plain1Again = cachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+
+        then:
+        expectedPlain1 == '/book/show/1'
+        expectedCat1 == '/book/show/slug'
+        plain1 == expectedPlain1
+        cat1 == expectedCat1
+        plain1Again == expectedPlain1
+
+        when: 'use(SlugCategory) is called before plain'
+        def uncachedCatFirst = configured(new DefaultLinkGenerator('http://localhost', ''))
+        def cachedCatFirst = configured(new CachingLinkGenerator('http://localhost', ''))
+        uncachedCatFirst.mappingContext = mapping
+        cachedCatFirst.mappingContext = mapping
+
+        def cat2
+        def expectedCat2
+        use(SlugCategory) {
+            cat2 = cachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+            expectedCat2 = uncachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        }
+        def plain2 = cachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        def expectedPlain2 = uncachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        def cat2Again
+        use(SlugCategory) {
+            cat2Again = cachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        }
+
+        then:
+        expectedCat2 == '/book/show/slug'
+        expectedPlain2 == '/book/show/1'
+        cat2 == expectedCat2
+        plain2 == expectedPlain2
+        cat2Again == expectedCat2
+    }
+
     void "links to two instances of a resource are cached apart"() {
         given:
         def generator = configured(new CachingLinkGenerator('http://localhost', ''))
@@ -341,6 +397,20 @@ class CachingLinkGeneratorSpec extends Specification {
 
         Long ident() {
             id
+        }
+    }
+
+    static class CategoryResource {
+        Long id
+
+        Long ident() {
+            id
+        }
+    }
+
+    static class SlugCategory {
+        static String ident(CategoryResource resource) {
+            'slug'
         }
     }
 

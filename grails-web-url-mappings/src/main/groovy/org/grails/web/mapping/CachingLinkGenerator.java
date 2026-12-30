@@ -28,6 +28,7 @@ import groovy.lang.MetaClass;
 import groovy.lang.MetaClassImpl;
 import org.codehaus.groovy.reflection.CachedMethod;
 import org.codehaus.groovy.runtime.DefaultGroovyMethods;
+import org.codehaus.groovy.runtime.GroovyCategorySupport;
 import org.codehaus.groovy.runtime.InvokerHelper;
 
 import com.github.benmanes.caffeine.cache.Cache;
@@ -191,9 +192,10 @@ public class CachingLinkGenerator extends DefaultLinkGenerator {
     }
 
     // The URL calls ident() through Groovy. Check the instance on every lookup, as a metaclass
-    // can change after the Java method has been cached, including on just one instance.
+    // can change after the Java method has been cached, including on just one instance, or a
+    // Groovy category can be active on the current thread.
     private static boolean usesDeclaredIdent(Object resource, MetaClass metaClass) {
-        if (resource instanceof GroovyInterceptable) {
+        if (resource instanceof GroovyInterceptable || GroovyCategorySupport.hasCategoryInCurrentThread()) {
             return false;
         }
         if (metaClass.getClass() == MetaClassImpl.class) {

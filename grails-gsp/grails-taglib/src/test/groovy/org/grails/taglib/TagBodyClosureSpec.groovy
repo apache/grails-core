@@ -186,6 +186,38 @@ class TagBodyClosureSpec extends Specification {
         new StringWriter()        | { -> "returned ${1}" }                     || 'returned 1'
     }
 
+    void 'a TagBodyClosure subclass that overrides call() is invoked through call() for #description'() {
+        given:
+        OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
+        context.createAndRegisterRootBinding()
+        def stack = OutputEncodingStack.currentStack(new OutputEncodingStackAttributes.Builder()
+                .outputContext(context)
+                .allowCreate(true)
+                .autoSync(false)
+                .topWriter(target)
+                .staticEncoder(new NoneEncoder())
+                .expressionEncoder(new HTMLEncoder())
+                .defaultTaglibEncoder(new NoneEncoder())
+                .build())
+        def out = useStackWriter ? stack.taglibWriter : target
+        def body = new OverridingTagBodyClosure(this, context, { ->
+            stack.taglibWriter << 'IGNORED'
+        })
+
+        when:
+        TagOutput.writeBody(out, body)
+        stack.pop()
+
+        then:
+        target.toString() == 'OVERRIDDEN'
+
+        where:
+        description                     | target                    | useStackWriter
+        'a StringWriter'                | new StringWriter()        | false
+        'a GroovyPageTagWriter directly'| new GroovyPageTagWriter() | false
+        'a tag writer on the stack'     | new GroovyPageTagWriter() | true
+    }
+
     /**
      * Renders a tag that writes its body between two parts of its own.
      */
@@ -245,6 +277,18 @@ class TagBodyClosureSpec extends Specification {
 
         ConnectedWriter() {
             buffer.connectTo(destination)
+        }
+    }
+
+    static class OverridingTagBodyClosure extends TagBodyClosure {
+
+        OverridingTagBodyClosure(Object owner, OutputContext outputContext, Closure<?> bodyClosure) {
+            super(owner, outputContext, bodyClosure)
+        }
+
+        @Override
+        Object call() {
+            'OVERRIDDEN'
         }
     }
 }

@@ -122,6 +122,16 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         'the event as a parameter'              | '<g:link controller="book" action="list" event="buy" params="${[q: 1]}">x</g:link>'                           || '<a href="/book/list?q=1&amp;_eventId=buy">x</a>'
     }
 
+    void 'g:link invokes custom encodeAsHTML() on non-standard attribute value types'() {
+        given:
+        def model = [money: new Money()]
+
+        expect:
+        applyTemplate('<g:link controller="book" action="list" title="${money}">x</g:link>', model) == '<a href="/book/list" title="OWN">x</a>'
+        applyTemplate('<b:capture><g:link controller="book" action="list" title="${money}">x</g:link></b:capture>', model) == '<a href="/book/list" title="OWN">x</a>'
+        applyTemplate('<g:link controller="book" action="list" params="${[attrs: [title: money]]}">x</g:link>', model) == '<a href="/book/list" title="OWN">x</a>'
+    }
+
     void 'g:createLink adds parameters for an event only'() {
         given:
         def params = [q: 1]
@@ -284,5 +294,17 @@ class BodyStreamingUrlMappings {
             controller = 'product'
             action = 'show'
         }
+    }
+}
+
+class Money {
+
+    def encodeAsHTML() {
+        'OWN'
+    }
+
+    @Override
+    String toString() {
+        '<5>'
     }
 }

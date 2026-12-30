@@ -99,6 +99,8 @@ With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
 
-==== 4. Static Dispatch in `g:link`
+==== 4. Static Dispatch and Attribute Encoding in `ApplicationTagLib`
 
 `g:link` now invokes `createLink` statically on `ApplicationTagLib`. Subclassing `ApplicationTagLib` and overriding `createLink` continues to work, while replacing `ApplicationTagLib.metaClass.createLink` at runtime no longer intercepts `g:link`.
+
+Similarly, `g:link`, `g:img`, and `ApplicationTagLib.attrsToString` encode standard attribute value types (`CharSequence`, `Number`, and `Boolean`) directly through the configured HTML encoder rather than invoking `encodeAsHTML()` dynamically. Custom value types that define their own `encodeAsHTML()` method continue to be invoked dynamically, while runtime overrides such as `String.metaClass.encodeAsHTML` are no longer consulted for those standard types.

@@ -291,14 +291,18 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
     }
 
     /**
-     * Encodes a value as {@code encodeAsHTML()} does, which is what it calls when there is no encoder to use directly.
+     * Encodes a value as {@code encodeAsHTML()} does, using the HTML encoder directly for standard value types
+     * and falling back to dynamic {@code encodeAsHTML()} dispatch for custom types or when no encoder is available.
      */
     @GrailsCompileStatic
     private static Object encodeAsHtml(Encoder htmlEncoder, Object value) {
         if (value == null) {
             return null
         }
-        htmlEncoder != null ? htmlEncoder.encode(value) : InvokerHelper.invokeMethod(value, 'encodeAsHTML', null)
+        if (htmlEncoder != null && (value instanceof CharSequence || value instanceof Number || value instanceof Boolean)) {
+            return htmlEncoder.encode(value)
+        }
+        InvokerHelper.invokeMethod(value, 'encodeAsHTML', null)
     }
 
     @GrailsCompileStatic
