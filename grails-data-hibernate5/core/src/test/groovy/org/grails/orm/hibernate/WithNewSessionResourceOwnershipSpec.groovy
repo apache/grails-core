@@ -214,9 +214,9 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
     }
 
     @RestoreSystemProperties
-    void 'independent SCHEMA readers and a request transaction release their shared connection (requestClosesFirst=#requestClosesFirst)'() {
+    void 'SCHEMA readers release their shared connection (nested=#nested, readers=#readerCount, requestFirst=#requestClosesFirst, independentWrite=#independentWrite)'() {
         given:
-        def tenant = openSchemaTenant('independentReader', ['dataSource.properties.maxActive': '1'])
+        def tenant = openSchemaTenant('independentReader', ['dataSource.properties.maxActive': independentWrite ? '2' : '1'])
         def target = datastore.dataSource.targetDataSource
         def pool = unwrap(target).pool
         def jdbc = new JdbcTemplate(target)
@@ -228,9 +228,9 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
 
         when:
         OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
-            tenant.withNewSession {
+            def borrow = {
                 assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
-                2.times {
+                readerCount.times {
                     def reader = tenant.openSession()
                     readers << reader
                     assert reader.createNativeQuery('select 1').uniqueResult() == 1
@@ -238,11 +238,20 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
                 requestSession.beginTransaction()
                 requestSession.createNativeQuery('insert into public.request_write values (1)').executeUpdate()
             }
+            tenant.withNewSession { session ->
+                if (nested) {
+                    session.disconnect()
+                    tenant.withNewSession { borrow() }
+                } else {
+                    borrow()
+                }
+            }
         }
-        readers.first().close()
-        assert pool.active == 1
-        if (!requestClosesFirst) {
-            readers.last().close()
+        if (independentWrite) {
+            assert new JdbcTemplate(tenant.dataSource).update('insert into public.request_write values (2)') == 1
+        }
+        readers.take(requestClosesFirst ? readerCount - 1 : readerCount).each {
+            it.close()
             assert pool.active == 1
         }
         requestSession.transaction.rollback()
@@ -250,14 +259,14 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
         requestSession = null
         if (requestClosesFirst) {
             assert pool.active == 1
-            assert readers.last().createNativeQuery('select count(*) from public.request_write').uniqueResult() == 0
+            assert readers.last().createNativeQuery('select count(*) from public.request_write where id = 1').uniqueResult() == 0
             readers.last().close()
         }
 
         then:
         !TransactionSynchronizationManager.hasResource(target)
         pool.active == 0
-        jdbc.queryForObject('select count(*) from public.request_write', Integer) == 0
+        jdbc.queryForList('select id from public.request_write', Integer) == (independentWrite ? [2] : [])
 
         cleanup:
         readers?.findAll { it.open }?.each { it.close() }
@@ -266,7 +275,13 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
         leaked?.connectionHandle?.connection?.close()
 
         where:
-        requestClosesFirst << [false, true]
+        nested | readerCount | requestClosesFirst | independentWrite
+        false  | 2           | false              | false
+        false  | 2           | true               | false
+        true   | 1           | false              | false
+        true   | 2           | false              | false
+        true   | 2           | true               | false
+        false  | 1           | false              | true
     }
 
     @RestoreSystemProperties

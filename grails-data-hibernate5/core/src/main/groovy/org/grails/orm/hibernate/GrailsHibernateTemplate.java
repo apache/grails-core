@@ -246,32 +246,9 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
             return;
         }
 
-        // The last borrower closes its own connection once unbound. Count only the releases
-        // before that one, keeping the target shared until a single borrower remains.
-        holder.released();
-        if (holder.isOpen()) {
-            ConnectionHolder shared = new ConnectionHolder(holder.getConnection()) {
-                @Override
-                public void requested() {
-                    holder.requested();
-                }
-
-                @Override
-                public void released() {
-                    holder.released();
-                    if (!holder.isOpen()) {
-                        TransactionSynchronizationManager.unbindResource(source);
-                    }
-                }
-
-                @Override
-                public boolean isOpen() {
-                    return holder.isOpen();
-                }
-            };
-            shared.setSynchronizedWithTransaction(holder.isSynchronizedWithTransaction());
-            TransactionSynchronizationManager.bindResource(source, shared);
-        }
+        // The synchronization that owned this holder was discarded. Existing schema
+        // borrowers retain the holder, but new checkouts must not find it on the thread.
+        holder.unbound();
     }
 
     private static void releaseConnection(ConnectionHolder holder, DataSource source) {

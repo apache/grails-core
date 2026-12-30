@@ -53,6 +53,7 @@ import org.springframework.context.MessageSourceAware;
 import org.springframework.context.support.StaticMessageSource;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.jdbc.datasource.ConnectionHolder;
+import org.springframework.jdbc.datasource.ConnectionProxy;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.ReflectionUtils;
@@ -67,6 +68,7 @@ import org.grails.datastore.gorm.jdbc.MultiTenantDataSource;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSource;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSourceFactory;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings;
+import org.grails.datastore.gorm.jdbc.schema.SchemaHandler;
 import org.grails.datastore.gorm.utils.ClasspathEntityScanner;
 import org.grails.datastore.gorm.validation.constraints.MappingContextAwareConstraintFactory;
 import org.grails.datastore.gorm.validation.constraints.builtin.UniqueConstraint;
@@ -607,6 +609,40 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
         }
     }
 
+    private static final class BorrowedSchemaConnection extends MultiTenantConnection {
+        private final ConnectionHolder holder;
+        private boolean closed;
+
+        BorrowedSchemaConnection(Connection connection, SchemaHandler schemaHandler, ConnectionHolder holder) {
+            super(connection, schemaHandler);
+            this.holder = holder;
+        }
+
+        @Override
+        public boolean isClosed() throws SQLException {
+            return closed || super.isClosed();
+        }
+
+        @Override
+        public void close() throws SQLException {
+            if (closed) {
+                return;
+            }
+            try {
+                if (holder.isVoid()) {
+                    // The scope unbound this holder. Only the last borrower resets the schema and closes the target.
+                    holder.released();
+                    if (holder.isOpen()) {
+                        return;
+                    }
+                }
+                super.close();
+            } finally {
+                closed = true;
+            }
+        }
+    }
+
     private void addTenantForSchemaInternal(final String schemaName) {
         if (multiTenantMode != MultiTenancySettings.MultiTenancyMode.SCHEMA) {
             throw new ConfigurationException("The method [addTenantForSchema] can only be called with multi-tenancy mode SCHEMA. Current mode is: " + multiTenantMode);
@@ -666,6 +702,11 @@ public class HibernateDatastore extends AbstractHibernateDatastore implements Me
             private Connection selectSchema(Connection connection) throws SQLException {
                 try {
                     schemaHandler.useSchema(connection, schemaName);
+                    if (getTarget() instanceof TransactionAwareDataSourceProxy proxy && connection instanceof ConnectionProxy borrower &&
+                            TransactionSynchronizationManager.getResource(proxy.getTargetDataSource()) instanceof ConnectionHolder holder &&
+                            holder.getConnectionHandle() != null && borrower.getTargetConnection() == holder.getConnection()) {
+                        return new BorrowedSchemaConnection(connection, schemaHandler, holder);
+                    }
                     return new MultiTenantConnection(connection, schemaHandler);
                 } catch (Throwable failure) {
                     try {
