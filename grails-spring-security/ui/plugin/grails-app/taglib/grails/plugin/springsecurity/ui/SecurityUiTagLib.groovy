@@ -54,7 +54,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr minLength the minimum number of chars to type before search starts
      */
     def ajaxSearch = { Map attrs ->
-        String paramName = getRequiredAttribute(attrs, 'paramName', 'ajaxSearch')
+        String paramName = requiredAttribute(attrs, 'paramName', 'ajaxSearch')
         int minLength = (attrs['minLength'] as Integer) ?: 3
 
         if (attrs['focus'] != 'false') {
@@ -94,13 +94,14 @@ class SecurityUiTagLib implements TagLibrary {
      */
     def checkboxRow = { Map attrs ->
         def bean = beanFromModel()
-        String name = getRequiredAttribute(attrs, 'name', 'checkboxRow')
+        String name = requiredAttribute(attrs, 'name', 'checkboxRow')
         String labelCodeDefault = attrs['labelCodeDefault']
 
         boolean invalid = fieldHasErrors(bean, name)
 
         Map input = [name: name, value: uiPropertiesStrategy.getProperty(bean, name), class: invalid ? 'form-check-input is-invalid' : 'form-check-input']
         input.putAll(attrs)
+        input.name = name
         input.remove('labelCodeDefault')
         def out = getOut()
         out << '\n            <div class="mb-3 form-check">\n                ' << capture('g', 'checkBox', input)
@@ -116,7 +117,7 @@ class SecurityUiTagLib implements TagLibrary {
     def dateFieldRow = { Map attrs ->
         def bean = beanFromModel()
         String labelCodeDefault = attrs['labelCodeDefault']
-        String name = getRequiredAttribute(attrs, 'name', 'dateFieldRow')
+        String name = requiredAttribute(attrs, 'name', 'dateFieldRow')
 
         def value = capture('g', 'formatDate', [date: uiPropertiesStrategy.getProperty(bean, name),
                 formatName: 'spring.security.ui.dateFormatGsp'])
@@ -125,6 +126,7 @@ class SecurityUiTagLib implements TagLibrary {
 
         Map input = [name: name, value: value, maxlength: '20', class: invalid ? 'form-control is-invalid' : 'form-control']
         input.putAll(attrs)
+        input.name = name
         input.remove('labelCodeDefault')
         writeFieldRow(name, name, labelCodeDefault, 'textField', input, feedbackFor(bean, name, invalid))
     }
@@ -133,7 +135,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr src REQUIRED the src
      */
     def deferredScript = { Map attrs ->
-        String src = getRequiredAttribute(attrs, 'src', 'deferredScript')
+        String src = requiredAttribute(attrs, 'src', 'deferredScript')
 
         List deferred = (List) request.getAttribute('s2uiDeferredScripts')
         if (deferred == null) {
@@ -165,9 +167,7 @@ class SecurityUiTagLib implements TagLibrary {
         attrs = new LinkedHashMap(attrs)
         boolean useToken = extractFormUseToken(attrs)
 
-        attrs.remove('useToken')
         def id = getRequiredAttribute(attrs, 'instanceId', 'deleteButton')
-        attrs.remove('instanceId')
 
         attrs.action = 'delete'
 
@@ -218,10 +218,14 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr useToken 'true' or 'false'.  Set to 'true' to prevent CSRF attacks
      */
     def form = { Map attrs, Closure body ->
-        boolean useToken = extractFormUseToken(attrs)
-        String type = extractFormType(attrs)
-        def bean = extractFormBean(attrs)
-        String cssClass = extractFormCssClass(attrs)
+        boolean extended = isExtended()
+        if (extended) {
+            attrs = new LinkedHashMap(attrs)
+        }
+        boolean useToken = extended ? extractFormUseToken(attrs) : formUseToken(attrs)
+        String type = extended ? extractFormType(attrs) : formType(attrs)
+        def bean = extended ? extractFormBean(attrs) : formBean(attrs)
+        String cssClass = extended ? extractFormCssClass(attrs) : formCssClass(attrs)
         String idName = attrs['idName']
         def id = extractFormId(bean, idName)
         String name = type + 'Form'
@@ -266,6 +270,12 @@ class SecurityUiTagLib implements TagLibrary {
     }
 
     protected boolean extractFormUseToken(Map attrs) {
+        boolean useToken = formUseToken(attrs)
+        attrs.remove('useToken')
+        return useToken
+    }
+
+    private boolean formUseToken(Map attrs) {
         return attrs['useToken'] as boolean
     }
 
@@ -289,6 +299,12 @@ class SecurityUiTagLib implements TagLibrary {
     }
 
     protected String extractFormCssClass(Map attrs) {
+        String cssClass = formCssClass(attrs)
+        attrs.remove('class')
+        return cssClass
+    }
+
+    private String formCssClass(Map attrs) {
         String cssClass = attrs['class'] ?: ''
         if (cssClass) {
             cssClass = """class="$cssClass" """
@@ -297,6 +313,12 @@ class SecurityUiTagLib implements TagLibrary {
     }
 
     protected Object extractFormBean(Map attrs) {
+        def bean = formBean(attrs)
+        attrs.remove('beanName')
+        return bean
+    }
+
+    private Object formBean(Map attrs) {
         def bean
         String beanName = attrs['beanName']
         if (beanName) {
@@ -311,6 +333,12 @@ class SecurityUiTagLib implements TagLibrary {
     }
 
     protected String extractFormType(Map attrs) {
+        String type = formType(attrs)
+        attrs.remove('type')
+        return type
+    }
+
+    private String formType(Map attrs) {
         String type = attrs['type']
         if (type) {
             pageScope.setVariable('s2uiFormType', type)
@@ -330,7 +358,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr width    the max width (defaults to '100%')
      */
     def formContainer = { Map attrs, Closure body ->
-        String type = getRequiredAttribute(attrs, 'type', 'formContainer')
+        String type = requiredAttribute(attrs, 'type', 'formContainer')
         pageScope.setVariable('s2uiFormType', type)
         def bean
         String beanType = attrs['beanType']
@@ -376,8 +404,8 @@ class SecurityUiTagLib implements TagLibrary {
      */
     def formatBoolean = { Map attrs ->
         out << capture('g', 'formatBoolean', [boolean: uiPropertiesStrategy.getProperty(
-                getRequiredAttribute(attrs, 'bean', 'formatBoolean'),
-                (String) getRequiredAttribute(attrs, 'name', 'formatBoolean'))])
+                requiredAttribute(attrs, 'bean', 'formatBoolean'),
+                (String) requiredAttribute(attrs, 'name', 'formatBoolean'))])
     }
 
     /**
@@ -390,13 +418,12 @@ class SecurityUiTagLib implements TagLibrary {
 
         String text = resolveText(attrs)
         String elementId = getRequiredAttribute(attrs, 'elementId', 'linkButton')
-        attrs.remove('elementId')
 
         def out = getOut()
         Encoder html = codecLookup.lookupEncoder('HTML')
         out << '<a href="' << html.encode(capture('g', 'createLink', attrs)) << '" id="' << html.encode(elementId)
         out << '" class="btn btn-outline-secondary" '
-        writeRemainingAttributes(out, attrs, html)
+        writeRemainingAttributes(out, attrs)
         out << '>' << html.encode(text ?: '') << '</a>'
     }
 
@@ -407,7 +434,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr submenu      if true renders items for a parent dropdown with a header (defaults to false)
      */
     def menu = { Map attrs ->
-        String controller = getRequiredAttribute(attrs, 'controller', 'submenu')
+        String controller = requiredAttribute(attrs, 'controller', 'submenu')
         String itemAction = attrs['itemAction']
 
         String messageKey = 'spring.security.ui.menu.' + controller
@@ -455,7 +482,7 @@ class SecurityUiTagLib implements TagLibrary {
      */
     def paginate = { Map attrs ->
         String summary
-        int total = getRequiredAttribute(attrs, 'total', 'paginationSummary') as int
+        int total = requiredAttribute(attrs, 'total', 'paginationSummary') as int
         if (total == 0) {
             summary = message(code: 'spring.security.ui.search.noResults')
         } else {
@@ -486,7 +513,7 @@ class SecurityUiTagLib implements TagLibrary {
     def passwordFieldRow = { Map attrs ->
         def bean = beanFromModel()
         String labelCodeDefault = attrs['labelCodeDefault']
-        String name = getRequiredAttribute(attrs, 'name', 'passwordFieldRow')
+        String name = requiredAttribute(attrs, 'name', 'passwordFieldRow')
 
         String id = attrs['id'] ?: name
 
@@ -494,6 +521,7 @@ class SecurityUiTagLib implements TagLibrary {
 
         Map input = [name: name, id: id, value: uiPropertiesStrategy.getProperty(bean, name), class: invalid ? 'form-control is-invalid' : 'form-control']
         input.putAll(attrs)
+        input.name = name
         input.id = id
         input.remove('labelCodeDefault')
         writeFieldRow(id, name, labelCodeDefault, 'passwordField', input, feedbackFor(bean, name, invalid))
@@ -528,7 +556,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr items       optional items to loop over each in a tr
      */
     def securityInfoTable = { Map attrs, Closure body ->
-        String type = getRequiredAttribute(attrs, 'type', 'securityInfoTable')
+        String type = requiredAttribute(attrs, 'type', 'securityInfoTable')
         String headerCodes = attrs['headerCodes'] ?: ''
         def items = attrs['items']
         def captionArgs = attrs['captionArgs']
@@ -584,9 +612,9 @@ class SecurityUiTagLib implements TagLibrary {
      */
     def selectRow = { Map attrs ->
         def bean = beanFromModel()
-        def from = getRequiredAttribute(attrs, 'from', 'selectRow')
+        def from = requiredAttribute(attrs, 'from', 'selectRow')
         String labelCodeDefault = attrs['labelCodeDefault']
-        String name = getRequiredAttribute(attrs, 'name', 'selectRow')
+        String name = requiredAttribute(attrs, 'name', 'selectRow')
         def noSelection = attrs['noSelection']
         def optionKey = attrs['optionKey']
         def optionValue = attrs['optionValue']
@@ -622,7 +650,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr titleDefault REQUIRED the i18n default
      */
     def sortableColumn = { Map attrs ->
-        String property = getRequiredAttribute(attrs, 'property', 'sortableColumn')
+        String property = requiredAttribute(attrs, 'property', 'sortableColumn')
 
         String titleCode = property
         int indexDot = titleCode.lastIndexOf('.')
@@ -630,7 +658,7 @@ class SecurityUiTagLib implements TagLibrary {
             titleCode = titleCode[0..indexDot - 1]
         }
         titleCode = controllerName + '.' + titleCode + '.label'
-        String titleDefault = getRequiredAttribute(attrs, 'titleDefault', 'sortableColumn')
+        String titleDefault = requiredAttribute(attrs, 'titleDefault', 'sortableColumn')
 
         out << capture('g', 'sortableColumn', [property: property, params: pageScope.getVariable('queryParams'),
                 title: message(code: titleCode, default: titleDefault)])
@@ -640,7 +668,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr src REQUIRED the src
      */
     def stylesheet = { Map attrs ->
-        String src = getRequiredAttribute(attrs, 'src', 'stylesheet')
+        String src = requiredAttribute(attrs, 'src', 'stylesheet')
 
         def sb = new StringBuilder('\n')
         capture('asset', 'stylesheet', [src: src]).toString().eachLine { if (it.trim()) sb << '\t\t' << it.trim() << '\n' }
@@ -681,7 +709,7 @@ class SecurityUiTagLib implements TagLibrary {
         def out = getOut()
         Encoder html = codecLookup.lookupEncoder('HTML')
         out << '<button type="submit" id="' << html.encode(elementId) << '" class="btn btn-primary" '
-        writeRemainingAttributes(out, attrs, html)
+        writeRemainingAttributes(out, attrs)
         out << '>' << html.encode(text ?: '') << '</button>'
     }
 
@@ -690,7 +718,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr height ignored (retained for backwards compatibility)
      */
     def tab = { Map attrs, Closure body ->
-        String name = getRequiredAttribute(attrs, 'name', 'tab')
+        String name = requiredAttribute(attrs, 'name', 'tab')
         String active = ''
         if (pageScope.getVariable('_s2uiTabFirst') == null || pageScope.getVariable('_s2uiTabFirst')) {
             active = ' show active'
@@ -709,14 +737,17 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr height    ignored (retained for backwards compatibility)
      */
     def tabs = { Map attrs, Closure body ->
-        def id = getRequiredAttribute(attrs, 'elementId', 'tabs')
-        List<Map> data = (List<Map>) getRequiredAttribute(attrs, 'data', 'tabs')
+        def id = requiredAttribute(attrs, 'elementId', 'tabs')
+        def data = requiredAttribute(attrs, 'data', 'tabs')
         def out = getOut()
         out << """<ul class="nav nav-tabs" id="$id" role="tablist">\n"""
         data.eachWithIndex { element, int i ->
             String active = i == 0 ? ' active' : ''
             String selected = i == 0 ? 'true' : 'false'
-            out << """\t<li class="nav-item" role="presentation"><button class="nav-link$active" id="tab-$element.name-tab" data-bs-toggle="tab" data-bs-target="#tab-$element.name" type="button" role="tab" aria-controls="tab-$element.name" aria-selected="$selected">$element.message</button></li>\n"""
+            // reads a map entry or a bean property
+            def name = InvokerHelper.getProperty(element, 'name')
+            def label = InvokerHelper.getProperty(element, 'message')
+            out << """\t<li class="nav-item" role="presentation"><button class="nav-link$active" id="tab-$name-tab" data-bs-toggle="tab" data-bs-target="#tab-$name" type="button" role="tab" aria-controls="tab-$name" aria-selected="$selected">$label</button></li>\n"""
         }
         out << '</ul>\n'
 
@@ -729,8 +760,8 @@ class SecurityUiTagLib implements TagLibrary {
 
     def cmdValidationFields = { Map attrs ->
         def outtxt = new StringBuilder()
-        List<Map> validations = (List<Map>) attrs['myfields']
-        List<Map> validationItems = (List<Map>) attrs['validations'] ?: []
+        def validations = attrs['myfields']
+        def validationItems = attrs['validations'] ?: []
         def user = attrs['user']
         def validationUserLookUpProperty = attrs['validationUserLookUpProperty']
         def instance = grailsApplication.getClassForName((String) attrs['domainClassName'])
@@ -739,15 +770,19 @@ class SecurityUiTagLib implements TagLibrary {
             if (myInstance != null) {
                 validations?.eachWithIndex { it, idx ->
                     String label = ''
-                    String name = it.prop
-                    if (it.labelDomain) {
-                        label = uiPropertiesStrategy.getProperty(myInstance, (String) it.labelDomain)
+                    String name = InvokerHelper.getProperty(it, 'prop')
+                    def labelDomain = InvokerHelper.getProperty(it, 'labelDomain')
+                    if (labelDomain) {
+                        label = uiPropertiesStrategy.getProperty(myInstance, (String) labelDomain)
                     } else {
-                        label = message(code: it.labelMessage, defaul: it.domain.toString() + ' ' + it.prop)
+                        label = message(code: InvokerHelper.getProperty(it, 'labelMessage'),
+                                defaul: "${InvokerHelper.getProperty(it, 'domain')} $name")
                     }
 
-                    Map validation = validationItems[idx]
-                    outtxt.append(capture('s2ui', 'textFieldRow', [value: validation?.valueTxt, errorMsg: validation?.errorMsg,
+                    def validation = InvokerHelper.invokeMethod(validationItems, 'getAt', idx)
+                    outtxt.append(capture('s2ui', 'textFieldRow', [
+                            value: validation == null ? null : InvokerHelper.getProperty(validation, 'valueTxt'),
+                            errorMsg: validation == null ? null : InvokerHelper.getProperty(validation, 'errorMsg'),
                             size: 25, labelCodeDefault: label, name: name, useBean: false]))
                 }
             } else {
@@ -773,7 +808,7 @@ class SecurityUiTagLib implements TagLibrary {
         def bean = beanFromModel()
         def errors = ''
         if (useBean) {
-            name = getRequiredAttribute(attrs, 'name', 'textFieldRow')
+            name = requiredAttribute(attrs, 'name', 'textFieldRow')
             value = uiPropertiesStrategy.getProperty(bean, name)
         } else {
             name = attrs['name']
@@ -782,6 +817,7 @@ class SecurityUiTagLib implements TagLibrary {
         }
         Map textFieldAttrs = [name: name, value: value]
         textFieldAttrs.putAll(attrs)
+        textFieldAttrs.name = name
         textFieldAttrs.remove('useBean')
         textFieldAttrs.remove('labelCodeDefault')
         if (!useBean) {
@@ -810,7 +846,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr entityNameDefault     the i18n default value for the 'entityName'
      */
     def title = { Map attrs ->
-        String messageCode = getRequiredAttribute(attrs, 'messageCode', 'title')
+        String messageCode = requiredAttribute(attrs, 'messageCode', 'title')
         String entityNameMessageCode = attrs['entityNameMessageCode']
         String entityNameDefault = attrs['entityNameDefault']
 
@@ -839,28 +875,59 @@ class SecurityUiTagLib implements TagLibrary {
         out << '\n                ' << feedback << '\n            </div>'
     }
 
-    protected getRequiredAttribute(Map attrs, String name, String tagName) {
-        if (!attrs.containsKey(name)) {
-            throwTagError("Tag [$namespace:$tagName] is missing required attribute [$name]")
+    /**
+     * The protected methods which consume an attribute remove it, so that a subclass can pass the
+     * remaining ones on. The tags of this class only read their attributes, which saves copying them
+     * first, unless a subclass may have overridden those methods.
+     */
+    private boolean isExtended() {
+        getClass() != SecurityUiTagLib
+    }
+
+    private Object requiredAttribute(Map attrs, String name, String tagName) {
+        if (isExtended()) {
+            return getRequiredAttribute(new LinkedHashMap(attrs), name, tagName)
         }
+        checkRequiredAttribute(attrs, name, tagName)
         attrs[name]
     }
 
-    protected String resolveText(Map attrs) {
-        String messageCode = attrs.remove('messageCode')
-        messageCode ? message(code: messageCode) : attrs.remove('text')
+    private void checkRequiredAttribute(Map attrs, String name, String tagName) {
+        if (!attrs.containsKey(name)) {
+            throwTagError("Tag [$namespace:$tagName] is missing required attribute [$name]")
+        }
     }
 
-    protected void writeDocumentReady(GrailsPrintWriter writer, javascript) {
+    protected getRequiredAttribute(attrs, String name, String tagName) {
+        Map attributes = (Map) attrs
+        checkRequiredAttribute(attributes, name, tagName)
+        attributes.remove(name)
+    }
+
+    protected String resolveText(attrs) {
+        Map attributes = (Map) attrs
+        String messageCode = attributes.remove('messageCode')
+        messageCode ? message(code: messageCode) : attributes.remove('text')
+    }
+
+    protected void writeDocumentReady(writer, javascript) {
         // DOMContentLoaded fires after the host layout's classic end-of-body
         // scripts (jQuery included), so plugin pages rendered through a host
         // layout can rely on jQuery inside the callback regardless of where
         // this inline script lands in the document.
-        writer << capture('asset', 'script', [:]) { ->
+        write(writer, capture('asset', 'script', [:]) { ->
             """
 document.addEventListener('DOMContentLoaded', function() {
 $javascript
 });\n"""
+        })
+    }
+
+    private static void write(Object target, Object value) {
+        if (target instanceof GrailsPrintWriter) {
+            ((GrailsPrintWriter) target) << value
+        } else {
+            InvokerHelper.invokeMethod(target, 'leftShift', value)
         }
     }
 
@@ -872,9 +939,14 @@ $javascript
         capture('g', 'message', attributes).toString()
     }
 
-    protected void writeRemainingAttributes(GrailsPrintWriter writer, Map attrs, Encoder html) {
-        for (entry in attrs.entrySet()) {
-            writer << ' ' << html.encode(entry.key.toString()) << '="' << html.encode(entry.value.toString()) << '" '
+    protected void writeRemainingAttributes(writer, attrs) {
+        Encoder html = codecLookup.lookupEncoder('HTML')
+        for (entry in ((Map) attrs).entrySet()) {
+            write(writer, ' ')
+            write(writer, html.encode(entry.key.toString()))
+            write(writer, '="')
+            write(writer, html.encode(entry.value.toString()))
+            write(writer, '" ')
         }
     }
 
@@ -889,8 +961,11 @@ $javascript
         if (bean == null || !InvokerHelper.getMetaClass(bean).hasProperty(bean, 'errors')) {
             return false
         }
-        Errors errors = (Errors) InvokerHelper.getProperty(bean, 'errors')
-        return errors != null && errors.hasFieldErrors(field)
+        def errors = InvokerHelper.getProperty(bean, 'errors')
+        if (errors instanceof Errors) {
+            return errors.hasFieldErrors(field)
+        }
+        return errors != null && InvokerHelper.invokeMethod(errors, 'hasFieldErrors', field) as boolean
     }
 
     private String feedbackFor(Object bean, String field, boolean invalid) {

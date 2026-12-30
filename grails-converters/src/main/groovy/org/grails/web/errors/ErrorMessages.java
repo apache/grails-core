@@ -54,8 +54,8 @@ public final class ErrorMessages {
                 return isDeclaredBy(AbstractMessageSource.class, type, "getDefaultMessage", MessageSourceResolvable.class, Locale.class) &&
                         isDeclaredBy(AbstractMessageSource.class, type, "getDefaultMessage", String.class);
             }
-            return isDeclaredBy(AbstractApplicationContext.class, type, "getMessage", MessageSourceResolvable.class, Locale.class) ||
-                    isDeclaredBy(DelegatingMessageSource.class, type, "getMessage", MessageSourceResolvable.class, Locale.class);
+            return inheritsDelegation(AbstractApplicationContext.class, type) ||
+                    inheritsDelegation(DelegatingMessageSource.class, type);
         }
     };
 
@@ -121,6 +121,14 @@ public final class ErrorMessages {
         return context.isActive() && context.containsLocalBean(beanName) ?
                 context.getBean(beanName, MessageSource.class) :
                 null;
+    }
+
+    /**
+     * The lookup by code replaces the lookup of the resolvable, so neither may be customized.
+     */
+    private static boolean inheritsDelegation(Class<?> delegatingType, Class<?> type) {
+        return isDeclaredBy(delegatingType, type, "getMessage", MessageSourceResolvable.class, Locale.class) &&
+                isDeclaredBy(delegatingType, type, "getMessage", String.class, Object[].class, String.class, Locale.class);
     }
 
     private static boolean isDeclaredBy(Class<?> declaringType, Class<?> type, String methodName, Class<?>... parameterTypes) {

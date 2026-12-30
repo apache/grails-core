@@ -22,6 +22,8 @@ import org.springframework.context.MessageSource
 import org.springframework.context.NoSuchMessageException
 import org.springframework.context.i18n.LocaleContextHolder
 import org.springframework.context.support.DefaultMessageSourceResolvable
+import org.springframework.context.support.DelegatingMessageSource
+import org.springframework.context.support.StaticApplicationContext
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.validation.FieldError
 import org.springframework.validation.ObjectError
@@ -75,6 +77,34 @@ class ValidationErrorEntriesSpec extends Specification {
         useCode << [true, false]
     }
 
+    void 'a delegating source that customizes only its lookup by code still resolves an error through its parent'() {
+        given:
+        messages.addMessage('required', locale, 'Required')
+        def source = new CodeFallbackMessageSource(parentMessageSource: messages)
+        def error = new FieldError('book', 'title', null, false,
+                ['book.title.required', 'required'] as String[], null, null)
+
+        expect:
+        ValidationErrorEntries.toEntry(error, false, source).message == 'Required'
+        source.codeLookups == 0
+    }
+
+    void 'a context that customizes only its lookup by code still resolves an error through its message source'() {
+        given:
+        def context = new CodeFallbackApplicationContext()
+        context.addMessage('required', locale, 'Required')
+        context.refresh()
+        def error = new FieldError('book', 'title', null, false,
+                ['book.title.required', 'required'] as String[], null, null)
+
+        expect:
+        ValidationErrorEntries.toEntry(error, false, context).message == 'Required'
+        context.codeLookups == 0
+
+        cleanup:
+        context.close()
+    }
+
     void 'defaults are formatted only when a source is supplied and nested misses retain the template'() {
         given:
         def error = new ObjectError('user', null, ['Sam'] as Object[], 'Invalid {0}')
@@ -86,5 +116,27 @@ class ValidationErrorEntriesSpec extends Specification {
         ValidationErrorEntries.toEntry(error, false, messages).message == 'Invalid Sam'
         ValidationErrorEntries.toEntry(unresolved, false, messages).message == 'Invalid {0}'
         ValidationErrorEntries.toEntry(new ObjectError('user', null), false, messages).message == null
+    }
+
+    private static class CodeFallbackMessageSource extends DelegatingMessageSource {
+
+        int codeLookups
+
+        @Override
+        String getMessage(String code, Object[] args, String defaultMessage, Locale locale) {
+            codeLookups++
+            'Fallback ' + code
+        }
+    }
+
+    private static class CodeFallbackApplicationContext extends StaticApplicationContext {
+
+        int codeLookups
+
+        @Override
+        String getMessage(String code, Object[] args, String defaultMessage, Locale locale) {
+            codeLookups++
+            'Fallback ' + code
+        }
     }
 }

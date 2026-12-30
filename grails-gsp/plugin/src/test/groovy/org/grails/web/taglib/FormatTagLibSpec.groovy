@@ -18,7 +18,10 @@
  */
 package org.grails.web.taglib
 
+import java.math.RoundingMode
+
 import org.springframework.context.MessageSource
+import org.springframework.context.support.StaticMessageSource
 
 import grails.testing.web.taglib.TagLibUnitTest
 import org.grails.plugins.web.DefaultGrailsTagDateHelper
@@ -30,7 +33,7 @@ class FormatTagLibSpec extends Specification implements TagLibUnitTest<FormatTag
 
     void 'currency formatting keeps locale and rounding local to the call and sees updated messages'() {
         given:
-        def messages = new org.springframework.context.support.StaticMessageSource()
+        def messages = new StaticMessageSource()
         def tags = new FormatTagLib(messageSource: messages)
         def amount = { Locale locale, String rounding ->
             tags.formatNumber(number: 12.345G, type: 'currency', currencyCode: 'EUR',
@@ -89,6 +92,33 @@ class FormatTagLibSpec extends Specification implements TagLibUnitTest<FormatTag
         0 * messages._
         translated == ''
         explicit == ''
+    }
+
+    void 'numbers are rounded by #roundingMode of type #roundingMode.class.simpleName'() {
+        given:
+        def tags = new FormatTagLib(messageSource: new StaticMessageSource())
+
+        expect:
+        tags.formatNumber(number: 2.5G, format: '0', locale: Locale.US, roundingMode: roundingMode) == expected
+
+        where:
+        roundingMode                        || expected
+        BigDecimal.ROUND_HALF_UP            || '3'
+        BigDecimal.ROUND_HALF_DOWN          || '2'
+        (short) BigDecimal.ROUND_HALF_UP    || '3'
+        (short) BigDecimal.ROUND_HALF_DOWN  || '2'
+        (byte) BigDecimal.ROUND_HALF_UP     || '3'
+        (byte) BigDecimal.ROUND_HALF_DOWN   || '2'
+        RoundingMode.HALF_UP                || '3'
+        RoundingMode.HALF_DOWN              || '2'
+        'HALF_UP'                           || '3'
+        "${'HALF'}_DOWN"                    || '2'
+    }
+
+    void 'a legacy rounding constant works in a page'() {
+        expect:
+        applyTemplate('<g:formatNumber number="${number}" format="0" locale="en_US" roundingMode="${mode}"/>',
+                [number: 1.5G, mode: BigDecimal.ROUND_HALF_UP]) == '2'
     }
 
     void testFormatCurrency() {

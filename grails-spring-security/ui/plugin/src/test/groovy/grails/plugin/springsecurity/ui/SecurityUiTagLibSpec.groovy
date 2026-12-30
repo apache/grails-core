@@ -27,9 +27,14 @@ import grails.testing.web.taglib.TagLibUnitTest
 import org.grails.plugins.web.DefaultGrailsTagDateHelper
 import org.grails.plugins.web.taglib.FormatTagLib
 import org.grails.plugins.web.taglib.GrailsLayoutTagLib
+import org.grails.taglib.GrailsTagException
 import spock.lang.Specification
 
 class SecurityUiTagLibSpec extends Specification implements TagLibUnitTest<SecurityUiTagLib> {
+
+    private static final Map ANSWER_1 = [prop: 'answer1', labelDomain: 'question1']
+    private static final Map ANSWER_2 = [prop: 'answer2', labelMessage: 'question2', domain: 'profile']
+    private static final Map REX = [valueTxt: 'Rex', errorMsg: 'Wrong']
 
     void 'submitButton encodes the element id, text and passed-through attributes'() {
         when: 'markup-sensitive values reach the tag, as a careless caller could pass them'
@@ -272,6 +277,226 @@ class SecurityUiTagLibSpec extends Specification implements TagLibUnitTest<Secur
         output.contains('spring.security.ui.info.roles.header.name')
         output.contains('<td>A</td>')
         output.indexOf('<td>B</td>') > output.indexOf('<td>A</td>')
+    }
+
+    void 'a subclass writes the attributes left after consuming its own'() {
+        given:
+        mockSubclass(ExtendedSecurityUiTagLib)
+
+        expect:
+        applyTemplate('<ext:panel title="T" useToken="true" type="save" beanName="user" class="wide" data-extra="${extra}" data-none="${none}"/>',
+                [user: [id: 1], extra: 'a"b', none: null]) ==
+                'T|true|save|[id:1]|class="wide" | data-extra="a&quot;b"  data-none="null" '
+    }
+
+    void 'a subclass is told about a missing required attribute'() {
+        given:
+        mockSubclass(ExtendedSecurityUiTagLib)
+
+        when:
+        applyTemplate('<ext:panel type="save"/>')
+
+        then:
+        def e = thrown(GrailsTagException)
+        e.message.contains('Tag [s2ui:panel] is missing required attribute [title]')
+    }
+
+    void 'a subclass writes scripts and attributes to a writer of its own'() {
+        given:
+        mockTagLib(TestAssetTagLib)
+        mockSubclass(ExtendedSecurityUiTagLib)
+
+        expect:
+        applyTemplate('<ext:buffered data-extra="a&b"/>') ==
+                "[\ndocument.addEventListener('DOMContentLoaded', function() {\ninit();\n});\n data-extra=\"a&amp;b\" ]"
+    }
+
+    void 'the inherited tags use the methods a subclass overrides'() {
+        given:
+        def command = new ForgotPasswordCommand(username: 'anna')
+        mockTagLib(TestAssetTagLib)
+        mockSubclass(OverridingSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(command, 'custom.username') >> command.username
+        }
+
+        when:
+        String output = applyTemplate('<custom:form type="save" beanName="user" class="wide" focus="username">' +
+                '<custom:textFieldRow name="username"/></custom:form>' +
+                '<custom:linkButton elementId="link" text="Go" controller="user" data-extra="1"/>', [user: command])
+
+        then:
+        output.contains('<form action="/test/customSave" class="custom wide" method="post" name="customSaveForm"')
+        output.contains('name="custom.username" value="anna"')
+        output.contains("<script>\t\$('#username').focus();</script>")
+        output.contains('id="custom.link" class="btn btn-outline-secondary" [data-extra]>Go</a>')
+    }
+
+    void 'field rows accept errors that are not Spring errors'() {
+        given:
+        def bean = new StubBean(errors: new StubErrors(fields: ['username']))
+        tagLib.uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(bean, _) >> 'value'
+        }
+
+        when:
+        String output = applyTemplate('<s2ui:form type="save" beanName="user">' +
+                '<s2ui:textFieldRow name="username"/><s2ui:textFieldRow name="email"/></s2ui:form>', [user: bean])
+
+        then:
+        output.contains('name="username" value="value" class="form-control is-invalid"')
+        output.contains('name="email" value="value" class="form-control"')
+    }
+
+    void 'a bean without errors has valid fields'() {
+        given:
+        def bean = new StubBean()
+        tagLib.uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(bean, _) >> 'value'
+        }
+
+        expect:
+        applyTemplate('<s2ui:form type="save" beanName="user"><s2ui:textFieldRow name="username"/></s2ui:form>', [user: bean])
+                .contains('name="username" value="value" class="form-control"')
+    }
+
+    void 'tabs accept #type'() {
+        when:
+        String output = applyTemplate('<s2ui:tabs elementId="tabs" data="${tabs}"/>', [tabs: tabs])
+
+        then:
+        output.contains('id="tab-one-tab" data-bs-toggle="tab" data-bs-target="#tab-one" type="button" role="tab" ' +
+                'aria-controls="tab-one" aria-selected="true">First</button>')
+        output.contains('id="tab-two-tab" data-bs-toggle="tab" data-bs-target="#tab-two" type="button" role="tab" ' +
+                'aria-controls="tab-two" aria-selected="false">Second</button>')
+
+        where:
+        type                | tabs
+        'a set of maps'     | [[name: 'one', message: 'First'], [name: 'two', message: 'Second']] as LinkedHashSet
+        'a set of objects'  | [new TabInfo(name: 'one', message: 'First'), new TabInfo(name: 'two', message: 'Second')] as LinkedHashSet
+        'a list of objects' | [new TabInfo(name: 'one', message: 'First'), new TabInfo(name: 'two', message: 'Second')]
+        'an array'          | [new TabInfo(name: 'one', message: 'First'), new TabInfo(name: 'two', message: 'Second')] as TabInfo[]
+    }
+
+    void 'validation fields accept #type'() {
+        given:
+        tagLib.uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(_ as StubProfile, 'question1') >> 'First pet?'
+        }
+        grailsApplication.addToLoaded(StubProfile)
+
+        when:
+        String output = applyTemplate('<s2ui:form type="save" beanName="user"><s2ui:cmdValidationFields myfields="${fields}" ' +
+                'validations="${validations}" user="anna" validationUserLookUpProperty="user" domainClassName="${domain}"/></s2ui:form>',
+                [user: new StubBean(), fields: fields, validations: validations, domain: StubProfile.name])
+
+        then:
+        output.contains('>First pet?</label>')
+        output.contains('name="answer1" value="Rex" size="25" class="form-control is-invalid"')
+        output.contains("<div class='invalid-feedback d-block'>Wrong</div>")
+        output.contains('name="answer2" value="" size="25" class="form-control"')
+
+        where:
+        type      | fields                                             | validations
+        'maps'    | [ANSWER_1, ANSWER_2]                               | [REX]
+        'sets'    | [ANSWER_1, ANSWER_2] as LinkedHashSet              | [REX] as LinkedHashSet
+        'objects' | [new FieldInfo(ANSWER_1), new FieldInfo(ANSWER_2)] | [new ValidationInfo(REX)]
+    }
+
+    /** Registers the library under test first, as mocking it again would fail once a subclass has added its namespace. */
+    private <T> T mockSubclass(Class<T> type) {
+        assert tagLib
+        mockTagLib(type)
+    }
+}
+
+class StubBean {
+    Long id
+    Object errors
+}
+
+class StubErrors {
+    List<String> fields = []
+
+    boolean hasErrors() { fields }
+
+    boolean hasFieldErrors(String field) { field in fields }
+
+    List getFieldErrors(String field) { [] }
+}
+
+class StubProfile {
+    static StubProfile findWhere(Map query) {
+        query == [user: 'anna'] ? new StubProfile() : null
+    }
+}
+
+class TabInfo {
+    String name
+    String message
+}
+
+class FieldInfo {
+    String prop
+    String labelDomain
+    String labelMessage
+    String domain
+}
+
+class ValidationInfo {
+    String valueTxt
+    String errorMsg
+}
+
+/** Calls the inherited methods from tags of its own, as a tag library of an application does. */
+@TagLib
+class ExtendedSecurityUiTagLib extends SecurityUiTagLib {
+
+    static namespace = 'ext'
+
+    def panel = { attrs ->
+        attrs = [:] + attrs
+        out << getRequiredAttribute(attrs, 'title', 'panel') << '|' << extractFormUseToken(attrs) << '|'
+        out << extractFormType(attrs) << '|' << extractFormBean(attrs) << '|' << extractFormCssClass(attrs) << '|'
+        writeRemainingAttributes(out, attrs)
+    }
+
+    def buffered = { attrs ->
+        def writer = new StringWriter()
+        writeDocumentReady(writer, 'init();')
+        writeRemainingAttributes(writer, attrs)
+        out << '[' << writer.toString() << ']'
+    }
+}
+
+/** Overrides the inherited methods with their untyped parameters. */
+@TagLib
+class OverridingSecurityUiTagLib extends SecurityUiTagLib {
+
+    static namespace = 'custom'
+
+    @Override
+    protected getRequiredAttribute(attrs, String name, String tagName) {
+        'custom.' + super.getRequiredAttribute(attrs, name, tagName)
+    }
+
+    @Override
+    protected String extractFormType(Map attrs) {
+        'custom' + super.extractFormType(attrs).capitalize()
+    }
+
+    @Override
+    protected String extractFormCssClass(Map attrs) {
+        ' class="custom ' + attrs.remove('class') + '"'
+    }
+
+    @Override
+    protected void writeDocumentReady(writer, javascript) {
+        writer << '<script>' << javascript << '</script>'
+    }
+
+    @Override
+    protected void writeRemainingAttributes(writer, attrs) {
+        writer << (attrs.keySet() - 'controller')
     }
 }
 

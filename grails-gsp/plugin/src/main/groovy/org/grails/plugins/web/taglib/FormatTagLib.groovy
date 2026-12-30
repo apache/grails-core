@@ -302,7 +302,11 @@ class FormatTagLib implements TagLibrary {
         }
         if (attrs.roundingMode != null) {
             def roundingMode = attrs.roundingMode
-            if (!(roundingMode instanceof RoundingMode)) {
+            if (roundingMode instanceof Integer || roundingMode instanceof Short || roundingMode instanceof Byte) {
+                // the legacy BigDecimal.ROUND_* constants
+                roundingMode = RoundingMode.valueOf(((Number) roundingMode).intValue())
+            }
+            else if (!(roundingMode instanceof RoundingMode)) {
                 roundingMode = RoundingMode.valueOf(roundingMode.toString())
             }
             decimalFormat.roundingMode = (RoundingMode) roundingMode
