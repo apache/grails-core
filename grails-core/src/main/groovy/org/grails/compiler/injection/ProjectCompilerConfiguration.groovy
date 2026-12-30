@@ -18,6 +18,8 @@
  */
 package org.grails.compiler.injection
 
+import java.util.regex.Pattern
+
 import groovy.transform.CompileStatic
 import org.codehaus.groovy.control.CompilerConfiguration
 
@@ -44,20 +46,45 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     /**
      * @param configuration the configuration to compile with
      * @param projectDirectory the directory of the project the changed class belongs to
+     * @param classesDirectory optional compiled-classes directory of the project (for example an exploded
+     * plugin whose {@code layout.buildDirectory} differs from the application's)
      * @return a copy of the configuration with the opt-ins of the project, or the configuration itself where the
      * project has none recorded, as one built with an earlier version of Grails
      */
-    static CompilerConfiguration forProject(CompilerConfiguration configuration, File projectDirectory) {
-        Properties options = recordedOptions(projectDirectory)
+    static CompilerConfiguration forProject(CompilerConfiguration configuration, File projectDirectory,
+                                            File classesDirectory = null) {
+        Properties options = recordedOptions(projectDirectory, classesDirectory, configuration?.targetDirectory)
         options == null ? configuration : new ProjectCompilerConfiguration(configuration, options)
     }
 
     /**
      * @param projectDirectory the directory of a candidate project
+     * @param classesDirectory optional compiled-classes directory of the project
      * @return {@code true} if the project has recorded its {@code compileStatic} options
      */
-    static boolean hasRecordedOptions(File projectDirectory) {
-        recordedOptions(projectDirectory) != null
+    static boolean hasRecordedOptions(File projectDirectory, File classesDirectory = null) {
+        recordedOptions(projectDirectory, classesDirectory) != null
+    }
+
+    /**
+     * Returns the build directory holding a project's {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE}
+     * when explicitly supplied via {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES}, or {@code null}.
+     */
+    static File findConfiguredBuildDirectory(File projectDirectory) {
+        String configuredFiles = System.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)
+        if (!configuredFiles) {
+            return null
+        }
+        for (String path in configuredFiles.split(Pattern.quote(File.pathSeparator))) {
+            if (!path) {
+                continue
+            }
+            File file = new File(path)
+            if (loadIfOwned(file, projectDirectory) != null) {
+                return file.parentFile
+            }
+        }
+        null
     }
 
     /**
@@ -75,7 +102,25 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
         Boolean.getBoolean(property)
     }
 
-    private static Properties recordedOptions(File projectDirectory) {
+    private static Properties recordedOptions(File projectDirectory, File... hintDirectories) {
+        String configuredFiles = System.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)
+        if (configuredFiles) {
+            for (String path in configuredFiles.split(Pattern.quote(File.pathSeparator))) {
+                if (!path) {
+                    continue
+                }
+                Properties options = loadIfOwned(new File(path), projectDirectory)
+                if (options != null) {
+                    return options
+                }
+            }
+        }
+        for (File hintDir in hintDirectories) {
+            Properties options = findInAncestors(hintDir, projectDirectory)
+            if (options != null) {
+                return options
+            }
+        }
         // The build directory of the application, relative to its project, is commonly that of its plugins as well
         for (String path in [System.getProperty(BuildSettings.PROJECT_TARGET_DIR), 'build']) {
             if (!path) {
@@ -85,17 +130,34 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
             if (!buildDirectory.absolute) {
                 buildDirectory = new File(projectDirectory, path)
             }
-            File file = new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE)
-            if (file.file) {
-                Properties options = new Properties()
-                file.withReader('UTF-8') { Reader reader -> options.load(reader) }
-                // A build directory outside the project can be found from another project too
-                String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
-                if (owner && new File(owner).canonicalFile == projectDirectory.canonicalFile) {
-                    return options
-                }
+            Properties options = loadIfOwned(new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE), projectDirectory)
+            if (options != null) {
+                return options
             }
         }
         null
+    }
+
+    private static Properties findInAncestors(File startDir, File projectDirectory) {
+        File dir = startDir
+        while (dir != null) {
+            Properties options = loadIfOwned(new File(dir, BuildSettings.COMPILE_STATIC_OPTIONS_FILE), projectDirectory)
+            if (options != null) {
+                return options
+            }
+            dir = dir.parentFile
+        }
+        null
+    }
+
+    private static Properties loadIfOwned(File file, File projectDirectory) {
+        if (!file.file) {
+            return null
+        }
+        Properties options = new Properties()
+        file.withReader('UTF-8') { Reader reader -> options.load(reader) }
+        // A build directory outside the project can be found from another project too
+        String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
+        owner && new File(owner).canonicalFile == projectDirectory.canonicalFile ? options : null
     }
 }

@@ -220,6 +220,16 @@ class BuildSettings {
     public static final String COMPILE_STATIC_OPTIONS_PROJECT = 'project.directory'
 
     /**
+     * System property listing the {@link #COMPILE_STATIC_OPTIONS_FILE} locations of the application and
+     * any Grails plugin projects in the build, separated by {@link File#pathSeparator}. Development
+     * reloading checks these paths before falling back to {@link #PROJECT_TARGET_DIR} and {@code build},
+     * so a plugin whose {@code layout.buildDirectory} differs from the application's is still found.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_FILES = 'grails.compile.static.options.files'
+
+    /**
      * A property name that, when set to {@code true}, compiles every GSP page statically.
      *
      * <p>Unlike the artefact opt-ins above this is not a name of its own: it is the configuration

@@ -19,8 +19,8 @@ tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
 }
 
 tasks.register('runsTheApplication', JavaExec) {
-    classpath = files()
-    mainClass = 'does.not.Matter'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'demo.InspectOptionsMain'
 }
 
 tasks.register('inspectCompileStatic') {
@@ -32,9 +32,13 @@ tasks.register('inspectCompileStatic') {
     def owners = [projectDir, project(':plugin').projectDir]
     def report = providers.provider {
         def published = { providers -> providers.collectMany { it.asArguments().toList() }.findAll { it.contains('.artefacts.') }.sort() }
+        def allAppArgs = tasks.named('runsTheApplication', JavaExec).get().allJvmArgs
+        String optionsPrefix = '-Dgrails.compile.static.options.files='
+        String optionsArg = allAppArgs.findAll { it.startsWith(optionsPrefix) }.with { it ? it.last().substring(optionsPrefix.length()) : '' }
         [
                 "COMPILER=${published(tasks.named('compileGroovy').get().groovyOptions.forkOptions.jvmArgumentProviders)}",
-                "RUNNING_APPLICATION=${published(tasks.named('runsTheApplication', JavaExec).get().jvmArgumentProviders)}"
+                "RUNNING_APPLICATION=${published(tasks.named('runsTheApplication', JavaExec).get().jvmArgumentProviders)}",
+                "OPTIONS_FILES=${optionsArg}"
         ]*.toString()
     }
     doLast {

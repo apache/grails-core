@@ -1105,6 +1105,10 @@ ${importStatements}
             // path relative to the project, not its name, so that two instances of one checkout have one each
             task.jvmArgumentProviders.add(new GrailsProjectOutputDirProvider(BuildSettings.PROJECT_TARGET_DIR,
                     project.projectDir, project.layout.buildDirectory, task.systemProperties))
+            // Where each Grails project in the build records its compileStatic options, so development reloading
+            // finds an exploded plugin's options even when its layout.buildDirectory differs from the application's
+            task.jvmArgumentProviders.add(new GrailsCompileStaticOptionsFilesProvider(
+                    project.providers.provider { collectCompileStaticOptionsFiles(project) }, task.systemProperties))
             // query-tail capture settings given as Gradle properties reach every forked application and test
             // JVM under their own names: ./gradlew bootRun -Pgrails.gorm.queryTail.enabled
             task.jvmArgumentProviders.add(new GrailsPropertyArgumentProvider(
@@ -1172,6 +1176,24 @@ ${importStatements}
     private static Provider<Directory> mainResourcesDir(Project project) {
         project.layout.dir(project.extensions.getByType(SourceSetContainer).named(SourceSet.MAIN_SOURCE_SET_NAME)
                 .map { SourceSet main -> main.output.resourcesDir })
+    }
+
+    /**
+     * Collects the {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE} locations of this project and every
+     * other Grails project in the build once all projects have been evaluated, reflecting any custom
+     * {@code layout.buildDirectory} each project configures.
+     */
+    private static List<String> collectCompileStaticOptionsFiles(Project project) {
+        Set<String> paths = new LinkedHashSet<>()
+        if (project.extensions.findByType(GrailsExtension) != null) {
+            paths.add(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).get().asFile.absolutePath)
+        }
+        for (Project subproject : project.rootProject.allprojects) {
+            if (subproject != project && subproject.extensions.findByType(GrailsExtension) != null) {
+                paths.add(subproject.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).get().asFile.absolutePath)
+            }
+        }
+        new ArrayList<>(paths)
     }
 
     /**

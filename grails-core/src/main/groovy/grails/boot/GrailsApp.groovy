@@ -83,6 +83,7 @@ class GrailsApp extends SpringApplication {
     private static DirectoryWatcher directoryWatcher
 
     private final Set<Path> watchedProjectDirectories = ConcurrentHashMap.newKeySet()
+    private final Map<Path, File> watchedProjectClassesDirectories = new ConcurrentHashMap<>()
     private final ThreadLocal<Path> activeReloadLocation = new ThreadLocal<>()
 
     boolean enableBeanCreationProfiler = false
@@ -291,17 +292,22 @@ class GrailsApp extends SpringApplication {
             File baseDir = new File(location).canonicalFile
             String baseDirPath = baseDir.canonicalPath
             List<File> watchBaseDirectories = [baseDir]
+            watchedProjectDirectories.clear()
+            watchedProjectClassesDirectories.clear()
             for (GrailsPlugin plugin in pluginManager.allPlugins) {
                 if (plugin instanceof BinaryGrailsPlugin) {
                     BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) plugin
                     def pluginDirectory = binaryGrailsPlugin.projectDirectory
                     if (pluginDirectory != null) {
                         watchBaseDirectories << pluginDirectory
+                        File pluginClassesDirectory = binaryGrailsPlugin.classesDirectory
+                        if (pluginClassesDirectory != null) {
+                            watchedProjectClassesDirectories.put(normalizePath(pluginDirectory), pluginClassesDirectory)
+                        }
                     }
                 }
             }
 
-            watchedProjectDirectories.clear()
             for (dir in watchBaseDirectories) {
                 registerWatchedProjectDirectory(dir)
                 configureDirectoryWatcher(directoryWatcher, dir.absolutePath)
@@ -420,8 +426,7 @@ class GrailsApp extends SpringApplication {
         }
         try {
             File appDir = findProjectDirectory(changedFile)
-            def baseFileLocation = appDir?.absolutePath ?: location
-            compilerConfig.setTargetDirectory(new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH))
+            compilerConfig.setTargetDirectory(resolveClassesDirectory(appDir, location))
             println("File $changedFile changed, recompiling...")
             if (changedFile.name.endsWith('.java')) {
                 if (JavaCompiler.isAvailable()) {
@@ -445,6 +450,30 @@ class GrailsApp extends SpringApplication {
         if (projectDirectory != null) {
             watchedProjectDirectories.add(normalizePath(projectDirectory))
         }
+    }
+
+    private File resolveClassesDirectory(File projectDirectory, String location) {
+        if (projectDirectory != null) {
+            File watchedClasses = watchedProjectClassesDirectories.get(normalizePath(projectDirectory))
+            if (watchedClasses != null) {
+                return watchedClasses
+            }
+            File configuredBuildDir = ProjectCompilerConfiguration.findConfiguredBuildDirectory(projectDirectory)
+            if (configuredBuildDir != null) {
+                File defaultBuildDir = resolveProjectBuildDirectory(projectDirectory)
+                if (configuredBuildDir.canonicalFile != defaultBuildDir.canonicalFile) {
+                    return new File(configuredBuildDir, 'classes/groovy/main')
+                }
+            }
+        }
+        String baseFileLocation = projectDirectory?.absolutePath ?: location
+        new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH)
+    }
+
+    private static File resolveProjectBuildDirectory(File projectDirectory) {
+        String targetDir = System.getProperty(BuildSettings.PROJECT_TARGET_DIR) ?: 'build'
+        File dir = new File(targetDir)
+        dir.absolute ? dir : new File(projectDirectory, targetDir)
     }
 
     /**
@@ -561,8 +590,12 @@ class GrailsApp extends SpringApplication {
         }
         // only one change, just to a simple recompile and propagate the change
         File projectDirectory = findProjectDirectory(changedFile)
-        def unit = new CompilationUnit(projectDirectory == null ? compilerConfig :
-                ProjectCompilerConfiguration.forProject(compilerConfig, projectDirectory))
+        CompilerConfiguration effectiveConfig = compilerConfig
+        if (projectDirectory != null) {
+            File classesDirectory = watchedProjectClassesDirectories.get(normalizePath(projectDirectory))
+            effectiveConfig = ProjectCompilerConfiguration.forProject(compilerConfig, projectDirectory, classesDirectory)
+        }
+        def unit = new CompilationUnit(effectiveConfig)
         unit.addSource(changedFile)
         unit.compile()
     }

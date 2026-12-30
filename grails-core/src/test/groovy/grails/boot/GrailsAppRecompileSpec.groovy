@@ -27,10 +27,12 @@ import spock.lang.Specification
 import spock.lang.TempDir
 import spock.util.environment.RestoreSystemProperties
 
+import grails.core.DefaultGrailsApplication
 import grails.util.BuildSettings
 import org.grails.compiler.injection.CompileStaticArtefactInjector
 import org.grails.compiler.injection.TraitInjectionUtils
 import org.grails.io.watch.DirectoryWatcher
+import org.grails.plugins.BinaryGrailsPlugin
 
 /**
  * Verifies how {@link GrailsApp} locates the owning project directory when recompiling changed
@@ -51,6 +53,7 @@ class GrailsAppRecompileSpec extends Specification {
         TraitInjectionUtils.@traitInjectors = []
         System.clearProperty(CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY)
         System.clearProperty(BuildSettings.PROJECT_TARGET_DIR)
+        System.clearProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)
     }
 
     void cleanup() {
@@ -500,6 +503,122 @@ class GrailsAppRecompileSpec extends Specification {
         'false'  | null        | false
         'true'   | null        | true
         'true'   | 'false'     | true
+    }
+
+    void 'reload finds options of a plugin with a moved build directory via COMPILE_STATIC_OPTIONS_FILES while the app uses build'() {
+        given: 'an app using build/ with services = false and a plugin using output/ with services = true'
+        System.setProperty(BuildSettings.PROJECT_TARGET_DIR, 'build')
+        Path appProject = Files.createDirectories(tempDir.resolve('app'))
+        Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
+        recordServicesOptIn(appProject.resolve('build'), appProject, 'false')
+        recordServicesOptIn(pluginProject.resolve('output'), pluginProject, 'true')
+        System.setProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES, [
+                appProject.resolve('build').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString(),
+                pluginProject.resolve('output').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString()
+        ].join(File.pathSeparator))
+
+        Path appBroken = writeSource(appProject.resolve('grails-app/services/demo/AppService.groovy'), '''
+            package demo
+
+            class AppService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        Path pluginValid = writeSource(pluginProject.resolve('grails-app/services/demo/ValidPluginService.groovy'), '''
+            package demo
+
+            class ValidPluginService {
+                String greet() {
+                    'ok'
+                }
+            }
+        ''')
+        Path pluginBroken = writeSource(pluginProject.resolve('grails-app/services/demo/PluginService.groovy'), '''
+            package demo
+
+            class PluginService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        CompilerConfiguration validPluginConfig = new CompilerConfiguration()
+
+        when: 'the app service is reloaded'
+        new GrailsApp(Object).recompile(appBroken.toFile(), new CompilerConfiguration(), appProject.toString())
+
+        then: 'app services = false allows it to compile dynamically'
+        noExceptionThrown()
+
+        when: 'a valid plugin service is reloaded'
+        new GrailsApp(Object).recompile(pluginValid.toFile(), validPluginConfig, appProject.toString())
+
+        then: 'compiled classes go to plugin/output/classes/groovy/main and plugin/build is not created'
+        validPluginConfig.targetDirectory.canonicalFile == pluginProject.resolve('output/classes/groovy/main').toFile().canonicalFile
+        Files.isRegularFile(pluginProject.resolve('output/classes/groovy/main/demo/ValidPluginService.class'))
+        !Files.exists(pluginProject.resolve('build'))
+
+        when: 'the broken plugin service is reloaded while plugin/build does not exist'
+        new GrailsApp(Object).recompile(pluginBroken.toFile(), new CompilerConfiguration(), appProject.toString())
+
+        then: 'plugin/output/grails-compile-static.properties is found and rejects the type error'
+        !Files.exists(pluginProject.resolve('build'))
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+    }
+
+    void 'reload discovers a moved plugin build directory from targetDirectory and BinaryGrailsPlugin exposes classesDirectory'() {
+        given: 'a plugin whose classes and options live under plugin/output/ with no COMPILE_STATIC_OPTIONS_FILES property'
+        Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
+        Files.createDirectories(pluginProject.resolve('grails-app'))
+        Path pluginClasses = Files.createDirectories(pluginProject.resolve('output/classes/groovy/main'))
+        recordServicesOptIn(pluginProject.resolve('output'), pluginProject, 'true')
+
+        Path pluginDescriptorSource = writeSource(pluginProject.resolve('src/main/groovy/demo/MovedOutputGrailsPlugin.groovy'), '''
+            package demo
+
+            class MovedOutputGrailsPlugin {
+                def version = '1.0'
+            }
+        ''')
+        CompilerConfiguration descriptorConfig = new CompilerConfiguration()
+        descriptorConfig.targetDirectory = pluginClasses.toFile()
+        new GrailsApp(Object).compileGroovyFile(descriptorConfig, pluginDescriptorSource.toFile())
+
+        URLClassLoader pluginLoader = new URLClassLoader([pluginClasses.toUri().toURL()] as URL[], getClass().classLoader)
+        Class<?> pluginClass = pluginLoader.loadClass('demo.MovedOutputGrailsPlugin')
+        BinaryGrailsPlugin binaryPlugin = new BinaryGrailsPlugin(pluginClass, null, new DefaultGrailsApplication())
+
+        Path pluginBroken = writeSource(pluginProject.resolve('grails-app/services/demo/MovedPluginService.groovy'), '''
+            package demo
+
+            class MovedPluginService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        CompilerConfiguration reloadConfig = new CompilerConfiguration()
+        reloadConfig.targetDirectory = pluginClasses.toFile()
+
+        expect: 'BinaryGrailsPlugin reports both the plugin project root and its moved exploded classes directory'
+        binaryPlugin.projectDirectory.canonicalFile == pluginProject.toFile().canonicalFile
+        binaryPlugin.classesDirectory.canonicalFile == pluginClasses.toFile().canonicalFile
+
+        when: 'a broken service is compiled targeting the moved plugin classes directory'
+        new GrailsApp(Object).compileGroovyFile(reloadConfig, pluginBroken.toFile())
+
+        then: 'plugin/output/grails-compile-static.properties is found via the classes directory ancestor'
+        MultipleCompilationErrorsException e = thrown()
+        e.message.contains('noSuchMethodHere')
+
+        cleanup:
+        pluginLoader?.close()
     }
 
     private static Path writeSource(Path path, String source) {

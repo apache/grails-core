@@ -50,6 +50,8 @@ class InterceptorCompileStaticSpec extends Specification {
     void setup() {
         System.clearProperty(INTERCEPTORS_PROPERTY)
         System.clearProperty(CONTROLLERS_PROPERTY)
+        System.clearProperty(BuildSettings.PROJECT_TARGET_DIR)
+        System.clearProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)
     }
 
     void 'an interceptor with a type error does not compile when the opt-in is enabled'() {
@@ -126,6 +128,36 @@ class InterceptorCompileStaticSpec extends Specification {
         expect:
         reloadFails(applicationProject)
         !reloadFails(pluginProject)
+    }
+
+    void 'a plugin with its own moved build directory (output) is reloaded with its recorded opt-in while the application uses build'() {
+        given: 'the application uses build/ (interceptors = false) and the plugin uses output/ (interceptors = true)'
+        System.setProperty(BuildSettings.PROJECT_TARGET_DIR, 'build')
+        Path applicationProject = Files.createDirectories(tempDir.resolve('application'))
+        Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
+        record(applicationProject.resolve('build'), applicationProject, 'false')
+        record(pluginProject.resolve('output'), pluginProject, 'true')
+        System.setProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES, [
+                applicationProject.resolve('build').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString(),
+                pluginProject.resolve('output').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE).toAbsolutePath().toString()
+        ].join(File.pathSeparator))
+
+        expect: 'reloading finds plugin/output/grails-compile-static.properties even when plugin/build does not exist'
+        !Files.exists(pluginProject.resolve('build'))
+        !reloadFails(applicationProject)
+        reloadFails(pluginProject)
+    }
+
+    void 'a plugin with a moved build directory also resolves its options from a targetDirectory inside that build directory'() {
+        given: 'no COMPILE_STATIC_OPTIONS_FILES property, only a targetDirectory under plugin/output/classes/groovy/main'
+        System.setProperty(BuildSettings.PROJECT_TARGET_DIR, 'build')
+        Path pluginProject = Files.createDirectories(tempDir.resolve('plugin'))
+        record(pluginProject.resolve('output'), pluginProject, 'true')
+        Path pluginClassesDir = Files.createDirectories(pluginProject.resolve('output/classes/groovy/main'))
+
+        expect:
+        !Files.exists(pluginProject.resolve('build'))
+        reloadFails(pluginProject, 'MovedOutputInterceptor', pluginClassesDir)
     }
 
     void 'an interceptor in a project under #parentPath is reloaded with its own recorded opt-in (outer #outerRecorded)'() {
@@ -284,11 +316,11 @@ class InterceptorCompileStaticSpec extends Specification {
     }
 
     /** Whether development reloading refuses a changed interceptor that has a type error. */
-    private static boolean reloadFails(Path project, String className = 'ReloadedInterceptor') {
+    private static boolean reloadFails(Path project, String className = 'ReloadedInterceptor', Path targetDirectory = null) {
         Path source = Files.createDirectories(project.resolve('grails-app/controllers/demo')).resolve("${className}.groovy")
         Files.writeString(source, brokenInterceptor(className))
         CompilerConfiguration configuration = new CompilerConfiguration()
-        configuration.targetDirectory = Files.createDirectories(project.resolve('out')).toFile()
+        configuration.targetDirectory = (targetDirectory ?: Files.createDirectories(project.resolve('out'))).toFile()
         try {
             new GrailsApp(Object).compileGroovyFile(configuration, source.toFile())
         }
