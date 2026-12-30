@@ -561,7 +561,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     private static boolean reportBeanBuilderStatements(List<Statement> statements, ClassNode classNode, SourceUnit source) {
         boolean reported = false
         for (Statement statement : statements) {
-            MethodCallExpression definition = beanBuilderDefinition(statement)
+            MethodCallExpression definition = beanBuilderDefinition(statement, classNode)
             if (definition != null) {
                 GrailsASTUtils.error(source, statement, beanBuilderMessage(definition, classNode, source), false)
                 reported = true
@@ -572,18 +572,20 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     /**
      * The call a statement makes when it can only be a bean builder definition: an unqualified call,
-     * not one of the DSL's own, whose first positional argument is a class literal -
-     * {@code name(Type, args...)} - or whose closure looks up another bean with {@code ref(...)}.
+     * not one of the DSL's own and not an existing method on the enclosing class hierarchy, whose
+     * first positional argument is a class literal - {@code name(Type, args...)} - or whose closure
+     * looks up another bean with {@code ref(...)}.
      *
      * @return the call, or {@code null} when the statement is anything else
      */
-    private static @Nullable MethodCallExpression beanBuilderDefinition(Statement statement) {
+    private static @Nullable MethodCallExpression beanBuilderDefinition(Statement statement, ClassNode classNode) {
         if (!(statement instanceof ExpressionStatement) ||
                 !(((ExpressionStatement) statement).expression instanceof MethodCallExpression)) {
             return null
         }
         MethodCallExpression call = (MethodCallExpression) ((ExpressionStatement) statement).expression
-        if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS) {
+        if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS ||
+                hasEnclosingMethod(classNode, call.methodAsString)) {
             return null
         }
         List<Expression> arguments = positionalArguments(call)
@@ -592,6 +594,25 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         }
         Expression last = arguments ? arguments[-1] : null
         last instanceof ClosureExpression && looksUpBean((ClosureExpression) last) ? call : null
+    }
+
+    private static boolean hasEnclosingMethod(ClassNode classNode, String methodName) {
+        hasMethodInHierarchy(classNode, methodName, new HashSet<ClassNode>())
+    }
+
+    private static boolean hasMethodInHierarchy(@Nullable ClassNode type, String methodName, Set<ClassNode> visited) {
+        if (type == null || !visited.add(type)) {
+            return false
+        }
+        if (!type.getMethods(methodName).isEmpty()) {
+            return true
+        }
+        for (ClassNode iface : type.interfaces) {
+            if (hasMethodInHierarchy(iface, methodName, visited)) {
+                return true
+            }
+        }
+        hasMethodInHierarchy(type.superClass, methodName, visited)
     }
 
     /** The leading named-argument map Groovy gathers for named properties, or {@code null} when absent/empty. */

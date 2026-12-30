@@ -1108,14 +1108,19 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
     }
 
     void "a unit test's unrelated beans closure that calls methods is left alone (#body)"() {
-        given: "calls that are not shaped like a bean builder definition"
+        given: "calls that are not shaped like a bean builder definition, or that target an existing method"
             def spec = new File(tempDir, 'src/test/groovy/UnrelatedCallsSpec.groovy')
             spec.parentFile.mkdirs()
             spec.text = """
-                class UnrelatedCallsSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                abstract class BaseHelperSpec extends spock.lang.Specification {
+                    Object inheritedLookup(Class<?> type) { null }
+                }
+
+                class UnrelatedCallsSpec extends BaseHelperSpec implements org.grails.testing.GrailsUnitTest {
                     def beans = { ${body} }
                     void register(Object... values) { }
                     void configure(Closure body) { }
+                    Object lookup(Class<?> type) { null }
                 }
             """
 
@@ -1131,6 +1136,9 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             body << [
                     "register('greeting', 3600)",
                     "configure { 'no reference to another bean' }",
+                    "lookup(String)",
+                    "inheritedLookup(String)",
+                    "Mock(Runnable)",
                     "String.valueOf(3600)",
                     "println 'not the DSL'"
             ]
