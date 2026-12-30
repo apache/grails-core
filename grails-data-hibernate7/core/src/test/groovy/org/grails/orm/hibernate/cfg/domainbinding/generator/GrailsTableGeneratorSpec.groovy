@@ -67,6 +67,8 @@ class GrailsTableGeneratorSpec extends HibernateGormDatastoreSpec {
         def props = new Properties()
 
         context.getProperty() >> property
+        def suppliedContext = hasSqlContext ? Stub(SqlStringGenerationContext) : null
+        context.getSqlStringGenerationContext() >> suppliedContext
         context.getDatabase() >> database
         mappedId.getProperties() >> props
         mappedId.getName() >> "myEntity"
@@ -80,6 +82,10 @@ class GrailsTableGeneratorSpec extends HibernateGormDatastoreSpec {
         generator.capturedProps.getProperty(TableGenerator.OPT_PARAM) == "pooled-lo"
         generator.capturedDatabase == database
         generator.capturedSqlContext != null
+        !hasSqlContext || generator.capturedSqlContext.is(suppliedContext)
+
+        where:
+        hasSqlContext << [true, false]
     }
 
     def "test constructor with null mappedId"() {

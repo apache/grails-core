@@ -5603,6 +5603,9 @@ database's native generator instead. Recognized GORM strategy names such as `aut
 Generator strategy names that differ only in case now select the named built-in strategy too. For example, `Assigned`
 now requires an assigned identifier, and `Sequence` uses its mapped sequence parameters. In Grails 8.0.0 through 8.0.2
 those spellings used native generation instead, which could change the generated ids and database objects.
+`Sequence`, `Hilo` and `Table` allocate ids using Hibernate's default schema and catalog unless the generator mapping
+specifies its own qualifier. For example, with `hibernate.default_schema=fleet`, `sequence_name: 'vehicle_seq'` uses
+`fleet.vehicle_seq`, even when the JDBC connection opens in another schema.
 
 Search domain mappings both for a class name in `id generator:` and for mixed-case built-in names. A custom class must
 implement Hibernate's `Generator` contract and have a no-argument constructor. Mapping `params` are supplied when the

@@ -206,6 +206,8 @@ class GrailsSequenceStyleGeneratorSpec extends HibernateGormDatastoreSpec {
         def structure = Mock(DatabaseStructure)
         staticMockStructure = structure
 
+        def suppliedContext = hasSqlContext ? Stub(SqlStringGenerationContext) : null
+        context.getSqlStringGenerationContext() >> suppliedContext
         context.getDatabase() >> database
         context.getServiceRegistry() >> binder.getMetadataBuildingContext().getBuildingOptions().getServiceRegistry()
 
@@ -215,9 +217,13 @@ class GrailsSequenceStyleGeneratorSpec extends HibernateGormDatastoreSpec {
         then:
         generator.capturedDatabase == database
         generator.capturedSqlContext != null
+        !hasSqlContext || generator.capturedSqlContext.is(suppliedContext)
 
         cleanup:
         staticMockStructure = null
+
+        where:
+        hasSqlContext << [true, false]
     }
 }
 

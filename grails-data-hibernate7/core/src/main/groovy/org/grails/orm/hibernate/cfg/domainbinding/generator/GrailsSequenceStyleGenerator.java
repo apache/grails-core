@@ -57,25 +57,17 @@ public class GrailsSequenceStyleGenerator extends SequenceStyleGenerator {
 
         this.configure(context, generatorProps);
 
-        if (jdbcEnvironment != null) {
+        if (jdbcEnvironment != null && getDatabaseStructure() != null) {
             var database = context.getDatabase();
-            if (getDatabaseStructure() != null) {
-                this.registerExportables(database);
+            this.registerExportables(database);
+            SqlStringGenerationContext sqlContext = context.getSqlStringGenerationContext();
+            if (sqlContext == null) {
+                var physicalName = database.getDefaultNamespace().getPhysicalName();
+                String catalog = physicalName.catalog() != null ? physicalName.catalog().getCanonicalName() : null;
+                String schema = physicalName.schema() != null ? physicalName.schema().getCanonicalName() : null;
+                sqlContext = SqlStringGenerationContextImpl.fromExplicit(jdbcEnvironment, database, catalog, schema);
             }
-
-            var physicalName = database.getDefaultNamespace().getPhysicalName();
-
-            String catalog =
-                    (physicalName.catalog() != null) ? physicalName.catalog().getCanonicalName() : null;
-
-            String schema =
-                    (physicalName.schema() != null) ? physicalName.schema().getCanonicalName() : null;
-
-            if (getDatabaseStructure() != null) {
-                SqlStringGenerationContext sqlContext =
-                        SqlStringGenerationContextImpl.fromExplicit(jdbcEnvironment, database, catalog, schema);
-                this.initialize(sqlContext);
-            }
+            this.initialize(sqlContext);
         }
     }
 
