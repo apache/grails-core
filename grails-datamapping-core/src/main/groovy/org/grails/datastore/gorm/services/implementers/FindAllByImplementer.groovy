@@ -42,8 +42,9 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.args
 import static org.codehaus.groovy.ast.tools.GeneralUtils.callX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.castX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
+import static org.codehaus.groovy.ast.tools.GeneralUtils.elvisX
+import static org.codehaus.groovy.ast.tools.GeneralUtils.plusX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.returnS
-import static org.codehaus.groovy.ast.tools.GeneralUtils.stmt
 import static org.codehaus.groovy.ast.tools.GeneralUtils.varX
 import static org.grails.datastore.mapping.reflect.AstUtils.error
 import static org.grails.datastore.mapping.reflect.AstUtils.findAnnotation
@@ -121,7 +122,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             // add a method that invokes list()
             String methodPrefix = getDynamicFinderPrefix()
             String finderCallName = "${methodPrefix}${matchSpec.queryExpression}"
-            ArgumentListExpression argList = buildArgs(parameters, abstractMethodNode, body)
+            ArgumentListExpression argList = buildArgs(parameters, abstractMethodNode, matchSpec.requiredArguments)
             Expression findCall = callX(findStaticApiForConnectionId(domainClassNode, newMethodNode), finderCallName, argList)
             if (isArray || ClassHelper.isNumberType(returnType)) {
                 // handle array cast
@@ -134,23 +135,17 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
 
     }
 
-    protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode abstractMethodNode, BlockStatement body) {
+    protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode abstractMethodNode, int requiredArguments) {
         ArgumentListExpression argList = args(parameters)
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
             def joinMap = mapX((joinAnn.getMember('value').text): constX('join'))
-            if (parameters.length > 0) {
-                if (parameters[-1].name == 'args' && parameters[-1].type == MAP_TYPE) {
-                    body.addStatement(
-                            stmt(callX(varX(parameters[-1]), 'put', args(constX('fetch'), joinMap)))
-                    )
-                }
-                else {
-                    argList.addExpression(mapX(fetch: joinMap))
-                }
+            def fetchOptions = mapX(fetch: joinMap)
+            if (parameters.length > requiredArguments && parameters[-1].type == MAP_TYPE) {
+                def options = elvisX(varX(parameters[-1]), mapX([:]))
+                argList.expressions.set(parameters.length - 1, plusX(options, fetchOptions))
             } else {
-
-                argList.addExpression(mapX(fetch: joinMap))
+                argList.addExpression(fetchOptions)
             }
         }
         argList

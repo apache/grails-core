@@ -399,6 +399,29 @@ class DataServiceSpec extends Specification {
         then:
         product.attributes.isInitialized()
     }
+
+    void 'joined dynamic finder preserves sorting and pagination from a parameter named options'() {
+        given:
+        ProductService productService = datastore.getService(ProductService)
+        new Product(name: 'Banana', type: 'Fruit').addToAttributes(name: 'curved').save(flush: true)
+        new Product(name: 'Apple', type: 'Fruit').addToAttributes(name: 'round').save(flush: true)
+        datastore.currentSession.clear()
+
+        when:
+        List<Product> products = productService.findAllByType('Fruit', [sort: 'name', max: 1].asImmutable())
+
+        then:
+        products*.name == ['Apple']
+        products.first().attributes.isInitialized()
+
+        when: 'the caller has no options'
+        datastore.currentSession.clear()
+        products = productService.findAllByType('Fruit', null)
+
+        then:
+        products.size() == 2
+        products.every { it.attributes.isInitialized() }
+    }
 }
 
 interface ProductInfo {
@@ -449,6 +472,9 @@ interface ProductService {
     List<ProductInfo> findProductInfos(String type)
 
     List<ProductInfo> findAllByTypeLike(String type)
+
+    @Join('attributes')
+    List<Product> findAllByType(String type, Map options)
 
     ProductInfo findProductInfo(String name, String type)
 
