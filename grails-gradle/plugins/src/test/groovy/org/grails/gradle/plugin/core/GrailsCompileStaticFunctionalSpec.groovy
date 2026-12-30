@@ -300,7 +300,7 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         observedFile.text == 'build:true,output:true'
     }
 
-    void 'options file discovery follows project dependencies transitively, ignores non-Grails libraries, and excludes unrelated plugins'() {
+    void 'options file discovery follows project dependencies through ordinary libraries, ignores non-Grails artifacts, and excludes unrelated plugins'() {
         given:
         File projectDir = setupTestResourceProject('compile-static-artefacts').projectDir
 
@@ -312,12 +312,6 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         new File(projectDir, 'build.gradle').append('''
             dependencies {
                 implementation project(':plain-lib')
-            }
-        '''.stripIndent())
-
-        new File(projectDir, 'plugin/build.gradle').append('''
-            dependencies {
-                api project(':nested-plugin')
             }
         '''.stripIndent())
 
@@ -345,6 +339,9 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         new File(plainLibDir, 'build.gradle').text = '''\
             plugins {
                 id 'java-library'
+            }
+            dependencies {
+                api project(':nested-plugin')
             }
         '''.stripIndent()
 
@@ -382,12 +379,12 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
             }
         '''.stripIndent()
 
-        when: 'the application runs twice (verifying both variant resolution and configuration cache reuse)'
+        when: 'the application runs twice (verifying transitive variant reselection behind plain-lib and configuration cache reuse)'
         BuildResult firstRun = executeTask(':runsTheApplication')
         BuildResult secondRun = executeTask(':runsTheApplication')
         List<File> published = optionsFilesFromOutput(firstRun.output).collect { it.canonicalFile }
 
-        then: 'app, direct plugin, and transitive nested plugin options are provided without plain-lib or unrelated-plugin'
+        then: 'app, direct plugin, and nested plugin behind plain-lib are provided without plain-lib jars or unrelated-plugin'
         published.contains(new File(projectDir, 'build/grails-compile-static.properties').canonicalFile)
         published.contains(new File(projectDir, 'plugin/output/grails-compile-static.properties').canonicalFile)
         published.contains(new File(projectDir, 'nested-plugin/nested-out/grails-compile-static.properties').canonicalFile)
@@ -397,6 +394,63 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
 
         and: 'the second invocation reuses the configuration cache'
         secondRun.output.contains('Configuration cache entry reused.')
+    }
+
+    void 'editing an explicit COMPILE_STATIC_OPTIONS_FILES override file invalidates incremental tasks'() {
+        given:
+        File projectDir = setupTestResourceProject('compile-static-artefacts').projectDir
+        File customOptions = new File(projectDir, 'custom/override-options.properties')
+        customOptions.parentFile.mkdirs()
+        customOptions.setText("""\
+            project.directory=${projectDir.absolutePath.replace(File.separator, '/')}
+            grails.compile.artefacts.interceptors.static=true
+        """.stripIndent(), 'UTF-8')
+
+        new File(projectDir, 'build.gradle').append("""
+            tasks.named('recordReloadOptions', JavaExec).configure {
+                systemProperty 'grails.compile.static.options.files', '${customOptions.absolutePath.replace('\\', '/')}'
+            }
+        """.stripIndent())
+
+        File mainClass = new File(projectDir, 'src/main/groovy/demo/InspectOptionsMain.groovy')
+        mainClass.parentFile.mkdirs()
+        mainClass.text = '''\
+            package demo
+
+            class InspectOptionsMain {
+                static void main(String[] args) {
+                    File f = new File(System.getProperty('grails.compile.static.options.files'))
+                    Properties p = new Properties()
+                    f.withReader('UTF-8') { p.load(it) }
+                    String summary = p.getProperty('grails.compile.artefacts.interceptors.static')
+                    File out = new File(args[0])
+                    out.parentFile.mkdirs()
+                    out.setText(summary, 'UTF-8')
+                }
+            }
+        '''.stripIndent()
+        File observedFile = new File(projectDir, 'build/observed-reload-options.txt')
+
+        when: 'the task runs twice with the same explicit override path and contents'
+        BuildResult firstRun = executeTask(':recordReloadOptions')
+        BuildResult repeatRun = executeTask(':recordReloadOptions')
+
+        then: 'the repeat run is UP-TO-DATE and reuses the configuration cache'
+        firstRun.task(':recordReloadOptions').outcome == TaskOutcome.SUCCESS
+        observedFile.text == 'true'
+        repeatRun.task(':recordReloadOptions').outcome == TaskOutcome.UP_TO_DATE
+        repeatRun.output.contains('Configuration cache entry reused.')
+
+        when: 'the override file content changes at the exact same path'
+        customOptions.setText("""\
+            project.directory=${projectDir.absolutePath.replace(File.separator, '/')}
+            grails.compile.artefacts.interceptors.static=false
+        """.stripIndent(), 'UTF-8')
+        BuildResult updatedRun = executeTask(':recordReloadOptions')
+
+        then: 'the task is invalidated and observes the updated option'
+        updatedRun.task(':recordReloadOptions').outcome == TaskOutcome.SUCCESS
+        observedFile.text == 'false'
     }
 
     private static Properties loadProperties(File file) {

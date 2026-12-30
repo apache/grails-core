@@ -33,7 +33,6 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
-import org.gradle.api.NamedDomainObjectProvider
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -42,11 +41,10 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.ConsumableConfiguration
 import org.gradle.api.artifacts.Dependency
 import org.gradle.api.artifacts.DependencyResolveDetails
-import org.gradle.api.artifacts.DependencyScopeConfiguration
 import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.artifacts.ModuleDependency
-import org.gradle.api.artifacts.ProjectDependency
-import org.gradle.api.artifacts.ResolvableConfiguration
+import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.dsl.DependencyHandler
 import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.AttributeMatchingStrategy
@@ -150,15 +148,7 @@ class GrailsGradlePlugin implements Plugin<Project> {
 
     private static final String GENERATE_COMPILE_STATIC_OPTIONS_TASK = 'generateCompileStaticOptions'
     private static final String COMPILE_STATIC_OPTIONS_CATEGORY = 'grails-compile-static-options'
-    private static final String COMPILE_STATIC_OPTIONS_DEPENDENCIES_CONFIGURATION = 'grailsCompileStaticOptionsDependencies'
     private static final String COMPILE_STATIC_OPTIONS_ELEMENTS_CONFIGURATION = 'grailsCompileStaticOptionsElements'
-    private static final String COMPILE_STATIC_OPTIONS_CONFIGURATION = 'grailsCompileStaticOptions'
-    private static final List<String> COMPILE_STATIC_PROJECT_DEPENDENCY_BUCKETS = [
-            'api',
-            'implementation',
-            'runtimeOnly',
-            'developmentOnly'
-    ].asImmutable()
 
     /**
      * A {@code configurationScript} configured on a GroovyCompile task, keyed by compile task name
@@ -453,56 +443,12 @@ class GrailsGradlePlugin implements Plugin<Project> {
         }
 
         Category optionsCategory = project.objects.named(Category, COMPILE_STATIC_OPTIONS_CATEGORY)
-        NamedDomainObjectProvider<DependencyScopeConfiguration> optionsDependencies =
-                project.configurations.dependencyScope(COMPILE_STATIC_OPTIONS_DEPENDENCIES_CONFIGURATION) { DependencyScopeConfiguration c ->
-                    c.description = 'Project dependencies whose compileStatic options files are propagated for development reloading'
-                    c.withDependencies { DependencySet targetDeps ->
-                        collectCompileStaticProjectDependencies(project, targetDeps)
-                    }
-                }
-
         project.configurations.consumable(COMPILE_STATIC_OPTIONS_ELEMENTS_CONFIGURATION) { ConsumableConfiguration c ->
             c.description = 'Exposes this project\'s compileStatic options file to dependent projects for development reloading'
-            c.extendsFrom(optionsDependencies.get())
             c.attributes { AttributeContainer attrs ->
                 attrs.attribute(Category.CATEGORY_ATTRIBUTE, optionsCategory)
             }
             c.outgoing.artifact(optionsTask.flatMap { GrailsCompileStaticOptionsTask t -> t.outputFile })
-        }
-
-        project.configurations.resolvable(COMPILE_STATIC_OPTIONS_CONFIGURATION) { ResolvableConfiguration c ->
-            c.description = 'Resolves compileStatic options files from dependent Grails project plugins for development reloading'
-            c.extendsFrom(optionsDependencies.get())
-            c.attributes { AttributeContainer attrs ->
-                attrs.attribute(Category.CATEGORY_ATTRIBUTE, optionsCategory)
-            }
-        }
-    }
-
-    private static void collectCompileStaticProjectDependencies(Project project, DependencySet targetDeps) {
-        Set<String> seenPaths = new LinkedHashSet<>()
-        for (Dependency existing : targetDeps) {
-            if (existing instanceof ProjectDependency) {
-                seenPaths.add(((ProjectDependency) existing).path)
-            }
-        }
-        for (String bucket : COMPILE_STATIC_PROJECT_DEPENDENCY_BUCKETS) {
-            Configuration source = project.configurations.findByName(bucket)
-            if (source == null) {
-                continue
-            }
-            for (Dependency dep : source.allDependencies) {
-                if (dep instanceof ProjectDependency) {
-                    ProjectDependency projectDep = (ProjectDependency) dep
-                    if (projectDep.targetConfiguration != null || !projectDep.requestedCapabilities.isEmpty()) {
-                        continue
-                    }
-                    String path = projectDep.path
-                    if (seenPaths.add(path)) {
-                        targetDeps.add(project.dependencies.project([path: path]))
-                    }
-                }
-            }
         }
     }
 
@@ -937,8 +883,7 @@ ${importStatements}
         name == 'checkstyle' || name == 'codenarc' || name == 'pmd' ||
                 name == 'spotbugs' || name == 'spotbugsPlugins' ||
                 name == 'jacocoAgent' || name == 'jacocoAnt' ||
-                name == 'annotationProcessor' || name.endsWith('AnnotationProcessor') ||
-                name == COMPILE_STATIC_OPTIONS_DEPENDENCIES_CONFIGURATION
+                name == 'annotationProcessor' || name.endsWith('AnnotationProcessor')
     }
 
     protected void applySpringBootPlugin(Project project) {
@@ -1180,7 +1125,6 @@ ${importStatements}
     }
 
     protected <T extends JavaForkOptions & DefaultTask> void configureForkSettings(Project project, String grailsVersion) {
-        FileCollection compileStaticOptionsFiles = compileStaticOptionsFiles(project)
         def systemPropertyConfigurer = { String defaultGrailsEnv, T task ->
             // Obtained only so that the configuration cache is not reused when a grails. property is added: Gradle
             // tracks the properties read from System.properties below, not one that the next build adds. The values
@@ -1222,7 +1166,7 @@ ${importStatements}
             // so development reloading finds an exploded plugin's options even when its layout.buildDirectory
             // differs from the application's
             task.jvmArgumentProviders.add(new GrailsCompileStaticOptionsFilesProvider(
-                    project.projectDir, compileStaticOptionsFiles, task.systemProperties))
+                    project.projectDir, compileStaticOptionsFiles(project, (Task) task), task.systemProperties))
             // query-tail capture settings given as Gradle properties reach every forked application and test
             // JVM under their own names: ./gradlew bootRun -Pgrails.gorm.queryTail.enabled
             task.jvmArgumentProviders.add(new GrailsPropertyArgumentProvider(
@@ -1294,24 +1238,57 @@ ${importStatements}
 
     /**
      * Collects the {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE} locations of this project and
-     * dependent Grails project plugins through Gradle's variant resolution (compatible with
-     * Isolated Projects), carrying producer task dependencies lazily without resolving at
-     * configuration time.
+     * dependent Grails project plugins (including transitive plugins behind ordinary libraries) via
+     * Gradle's lenient variant-reselection {@link ArtifactView} over the task's runtime classpath
+     * configuration(s), staying compatible with Isolated Projects and Configuration Cache.
      */
-    private static FileCollection compileStaticOptionsFiles(Project project) {
+    private static FileCollection compileStaticOptionsFiles(Project project, Task task) {
         List<Object> sources = []
         if (project.tasks.names.contains(GENERATE_COMPILE_STATIC_OPTIONS_TASK)) {
             sources.add(project.tasks.named(GENERATE_COMPILE_STATIC_OPTIONS_TASK, GrailsCompileStaticOptionsTask)
-                    .flatMap { GrailsCompileStaticOptionsTask task -> task.outputFile })
+                    .flatMap { GrailsCompileStaticOptionsTask t -> t.outputFile })
         }
-        if (project.configurations.names.contains(COMPILE_STATIC_OPTIONS_CONFIGURATION)) {
-            sources.add(project.configurations.getByName(COMPILE_STATIC_OPTIONS_CONFIGURATION)
-                    .incoming
-                    .artifactView { ArtifactView.ViewConfiguration view ->
-                        view.lenient(true)
-                    }.files)
+        Category optionsCategory = project.objects.named(Category, COMPILE_STATIC_OPTIONS_CATEGORY)
+        for (Configuration classpath : compileStaticClasspathConfigurations(project, task)) {
+            sources.add(projectCompileStaticOptionsView(classpath, optionsCategory))
         }
         project.files(sources)
+    }
+
+    private static List<Configuration> compileStaticClasspathConfigurations(Project project, Task task) {
+        List<Configuration> configurations = []
+        if (task instanceof Test) {
+            Configuration taskTestRuntime = project.configurations.findByName("${task.name}RuntimeClasspath")
+            Configuration chosen = (taskTestRuntime != null && taskTestRuntime.canBeResolved)
+                    ? taskTestRuntime
+                    : project.configurations.findByName('testRuntimeClasspath')
+            if (chosen != null && chosen.canBeResolved) {
+                configurations.add(chosen)
+            }
+        } else {
+            Configuration runtimeClasspath = project.configurations.findByName('runtimeClasspath')
+            if (runtimeClasspath != null && runtimeClasspath.canBeResolved) {
+                configurations.add(runtimeClasspath)
+            }
+            if (task instanceof BootRun) {
+                Configuration devOnly = project.configurations.findByName('developmentOnly')
+                if (devOnly != null && devOnly.canBeResolved) {
+                    configurations.add(devOnly)
+                }
+            }
+        }
+        configurations
+    }
+
+    private static FileCollection projectCompileStaticOptionsView(Configuration configuration, Category optionsCategory) {
+        configuration.incoming.artifactView { ArtifactView.ViewConfiguration view ->
+            view.lenient(true)
+            view.withVariantReselection()
+            view.componentFilter { ComponentIdentifier id -> id instanceof ProjectComponentIdentifier }
+            view.attributes { AttributeContainer attrs ->
+                attrs.attribute(Category.CATEGORY_ATTRIBUTE, optionsCategory)
+            }
+        }.files
     }
 
     /**

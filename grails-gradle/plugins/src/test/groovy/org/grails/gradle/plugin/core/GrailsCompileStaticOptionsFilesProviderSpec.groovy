@@ -65,19 +65,64 @@ class GrailsCompileStaticOptionsFilesProviderSpec extends Specification {
         provider.normalizedOptIns.get() == []
     }
 
-    void 'preserves a value configured directly on the task system properties'() {
+    void 'preserves a value configured directly on the task system properties while tracking its contents as cache inputs'() {
         given:
         Path appDir = tempDir.resolve('app')
         File appOptions = writeOptionsFile(appDir.resolve('build/grails-compile-static.properties'), appDir,
                 appDir.resolve('build/classes/groovy/main'), [(BuildSettings.COMPILE_STATIC_SERVICES): 'true'])
+        Path customOptionsPath = appDir.resolve('custom/options.properties')
+        File customOptions = writeOptionsFile(customOptionsPath, appDir,
+                appDir.resolve('build/classes/groovy/main'), [(BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'true'])
         Project project = ProjectBuilder.builder().withProjectDir(appDir.toFile()).build()
-        Map<String, Object> taskProps = [(BuildSettings.COMPILE_STATIC_OPTIONS_FILES): '/custom/options.properties']
+        Map<String, Object> taskProps = [(BuildSettings.COMPILE_STATIC_OPTIONS_FILES): customOptions.absolutePath]
         GrailsCompileStaticOptionsFilesProvider provider = new GrailsCompileStaticOptionsFilesProvider(
                 appDir.toFile(), project.files(appOptions), taskProps)
 
-        expect:
+        when:
+        List<String> initialKey = provider.normalizedOptIns.get()
+        writeOptionsFile(customOptionsPath, appDir, appDir.resolve('build/classes/groovy/main'),
+                [(BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'false'])
+        List<String> updatedKey = provider.normalizedOptIns.get()
+
+        then: 'asArguments leaves the explicit property untouched, while normalizedOptIns tracks edits to the override file'
         provider.asArguments().toList() == []
-        provider.normalizedOptIns.get() == []
+        initialKey == ['custom/options.properties|project.directory=|classes.directory=build/classes/groovy/main|grails.compile.artefacts.interceptors.static=true']
+        updatedKey == ['custom/options.properties|project.directory=|classes.directory=build/classes/groovy/main|grails.compile.artefacts.interceptors.static=false']
+        initialKey != updatedKey
+    }
+
+    void 'handles malformed NUL path values without failing normalization'() {
+        given:
+        Path appDir = tempDir.resolve('app')
+        Path nulOwnerPath = appDir.resolve('nul-owner.properties')
+        Files.createDirectories(nulOwnerPath.parent)
+        nulOwnerPath.toFile().setText("${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=bad\\u0000owner\n", 'UTF-8')
+
+        Path nulClassesPath = appDir.resolve('nul-classes.properties')
+        nulClassesPath.toFile().setText("""\
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${appDir.toAbsolutePath().toString().replace(File.separator, '/')}
+            ${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=bad\\u0000classes
+            ${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true
+        """.stripIndent(), 'UTF-8')
+
+        Project project = ProjectBuilder.builder().withProjectDir(appDir.toFile()).build()
+        Map<String, Object> taskProps = [
+                (BuildSettings.COMPILE_STATIC_OPTIONS_FILES): [
+                        "bad\u0000entry",
+                        nulOwnerPath.toAbsolutePath().toString(),
+                        nulClassesPath.toAbsolutePath().toString()
+                ].join(File.pathSeparator)
+        ]
+        GrailsCompileStaticOptionsFilesProvider provider = new GrailsCompileStaticOptionsFilesProvider(
+                appDir.toFile(), project.files(), taskProps)
+
+        when:
+        List<String> normalized = provider.normalizedOptIns.get()
+
+        then: 'NUL paths are safely downgraded without throwing InvalidPathException, while valid opt-ins remain tracked'
+        normalized.contains('nul-owner.properties|invalid')
+        normalized.contains('nul-classes.properties|project.directory=|classes.directory=<invalid>|grails.compile.artefacts.interceptors.static=true')
+        normalized.any { String entry -> entry.endsWith('|invalid') && entry.contains('bad') }
     }
 
     void 'normalizedOptIns omits absolute machine paths so identical checkouts produce identical cache keys'() {

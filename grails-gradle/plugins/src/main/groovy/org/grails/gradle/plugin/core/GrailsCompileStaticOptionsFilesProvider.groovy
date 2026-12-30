@@ -18,7 +18,9 @@
  */
 package org.grails.gradle.plugin.core
 
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.util.regex.Pattern
 
 import groovy.transform.CompileStatic
 
@@ -42,7 +44,8 @@ import grails.util.BuildSettings
  * normalized {@code project.directory}/{@code classes.directory} paths, and effective artefact
  * opt-ins as an {@link Input} so cacheable tasks such as {@code Test} invalidate when reload
  * options change without any bytecode change. A build that sets
- * {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES} directly on the task keeps its value.</p>
+ * {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES} directly on the task keeps its value, and
+ * {@link #normalizedOptIns} tracks those explicitly configured files as well.</p>
  *
  * @since 9.0
  */
@@ -84,18 +87,42 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
                                                                 Map<String, ?> systemProps) {
         optionsFiles.elements.map { Set<FileSystemLocation> locations ->
             if (systemProps.containsKey(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)) {
-                return Collections.<String> emptyList()
+                List<File> explicitFiles = GrailsCompileStaticOptionsFilesProvider.parseExplicitOptionsFiles(
+                        baseDir, systemProps.get(BuildSettings.COMPILE_STATIC_OPTIONS_FILES))
+                return GrailsCompileStaticOptionsFilesProvider.normalizeOptionsFiles(baseDir, explicitFiles)
             }
-            GrailsCompileStaticOptionsFilesProvider.normalizeOptionsFiles(baseDir, locations)
+            List<File> resolvedFiles = locations.collect { FileSystemLocation location -> location.asFile }
+            GrailsCompileStaticOptionsFilesProvider.normalizeOptionsFiles(baseDir, resolvedFiles)
         }
     }
 
-    private static List<String> normalizeOptionsFiles(File baseDir, Set<FileSystemLocation> locations) {
+    private static List<File> parseExplicitOptionsFiles(File baseDir, Object rawValue) {
+        String configured = rawValue?.toString()
+        if (!configured) {
+            return Collections.<File> emptyList()
+        }
+        List<File> files = []
+        for (String entry : configured.split(Pattern.quote(File.pathSeparator))) {
+            if (!entry) {
+                continue
+            }
+            File file = new File(entry)
+            files.add(file.absolute ? file : new File(baseDir, entry))
+        }
+        files
+    }
+
+    private static List<String> normalizeOptionsFiles(File baseDir, List<File> files) {
         Path basePath = canonicalPath(baseDir)
         List<String> entries = []
-        for (FileSystemLocation location : locations) {
-            File file = location.asFile
-            String relativeFile = normalizePath(basePath, file)
+        for (File file : files) {
+            String relativeFile = safeNormalizePath(basePath, file)
+            try {
+                file.toPath()
+            } catch (InvalidPathException ignored) {
+                entries.add("${relativeFile}|invalid".toString())
+                continue
+            }
             if (!file.isFile()) {
                 entries.add("${relativeFile}|missing".toString())
                 continue
@@ -108,11 +135,24 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
                 continue
             }
             String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
+            String normalizedOwner
+            try {
+                normalizedOwner = owner ? normalizePath(basePath, new File(owner)) : ''
+            } catch (InvalidPathException ignored) {
+                entries.add("${relativeFile}|invalid".toString())
+                continue
+            }
             String classesDir = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+            String normalizedClasses
+            try {
+                normalizedClasses = classesDir ? normalizePath(basePath, new File(classesDir)) : ''
+            } catch (InvalidPathException ignored) {
+                normalizedClasses = '<invalid>'
+            }
             List<String> parts = [
                     relativeFile,
-                    "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${owner ? normalizePath(basePath, new File(owner)) : ''}".toString(),
-                    "${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir ? normalizePath(basePath, new File(classesDir)) : ''}".toString()
+                    "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${normalizedOwner}".toString(),
+                    "${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${normalizedClasses}".toString()
             ]
             List<String> optionKeys = options.stringPropertyNames()
                     .findAll { String key ->
@@ -128,12 +168,21 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
         entries.sort()
     }
 
+    private static String safeNormalizePath(Path basePath, File target) {
+        try {
+            return normalizePath(basePath, target)
+        } catch (InvalidPathException ignored) {
+            return target.name
+        }
+    }
+
     private static String normalizePath(Path basePath, File target) {
         String relative = GrailsProjectOutputDirProvider.relativePath(basePath, canonicalPath(target))
         relative != null ? relative : target.name
     }
 
     private static Path canonicalPath(File file) {
+        file.toPath()
         try {
             return file.canonicalFile.toPath().normalize()
         } catch (IOException ignored) {
