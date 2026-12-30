@@ -134,6 +134,18 @@ class ValidationTagLibSpec extends Specification implements TagLibUnitTest<Valid
         applyTemplate('${formatValue(value: null)}') == 'null'
     }
 
+    void "formatValue does not use a typed property path editor for a null value"() {
+        given:
+        webRequest.propertyEditorRegistry.registerCustomEditor(
+                PhoneUsDomain, 'phoneUs', new PhoneUsDomainForPropertyPathEditor())
+
+        expect: 'the editor formats a value of its type'
+        tagLib.formatValue(new PhoneUsDomain(area: '123', prefix: '456', number: '7890'), 'phoneUs').toString() == '(123)456-7890'
+
+        and: 'null is not a value of its type'
+        tagLib.formatValue(null, 'phoneUs').toString() == 'null'
+    }
+
 void testFieldValueHTMLEscape() {
         given:
             def b = new ValidationTagLibBook(title:"<script>alert('escape me')</script>")

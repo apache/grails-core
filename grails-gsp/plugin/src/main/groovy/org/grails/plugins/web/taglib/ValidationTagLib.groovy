@@ -27,6 +27,7 @@ import groovy.xml.MarkupBuilder
 
 import org.apache.commons.text.StringEscapeUtils
 import org.codehaus.groovy.runtime.InvokerHelper
+import org.codehaus.groovy.runtime.NullObject
 
 import org.springframework.beans.PropertyEditorRegistry
 import org.springframework.context.MessageSource
@@ -477,7 +478,7 @@ class ValidationTagLib implements TagLibrary {
     def formatValue(Object value, String propertyPath = null, Boolean tagSyntaxCall = false) {
         GrailsWebRequest webRequest = GrailsWebRequest.lookup()
         PropertyEditorRegistry registry = webRequest.getPropertyEditorRegistry()
-        PropertyEditor editor = registry.findCustomEditor(value?.getClass(), propertyPath)
+        PropertyEditor editor = registry.findCustomEditor(value != null ? value.getClass() : NullObject, propertyPath)
         if (editor) {
             editor.setValue(value)
             return !(value instanceof Number) ? encodeAsHtml(editor.asText) : editor.asText
