@@ -1459,15 +1459,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         // These are stored in a separate join table and cannot use simple Restrictions.in().
         // Instead, create an alias to the collection table and restrict on 'elements'.
         if (isBasicCollectionProperty(originalPropertyName)) {
-            String alias;
-            if (aliasMap.containsKey(propertyName)) {
-                alias = aliasMap.get(propertyName);
-            } else {
-                alias = propertyName + ALIAS;
-                createAlias(propertyName, alias);
-                aliasMap.put(propertyName, alias);
-            }
-            addToCriteria(Restrictions.in(alias + ".elements", values == null ? Collections.EMPTY_LIST : values));
+            addToCriteria(Restrictions.in(basicCollectionAlias(propertyName) + ".elements", values == null ? Collections.EMPTY_LIST : values));
         } else {
             addToCriteria(Restrictions.in(propertyName, values == null ? Collections.EMPTY_LIST : values));
         }
@@ -1521,15 +1513,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
         // Handle basic collection types (hasMany to String/Integer/etc.)
         if (isBasicCollectionProperty(originalPropertyName)) {
-            String alias;
-            if (aliasMap.containsKey(propertyName)) {
-                alias = aliasMap.get(propertyName);
-            } else {
-                alias = propertyName + ALIAS;
-                createAlias(propertyName, alias);
-                aliasMap.put(propertyName, alias);
-            }
-            addToCriteria(Restrictions.in(alias + ".elements", values));
+            addToCriteria(Restrictions.in(basicCollectionAlias(propertyName) + ".elements", values));
         } else {
             addToCriteria(Restrictions.in(propertyName, values));
         }
@@ -2652,6 +2636,22 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
         PersistentProperty property = entity.getPropertyByName(propertyName);
         return property instanceof Basic;
+    }
+
+    /**
+     * Returns the alias of the join to a collection of basic values. A join that this builder already
+     * recorded for the collection is reused.
+     *
+     * @param propertyName The name of the collection, qualified with the alias of the association block it is in
+     * @return The alias, which has no dot as Hibernate reads the part before a dot as another alias
+     */
+    private String basicCollectionAlias(String propertyName) {
+        String alias = aliasMap.get(getWholeAssociationPath(propertyName));
+        if (alias == null) {
+            alias = propertyName.replace('.', '_') + ALIAS;
+            createAlias(propertyName, alias);
+        }
+        return alias;
     }
 
     /**
