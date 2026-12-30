@@ -1337,6 +1337,100 @@ class NonImportingSpecWithBeanMethodAllowedSpec extends Specification implements
     }
 }
 
+class InMemoryImportingTestRefusedSpec extends Specification {
+
+    void "an in-memory GroovyClassLoader test class with @Import is refused with a clear IllegalStateException"() {
+        given:
+        GroovyClassLoader childLoader = new GroovyClassLoader(SelectedConfiguration.classLoader)
+        Class<?> specClass = childLoader.parseClass('''
+            package org.grails.testing.inmemory
+            import org.grails.testing.GrailsUnitTest
+            import org.grails.testing.SelectedConfiguration
+            import org.springframework.context.annotation.Import
+            import spock.lang.Specification
+
+            @Import(SelectedConfiguration)
+            class InMemoryImportingSpec extends Specification implements GrailsUnitTest {
+            }
+        ''')
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: specClass,
+                configurationClasses: [] as Set<Class<?>>
+        )
+
+        when:
+        builder.build()
+
+        then:
+        IllegalStateException e = thrown()
+        e.message.contains('@Import')
+        e.message.contains('.class')
+        e.message.contains(specClass.name)
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+        childLoader.close()
+    }
+
+    void "an in-memory GroovyClassLoader test class without @Import still builds normally"() {
+        given:
+        GroovyClassLoader childLoader = new GroovyClassLoader(SelectedConfiguration.classLoader)
+        Class<?> specClass = childLoader.parseClass('''
+            package org.grails.testing.inmemory
+            import org.grails.testing.GrailsUnitTest
+            import spock.lang.Specification
+
+            class InMemoryPlainSpec extends Specification implements GrailsUnitTest {
+            }
+        ''')
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: specClass,
+                configurationClasses: [] as Set<Class<?>>
+        )
+
+        when:
+        builder.build()
+
+        then:
+        builder.grailsApplication != null
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+        childLoader.close()
+    }
+}
+
+@Component
+@Import(SelectedConfiguration)
+class ComponentAnnotatedImportingSpecLoadsNestedConfigurationSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class MemberNestedConfiguration {
+
+        @Bean
+        String fromMemberNestedConfiguration() {
+            'discovered-by-spring'
+        }
+    }
+
+    @Override
+    Set<Class<?>> getConfigurationClasses() {
+        [] as Set<Class<?>>
+    }
+
+    void "annotating an importing spec with @Component lets Spring discover its nested @Configuration even when getConfigurationClasses() is empty"() {
+        expect:
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        applicationContext.getBean('fromMemberNestedConfiguration') == 'discovered-by-spring'
+    }
+}
+
 class InheritedRegistrarMarker {
 }
 

@@ -66,6 +66,7 @@ import org.springframework.core.annotation.MergedAnnotations
 import org.springframework.core.annotation.Order
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.io.ResourceLoader
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.util.ClassUtils
 import org.springframework.util.ReflectionUtils
@@ -224,7 +225,7 @@ class GrailsApplicationBuilder {
 
         def classLoader = this.class.classLoader
         if (hasImports(testClass)) {
-            assertHasNoBeanMethods(testClass)
+            assertImportableTestClass(testClass, context)
             // Read ahead of the test's own configuration classes so a nested @Configuration or beans
             // block wins a bean name it shares with an imported configuration, even when annotated @Order.
             registerTestImports(beanFactory, environment, testClass.name)
@@ -267,6 +268,19 @@ class GrailsApplicationBuilder {
 
     private static boolean hasImports(Class<?> testClass) {
         testClass != null && MergedAnnotations.from(testClass, MergedAnnotations.SearchStrategy.TYPE_HIERARCHY).isPresent(Import)
+    }
+
+    private static void assertImportableTestClass(Class<?> testClass, ResourceLoader resourceLoader) {
+        for (Class<?> current = testClass; current != null && !current.name.startsWith('java.'); current = current.superclass) {
+            String resourcePath = ClassUtils.convertClassNameToResourcePath(current.name) + ClassUtils.CLASS_FILE_SUFFIX
+            if (!resourceLoader.getResource(ResourceLoader.CLASSPATH_URL_PREFIX + resourcePath).exists()) {
+                throw new IllegalStateException(
+                        'A test that has @Import must have compiled .class resources on the classpath, ' +
+                                "but ${resourcePath} was not found for ${current.name}"
+                )
+            }
+        }
+        assertHasNoBeanMethods(testClass)
     }
 
     private static void assertHasNoBeanMethods(Class<?> testClass) {

@@ -192,7 +192,9 @@ trait GrailsUnitTest {
      * <p>By default, the static nested classes of the test, and of any test it extends, annotated
      * {@code @Configuration} directly or through another annotation such as {@code @AutoConfiguration}
      * - the convention Spring's own test support follows. A test's {@code beans} block compiles into
-     * one of them, {@code BeansConfiguration}. Override to register other classes instead.</p>
+     * one of them, {@code BeansConfiguration}. Override to register other classes instead (note that
+     * if the test also uses {@code @Import} and is annotated with {@code @Component} or
+     * {@code @Configuration}, Spring still discovers nested configuration classes directly).</p>
      *
      * <p>The classes named by {@code @Import} on the test, on a test it extends or on a trait either
      * implements are imported by Spring following its rules for a {@code @Configuration} class,
@@ -218,6 +220,18 @@ trait GrailsUnitTest {
      * rules over {@code @Bean} methods (whereas a {@code ROLE_SUPPORT} or {@code ROLE_INFRASTRUCTURE}
      * definition can be replaced by a {@code @Bean} method) and can be overridden with
      * {@link #doWithSpring()} or {@link #beanRegistrar()}.</p>
+     *
+     * <p>Because Spring parses an importing test class itself as a configuration source (as in Spring
+     * Boot), three limits apply when a test carries {@code @Import}: (1) annotating the test with
+     * {@code @Component} or a meta-annotated stereotype such as {@code @Configuration} lets Spring
+     * discover its nested {@code @Configuration} classes even when this method excludes them (and
+     * processes {@code @ComponentScan}, {@code @PropertySource} and {@code @ImportResource} on the
+     * test class); (2) a directly imported {@code ImportBeanDefinitionRegistrar} or
+     * {@code BeanRegistrar} runs before Grails removes the temporary test-class bean definition, so
+     * an importing test class should not implement a collaborator interface checked by such a
+     * registrar; and (3) the test class and its non-JDK superclasses must have compiled
+     * {@code .class} resources on the classpath (in-memory {@code GroovyClassLoader} specs without
+     * {@code .class} resources are refused with {@code IllegalStateException}).</p>
      *
      * @since 8.0
      */
