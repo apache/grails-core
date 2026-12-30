@@ -610,6 +610,26 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
     }
 
+    void "an element that makes up its value each time it is read is read once for each placeholder resolved, with the configurationProperties source #description"() {
+        given:
+        int counter = 0
+        Map<String, Object> configuration = ['app.names[0]': "${-> ++counter}"]
+
+        expect:
+        environmentRunner(attached) { it.addFirst(new MapPropertySource('mutable', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names}') }
+            assert names() == '1'
+            assert names() == '2'
+            assert names() == '3'
+        }
+
+        where:
+        description    | attached
+        'attached'     | true
+        'not attached' | false
+    }
+
     void "a placeholder resolved again follows the changes of a #type, which cannot be inspected, #where"() {
         given:
         Map<String, Object> elsewhere = [:]

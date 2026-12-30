@@ -221,11 +221,14 @@ public class GrailsPlaceholderConfigurer extends PropertySourcesPlaceholderConfi
             if (propertyName.isEmpty()) {
                 return NO_LIST;
             }
-            Object value = bindList(this.binder, propertyName, new ReadValues());
-            if (current != null && current.values.size() < Lookups.MAXIMUM_SIZE && !isRandom(propertyName)) {
-                ReadValues readValues = new ReadValues();
-                Object captured = bindList(current.binder, propertyName, readValues);
-                if (!readValues.canChange && value.equals(captured)) {
+            ReadValues liveReadValues = new ReadValues();
+            Object value = bindList(this.binder, propertyName, liveReadValues);
+            // a value that can change is not read a second time, as reading it may change it, such as a lazy GString
+            if (current != null && !liveReadValues.canChange &&
+                    current.values.size() < Lookups.MAXIMUM_SIZE && !isRandom(propertyName)) {
+                ReadValues capturedReadValues = new ReadValues();
+                Object captured = bindList(current.binder, propertyName, capturedReadValues);
+                if (!capturedReadValues.canChange && value.equals(captured)) {
                     current.values.put(name, captured);
                 }
             }
