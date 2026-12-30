@@ -40,7 +40,8 @@ import org.grails.datastore.gorm.GormEntity;
  * Replacing the main context with a different instance (as each unit test spec does) starts a new cache for
  * that context, so a service from a previous context instance is never returned. If a refresh recreates
  * services within the same context instance, call {@link #clear()} before the next lookup. The cache holds
- * the context it belongs to only weakly.
+ * both the context it belongs to and the cached service instances only weakly, so a service referencing its
+ * application context does not pin an old context in memory.
  */
 public final class DomainServiceLocator {
 
@@ -60,14 +61,15 @@ public final class DomainServiceLocator {
             current = new ContextCache(ctx);
             cache = current;
         }
+        WeakReference<GormService<?>> cachedRef = current.services.get(domainClass);
         @SuppressWarnings("unchecked")
-        GormService<T> cached = (GormService<T>) current.services.get(domainClass);
+        GormService<T> cached = cachedRef != null ? (GormService<T>) cachedRef.get() : null;
         if (cached != null) {
             return cached;
         }
 
         GormService<T> found = findService(ctx, domainClass);
-        current.services.put(domainClass, found);
+        current.services.put(domainClass, new WeakReference<>(found));
         return found;
     }
 
@@ -112,7 +114,7 @@ public final class DomainServiceLocator {
     private static final class ContextCache {
 
         private final WeakReference<ApplicationContext> context;
-        private final ConcurrentMap<Class<?>, GormService<?>> services = new ConcurrentHashMap<>();
+        private final ConcurrentMap<Class<?>, WeakReference<GormService<?>>> services = new ConcurrentHashMap<>();
 
         private ContextCache(ApplicationContext context) {
             this.context = new WeakReference<>(context);

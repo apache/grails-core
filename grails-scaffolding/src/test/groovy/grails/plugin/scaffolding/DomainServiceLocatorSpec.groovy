@@ -18,6 +18,7 @@
  */
 package grails.plugin.scaffolding
 
+import org.springframework.context.ApplicationContext
 import org.springframework.context.support.StaticApplicationContext
 import spock.lang.Specification
 
@@ -143,6 +144,33 @@ class DomainServiceLocatorSpec extends Specification {
         e.message.contains('otherBookService')
     }
 
+    void 'a service referencing its application context is cached per context and does not leak across contexts'() {
+        given:
+        StaticApplicationContext firstContext = new StaticApplicationContext()
+        GormService<LocatorBook> firstService = new ContextHoldingGormService(firstContext)
+        firstContext.defaultListableBeanFactory.registerSingleton('locatorBookService', firstService)
+        firstContext.refresh()
+
+        StaticApplicationContext secondContext = new StaticApplicationContext()
+        GormService<LocatorBook> secondService = new ContextHoldingGormService(secondContext)
+        secondContext.defaultListableBeanFactory.registerSingleton('locatorBookService', secondService)
+        secondContext.refresh()
+
+        when:
+        useApplication(firstContext)
+        GormService<LocatorBook> resolvedFirst = DomainServiceLocator.resolve(LocatorBook)
+        GormService<LocatorBook> resolvedFirstAgain = DomainServiceLocator.resolve(LocatorBook)
+
+        and:
+        useApplication(secondContext)
+        GormService<LocatorBook> resolvedSecond = DomainServiceLocator.resolve(LocatorBook)
+
+        then:
+        resolvedFirst.is(firstService)
+        resolvedFirstAgain.is(firstService)
+        resolvedSecond.is(secondService)
+    }
+
     private static StaticApplicationContext contextWith(GormService<LocatorBook> service = null) {
         StaticApplicationContext context = new StaticApplicationContext()
         if (service != null) {
@@ -162,4 +190,14 @@ class DomainServiceLocatorSpec extends Specification {
 
 class LocatorBook implements GormEntity<LocatorBook> {
     String title
+}
+
+class ContextHoldingGormService extends GormService<LocatorBook> {
+
+    final ApplicationContext heldContext
+
+    ContextHoldingGormService(ApplicationContext heldContext) {
+        super(LocatorBook, false)
+        this.heldContext = heldContext
+    }
 }
