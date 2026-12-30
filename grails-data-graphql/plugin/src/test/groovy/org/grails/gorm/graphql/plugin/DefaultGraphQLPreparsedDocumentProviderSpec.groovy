@@ -18,6 +18,7 @@
  */
 package org.grails.gorm.graphql.plugin
 
+import java.lang.ref.WeakReference
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -30,7 +31,14 @@ import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
 import graphql.Scalars
-import graphql.execution.preparsed.PreparsedDocumentEntry
+import graphql.execution.ExecutionId
+import graphql.execution.instrumentation.ChainedInstrumentation
+import graphql.execution.instrumentation.Instrumentation
+import graphql.execution.instrumentation.InstrumentationContext
+import graphql.execution.instrumentation.InstrumentationState
+import graphql.execution.instrumentation.SimplePerformantInstrumentation
+import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters
+import graphql.introspection.GoodFaithIntrospection
 import graphql.language.Document
 import graphql.parser.ParserOptions
 import graphql.schema.DataFetcher
@@ -41,9 +49,12 @@ import graphql.schema.GraphQLFieldDefinition
 import graphql.schema.GraphQLObjectType
 import graphql.schema.GraphQLSchema
 import graphql.validation.QueryComplexityLimits
+import graphql.validation.ValidationError
+import graphql.validation.Validator
 
 import spock.lang.Specification
 import spock.lang.Unroll
+import spock.util.concurrent.PollingConditions
 
 class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
 
@@ -87,7 +98,7 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
     }
 
     @Unroll
-    void "the errors of a document with a #type are answered again without parsing it"() {
+    void "a document with a #type is parsed each time, and answered as without a cache"() {
         given:
         GraphQL graphQL = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
         GraphQL uncached = GraphQL.newGraphQL(schema()).build()
@@ -97,7 +108,7 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
         ExecutionResult second = graphQL.execute(query)
 
         then:
-        parsed.count == 1
+        parsed.count == 2
         first.errors*.errorType == [type]
         first.toSpecification() == uncached.execute(query).toSpecification()
         second.toSpecification() == first.toSpecification()
@@ -109,44 +120,209 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
         ErrorType.ValidationError | '{ missing }'
     }
 
-    void "the errors kept cannot be changed through the list they were collected in"() {
-        given:
-        def provider = new DefaultGraphQLPreparsedDocumentProvider()
-        ExecutionInput input = ExecutionInput.newExecutionInput('{ missing }').build()
-        List errors = new ArrayList(GraphQL.newGraphQL(schema()).build().execute(input).errors)
-
-        when:
-        provider.getDocumentAsync(input) { new PreparsedDocumentEntry(Document.newDocument().build(), errors) }.get()
-        errors.clear()
-        PreparsedDocumentEntry kept = provider.getDocumentAsync(input) { throw new AssertionError('parsed again') }.get()
-
-        then:
-        kept.hasErrors()
-        kept.errors.size() == 1
-
-        when:
-        kept.errors.clear()
-
-        then:
-        thrown(UnsupportedOperationException)
-    }
-
-    void "error messages are kept for the locale they are written in"() {
+    @Unroll
+    void "changing the errors of one execution of #query does not change those of the next"() {
         given:
         GraphQL graphQL = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
-        Closure<String> message = { Locale locale ->
-            graphQL.execute(ExecutionInput.newExecutionInput('{ missing }').locale(locale).build()).errors[0].message
-        }
+        Map expected = GraphQL.newGraphQL(schema()).build().execute(query).toSpecification()
 
         when:
-        String english = message(Locale.ENGLISH)
-        String german = message(Locale.GERMAN)
+        ExecutionResult first = graphQL.execute(query)
+        first.errors[0].locations.clear()
+        if (first.errors[0] instanceof ValidationError) {
+            first.errors[0].queryPath.add('other')
+        }
+        ExecutionResult second = graphQL.execute(query)
 
         then:
-        english != german
-        message(Locale.ENGLISH) == english
-        message(Locale.GERMAN) == german
+        first.toSpecification() != expected
+        second.toSpecification() == expected
+
+        where:
+        query << ['{ echo(', '{ echo { missing } }', '{ missing }']
+    }
+
+    void "documents are kept for the locale they are executed in"() {
+        given:
+        GraphQL graphQL = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
+        Closure<ExecutionResult> execute = { String query, Locale locale ->
+            graphQL.execute(ExecutionInput.newExecutionInput(query).locale(locale).build())
+        }
+
+        expect:
+        [Locale.ENGLISH, Locale.GERMAN, Locale.ENGLISH, Locale.GERMAN].every { execute(echo('a'), it).data == [echo: 'a'] }
         parsed.count == 2
+        execute('{ missing }', Locale.ENGLISH).errors[0].message != execute('{ missing }', Locale.GERMAN).errors[0].message
+    }
+
+    void "every document is parsed each time by a GraphQL that does not tell which schema it executes against"() {
+        given:
+        GraphQL graphQL = GraphQL.newGraphQL(schema())
+                .preparsedDocumentProvider(new DefaultGraphQLPreparsedDocumentProvider()).instrumentation(parsed).build()
+
+        when:
+        List<ExecutionResult> results = (1..3).collect { graphQL.execute(echo('a')) }
+
+        then:
+        results*.data == [[echo: 'a']] * 3
+        parsed.count == 3
+    }
+
+    void "a document is not kept for the other schema of a GraphQL transformed to it"() {
+        given:
+        GraphQL a = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
+        GraphQL b = a.transform { it.schema(schema('foo')) }
+
+        expect: 'a document that is valid for one schema only is so whichever is asked first, and asked again'
+        a.execute('{ echo(text: "x") }').data == [echo: 'x']
+        b.execute('{ echo(text: "x") }').errors*.errorType == [ErrorType.ValidationError]
+        b.execute('{ foo(text: "x") }').data == [foo: 'x']
+        a.execute('{ foo(text: "x") }').errors*.errorType == [ErrorType.ValidationError]
+        parsed.count == 4
+
+        and: 'both schemas have their valid document kept'
+        a.execute('{ echo(text: "x") }').data == [echo: 'x']
+        b.execute('{ foo(text: "x") }').data == [foo: 'x']
+        parsed.count == 4
+    }
+
+    void "a document is kept for the schema an instrumentation executes it against"() {
+        given:
+        GraphQLSchema other = schema('foo')
+        boolean switched = false
+        Instrumentation switching = new SimplePerformantInstrumentation() {
+            @Override
+            GraphQLSchema instrumentSchema(GraphQLSchema schema, InstrumentationExecutionParameters parameters, InstrumentationState state) {
+                switched ? other : schema
+            }
+        }
+        GraphQL graphQL = DocumentCacheInstrumentation.install(GraphQL.newGraphQL(schema())
+                .preparsedDocumentProvider(new DefaultGraphQLPreparsedDocumentProvider())
+                .instrumentation(new ChainedInstrumentation(parsed, switching)).build())
+        Closure<ExecutionResult> execute = { boolean toOther, String query ->
+            switched = toOther
+            graphQL.execute(query)
+        }
+
+        expect:
+        execute(false, '{ echo(text: "x") }').data == [echo: 'x']
+        execute(true, '{ echo(text: "x") }').errors*.errorType == [ErrorType.ValidationError]
+        execute(true, '{ foo(text: "x") }').data == [foo: 'x']
+        execute(false, '{ foo(text: "x") }').errors*.errorType == [ErrorType.ValidationError]
+        parsed.count == 4
+        execute(false, '{ echo(text: "x") }').data == [echo: 'x']
+        execute(true, '{ foo(text: "x") }').data == [foo: 'x']
+        parsed.count == 4
+    }
+
+    void "an input executed again by a GraphQL that does not tell its schema is not taken for one against the first schema"() {
+        given:
+        def provider = new DefaultGraphQLPreparsedDocumentProvider()
+        GraphQL a = graphQL(provider)
+        GraphQL b = GraphQL.newGraphQL(schema('foo')).preparsedDocumentProvider(provider).build()
+        ExecutionInput input = ExecutionInput.newExecutionInput(echo('x')).executionId(ExecutionId.from('same')).build()
+
+        expect:
+        a.execute(input).data == [echo: 'x']
+        b.execute(input).errors*.errorType == [ErrorType.ValidationError]
+    }
+
+    void "the documents kept for a schema do not keep the schema"() {
+        given:
+        def provider = new DefaultGraphQLPreparsedDocumentProvider()
+
+        when:
+        WeakReference<GraphQLSchema> discarded = executeAgainstDiscardedSchema(provider)
+
+        then:
+        new PollingConditions(timeout: 30).eventually {
+            System.gc()
+            assert discarded.get() == null
+        }
+
+        and: 'the provider goes on to serve another'
+        graphQL(provider).execute(echo('a')).data == [echo: 'a']
+    }
+
+    private WeakReference<GraphQLSchema> executeAgainstDiscardedSchema(DefaultGraphQLPreparsedDocumentProvider provider) {
+        GraphQLSchema schema = schema()
+        assert DocumentCacheInstrumentation.install(GraphQL.newGraphQL(schema).preparsedDocumentProvider(provider).build())
+                .execute(echo('a')).data == [echo: 'a']
+        new WeakReference<>(schema)
+    }
+
+    @Unroll
+    void "a document kept is held to the #rule of the JVM once they change, and answered again once they are restored"() {
+        given:
+        JvmRules rules = new JvmRules()
+        GraphQL graphQL = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
+        GraphQL uncached = GraphQL.newGraphQL(schema()).build()
+        Closure<Boolean> answersAsUncached = { graphQL.execute(query).toSpecification() == uncached.execute(query).toSpecification() }
+
+        when:
+        lenient.call()
+        Map underLenient = graphQL.execute(query).toSpecification()
+
+        then:
+        answersAsUncached()
+
+        when:
+        strict.call()
+        Map underStrict = graphQL.execute(query).toSpecification()
+
+        then:
+        underStrict != underLenient
+        underStrict.errors
+        answersAsUncached()
+
+        when:
+        lenient.call()
+
+        then:
+        answersAsUncached()
+
+        cleanup:
+        rules.restore()
+
+        where:
+        rule                        | query                                                                      | lenient                                        | strict
+        'parser options'            | '{ a: echo(text: "a") b: echo(text: "b") }'                                | { }                                            | { ParserOptions.setDefaultOperationParserOptions(ParserOptions.newParserOptions().maxTokens(2).build()) }
+        'complexity limits'         | '{ a: echo(text: "a") b: echo(text: "b") }'                                | { }                                            | { QueryComplexityLimits.setDefaultLimits(QueryComplexityLimits.newLimits().maxFieldsCount(1).build()) }
+        'number of errors'          | '{ a b c d }'                                                              | { Validator.setMaxValidationErrors(100) }      | { Validator.setMaxValidationErrors(1) }
+        'good faith introspection'  | '{ a: __schema { types { name } } b: __schema { types { name } } }'        | { GoodFaithIntrospection.enabledJvmWide(false) } | { GoodFaithIntrospection.enabledJvmWide(true) }
+    }
+
+    void "a document is not kept for the rules it was first asked under when they change while it is parsed"() {
+        given:
+        JvmRules rules = new JvmRules()
+        QueryComplexityLimits strict = QueryComplexityLimits.newLimits().maxFieldsCount(1).build()
+        Instrumentation relaxing = new SimplePerformantInstrumentation() {
+            @Override
+            InstrumentationContext<Document> beginParse(InstrumentationExecutionParameters parameters, InstrumentationState state) {
+                QueryComplexityLimits.setDefaultLimits(rules.complexityLimits)
+                super.beginParse(parameters, state)
+            }
+        }
+        GraphQL graphQL = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
+        GraphQL relaxed = graphQL.transform { it.instrumentation(new ChainedInstrumentation(relaxing, graphQL.instrumentation)) }
+        String query = '{ a: echo(text: "a") b: echo(text: "b") }'
+
+        when:
+        QueryComplexityLimits.setDefaultLimits(strict)
+        ExecutionResult parsedRelaxed = relaxed.execute(query)
+
+        then:
+        parsedRelaxed.data == [a: 'a', b: 'b']
+
+        when:
+        QueryComplexityLimits.setDefaultLimits(strict)
+        ExecutionResult parsedStrict = graphQL.execute(query)
+
+        then:
+        !parsedStrict.errors.empty
+
+        cleanup:
+        rules.restore()
     }
 
     void "the least recently used document makes room for a new one"() {
@@ -241,21 +417,32 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
 
     void "nothing is kept of a document whose parsing fails with an exception"() {
         given:
-        def provider = new DefaultGraphQLPreparsedDocumentProvider()
-        ExecutionInput input = ExecutionInput.newExecutionInput(echo('a')).build()
-        PreparsedDocumentEntry entry = new PreparsedDocumentEntry(Document.newDocument().build())
+        boolean refuse = true
+        Instrumentation refusing = new SimplePerformantInstrumentation() {
+            @Override
+            InstrumentationContext<Document> beginParse(InstrumentationExecutionParameters parameters, InstrumentationState state) {
+                if (refuse) {
+                    throw new IllegalStateException('refused')
+                }
+                super.beginParse(parameters, state)
+            }
+        }
+        GraphQL cached = graphQL(new DefaultGraphQLPreparsedDocumentProvider())
+        GraphQL graphQL = cached.transform { it.instrumentation(new ChainedInstrumentation(refusing, cached.instrumentation)) }
 
         when:
-        provider.getDocumentAsync(input) { throw new IllegalStateException('refused') }
+        graphQL.execute(echo('a'))
 
         then:
         thrown(IllegalStateException)
 
         when:
-        PreparsedDocumentEntry parsedNext = provider.getDocumentAsync(input) { entry }.get()
+        refuse = false
 
         then:
-        parsedNext.is(entry)
+        graphQL.execute(echo('a')).data == [echo: 'a']
+        graphQL.execute(echo('a')).data == [echo: 'a']
+        parsed.count == 1
     }
 
     void "concurrent executions each get the answer to their own document"() {
@@ -293,7 +480,8 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
     }
 
     private GraphQL graphQL(DefaultGraphQLPreparsedDocumentProvider provider) {
-        GraphQL.newGraphQL(schema()).preparsedDocumentProvider(provider).instrumentation(parsed).build()
+        DocumentCacheInstrumentation.install(
+                GraphQL.newGraphQL(schema()).preparsedDocumentProvider(provider).instrumentation(parsed).build())
     }
 
     private static String echo(String text) {
@@ -303,13 +491,31 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
     /**
      * @return a schema whose one field answers with its argument
      */
-    private static GraphQLSchema schema() {
+    private static GraphQLSchema schema(String field = 'echo') {
         DataFetcher<String> echo = { env -> env.getArgument('text') } as DataFetcher<String>
         GraphQLSchema.newSchema()
                 .query(GraphQLObjectType.newObject().name('Query')
-                        .field(GraphQLFieldDefinition.newFieldDefinition().name('echo').type(Scalars.GraphQLString)
+                        .field(GraphQLFieldDefinition.newFieldDefinition().name(field).type(Scalars.GraphQLString)
                                 .argument(GraphQLArgument.newArgument().name('text').type(Scalars.GraphQLString))))
-                .codeRegistry(GraphQLCodeRegistry.newCodeRegistry().dataFetcher(FieldCoordinates.coordinates('Query', 'echo'), echo).build())
+                .codeRegistry(GraphQLCodeRegistry.newCodeRegistry().dataFetcher(FieldCoordinates.coordinates('Query', field), echo).build())
                 .build()
+    }
+
+    /**
+     * The rules of the JVM as a test finds them, for it to leave them so
+     */
+    private static class JvmRules {
+
+        final ParserOptions parserOptions = ParserOptions.getDefaultOperationParserOptions()
+        final QueryComplexityLimits complexityLimits = QueryComplexityLimits.getDefaultLimits()
+        final int maxValidationErrors = Validator.getMaxValidationErrors()
+        final boolean goodFaithIntrospection = GoodFaithIntrospection.isEnabledJvmWide()
+
+        void restore() {
+            ParserOptions.setDefaultOperationParserOptions(parserOptions)
+            QueryComplexityLimits.setDefaultLimits(complexityLimits)
+            Validator.setMaxValidationErrors(maxValidationErrors)
+            GoodFaithIntrospection.enabledJvmWide(goodFaithIntrospection)
+        }
     }
 }

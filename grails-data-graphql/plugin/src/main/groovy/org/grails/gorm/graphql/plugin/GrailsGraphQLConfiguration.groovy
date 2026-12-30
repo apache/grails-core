@@ -69,7 +69,8 @@ class GrailsGraphQLConfiguration {
     static class DocumentCache {
 
         /**
-         * Whether to cache documents. When unset, only schemas with default field visibility use the cache.
+         * Whether to cache documents. When unset, they are cached unless the schema has custom field visibility or the
+         * application has an instrumentation of its own.
          */
         Boolean enabled
 

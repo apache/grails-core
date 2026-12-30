@@ -117,6 +117,30 @@ class EntityFetchOptionsSpec extends HibernateSpec {
         '{ foo { bar { ... on DebugBar { circular { version } } } } }'         | ['bar']                                                | ['bar']
     }
 
+    @Unroll
+    void "test getJoinProperties is the same for #selection however many other fields are selected"() {
+        given:
+        EntityFetchOptions options = new EntityFetchOptions(mappingContext.getPersistentEntity(DebugFoo.name))
+        Closure<Set<String>> joined = { String fieldsOfBar ->
+            OperationDefinition operation = Parser.parse("{ foo { bar { ${fieldsOfBar} } } }").definitions.first() as OperationDefinition
+            Field foo = operation.selectionSet.selections.first() as Field
+            options.getJoinProperties(foo.selectionSet.selections as List<Field>)
+        }
+
+        expect:
+        [1, 14, 15, 16, 17, 100].every { int others ->
+            joined("${selection} ${'version ' * others}") == expected as Set &&
+                    joined("${'version ' * others} ${selection}") == expected as Set
+        }
+
+        where:
+        selection                                       | expected
+        'id'                                            | ['bar']
+        'circular { id }'                               | ['bar']
+        'circular { version }'                          | ['bar', 'bar.circular']
+        'circular { otherCircular { version } }'        | ['bar', 'bar.circular', 'bar.circular.otherCircular']
+    }
+
     void "test isForeignKeyInChild is true for a ToMany association"() {
         given:
         EntityFetchOptions options = new EntityFetchOptions(mappingContext.getPersistentEntity(HasOne.name))

@@ -79,7 +79,7 @@ The following options are available to configure for Grails applications using t
 |Whether the `GraphqlController.browser` action, which by default responds on the `graphql/browser` endpoint, is enabled. The action also needs a `graphiql.html` resource supplied by the application; see <<graphiql-browser>>.
 |`grails.gorm.graphql.documentCache.enabled`
 |Boolean
-|Enabled only with graphql-java's default field visibility
+|Enabled, unless the schema has custom field visibility or the application has an `Instrumentation` of its own
 |Whether the plugin reuses parsed and validated GraphQL documents. See <<document-cache>>.
 |`grails.gorm.graphql.documentCache.maxSize`
 |Integer
@@ -90,9 +90,18 @@ The following options are available to configure for Grails applications using t
 [[document-cache]]
 === Document Cache
 
-Before graphql-java executes a request, it parses the document of the request and validates it against the schema. Clients tend to send the same few documents again and again, so the plugin keeps the most recently used ones parsed and validated, and a request that sends one of them again goes straight to its execution. The errors of a document that is not valid are kept in the same way. Nothing is kept of what an execution returns.
+Before graphql-java executes a request, it parses the document of the request and validates it against the schema. Clients tend to send the same few documents again and again, so the plugin keeps the most recently used ones parsed and validated, and a request that sends one of them again goes straight to its execution. Only valid documents are kept: one with a syntax or validation error is parsed and validated each time it is sent. Nothing is kept of what an execution returns.
 
-The cache identifies a document by its exact text and the request locale. Clients get the most out of the cache when they pass the values that change from request to request as variables rather than write them into the document:
+The cache identifies a document by:
+
+* its exact text,
+* the locale of the GraphQL execution, `ExecutionInput.getLocale()`. This is not the locale of the HTTP request: the `GraphqlController` of the plugin does not set it, so it is the default locale of the JVM unless the application executes GraphQL itself, or sets another with an `Instrumentation`,
+* the schema it is executed against. A document kept for one schema is never used for another, whether the `GraphQL` is transformed to the other schema or an `Instrumentation` executes the request against it,
+* the rules graphql-java sets for the whole JVM: `ParserOptions.setDefaultOperationParserOptions`, `QueryComplexityLimits.setDefaultLimits`, `Validator.setMaxValidationErrors` and `GoodFaithIntrospection.enabledJvmWide`. Changing one of them while the application runs applies to the next request, for documents that are already kept as well.
+
+An execution that has parser options, complexity limits or validation rules of its own in its `GraphQLContext` does not use the cache.
+
+Clients get the most out of the cache when they pass the values that change from request to request as variables rather than write them into the document:
 
 [source,json]
 ----
@@ -102,7 +111,12 @@ The cache identifies a document by its exact text and the request locale. Client
 }
 ----
 
-By default, the plugin caches documents only when the schema uses graphql-java's default field visibility. A custom `GraphqlFieldVisibility` can hide a field from one user and show it to another. Reusing the first user's validation error would prevent the second user from querying the field. If your custom visibility and validation rules are the same for every request, you can explicitly set `grails.gorm.graphql.documentCache.enabled` to `true` to enable caching.
+Unless `grails.gorm.graphql.documentCache.enabled` is set, the plugin caches documents only where one request cannot affect the next. It does not cache them when:
+
+* the schema has a custom `GraphqlFieldVisibility`, which can hide a field from one user and show it to another. A document that is valid for the first user would be executed for the second without being validated for them.
+* the `GraphQL` has an `Instrumentation` that the application adds, for example to the `graphQLBuilder` bean, or a bean of the application is an `Instrumentation`. graphql-java calls the `beginParse`, `beginValidation` and `instrumentDocumentAndVariables` methods of an `Instrumentation` only when it parses a document, so not for one that comes from the cache.
+
+Set `grails.gorm.graphql.documentCache.enabled` to `true` to cache documents all the same, if the visibility and validation rules are the same for every request and no `Instrumentation` needs to see or change every document. Set it to `false` to never cache them.
 
 The cache holds up to `grails.gorm.graphql.documentCache.maxSize` documents, and fewer when they are longer than 4,096 characters on average, so that long documents do not use memory without limit. When it is full, the least recently used documents make room for new ones.
 
@@ -116,7 +130,25 @@ grails:
                 maxSize: 256
 ----
 
-NOTE: graphql-java calls the `beginParse`, `beginValidation` and `instrumentDocumentAndVariables` methods of an `Instrumentation` only when it parses a document, so not for one that comes from the cache. Set `grails.gorm.graphql.documentCache.enabled` to `false` if the application relies on one of them for every request, or if validation depends on the request.
+An application that supplies its own `graphQLBuilder` bean has no document cache unless it gives the builder one. To use the one of the plugin, with the settings above, give the builder the bean named "graphQLPreparsedDocumentProvider":
+
+[source,groovy]
+----
+GraphQL.newGraphQL(schema).preparsedDocumentProvider(graphQLPreparsedDocumentProvider)
+----
+
+The plugin builds the `graphQL` bean from that builder and adds the `DocumentCacheInstrumentation` that tells the cache which schema each request is executed against. An application that supplies the `graphQL` bean itself, or creates another `GraphQL`, adds it with `DocumentCacheInstrumentation.install`. Without it, the cache keeps nothing:
+
+[source,groovy]
+----
+import org.grails.gorm.graphql.plugin.DefaultGraphQLPreparsedDocumentProvider
+import org.grails.gorm.graphql.plugin.DocumentCacheInstrumentation
+
+GraphQL graphQL = DocumentCacheInstrumentation.install(
+        GraphQL.newGraphQL(schema).preparsedDocumentProvider(new DefaultGraphQLPreparsedDocumentProvider()).build())
+----
+
+NOTE: To add an `Instrumentation` to a `GraphQL` that already has the `DocumentCacheInstrumentation`, chain it before the instrumentation the `GraphQL` has: `new ChainedInstrumentation(yours, graphQL.instrumentation)`. The cache does not see a schema that one chained after it switches to. Documents stay cached whichever way it is chained, as the plugin only looks at the instrumentations of the `graphQLBuilder` bean and at those that are beans, so set `grails.gorm.graphql.documentCache.enabled` to `false` if it needs to see or change every document.
 
 To keep documents in another way, register a bean named "graphQLPreparsedDocumentProvider" that implements the link:https://www.graphql-java.com/documentation/execution/#query-caching[PreparsedDocumentProvider] interface of graphql-java. It is used in place of the cache of the plugin, whatever the settings above are.
 

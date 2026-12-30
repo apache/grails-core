@@ -90,25 +90,43 @@ class GraphqlController {
         result
     }
 
-    private Boolean onlyNullableConstrained
+    private volatile EvaluatedConstraints evaluatedConstraints
 
     /**
      * Evaluating the constraints of a request costs far more than checking them, and they are the same for every
-     * request: its query and its variables are not null. A request is validated by the constraints only if the default
-     * constraints of the application add others to these.
+     * request until they are cleared: its query and its variables are not null. A request is validated by the
+     * constraints only if the default constraints of the application add others to these.
      */
     private boolean isValid(GraphQLRequest graphQLRequest) {
         if (graphQLRequest == null || graphQLRequest.query == null || graphQLRequest.variables == null) {
             return false
         }
-        if (onlyNullableConstrained == null) {
-            onlyNullableConstrained = GraphQLRequest.constraintsMap.values().every { Constrained constrained ->
+        // another map once the constraints are cleared and evaluated again
+        Map<String, Constrained> constraintsMap = GraphQLRequest.constraintsMap
+        EvaluatedConstraints evaluated = evaluatedConstraints
+        if (evaluated == null || !evaluated.constraintsMap.is(constraintsMap)) {
+            evaluated = new EvaluatedConstraints(constraintsMap)
+            evaluatedConstraints = evaluated
+        }
+        evaluated.onlyNullable || graphQLRequest.validate()
+    }
+
+    /**
+     * Whether a map of constraints has none but nullable ones, together with the map this was found out for
+     */
+    private static final class EvaluatedConstraints {
+
+        final Map<String, Constrained> constraintsMap
+        final boolean onlyNullable
+
+        EvaluatedConstraints(Map<String, Constrained> constraintsMap) {
+            this.constraintsMap = constraintsMap
+            this.onlyNullable = constraintsMap.values().every { Constrained constrained ->
                 constrained instanceof ConstrainedProperty && ((ConstrainedProperty) constrained).appliedConstraints.every { Constraint constraint ->
                     constraint.name == ConstrainedProperty.NULLABLE_CONSTRAINT
                 }
             }
         }
-        onlyNullableConstrained || graphQLRequest.validate()
     }
 
     private String resolvedBrowserHtml

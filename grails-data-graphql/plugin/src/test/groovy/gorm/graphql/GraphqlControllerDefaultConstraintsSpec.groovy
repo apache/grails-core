@@ -27,6 +27,7 @@ import org.grails.gorm.graphql.plugin.DefaultGraphQLContextBuilder
 import org.grails.gorm.graphql.plugin.GrailsGraphQLConfiguration
 import org.grails.gorm.graphql.plugin.GraphQLRequest
 import org.grails.gorm.graphql.plugin.GraphqlController
+import org.grails.validation.ConstraintEvalUtils
 import spock.lang.Specification
 
 class GraphqlControllerDefaultConstraintsSpec extends Specification implements ControllerUnitTest<GraphqlController> {
@@ -75,5 +76,50 @@ class GraphqlControllerDefaultConstraintsSpec extends Specification implements C
         then:
         executed == ['abc']
         view == '/graphql/invalidRequest'
+    }
+
+    void "test graphql holds a request to the default constraints as they are once they are changed and cleared"() {
+        given:
+        List<String> executed = []
+        controller.graphQL = Stub(GraphQL) {
+            execute(_ as ExecutionInput) >> { ExecutionInput input ->
+                executed << input.query
+                new ExecutionResultImpl('data', [])
+            }
+        }
+        controller.grailsGraphQLConfiguration = new GrailsGraphQLConfiguration()
+
+        when: 'the application has no default constraints'
+        useDefaultConstraints { }
+        params.query = 'abcd'
+        controller.index()
+
+        then:
+        executed == ['abcd']
+        view != '/graphql/invalidRequest'
+
+        when: 'it has some that the query does not meet'
+        useDefaultConstraints { '*'(maxSize: 3) }
+        controller.index()
+
+        then:
+        executed == ['abcd']
+        view == '/graphql/invalidRequest'
+
+        when: 'it has none again'
+        useDefaultConstraints { }
+        controller.index()
+
+        then:
+        executed == ['abcd', 'abcd']
+
+        cleanup:
+        useDefaultConstraints { '*'(maxSize: 3) }
+    }
+
+    private void useDefaultConstraints(Closure<?> defaultConstraints) {
+        config.grails.gorm.default.constraints = defaultConstraints
+        ConstraintEvalUtils.clearDefaultConstraints()
+        GraphQLRequest.clearConstraintsMapCache()
     }
 }

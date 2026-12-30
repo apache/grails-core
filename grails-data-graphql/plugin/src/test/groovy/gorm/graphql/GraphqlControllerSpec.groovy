@@ -235,6 +235,15 @@ class GraphqlControllerSpec extends Specification implements ControllerUnitTest<
         '{"query":null}'                                           | 'null' | null          | [:]
         '{}'                                                       | 'null' | null          | [:]
         'null'                                                     | 'null' | null          | [:]
+        '{"query":"q","operationName":{}}'                         | 'q'    | '[:]'         | [:]
+        '{"query":"q","operationName":{"foo":"hi"}}'               | 'q'    | '[foo:hi]'    | [:]
+        '{"query":"q","operationName":{"a":{"b":[1, null]}}}'      | 'q'    | '[a:[b:[1, null]]]' | [:]
+        '{"query":"q","operationName":["a", {"b":"c"}]}'           | 'q'    | '[a, [b:c]]'  | [:]
+        '{"query":"q","operationName":true}'                       | 'q'    | 'true'        | [:]
+        '{"query":[]}'                                             | '[]'   | null          | [:]
+        '{"query":["a", "b"]}'                                     | '[a, b]' | null        | [:]
+        '{"query":["a", {"b":"c"}, {}]}'                           | '[a, [b:c], [:]]' | null | [:]
+        '{"query":{"foo":"hi"}}'                                   | '{foo=hi}' | null      | [:]
     }
 
     void "test graphql keeps the types of the numbers of the variables"() {

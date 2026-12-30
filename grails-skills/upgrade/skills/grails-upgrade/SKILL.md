@@ -60,7 +60,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development and hardly differs from Grails 9 yet: the only change the upgrade guide lists is the [GraphQL document cache](#graphql-document-cache), which most applications do not have to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
 
 Verify these before touching application code:
 
@@ -99,6 +99,14 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
   ```
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
+
+## GraphQL Document Cache
+
+Applies to an application that uses the GORM for GraphQL plugin (`grails-data-graphql`). Grails 10 keeps valid GraphQL documents parsed and validated by default, so that one a client sends again is not parsed again.
+
+- Nothing has to change for it. By default nothing is cached when the schema has a custom `GraphqlFieldVisibility`, when the application adds a graphql-java `Instrumentation` or has one as a bean, or when it supplies its own `graphQLBuilder` bean.
+- To keep the Grails 9 behavior, set `grails.gorm.graphql.documentCache.enabled` to `false`. Setting it to `true` caches despite a custom visibility or `Instrumentation`; do so only if visibility and validation are the same for every request and no `Instrumentation` relies on `beginParse`, `beginValidation` or `instrumentDocumentAndVariables` for every request.
+- Look for a `GraphQL` that is transformed with an `Instrumentation` chained after the one it has, such as `graphQL.transform { it.instrumentation(new ChainedInstrumentation(graphQL.instrumentation, custom)) }`. Chain it before instead, `new ChainedInstrumentation(custom, graphQL.instrumentation)`, or turn the cache off if it changes documents.
 
 ## MongoDB Subqueries Carried Forward from Grails 9
 

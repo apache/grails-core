@@ -21,6 +21,7 @@ package org.grails.gorm.graphql.plugin
 import java.util.concurrent.CompletableFuture
 import java.util.function.Supplier
 
+import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
@@ -40,6 +41,12 @@ import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
 import graphql.Scalars
+import graphql.execution.instrumentation.ChainedInstrumentation
+import graphql.execution.instrumentation.DocumentAndVariables
+import graphql.execution.instrumentation.Instrumentation
+import graphql.execution.instrumentation.InstrumentationState
+import graphql.execution.instrumentation.SimplePerformantInstrumentation
+import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters
 import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.DataFetcher
 import graphql.schema.FieldCoordinates
@@ -137,8 +144,8 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     void "the GraphQL the plugin builds parses three documents, each sent twice, #parses times with #settings"() {
         given:
         ParseCounter parsed = new ParseCounter()
-        GenericApplicationContext context = instrumentedContext(settings, pageSchema(), parsed)
-        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+        GenericApplicationContext context = applicationContext(settings, pageSchema())
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
 
         when: 'each is sent again after the others'
         List<ExecutionResult> results = ['A', 'B', 'C', 'A', 'B', 'C'].collect { graphQL.execute("query ${it} { page }".toString()) }
@@ -163,19 +170,10 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         [(QueryTailSettings.SETTING_ENABLED): 'true']                                                          | 3
     }
 
-    void "a field hidden from one request is visible to the next request for the same document by default"() {
+    void "a field is hidden from one request and visible to another for the same document by default, #given"() {
         given:
-        def visibility = new DefaultGraphqlFieldVisibility() {
-            @Override
-            GraphQLFieldDefinition getFieldDefinition(GraphQLFieldsContainer container, String name) {
-                if (name == 'page' && !RequestContextHolder.currentRequestAttributes().request.isUserInRole('reader')) {
-                    return null
-                }
-                super.getFieldDefinition(container, name)
-            }
-        }
-        GenericApplicationContext context = applicationContext([:], pageSchema(visibility))
-        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+        GenericApplicationContext context = applicationContext([:], schema)
+        GraphQL graphQL = context.getBean('graphQL', GraphQL).transform(transformation)
         String query = '{ page }'
 
         when:
@@ -196,21 +194,49 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         visible.errors.empty
         visible.data.containsKey('page')
 
+        when:
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()))
+        ExecutionResult hiddenAgain = graphQL.execute(ExecutionInput.newExecutionInput(query).locale(Locale.ENGLISH).build())
+
+        then:
+        hiddenAgain.errors*.errorType == [ErrorType.ValidationError]
+        !hiddenAgain.dataPresent
+
         cleanup:
         RequestContextHolder.resetRequestAttributes()
         context?.close()
+
+        where:
+        given                                       | schema                         | transformation
+        'by the schema of the application'          | pageSchema(readerVisibility()) | { }
+        'by a schema the GraphQL is transformed to' | pageSchema()                   | { it.schema(pageSchema(readerVisibility())) }
+    }
+
+    /**
+     * @return a visibility that hides the field {@code page} from a request without the role {@code reader}
+     */
+    private static GraphqlFieldVisibility readerVisibility() {
+        new DefaultGraphqlFieldVisibility() {
+            @Override
+            GraphQLFieldDefinition getFieldDefinition(GraphQLFieldsContainer container, String name) {
+                if (name == 'page' && !RequestContextHolder.currentRequestAttributes().request.isUserInRole('reader')) {
+                    return null
+                }
+                super.getFieldDefinition(container, name)
+            }
+        }
     }
 
     void "custom field visibility caches documents only with explicit opt-in under #settings"() {
         given:
         ParseCounter parsed = new ParseCounter()
-        def visibility = BlockedFields.newBlock().addPattern('Query[.]page').build()
-        GenericApplicationContext context = instrumentedContext(settings, pageSchema(visibility), parsed)
-        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+        def visibility = BlockedFields.newBlock().addPattern('Query[.]other').build()
+        GenericApplicationContext context = applicationContext(settings, pageSchema(visibility))
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
 
         expect:
-        graphQL.execute('{ page }').errors*.errorType == [ErrorType.ValidationError]
-        graphQL.execute('{ page }').errors*.errorType == [ErrorType.ValidationError]
+        graphQL.execute('{ page }').errors.empty
+        graphQL.execute('{ page }').errors.empty
         parsed.count == parses
 
         cleanup:
@@ -247,15 +273,136 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         context.close()
     }
 
-    private static GenericApplicationContext instrumentedContext(Map settings, GraphQLSchema schema, ParseCounter parsed) {
-        applicationContext(settings, schema) { GenericApplicationContext application ->
-            application.beanFactory.addBeanPostProcessor(new BeanPostProcessor() {
-                @Override
-                Object postProcessAfterInitialization(Object bean, String beanName) {
-                    bean instanceof GraphQL.Builder ? bean.instrumentation(parsed) : bean
-                }
-            })
+    @Unroll
+    void "an instrumentation of the application that changes documents applies to #applied with #settings"() {
+        given: 'one that skips what the client does not'
+        Instrumentation skipping = new SkippingInstrumentation()
+        GenericApplicationContext context = applicationContext(settings, pageSchema()) { GenericApplicationContext application ->
+            instrumentBuilder(application, instrumentation(skipping))
         }
+        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+        ExecutionInput input = ExecutionInput.newExecutionInput('query Page($skip: Boolean!) { page @skip(if: $skip) }')
+                .variables([skip: false]).build()
+
+        when:
+        List<ExecutionResult> results = (1..3).collect { graphQL.execute(input) }
+
+        then:
+        results.every { it.errors.empty }
+        results.collect { it.data.containsKey('page') } == answersPage
+
+        cleanup:
+        context.close()
+
+        where:
+        settings                                               | instrumentation                                                                | answersPage           | applied
+        [:]                                                    | { it }                                                                         | [false, false, false] | 'every request'
+        [:]                                                    | { new ChainedInstrumentation(SimplePerformantInstrumentation.INSTANCE, it) }   | [false, false, false] | 'every request when chained'
+        [(QueryTailSettings.SETTING_ENABLED): 'true']          | { it }                                                                         | [false, false, false] | 'every request while statements are captured'
+        ['grails.gorm.graphql.documentCache.enabled': 'false'] | { it }                                                                         | [false, false, false] | 'every request'
+        ['grails.gorm.graphql.documentCache.enabled': 'true']  | { it }                                                                         | [false, true, true]   | 'the first request only'
+    }
+
+    @Unroll
+    void "an instrumentation bean of the application keeps documents from being cached by default, and is not created for it: #settings"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        boolean created = false
+        GenericApplicationContext context = applicationContext(settings, pageSchema()) { GenericApplicationContext application ->
+            application.registerBean('auditing', SkippingInstrumentation, { created = true; new SkippingInstrumentation() } as Supplier<SkippingInstrumentation>,
+                    { it.lazyInit = true } as BeanDefinitionCustomizer)
+        }
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+
+        expect:
+        (1..3).every { graphQL.execute('{ page }').errors.empty }
+        parsed.count == parses
+        !created
+
+        cleanup:
+        context.close()
+
+        where:
+        settings                                              | parses
+        [:]                                                   | 3
+        ['grails.gorm.graphql.documentCache.enabled': 'true'] | 1
+    }
+
+    void "a cache the application registers itself is used whatever instrumentation it has"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        GenericApplicationContext context = applicationContext([:], pageSchema()) { GenericApplicationContext application ->
+            application.removeBeanDefinition('graphQLPreparsedDocumentProvider')
+            application.registerBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider,
+                    { new DefaultGraphQLPreparsedDocumentProvider(10) } as Supplier<PreparsedDocumentProvider>)
+            instrumentBuilder(application, parsed)
+        }
+        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+
+        expect:
+        (1..3).every { graphQL.execute('{ page }').errors.empty }
+        parsed.count == 1
+
+        cleanup:
+        context.close()
+    }
+
+    @Unroll
+    void "an application that supplies its own builder starts without a schema bean, with #settings"() {
+        given: 'a schema bean that is null, as the one of an application without mapped entities is'
+        GenericApplicationContext context = applicationContext(settings, null) { GenericApplicationContext application ->
+            application.removeBeanDefinition('graphQLBuilder')
+            application.registerBean('graphQLBuilder', GraphQL.Builder, { GraphQL.newGraphQL(pageSchema()) } as Supplier<GraphQL.Builder>)
+        }
+
+        expect:
+        !context.beanFactory.containsSingleton('graphQLPreparsedDocumentProvider')
+        context.getBean('graphQL', GraphQL).execute('{ page }').errors.empty
+
+        and: 'the provider does not need the schema bean when it is asked for'
+        context.getBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider) != null
+
+        cleanup:
+        context.close()
+
+        where:
+        settings << [[:], ['grails.gorm.graphql.documentCache.enabled': 'true'], ['grails.gorm.graphql.documentCache.enabled': 'false']]
+    }
+
+    void "a builder of the application that asks for the provider of the plugin caches documents"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        GenericApplicationContext context = applicationContext([:], null) { GenericApplicationContext application ->
+            application.removeBeanDefinition('graphQLBuilder')
+            application.registerBean('graphQLBuilder', GraphQL.Builder, {
+                GraphQL.newGraphQL(pageSchema())
+                        .preparsedDocumentProvider(application.getBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider))
+            } as Supplier<GraphQL.Builder>)
+        }
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+
+        expect:
+        (1..3).every { graphQL.execute('{ page }').errors.empty }
+        parsed.count == 1
+
+        cleanup:
+        context.close()
+    }
+
+    /**
+     * @return the GraphQL with its documents counted, before the instrumentation the plugin gave it
+     */
+    private static GraphQL counted(GraphQL graphQL, ParseCounter parsed) {
+        graphQL.transform { it.instrumentation(new ChainedInstrumentation(parsed, graphQL.instrumentation)) }
+    }
+
+    private static void instrumentBuilder(GenericApplicationContext application, Instrumentation instrumentation) {
+        application.beanFactory.addBeanPostProcessor(new BeanPostProcessor() {
+            @Override
+            Object postProcessAfterInitialization(Object bean, String beanName) {
+                bean instanceof GraphQL.Builder ? bean.instrumentation(instrumentation) : bean
+            }
+        })
     }
 
     /**
@@ -292,5 +439,17 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     private static void applyRegistrar(DefaultListableBeanFactory beanFactory, ConfigurableEnvironment environment) {
         def registrar = new GormGraphqlGrailsPlugin().beanRegistrar()
         new BeanRegistryAdapter(beanFactory, environment, registrar.getClass()).register(registrar)
+    }
+
+    /**
+     * Executes every document with its variable {@code skip} set
+     */
+    private static class SkippingInstrumentation extends SimplePerformantInstrumentation {
+
+        @Override
+        DocumentAndVariables instrumentDocumentAndVariables(DocumentAndVariables documentAndVariables,
+                InstrumentationExecutionParameters parameters, InstrumentationState state) {
+            documentAndVariables.transform { it.variables([skip: true]) }
+        }
     }
 }

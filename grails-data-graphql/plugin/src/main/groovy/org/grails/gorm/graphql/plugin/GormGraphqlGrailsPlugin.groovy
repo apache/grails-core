@@ -29,11 +29,11 @@ import org.springframework.core.env.Environment
 import grails.plugins.Plugin
 import grails.web.mime.MimeType
 import graphql.GraphQL
+import graphql.execution.instrumentation.Instrumentation
 import graphql.execution.preparsed.NoOpPreparsedDocumentProvider
 import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.GraphQLCodeRegistry
 import graphql.schema.GraphQLSchema
-import graphql.schema.visibility.DefaultGraphqlFieldVisibility
 import org.apache.grails.data.graphql.core.querytail.QueryTailInstrumentation
 import org.apache.grails.datastore.core.querytail.QueryTailSettings
 import org.grails.datastore.mapping.model.MappingContext
@@ -154,16 +154,20 @@ class GormGraphqlGrailsPlugin extends Plugin {
                 }
             }
             registry.registerBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider) {
-                it.supplier {
+                // created only for a builder that asks for it, which one the application supplies may not do
+                it.lazyInit().supplier {
                     GrailsGraphQLConfiguration.DocumentCache documentCache =
                             it.bean('grailsGraphQLConfiguration', GrailsGraphQLConfiguration).documentCache
-                    Boolean enabled = documentCache.enabled
-                    if (enabled == null) {
-                        // Custom field visibility can make validation depend on the current request.
-                        GraphQLSchema schema = it.bean('graphQLSchema', GraphQLSchema)
-                        enabled = schema.codeRegistry.fieldVisibility.is(DefaultGraphqlFieldVisibility.DEFAULT_FIELD_VISIBILITY)
+                    boolean automatic = documentCache.enabled == null
+                    boolean enabled = automatic || documentCache.enabled
+                    if (automatic) {
+                        // told by its type, and never created here, as an instrumentation may itself need the GraphQL
+                        it.beanProvider(Instrumentation).stream { Class<?> type ->
+                            enabled = enabled && DocumentCacheInstrumentation.allowsCachingOfType(type)
+                            false
+                        }.toList()
                     }
-                    enabled ? new DefaultGraphQLPreparsedDocumentProvider(documentCache.maxSize) :
+                    enabled ? new DefaultGraphQLPreparsedDocumentProvider(documentCache.maxSize, automatic) :
                             NoOpPreparsedDocumentProvider.INSTANCE
                 }
             }
@@ -177,7 +181,22 @@ class GormGraphqlGrailsPlugin extends Plugin {
                 it.supplier {
                     GraphQL graphQL = it.bean('graphQLBuilder', GraphQL.Builder).build()
                     // counted by operation only while statements are captured, so that nothing runs per operation otherwise
-                    QueryTailSettings.of(environment).enabled ? QueryTailInstrumentation.install(graphQL) : graphQL
+                    if (QueryTailSettings.of(environment).enabled) {
+                        graphQL = QueryTailInstrumentation.install(graphQL)
+                    }
+                    PreparsedDocumentProvider documents = graphQL.preparsedDocumentProvider
+                    if (!(documents instanceof DefaultGraphQLPreparsedDocumentProvider)) {
+                        return graphQL
+                    }
+                    if (((DefaultGraphQLPreparsedDocumentProvider) documents).automatic &&
+                            !DocumentCacheInstrumentation.allowsCaching(graphQL.instrumentation)) {
+                        // an instrumentation of the application may change a document when it is parsed, and is not asked
+                        // to do so for one that is cached
+                        return graphQL.transform { GraphQL.Builder builder ->
+                            builder.preparsedDocumentProvider(NoOpPreparsedDocumentProvider.INSTANCE)
+                        }
+                    }
+                    return DocumentCacheInstrumentation.install(graphQL)
                 }
             }
         }

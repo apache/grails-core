@@ -53,6 +53,7 @@ public class EntityFetchOptions {
 
     private static final String JOIN = "join";
     private static final String FETCH = "fetch";
+    private static final int MAX_SCANNED_FIELDS = 16;
 
     public EntityFetchOptions(Class<?> entityClass) {
         this(entityClass, null);
@@ -170,12 +171,26 @@ public class EntityFetchOptions {
     }
 
     private static boolean selectsAssociation(PersistentEntity entity, List<Field> fields) {
-        if (!fields.isEmpty()) {
+        if (fields.isEmpty()) {
+            return false;
+        }
+        if (fields.size() > MAX_SCANNED_FIELDS) {
+            // the client decides how many fields it selects, so a long selection is not scanned for each association
+            Set<String> fieldNames = new HashSet<>();
+            for (Field field : fields) {
+                fieldNames.add(field.getName());
+            }
             for (Association<?> association : entity.getAssociations()) {
-                for (Field field : fields) {
-                    if (field.getName().equals(association.getName())) {
-                        return true;
-                    }
+                if (fieldNames.contains(association.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (Association<?> association : entity.getAssociations()) {
+            for (Field field : fields) {
+                if (field.getName().equals(association.getName())) {
+                    return true;
                 }
             }
         }

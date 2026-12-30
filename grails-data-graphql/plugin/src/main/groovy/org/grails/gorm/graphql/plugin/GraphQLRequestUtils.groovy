@@ -24,6 +24,7 @@ import grails.web.servlet.mvc.GrailsParameterMap
 import groovy.json.JsonSlurper
 import groovy.transform.CompileStatic
 import jakarta.servlet.http.HttpServletRequest
+import org.codehaus.groovy.runtime.FormatHelper
 import org.grails.web.util.GrailsApplicationAttributes
 
 @CompileStatic
@@ -90,10 +91,14 @@ class GraphQLRequestUtils {
     static GraphQLRequest graphQLRequestWithJSONBody(String body) {
         Map json = JSON_SLURPER.parseText(body) as Map
         Object query = json?.get('query')
+        Object operationName = json?.get('operationName')
         Object variables = json?.get('variables')
         GraphQLRequest graphQLRequest = new GraphQLRequest()
-        graphQLRequest.query = String.valueOf(query)
-        graphQLRequest.operationName = json?.get('operationName')?.toString()
+        // a value that is not a string is written as Groovy writes it, but a map sent as the query as Java does: either can
+        // be part of the error a client is answered with
+        graphQLRequest.query = query instanceof Collection ? FormatHelper.toString(query) : String.valueOf(query)
+        graphQLRequest.operationName = operationName == null || operationName instanceof String ?
+                (String) operationName : FormatHelper.toString(operationName)
         graphQLRequest.variables = variables instanceof Map ? (Map<String, Object>) variables : Collections.<String, Object> emptyMap()
         graphQLRequest
     }
