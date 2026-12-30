@@ -29,8 +29,9 @@ import java.lang.annotation.Target;
  * constructed - what the {@code beans} DSL's {@code .autowireByName()} qualifier compiles to.
  *
  * <p>The mark itself does nothing. {@link AutowireByNameRegistrar}, which the transformation
- * imports on every class carrying a marked method, gives the beans those methods declare
- * {@code AUTOWIRE_BY_NAME}, the mode Spring's {@code @Bean} no longer has an attribute for.</p>
+ * imports on every class carrying a marked method (via {@link AutowireByNameRegistrar.Support}),
+ * gives the beans those methods declare {@code AUTOWIRE_BY_NAME}, the mode Spring's {@code @Bean}
+ * no longer has an attribute for.</p>
  *
  * @since 9.0
  */

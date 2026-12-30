@@ -20,6 +20,8 @@ package org.grails.compiler.beans
 
 import java.lang.annotation.Annotation
 import java.lang.reflect.Modifier
+import java.nio.file.Files
+import java.nio.file.Path
 
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
@@ -47,6 +49,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DependsOn
+import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportResource
 import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Primary
@@ -6859,7 +6862,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
         }
     '''
 
-    private static AnnotationConfigApplicationContext refreshed(GroovyClassLoader loader, Class<?>... classes) {
+    private static AnnotationConfigApplicationContext refreshed(ClassLoader loader, Class<?>... classes) {
         def context = new AnnotationConfigApplicationContext()
         context.classLoader = loader
         context.register(classes)
@@ -7019,6 +7022,209 @@ class GrailsBeansASTTransformationSpec extends Specification {
         then: "the class imported before is still imported, and its bean is found by name like any other"
         patientService.permissionService.is(context.getBean('permissionService'))
         patientService.auditService.is(context.getBean('auditService'))
+
+        cleanup:
+        context?.close()
+    }
+
+    def "autowireByName() preserves composed @Import annotations using @AliasFor on @Configuration(proxyBeanMethods = #proxyBeanMethods)"() {
+        given:
+        String source = """
+            import java.lang.annotation.ElementType
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+            import java.lang.annotation.Target
+
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            import org.springframework.context.annotation.Import
+            import org.springframework.core.annotation.AliasFor
+
+            @Target(ElementType.TYPE)
+            @Retention(RetentionPolicy.RUNTIME)
+            @Import([])
+            @interface UseConfig {
+                @AliasFor(annotation = Import, attribute = 'value')
+                Class<?>[] value()
+            }
+
+            class ComposedHelper { }
+
+            class ComposedService {
+                ComposedHelper helper
+            }
+
+            @Configuration(proxyBeanMethods = false)
+            class DependencyConfig {
+                @Bean
+                ComposedHelper helper() { new ComposedHelper() }
+            }
+
+            @UseConfig(DependencyConfig)
+            @GrailsBeans
+            @Configuration(proxyBeanMethods = ${proxyBeanMethods})
+            class ComposedImportByNameHost {
+                def beans = {
+                    bean('service', ComposedService).autowireByName()
+                }
+            }
+        """
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(source)
+        Class<?> hostClass = loader.loadClass('ComposedImportByNameHost')
+
+        when:
+        def context = refreshed(loader, hostClass)
+
+        then: "the composed @Import is not shadowed, so helper stays in the context and wires into service"
+        context.containsBean('helper')
+        context.getBean('service').helper.is(context.getBean('helper'))
+        hostClass.getDeclaredAnnotation(Import) == null
+
+        cleanup:
+        context?.close()
+
+        where:
+        proxyBeanMethods << [false, true]
+    }
+
+    def "autowireByName() preserves multi-level composed @AliasFor imports when loaded from compiled bytecode via @Import"() {
+        given:
+        Path classesDir = Files.createTempDirectory('beans-dsl-composed-import-bytecode')
+        CompilerConfiguration compilerConfig = new CompilerConfiguration()
+        compilerConfig.targetDirectory = classesDir.toFile()
+        CompilationUnit unit = new CompilationUnit(compilerConfig, null, new GroovyClassLoader(getClass().classLoader))
+        unit.addSource('ComposedImportBytecode.groovy', '''
+            package example.composedimport
+
+            import java.lang.annotation.ElementType
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+            import java.lang.annotation.Target
+
+            import grails.compiler.beans.GrailsBeans
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            import org.springframework.context.annotation.Import
+            import org.springframework.core.annotation.AliasFor
+
+            @Target(ElementType.TYPE)
+            @Retention(RetentionPolicy.RUNTIME)
+            @Import([])
+            @interface UseConfigLevel1 {
+                @AliasFor(annotation = Import, attribute = 'value')
+                Class<?>[] value()
+            }
+
+            @Target(ElementType.TYPE)
+            @Retention(RetentionPolicy.RUNTIME)
+            @UseConfigLevel1([])
+            @interface UseConfigLevel2 {
+                @AliasFor(annotation = UseConfigLevel1, attribute = 'value')
+                Class<?>[] value()
+            }
+
+            class BytecodeHelper { }
+
+            class BytecodeService {
+                BytecodeHelper helper
+            }
+
+            @Configuration(proxyBeanMethods = false)
+            class BytecodeDependencyConfig {
+                @Bean
+                BytecodeHelper helper() { new BytecodeHelper() }
+            }
+
+            @UseConfigLevel2(BytecodeDependencyConfig)
+            @GrailsBeans
+            @Configuration(proxyBeanMethods = false)
+            class BytecodeByNameHost {
+                def beans = {
+                    bean('service', BytecodeService).autowireByName()
+                }
+            }
+
+            @Configuration(proxyBeanMethods = false)
+            @Import(BytecodeByNameHost)
+            class BytecodeImporter {
+            }
+        ''')
+        unit.compile()
+        URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
+
+        when:
+        def context = refreshed(runtimeLoader, runtimeLoader.loadClass('example.composedimport.BytecodeImporter'))
+
+        then:
+        context.containsBean('helper')
+        context.getBean('service').helper.is(context.getBean('helper'))
+
+        cleanup:
+        context?.close()
+        runtimeLoader?.close()
+        classesDir?.toFile()?.deleteDir()
+    }
+
+    def "autowireByName() preserves composed @Import annotations on a plugin descriptor's sibling auto-configuration"() {
+        given:
+        String source = '''
+            import java.lang.annotation.ElementType
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+            import java.lang.annotation.Target
+
+            import grails.compiler.beans.GrailsBeans
+            import grails.plugins.Plugin
+            import org.springframework.boot.autoconfigure.AutoConfiguration
+            import org.springframework.context.annotation.Bean
+            import org.springframework.context.annotation.Configuration
+            import org.springframework.context.annotation.Import
+            import org.springframework.core.annotation.AliasFor
+
+            @Target(ElementType.TYPE)
+            @Retention(RetentionPolicy.RUNTIME)
+            @Import([])
+            @interface UsePluginConfig {
+                @AliasFor(annotation = Import, attribute = 'value')
+                Class<?>[] value()
+            }
+
+            class PluginHelper { }
+
+            class PluginService {
+                PluginHelper helper
+            }
+
+            @Configuration(proxyBeanMethods = false)
+            class PluginDependencyConfig {
+                @Bean
+                PluginHelper helper() { new PluginHelper() }
+            }
+
+            @UsePluginConfig(PluginDependencyConfig)
+            @GrailsBeans
+            @AutoConfiguration
+            class ComposedImportByNameGrailsPlugin extends Plugin {
+                def beans = {
+                    bean('service', PluginService).autowireByName()
+                }
+            }
+        '''
+
+        and:
+        GroovyClassLoader loader = new GroovyClassLoader(getClass().classLoader)
+        loader.parseClass(source)
+
+        when:
+        def context = refreshed(loader, loader.loadClass('ComposedImportByNameAutoConfiguration'))
+
+        then:
+        context.containsBean('helper')
+        context.getBean('service').helper.is(context.getBean('helper'))
 
         cleanup:
         context?.close()

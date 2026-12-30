@@ -3950,38 +3950,21 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     }
 
     /**
-     * Imports {@link AutowireByNameRegistrar} on the class a by-name bean's method lands on, adding it
-     * to an {@code @Import} the class already carries, since the annotation is not repeatable.
+     * Imports {@link AutowireByNameRegistrar} on the class a by-name bean's method lands on by
+     * implementing {@link AutowireByNameRegistrar.Support}, which carries
+     * {@code @Import(AutowireByNameRegistrar.class)}. Spring's {@code ConfigurationClassParser}
+     * collects imports from implemented interfaces independently of annotations on the host class,
+     * so any direct or composed {@code @Import} (such as an {@code @AliasFor} meta-annotation)
+     * declared on the host class is never shadowed.
      */
     private void importAutowireByNameRegistrar(ClassNode host) {
-        ClassNode importType = ClassHelper.make(Import.class);
-        ClassNode registrarType = ClassHelper.make(AutowireByNameRegistrar.class);
-        List<AnnotationNode> imports = host.getAnnotations(importType);
-        if (imports.isEmpty()) {
-            AnnotationNode annotation = new AnnotationNode(importType);
-            annotation.setMember("value", new ClassExpression(registrarType));
-            host.addAnnotation(annotation);
-            return;
-        }
-        AnnotationNode annotation = imports.get(0);
-        Expression value = annotation.getMember("value");
-        ListExpression imported;
-        if (value instanceof ListExpression) {
-            imported = (ListExpression) value;
-        }
-        else {
-            imported = new ListExpression();
-            if (value != null) {
-                imported.addExpression(value);
-            }
-            annotation.setMember("value", imported);
-        }
-        for (Expression expression : imported.getExpressions()) {
-            if (expression instanceof ClassExpression && registrarType.equals(expression.getType())) {
+        ClassNode supportType = ClassHelper.make(AutowireByNameRegistrar.Support.class);
+        for (ClassNode iface : host.getInterfaces()) {
+            if (supportType.equals(iface)) {
                 return;
             }
         }
-        imported.addExpression(new ClassExpression(registrarType));
+        host.addInterface(supportType);
     }
 
     /**

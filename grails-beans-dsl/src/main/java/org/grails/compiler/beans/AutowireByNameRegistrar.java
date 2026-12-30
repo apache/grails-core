@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
 import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.core.type.MethodMetadata;
@@ -35,12 +36,13 @@ import org.springframework.core.type.MethodMetadata;
  * mode is still a property of the bean definition, and {@code populateBean} still honours it for a
  * bean built by a factory method, so this sets it there.</p>
  *
- * <p>It is imported by the class declaring the methods, rather than registered as a post-processor,
- * so it needs nothing from the application it lands in: a Grails application, a plugin's
- * auto-configuration, a unit test's context and a plain Spring Boot application all process an
- * {@code @Import}. Spring calls it once that class's own bean methods are registered, and it marks
- * every marked definition registered so far, which includes them; marking one twice changes
- * nothing.</p>
+ * <p>It is imported through {@link Support} on the class declaring the methods, rather than
+ * registered as a post-processor or added as a direct {@code @Import} on that class, so it needs
+ * nothing from the application it lands in and never shadows composed {@code @Import} annotations
+ * on the host class: a Grails application, a plugin's auto-configuration, a unit test's context
+ * and a plain Spring Boot application all process interface {@code @Import}s. Spring calls it once
+ * that class's own bean methods are registered, and it marks every marked definition registered so
+ * far, which includes them; marking one twice changes nothing.</p>
  *
  * @since 9.0
  */
@@ -60,6 +62,18 @@ public class AutowireByNameRegistrar implements ImportBeanDefinitionRegistrar {
                 }
             }
         }
+    }
+
+    /**
+     * Marker interface implemented by classes whose {@code beans} block uses
+     * {@code .autowireByName()}, so Spring imports {@link AutowireByNameRegistrar} through its
+     * interface-import lookup without adding a direct {@code @Import} on the host class that would
+     * shadow composed {@code @Import} annotations using {@code @AliasFor}.
+     *
+     * @since 9.0
+     */
+    @Import(AutowireByNameRegistrar.class)
+    public interface Support {
     }
 
 }
