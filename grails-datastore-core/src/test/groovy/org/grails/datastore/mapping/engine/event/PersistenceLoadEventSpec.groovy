@@ -200,6 +200,27 @@ class PersistenceLoadEventSpec extends Specification {
         ObjectStreamClass.lookup(AbstractPersistenceEvent).serialVersionUID == 299172175376368427L
     }
 
+    def 'an event without excluded listeners is written with an empty list, as earlier releases read it unchecked'() {
+        given:
+        def keyValueContext = new KeyValueMappingContext('test')
+        def event = new PostLoadEvent(Stub(Datastore) { getMappingContext() >> keyValueContext }, 'loaded')
+        def field = AbstractPersistenceEvent.getDeclaredField('excludedListenerNames')
+        field.accessible = true
+
+        when:
+        def restored = roundTrip(event)
+
+        then: 'the field, which is read back as it was written, is not null'
+        field.get(restored) == []
+        !restored.isListenerExcluded('excluded')
+
+        when:
+        restored.addExcludedListenerName('excluded')
+
+        then:
+        restored.isListenerExcluded('excluded')
+    }
+
     def 'a listener is excluded only after its name is added'() {
         given:
         def event = new PreLoadEvent(datastore, 'loaded')

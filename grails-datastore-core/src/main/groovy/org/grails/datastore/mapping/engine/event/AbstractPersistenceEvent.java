@@ -145,9 +145,13 @@ public abstract class AbstractPersistenceEvent extends ApplicationEvent {
 
     /**
      * Creates the entity access first, as it cannot be created any more once the event is read back.
+     * The excluded listener names are written as a list even if there are none, as earlier releases do not expect null.
      */
     private void writeObject(ObjectOutputStream out) throws IOException {
         getEntityAccess();
+        if (excludedListenerNames == null) {
+            excludedListenerNames = new ArrayList<>();
+        }
         out.defaultWriteObject();
     }
 }
