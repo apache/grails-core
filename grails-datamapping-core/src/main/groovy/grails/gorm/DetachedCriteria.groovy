@@ -737,28 +737,59 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         return new DetachedCriteria(targetClass).build((Closure) queryClosure)
     }
 
+    /**
+     * The class that the criteria query. A subclass can override it to query another class.
+     *
+     * @return The class to query
+     */
+    protected Class getTargetClass() {
+        this.@targetClass
+    }
+
+    /**
+     * The maximum number of results of a query that is given no {@code max} argument. A subclass can override it.
+     *
+     * @return The default max, or {@code null} if there is none
+     */
+    protected Integer getDefaultMax() {
+        this.@defaultMax
+    }
+
+    /**
+     * The offset of a query that is given no {@code offset} argument. A subclass can override it.
+     *
+     * @return The default offset, or {@code null} if there is none
+     */
+    protected Integer getDefaultOffset() {
+        this.@defaultOffset
+    }
+
     private GormStaticApi resolveStaticApi() {
         GormRegistry.instance.findStaticApi(targetClass, connectionName)
     }
 
     private Query createPopulatedQuery(Session session, Map args, Closure additionalCriteria) {
         applyLazyCriteria()
+        // inside this class the plain names read the fields, so the getters are called for a subclass that overrides them
+        Class queriedClass = getTargetClass()
+        Integer max = getDefaultMax()
+        Integer offset = getDefaultOffset()
         Query query
         // the alias of the queried class, where the query is given one, so that a sort key can start with it
         String rootAlias = null
         if (alias && (session instanceof QueryAliasAwareSession)) {
-            query = session.createQuery(targetClass, alias)
+            query = session.createQuery(queriedClass, alias)
             rootAlias = alias
         }
         else {
-            query = session.createQuery(targetClass)
+            query = session.createQuery(queriedClass)
         }
 
-        if (defaultMax != null) {
-            query.max(defaultMax)
+        if (max != null) {
+            query.max(max)
         }
-        if (defaultOffset != null) {
-            query.offset(defaultOffset)
+        if (offset != null) {
+            query.offset(offset)
         }
         DynamicFinder.applyDetachedCriteria(query, this)
 
@@ -767,11 +798,11 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         }
 
         if (additionalCriteria != null) {
-            def additionalDetached = new DetachedCriteria(targetClass).build((Closure) additionalCriteria)
+            def additionalDetached = new DetachedCriteria(queriedClass).build((Closure) additionalCriteria)
             DynamicFinder.applyDetachedCriteria(query, additionalDetached)
         }
 
-        DynamicFinder.populateArgumentsForCriteria(targetClass, query, args, rootAlias)
+        DynamicFinder.populateArgumentsForCriteria(queriedClass, query, args, rootAlias)
 
         return query
     }

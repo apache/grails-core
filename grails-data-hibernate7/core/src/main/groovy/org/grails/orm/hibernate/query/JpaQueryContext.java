@@ -297,7 +297,8 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
     }
 
     /**
-     * Returns the values of the criteria parameters recorded for the query, in the order they were recorded.
+     * Returns the values of the criteria parameters recorded for the query, in the order they were recorded. The map
+     * cannot be changed, and also shows the values that are recorded after it was returned.
      *
      * @return the value of each parameter
      */
@@ -305,7 +306,17 @@ public class JpaQueryContext implements Cloneable, QueryPathContext {
         if (parent != null) {
             return parent.getParameterValues();
         }
-        return parameterValues == null ? Collections.emptyMap() : Collections.unmodifiableMap(parameterValues);
+        return Collections.unmodifiableMap(parameterValues());
+    }
+
+    /**
+     * Whether a value is recorded for the query, which creates no map to answer, unlike {@link #getParameterValues()}.
+     */
+    boolean hasParameterValues() {
+        if (parent != null) {
+            return parent.hasParameterValues();
+        }
+        return parameterValues != null && !parameterValues.isEmpty();
     }
 
     private Map<ParameterExpression<?>, Object> parameterValues() {

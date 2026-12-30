@@ -712,7 +712,7 @@ public class HibernateQuery extends Query {
         if (pagedInMemory) {
             results = pageOfInstances(session, creator, criteriaQuery);
         } else {
-            results = getHibernateQueryExecutor().list(session, criteriaQuery, creator.getParameterValues());
+            results = getHibernateQueryExecutor().list(session, criteriaQuery, creator.getParameterValuesToBind());
         }
         initializeDeferredCollections(session, results, creator.getDeferredCollectionFetches());
         if (!creator.isDistinctInMemory() && (rowForEachElement || !creator.isSortedByCollection())) {
@@ -741,7 +741,7 @@ public class HibernateQuery extends Query {
         Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
         List distinct = new ArrayList<>();
         for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache, fetchSize, timeout, flushMode,
-                readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
+                readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValuesToBind())) {
             if (listed.add(row)) {
                 distinct.add(row);
             }
@@ -918,7 +918,7 @@ public class HibernateQuery extends Query {
             List page = pageOfInstances(session, creator, criteriaQuery);
             result = page.isEmpty() ? null : proxyHandler.unwrap(page.get(0));
         } else {
-            result = getHibernateQueryExecutor().singleResult(session, criteriaQuery, creator.getParameterValues());
+            result = getHibernateQueryExecutor().singleResult(session, criteriaQuery, creator.getParameterValuesToBind());
         }
         initializeDeferredCollections(session, Collections.singletonList(result), creator.getDeferredCollectionFetches());
         return result;
@@ -1084,7 +1084,7 @@ public class HibernateQuery extends Query {
         if (projections.getProjectionList().isEmpty()) {
             projections().count();
             var creator = createJpaCriteriaQueryCreator();
-            result = executeCount(creator.createQuery(), creator.getParameterValues());
+            result = executeCount(creator.createQuery(), creator.getParameterValuesToBind());
         } else {
             HibernateCriteriaBuilder cb = getCriteriaBuilder();
 
@@ -1097,7 +1097,7 @@ public class HibernateQuery extends Query {
 
             countQuery.from(innerSubquery);
             countQuery.select(cb.count(cb.literal(1)));
-            result = executeCount(countQuery, creator.getParameterValues());
+            result = executeCount(countQuery, creator.getParameterValuesToBind());
         }
 
         return (Number) firePostQueryEvent(result);
@@ -1139,7 +1139,7 @@ public class HibernateQuery extends Query {
     public Object scroll(Session session) {
         var creator = createJpaCriteriaQueryCreator();
         creator.setScrolled(true);
-        Object results = getHibernateQueryExecutor().scroll(session, creator.createQuery(), creator.getParameterValues());
+        Object results = getHibernateQueryExecutor().scroll(session, creator.createQuery(), creator.getParameterValuesToBind());
         Set<String> deferred = creator.getDeferredCollectionFetches();
         if (deferred.isEmpty()) {
             return results;

@@ -25,6 +25,9 @@ import org.hibernate.Hibernate
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.tests.HibernateGormDatastoreSpec
+import org.grails.datastore.mapping.query.Query
+import org.grails.orm.hibernate.query.HibernateQuery
+import org.grails.orm.hibernate.query.PredicateGenerator
 
 /**
  * Queries that request no fetch, and the queries next to them that request one only through a junction or an
@@ -170,6 +173,41 @@ class QueryWithoutRequestedFetchSpec extends HibernateGormDatastoreSpec {
                 like('title', '%')
             }
         }.size() == 4
+    }
+
+    void 'a handler that removes its order from the criteria leaves the other orders of the query in place'() {
+        given: 'a second book with a title that the order of the handler ties on'
+        new UnfetchedQueryBook(title: 'It').save(failOnError: true, flush: true)
+        def query = (HibernateQuery) manager.session.createQuery(UnfetchedQueryBook)
+        def criteria = query.detachedCriteria
+        PredicateGenerator.registerOrderHandler(UnfetchedQueryOnceOrder) { cq, root, cb, order, context ->
+            criteria.orders.remove(order)
+            cb.asc(root.get('title'))
+        }
+
+        when:
+        query.order(new UnfetchedQueryOnceOrder())
+        if (idDirection) {
+            query.order(new Query.Order('id', idDirection))
+        }
+        def results = query.list()
+
+        then:
+        results*.title == ['Anonymous', 'Hitchhiker', 'It', 'It', 'Misery']
+        !idDirection || (results[2].id < results[3].id) == (idDirection == Query.Order.Direction.ASC)
+
+        cleanup:
+        PredicateGenerator.clearCustomOrderHandlers()
+
+        where:
+        idDirection << [null, Query.Order.Direction.ASC, Query.Order.Direction.DESC]
+    }
+}
+
+class UnfetchedQueryOnceOrder extends Query.Order {
+
+    UnfetchedQueryOnceOrder() {
+        super('title')
     }
 }
 

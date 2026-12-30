@@ -137,6 +137,14 @@ public class JpaCriteriaQueryCreator<T> {
     }
 
     /**
+     * Returns the parameter values to bind to the query that was just built, without creating a map for a query that
+     * has none. Unlike {@link #getParameterValues()}, the map may not show a value that is recorded later.
+     */
+    Map<ParameterExpression<?>, Object> getParameterValuesToBind() {
+        return context != null && context.hasParameterValues() ? context.getParameterValues() : Collections.emptyMap();
+    }
+
+    /**
      * Whether the query last built by {@link #createQuery()} selects distinct entities without the SQL keyword,
      * because it is ordered by a value that is not among the columns of the entity. Its results are then to be
      * made distinct once they are read, as Hibernate 5 did for a distinct list.
@@ -1225,7 +1233,9 @@ public class JpaCriteriaQueryCreator<T> {
 
     @SuppressWarnings("unchecked")
     private void assignOrderBy(CriteriaQuery<?> cq, JpaQueryContext context, boolean countOnly) {
-        List<Query.Order> orders = sortOrders(countOnly);
+        // a handler can change the orders of the criteria, so the query is ordered by those it had before the handlers
+        // ran; a count runs no handler, and the copy of an empty list allocates nothing
+        List<Query.Order> orders = countOnly ? sortOrders(true) : List.copyOf(sortOrders(false));
         if (orders.isEmpty() && !countOnly) {
             return;
         }

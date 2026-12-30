@@ -231,6 +231,32 @@ class JpaCriteriaQueryCreatorSpec extends HibernateGormDatastoreSpec {
         PredicateGenerator.clearCustomOrderHandlers()
     }
 
+    def "test createQuery keeps every order when a handler removes its order from the criteria"() {
+        given:
+        var entity = getPersistentEntity(JpaCriteriaQueryCreatorSpecPerson)
+        var detachedCriteria = new DetachedCriteria(JpaCriteriaQueryCreatorSpecPerson)
+        detachedCriteria.order(new JpaCriteriaQueryCreatorSpecLengthOrder())
+        propertyOrders.each { detachedCriteria.order(Query.Order.desc(it)) }
+        PredicateGenerator.registerOrderHandler(JpaCriteriaQueryCreatorSpecLengthOrder) { cq, root, cb, order, context ->
+            detachedCriteria.orders.remove(order)
+            cb.asc(root.get('firstName'))
+        }
+        var creator = new JpaCriteriaQueryCreator(new Query.ProjectionList(), criteriaBuilder, entity, detachedCriteria, new DefaultConversionService())
+
+        when:
+        JpaCriteriaQuery<?> query = creator.createQuery()
+
+        then: "the handler's order comes first and the property orders after it"
+        query.orderList*.ascending == [true] + propertyOrders.collect { false }
+        detachedCriteria.orders*.property == propertyOrders
+
+        cleanup:
+        PredicateGenerator.clearCustomOrderHandlers()
+
+        where:
+        propertyOrders << [[], ['id'], ['lastName', 'id']]
+    }
+
     def "test createQuery with group by"() {
         given:
         var entity = getPersistentEntity(JpaCriteriaQueryCreatorSpecPerson)

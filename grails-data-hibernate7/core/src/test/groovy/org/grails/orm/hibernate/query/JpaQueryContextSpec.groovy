@@ -252,6 +252,47 @@ class JpaQueryContextSpec extends Specification {
         context.getSelectionAlias('total') == null
     }
 
+    def "test parameter values that were returned while there were none show a value a subquery records later"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+        def parameter = Mock(ParameterExpression)
+
+        when:
+        def values = context.getParameterValues()
+
+        then:
+        values.isEmpty()
+
+        when:
+        JpaQueryContext.forSubquery(context, null).bindParameter(parameter, 'abc')
+
+        then:
+        values[parameter] == 'abc'
+    }
+
+    def "test a context says whether it has parameter values, also for its subqueries"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+        def subContext = JpaQueryContext.forSubquery(context, null)
+
+        expect:
+        !context.hasParameterValues()
+        !subContext.hasParameterValues()
+
+        when: 'the map is created without a value'
+        context.getParameterValues()
+
+        then:
+        !context.hasParameterValues()
+
+        when:
+        subContext.bindParameter(Mock(ParameterExpression), 'abc')
+
+        then:
+        context.hasParameterValues()
+        subContext.hasParameterValues()
+    }
+
     def "test parameter values are recorded in order"() {
         given:
         def context = new JpaQueryContext(Mock(From))

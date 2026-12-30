@@ -31,7 +31,8 @@ import org.grails.datastore.mapping.simple.SimpleMapDatastore
 class DetachedCriteriaQueryExecutionSpec extends Specification {
 
     @AutoCleanup
-    SimpleMapDatastore datastore = new SimpleMapDatastore(DetachedCriteriaExecutionBook)
+    SimpleMapDatastore datastore = new SimpleMapDatastore(DetachedCriteriaExecutionBook,
+            DetachedCriteriaExecutionProduct, DetachedCriteriaExecutionProductBook)
 
     void setup() {
         ['Alpha', 'Beta', 'Gamma'].each {
@@ -135,12 +136,82 @@ class DetachedCriteriaQueryExecutionSpec extends Specification {
         criteria.count() == 1
         criteria.get().title == 'Delta'
     }
+
+    void 'a subclass of the criteria that overrides the target class queries that class'() {
+        given:
+        DetachedCriteriaExecutionProduct.newInstance(title: 'Lamp').save(flush: true)
+        DetachedCriteriaExecutionProductBook.newInstance(title: 'Novel').save(flush: true)
+        final products = new DetachedCriteria(DetachedCriteriaExecutionProduct)
+        final books = new DetachedCriteriaExecutionProductBooks(DetachedCriteriaExecutionProduct)
+
+        expect: 'the class the criteria were constructed with has both instances'
+        products.count() == 2
+
+        and:
+        books.list()*.title == ['Novel']
+        books.list().every { it instanceof DetachedCriteriaExecutionProductBook }
+        books.count() == 1
+        books.get() instanceof DetachedCriteriaExecutionProductBook
+        books.get().title == 'Novel'
+        books.asBoolean()
+
+        and: 'also with additional criteria'
+        books.list { eq('title', 'Novel') }*.title == ['Novel']
+        books.count { eq('title', 'Lamp') } == 0
+        books.get { eq('title', 'Lamp') } == null
+        !books.asBoolean { eq('title', 'Lamp') }
+    }
+
+    void 'a subclass of the criteria that overrides the default max and offset pages by them'() {
+        given:
+        ['A', 'B', 'C'].each {
+            DetachedCriteriaExecutionProduct.newInstance(title: it).save(flush: true)
+        }
+
+        expect:
+        new DetachedCriteriaExecutionPage(DetachedCriteriaExecutionProduct).list(sort: 'title')*.title == ['B']
+    }
 }
 
 @Entity
 class DetachedCriteriaExecutionBook {
     String title
     String genre
+}
+
+@Entity
+class DetachedCriteriaExecutionProduct {
+    String title
+}
+
+@Entity
+class DetachedCriteriaExecutionProductBook extends DetachedCriteriaExecutionProduct {
+}
+
+class DetachedCriteriaExecutionProductBooks extends DetachedCriteria<DetachedCriteriaExecutionProduct> {
+
+    DetachedCriteriaExecutionProductBooks(Class<DetachedCriteriaExecutionProduct> targetClass) {
+        super(targetClass)
+    }
+
+    Class getTargetClass() {
+        DetachedCriteriaExecutionProductBook
+    }
+}
+
+class DetachedCriteriaExecutionPage<T> extends DetachedCriteria<T> {
+
+    DetachedCriteriaExecutionPage(Class<T> targetClass) {
+        super(targetClass)
+    }
+
+    Integer getDefaultMax() {
+        1
+    }
+
+    Integer getDefaultOffset() {
+        1
+    }
 }
 
 class DetachedCriteriaExecutionSubclass<T> extends DetachedCriteria<T> {
