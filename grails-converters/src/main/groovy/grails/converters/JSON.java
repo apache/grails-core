@@ -314,7 +314,9 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
                     finally {
                         currentValue = previousValue;
                         currentMarshaller = previous;
-                        referenceStack.pop();
+                        if (!referenceStack.isEmpty()) {
+                            referenceStack.pop();
+                        }
                         referenceDepths.remove(o);
                     }
                 }
@@ -452,10 +454,11 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
         if (pinnedRenderings.containsKey(instance)) {
             return pinnedRenderings.get(instance);
         }
-        // Jackson asks for the rendering for each property. Reuse the selection for this exact instance,
-        // even when a custom marshaller decides what it supports by value rather than by class.
-        ObjectMarshaller<JSON> selected = currentValue == instance ?
-                currentMarshaller : lookupObjectMarshaller(instance);
+        // Jackson asks for the rendering for each property. Reuse the selection for this exact instance
+        // when it is already a DomainClassRenderer on a stock JSON converter, falling back to
+        // lookupObjectMarshaller for subclasses and decorating marshallers.
+        ObjectMarshaller<JSON> selected = getClass() == JSON.class && currentValue == instance &&
+                currentMarshaller instanceof DomainClassRenderer ? currentMarshaller : lookupObjectMarshaller(instance);
         if (!(selected instanceof DomainClassRenderer renderer)) {
             return null;
         }

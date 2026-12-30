@@ -795,6 +795,30 @@ class JsonMapperRenderingSpec extends Specification {
         context.close()
     }
 
+    void "a marshaller that re-renders the converter and then throws preserves the original exception"() {
+        given:
+        JSON.registerObjectMarshaller(new ObjectMarshaller<JSON>() {
+            @Override
+            boolean supports(Object object) {
+                object instanceof Secret
+            }
+
+            @Override
+            void marshalObject(Object object, JSON json) {
+                json.setTarget('x')
+                json.toString()
+                throw new IllegalStateException('original failure')
+            }
+        })
+
+        when:
+        new JSON(new Secret(value: 'hidden')).render(new StringWriter())
+
+        then:
+        IllegalStateException e = thrown()
+        e.message == 'original failure'
+    }
+
     void "a default JsonMapper is used when the application context has several and none is primary"() {
         given:
         def context = applicationContext {

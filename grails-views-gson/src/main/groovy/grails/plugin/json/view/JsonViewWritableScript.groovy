@@ -157,7 +157,9 @@ abstract class JsonViewWritableScript extends AbstractWritableScript implements 
     }
 
     StreamingJsonBuilder json(Iterable iterable, @DelegatesTo(value = StreamingJsonBuilder.StreamingJsonDelegate, strategy = Closure.DELEGATE_FIRST) Closure callable) {
-        json.call(iterable, callable)
+        Iterable items = iterable instanceof Collection && !(iterable instanceof List) ?
+                new ArrayList((Collection) iterable) : iterable
+        json.call(items, callable)
         return json as StreamingJsonBuilder
     }
 
