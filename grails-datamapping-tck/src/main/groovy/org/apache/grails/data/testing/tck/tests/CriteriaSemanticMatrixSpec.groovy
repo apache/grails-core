@@ -82,6 +82,10 @@ class CriteriaSemanticMatrixSpec extends GrailsDataTckSpec {
     }
 
     void setupSpec() {
+        if (detectStore() == 'mongodb') {
+            // without this setting a negation on MongoDB also matches an owner that has no embedded value
+            manager.configuration.put('grails.mongodb.requireEmbeddedValueForNegation', true)
+        }
         manager.domainClasses.addAll([MatrixOwner])
     }
 
