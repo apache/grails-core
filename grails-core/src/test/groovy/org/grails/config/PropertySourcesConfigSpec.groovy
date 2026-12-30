@@ -190,11 +190,14 @@ class PropertySourcesConfigSpec extends Specification {
     void 'a key that is null in a map below a dotted key is absent, and a map with a default is not asked to create it'() {
         given:
         def withDefault = [:].withDefault { 'created' }
-        def config = new PropertySourcesConfig(new MutablePropertySources())
+        def config = new PropertySourcesConfig()
         config.merge(['app.db.url': 'url'])
         config.navigate('app', 'db').put('empty', null)
         config.navigate('app', 'db').put('empty[0]', null)
         config.navigate('app').put('defaults', withDefault)
+
+        and: "no environment variables, which every config reads first: the key '.' matches the variable '_' that a shell sets"
+        config.refreshSystemEnvironment([:], false)
 
         expect:
         config.getProperty('app.db.empty', String, 'default') == 'default'

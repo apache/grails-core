@@ -137,6 +137,33 @@ class MultipleDataSourceConnectionsSpec extends Specification {
         Author.books.withNewTransaction { Author.countByName(name) } == 1
     }
 
+    void 'nested named transactions restore the outer session and isolate writes'() {
+        given:
+        String prefix = UUID.randomUUID().toString()
+
+        when:
+        Author.withTransaction { outer ->
+            new Author(name: prefix + '-outer').save(flush: true, failOnError: true)
+            def session = Author.withSession { it }
+            Author.books.withTransaction {
+                assert Author.countByName(prefix + '-outer') == 0
+                new Author(name: prefix + '-inner').save(flush: true, failOnError: true)
+                assert Author.books.countByName(prefix + '-inner') == 1
+            }
+            assert Author.withSession { it }.is(session)
+            assert Author.countByName(prefix + '-inner') == 0
+            assert Author.countByName(prefix + '-outer') == 1
+            outer.setRollbackOnly()
+        }
+
+        then:
+        Author.withNewSession { Author.countByNameLike(prefix + '%') } == 0
+        Author.books.withNewSession { Author.books.findAllByNameLike(prefix + '%')*.name } == [prefix + '-inner']
+
+        cleanup:
+        Author.books.withTransaction { Author.books.findByName(prefix + '-inner')?.delete(flush: true) }
+    }
+
     void "the class's own calls inside a method annotated @Transactional with a connection use that connection"() {
         given:
         String name = "Saved through the books transaction ${UUID.randomUUID()}"
