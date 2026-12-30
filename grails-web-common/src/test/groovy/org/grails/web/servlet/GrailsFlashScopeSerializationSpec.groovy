@@ -22,7 +22,49 @@ import java.util.concurrent.ConcurrentHashMap
 
 import spock.lang.Specification
 
+import org.springframework.validation.MapBindingResult
+
 class GrailsFlashScopeSerializationSpec extends Specification {
+
+    void 'a retained now map cannot write into the redirected request after passivation with queued=#queued'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        Map original = flash.now
+        original.failure = new IllegalArgumentException('local')
+        def errors = new MapBindingResult([title: ''], 'book')
+        errors.rejectValue('title', 'required')
+        original.errors = errors
+        if (queued) {
+            flash.notice = 'saved'
+        }
+
+        when:
+        def bytes = new ByteArrayOutputStream()
+        bytes.withObjectOutputStream { it.writeObject([flash, original]) }
+        def state = new ByteArrayInputStream(bytes.toByteArray()).withObjectInputStream(GrailsFlashScope.classLoader) {
+            it.readObject()
+        }
+        GrailsFlashScope restored = state[0]
+        Map earlier = state[1]
+        restored.next()
+        restored.now.status = 'current'
+        earlier.status = 'late'
+
+        then:
+        restored.status == 'current'
+        restored.failure == null
+        restored.errors == null
+        restored.notice == (queued ? 'saved' : null)
+
+        when:
+        restored.next()
+
+        then:
+        restored.isEmpty()
+
+        where:
+        queued << [false, true]
+    }
 
     void 'serialized flash supplies both maps to older nodes with current #local and pending #message'() {
         given:
