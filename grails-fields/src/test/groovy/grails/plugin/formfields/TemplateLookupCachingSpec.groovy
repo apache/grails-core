@@ -191,6 +191,44 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
 		}
 	}
 
+    void 'there is no template name for a null property while the lookup cache is enabled'() {
+        expect:
+        2.times {
+            assert service.getTemplateFor(null) == null
+        }
+    }
+
+    void 'the template name configured for a null property is used while the lookup cache is enabled'() {
+        given:
+        config.put('grails.plugin.fields.null', 'configured')
+
+        expect:
+        2.times {
+            assert service.getTemplateFor(null) == 'configured'
+        }
+
+        cleanup:
+        config.remove('grails.plugin.fields.null')
+    }
+
+    void 'the name of a template is only resolved once while the lookup cache is enabled'() {
+        given:
+        config.put('grails.plugin.fields.wrapper', 'first')
+
+        expect:
+        service.getTemplateFor('wrapper') == 'first'
+        service.getTemplateFor('widget') == 'widget'
+
+        when:
+        config.put('grails.plugin.fields.wrapper', 'second')
+
+        then:
+        service.getTemplateFor('wrapper') == 'first'
+
+        cleanup:
+        config.remove('grails.plugin.fields.wrapper')
+    }
+
 	void 'a template added while the lookup cache is disabled is found'() {
 		given:
 		config.put(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE, true)

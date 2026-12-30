@@ -77,13 +77,16 @@ class FormFieldsTemplateService {
     }
 
     String getTemplateFor(String property) {
-        if (!shouldCache) {
+        // The cache holds neither a null key nor a null value
+        if (!shouldCache || property == null) {
             return resolveTemplateName(property)
         }
         String name = templateNames.get(property)
         if (name == null) {
             name = resolveTemplateName(property)
-            templateNames.put(property, name)
+            if (name != null) {
+                templateNames.put(property, name)
+            }
         }
         return name
     }

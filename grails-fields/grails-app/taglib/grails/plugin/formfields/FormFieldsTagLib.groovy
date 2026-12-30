@@ -723,8 +723,12 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     /**
      * @param bean a bean, the class of one, or the name of its class
+     * @return the entity, or null if there is no bean or it is not one of a domain class
      */
     private PersistentEntity resolveDomainClass(Object bean) {
+        if (bean == null) {
+            return null
+        }
         String beanClassName = bean instanceof String ? (String) bean : (bean instanceof Class ? (Class) bean : bean.getClass()).name
         mappingContexts?.findResult { MappingContext mappingContext ->
             mappingContext.getPersistentEntity(beanClassName)

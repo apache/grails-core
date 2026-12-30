@@ -125,6 +125,15 @@ class ValidationTagLibSpec extends Specification implements TagLibUnitTest<Valid
         applyTemplate('''${formatValue(value: "<b>hi</b>")}''') == "&lt;b&gt;hi&lt;/b&gt;"
     }
 
+    void "formatValue renders a null value as 'null'"() {
+        expect:
+        tagLib.formatValue(null).toString() == 'null'
+        tagLib.formatValue(null, 'title').toString() == 'null'
+        applyTemplate('<g:formatValue value="${null}" />') == 'null'
+        applyTemplate('<g:formatValue value="${null}" propertyPath="title" />') == 'null'
+        applyTemplate('${formatValue(value: null)}') == 'null'
+    }
+
 void testFieldValueHTMLEscape() {
         given:
             def b = new ValidationTagLibBook(title:"<script>alert('escape me')</script>")

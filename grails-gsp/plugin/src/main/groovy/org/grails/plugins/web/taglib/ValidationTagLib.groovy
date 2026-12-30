@@ -477,7 +477,7 @@ class ValidationTagLib implements TagLibrary {
     def formatValue(Object value, String propertyPath = null, Boolean tagSyntaxCall = false) {
         GrailsWebRequest webRequest = GrailsWebRequest.lookup()
         PropertyEditorRegistry registry = webRequest.getPropertyEditorRegistry()
-        PropertyEditor editor = registry.findCustomEditor(value.getClass(), propertyPath)
+        PropertyEditor editor = registry.findCustomEditor(value?.getClass(), propertyPath)
         if (editor) {
             editor.setValue(value)
             return !(value instanceof Number) ? encodeAsHtml(editor.asText) : editor.asText
@@ -499,7 +499,7 @@ class ValidationTagLib implements TagLibrary {
             value = message(message: value)
         }
 
-        return encodeAsHtml(value.toString())
+        return encodeAsHtml(value == null ? 'null' : value.toString())
     }
 
     @CompileStatic
