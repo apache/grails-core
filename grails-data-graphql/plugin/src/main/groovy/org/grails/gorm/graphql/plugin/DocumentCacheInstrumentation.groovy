@@ -30,6 +30,8 @@ import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import org.apache.grails.data.graphql.core.querytail.QueryTailInstrumentation
 
+import java.util.function.Consumer
+
 /**
  * Tells {@link DefaultGraphQLPreparsedDocumentProvider} which schema each execution is executed against, so that it
  * never answers an execution with a document that was validated against another schema.
@@ -57,7 +59,22 @@ class DocumentCacheInstrumentation extends SimplePerformantInstrumentation {
         Instrumentation instrumentation = existing.getClass() == SimplePerformantInstrumentation ?
                 new DocumentCacheInstrumentation() :
                 new ChainedInstrumentation(existing, new DocumentCacheInstrumentation())
-        graphQL.transform { GraphQL.Builder builder -> builder.instrumentation(instrumentation) }
+        transform(graphQL) { GraphQL.Builder builder -> builder.instrumentation(instrumentation) }
+    }
+
+    /**
+     * Transforms a GraphQL as {@link GraphQL#transform} does, and also keeps its value unboxer and whether data loaders
+     * are dispatched manually, which that one resets to their defaults.
+     */
+    @PackageScope
+    static GraphQL transform(GraphQL graphQL, Consumer<GraphQL.Builder> change) {
+        graphQL.transform { GraphQL.Builder builder ->
+            builder.valueUnboxer(graphQL.valueUnboxer)
+            if (graphQL.doNotAutomaticallyDispatchDataLoader) {
+                builder.doNotAutomaticallyDispatchDataLoader()
+            }
+            change.accept(builder)
+        }
     }
 
     /**

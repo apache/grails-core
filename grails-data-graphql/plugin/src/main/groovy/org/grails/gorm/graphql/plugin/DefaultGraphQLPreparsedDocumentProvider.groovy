@@ -153,12 +153,14 @@ class DefaultGraphQLPreparsedDocumentProvider implements PreparsedDocumentProvid
 
     /**
      * @return the schema of an execution, or null if it is not known. It is taken out of the context, so that another
-     * GraphQL that executes the same input, and does not tell its schema, is not taken to execute it against this one
+     * GraphQL that executes the same input, and does not tell its schema, is not taken to execute it against this one.
+     * An execution tells its schema and asks for its document on one thread, so what another thread told is of another
+     * execution of the same input, and is left to that one
      */
     private static GraphQLSchema takeSchema(ExecutionInput executionInput) {
         GraphQLContext context = executionInput.graphQLContext
         ExecutedSchema executed = (ExecutedSchema) context.get(ExecutedSchema)
-        if (executed == null) {
+        if (executed == null || !executed.thread.is(Thread.currentThread())) {
             return null
         }
         context.delete(ExecutedSchema)
@@ -225,6 +227,7 @@ class DefaultGraphQLPreparsedDocumentProvider implements PreparsedDocumentProvid
 
         final GraphQLSchema schema
         final ExecutionInput executionInput
+        final Thread thread = Thread.currentThread()
 
         ExecutedSchema(GraphQLSchema schema, ExecutionInput executionInput) {
             this.schema = schema

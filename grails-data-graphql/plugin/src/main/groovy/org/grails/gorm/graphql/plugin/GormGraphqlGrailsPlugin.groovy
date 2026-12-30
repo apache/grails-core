@@ -192,7 +192,7 @@ class GormGraphqlGrailsPlugin extends Plugin {
                             !DocumentCacheInstrumentation.allowsCaching(graphQL.instrumentation)) {
                         // an instrumentation of the application may change a document when it is parsed, and is not asked
                         // to do so for one that is cached
-                        return graphQL.transform { GraphQL.Builder builder ->
+                        return DocumentCacheInstrumentation.transform(graphQL) { GraphQL.Builder builder ->
                             builder.preparsedDocumentProvider(NoOpPreparsedDocumentProvider.INSTANCE)
                         }
                     }

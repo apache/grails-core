@@ -32,6 +32,7 @@ import graphql.ExecutionResult
 import graphql.GraphQL
 import graphql.Scalars
 import graphql.execution.ExecutionId
+import graphql.execution.ValueUnboxer
 import graphql.execution.instrumentation.ChainedInstrumentation
 import graphql.execution.instrumentation.Instrumentation
 import graphql.execution.instrumentation.InstrumentationContext
@@ -225,6 +226,80 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
         expect:
         a.execute(input).data == [echo: 'x']
         b.execute(input).errors*.errorType == [ErrorType.ValidationError]
+    }
+
+    void "a document is not kept for the schema another thread executes the same input against"() {
+        given: 'an execution that tells its schema, foo, between when the first tells its own and when that asks for the document'
+        def provider = new DefaultGraphQLPreparsedDocumentProvider()
+        ExecutionInput input = ExecutionInput.newExecutionInput(echo('x')).executionId(ExecutionId.from('same')).build()
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        CountDownLatch told = new CountDownLatch(1)
+        CountDownLatch answered = new CountDownLatch(1)
+        GraphQL b = graphQL(provider).transform { it.schema(schema('foo')) }
+        GraphQL waiting = onceSchemaIsTold(b) {
+            told.countDown()
+            assert answered.await(60, TimeUnit.SECONDS)
+        }
+        Future<ExecutionResult> concurrent = null
+        GraphQL a = onceSchemaIsTold(graphQL(provider)) {
+            concurrent = executor.submit({ waiting.execute(input) } as Callable<ExecutionResult>)
+            assert told.await(60, TimeUnit.SECONDS)
+        }
+
+        when:
+        ExecutionResult first = a.execute(input)
+        answered.countDown()
+
+        then: 'each is answered for its own schema'
+        first.data == [echo: 'x']
+        concurrent.get(60, TimeUnit.SECONDS).errors*.errorType == [ErrorType.ValidationError]
+
+        and: 'the document the first execution parsed is not taken for one that is valid for the schema of the other'
+        b.execute(echo('x')).errors*.errorType == [ErrorType.ValidationError]
+
+        cleanup:
+        answered.countDown()
+        executor.shutdownNow()
+    }
+
+    void "a document executed on another thread by a GraphQL that does not tell its schema is not kept for the schema told on this one"() {
+        given:
+        def provider = new DefaultGraphQLPreparsedDocumentProvider()
+        String query = '{ foo(text: "x") }'
+        ExecutionInput input = ExecutionInput.newExecutionInput(query).executionId(ExecutionId.from('same')).build()
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        GraphQL untold = GraphQL.newGraphQL(schema('foo')).preparsedDocumentProvider(provider).build()
+        GraphQL a = graphQL(provider)
+        ExecutionResult concurrent = null
+        GraphQL interrupted = onceSchemaIsTold(a) {
+            concurrent = executor.submit({ untold.execute(input) } as Callable<ExecutionResult>).get(60, TimeUnit.SECONDS)
+        }
+
+        when:
+        ExecutionResult first = interrupted.execute(input)
+
+        then:
+        concurrent.data == [foo: 'x']
+        first.errors*.errorType == [ErrorType.ValidationError]
+        a.execute(query).errors*.errorType == [ErrorType.ValidationError]
+
+        cleanup:
+        executor.shutdownNow()
+    }
+
+    void "installing the instrumentation keeps what a GraphQL is built with"() {
+        given:
+        ValueUnboxer unboxer = { Object value -> value } as ValueUnboxer
+        GraphQL.Builder builder = GraphQL.newGraphQL(schema()).valueUnboxer(unboxer)
+
+        when:
+        GraphQL automatic = DocumentCacheInstrumentation.install(builder.build())
+        GraphQL manual = DocumentCacheInstrumentation.install(builder.doNotAutomaticallyDispatchDataLoader().build())
+
+        then:
+        [automatic, manual].every { it.valueUnboxer.is(unboxer) }
+        !automatic.doNotAutomaticallyDispatchDataLoader
+        manual.doNotAutomaticallyDispatchDataLoader
     }
 
     void "the documents kept for a schema do not keep the schema"() {
@@ -482,6 +557,20 @@ class DefaultGraphQLPreparsedDocumentProviderSpec extends Specification {
     private GraphQL graphQL(DefaultGraphQLPreparsedDocumentProvider provider) {
         DocumentCacheInstrumentation.install(
                 GraphQL.newGraphQL(schema()).preparsedDocumentProvider(provider).instrumentation(parsed).build())
+    }
+
+    /**
+     * @return the GraphQL with an action run in each execution after its schema is told, and before its document is asked for
+     */
+    private static GraphQL onceSchemaIsTold(GraphQL graphQL, Closure<?> action) {
+        Instrumentation acting = new SimplePerformantInstrumentation() {
+            @Override
+            GraphQLSchema instrumentSchema(GraphQLSchema schema, InstrumentationExecutionParameters parameters, InstrumentationState state) {
+                action.call()
+                schema
+            }
+        }
+        graphQL.transform { it.instrumentation(new ChainedInstrumentation(graphQL.instrumentation, acting)) }
     }
 
     private static String echo(String text) {

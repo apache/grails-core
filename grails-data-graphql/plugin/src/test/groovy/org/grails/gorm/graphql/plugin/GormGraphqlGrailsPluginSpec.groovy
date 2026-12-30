@@ -19,6 +19,7 @@
 package org.grails.gorm.graphql.plugin
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
 
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
@@ -41,6 +42,7 @@ import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
 import graphql.Scalars
+import graphql.execution.ValueUnboxer
 import graphql.execution.instrumentation.ChainedInstrumentation
 import graphql.execution.instrumentation.DocumentAndVariables
 import graphql.execution.instrumentation.Instrumentation
@@ -328,6 +330,43 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         ['grails.gorm.graphql.documentCache.enabled': 'true'] | 1
     }
 
+    @Unroll
+    void "the GraphQL the plugin builds keeps the value unboxer and the manual data loader dispatch of its builder #given"() {
+        given: 'a field that answers with a value only the unboxer of the application can read'
+        ValueUnboxer unboxer = { Object value -> value instanceof AtomicReference ? value.get() : value } as ValueUnboxer
+        GraphQLSchema schema = pageSchema(DefaultGraphqlFieldVisibility.DEFAULT_FIELD_VISIBILITY,
+                { env -> new AtomicReference<>('unboxed') } as DataFetcher<Object>)
+        GenericApplicationContext context = applicationContext(settings, schema) { GenericApplicationContext application ->
+            customizeBuilder(application) { GraphQL.Builder builder ->
+                builder.valueUnboxer(unboxer).doNotAutomaticallyDispatchDataLoader()
+                if (instrumentation) {
+                    builder.instrumentation(instrumentation)
+                }
+                builder
+            }
+        }
+
+        when:
+        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+
+        then:
+        graphQL.valueUnboxer.is(unboxer)
+        graphQL.doNotAutomaticallyDispatchDataLoader
+        graphQL.execute('{ page }').data == [page: 'unboxed']
+
+        cleanup:
+        context.close()
+
+        where:
+        given                                                         | settings                                               | instrumentation
+        'by default'                                                  | [:]                                                    | null
+        'without a cache'                                             | ['grails.gorm.graphql.documentCache.enabled': 'false'] | null
+        'when an instrumentation keeps documents from being cached'   | [:]                                                    | new SkippingInstrumentation()
+        'while statements are captured'                               | [(QueryTailSettings.SETTING_ENABLED): 'true']          | null
+        'while statements are captured, beside an instrumentation'    | [(QueryTailSettings.SETTING_ENABLED): 'true']          | new SkippingInstrumentation()
+        'while statements are captured, without a cache'              | [(QueryTailSettings.SETTING_ENABLED): 'true', 'grails.gorm.graphql.documentCache.enabled': 'false'] | null
+    }
+
     void "a cache the application registers itself is used whatever instrumentation it has"() {
         given:
         ParseCounter parsed = new ParseCounter()
@@ -397,10 +436,14 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     }
 
     private static void instrumentBuilder(GenericApplicationContext application, Instrumentation instrumentation) {
+        customizeBuilder(application) { GraphQL.Builder builder -> builder.instrumentation(instrumentation) }
+    }
+
+    private static void customizeBuilder(GenericApplicationContext application, Closure<GraphQL.Builder> customizer) {
         application.beanFactory.addBeanPostProcessor(new BeanPostProcessor() {
             @Override
             Object postProcessAfterInitialization(Object bean, String beanName) {
-                bean instanceof GraphQL.Builder ? bean.instrumentation(instrumentation) : bean
+                bean instanceof GraphQL.Builder ? customizer.call(bean) : bean
             }
         })
     }
@@ -424,10 +467,11 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     }
 
     /**
-     * @return a schema whose field {@code page} answers with the page of a statement run where its fetcher runs
+     * @return a schema whose field {@code page} answers, unless it is given a fetcher, with the page of a statement run
+     * where its fetcher runs
      */
-    private static GraphQLSchema pageSchema(GraphqlFieldVisibility visibility = DefaultGraphqlFieldVisibility.DEFAULT_FIELD_VISIBILITY) {
-        DataFetcher<String> page = { env -> new QueryTailRequestAttribution().attribute(new QueryTailRecord(sql: 'select 1')).page } as DataFetcher<String>
+    private static GraphQLSchema pageSchema(GraphqlFieldVisibility visibility = DefaultGraphqlFieldVisibility.DEFAULT_FIELD_VISIBILITY,
+            DataFetcher<?> page = { env -> new QueryTailRequestAttribution().attribute(new QueryTailRecord(sql: 'select 1')).page } as DataFetcher<String>) {
         GraphQLSchema.newSchema()
                 .query(GraphQLObjectType.newObject().name('Query')
                         .field(GraphQLFieldDefinition.newFieldDefinition().name('page').type(Scalars.GraphQLString)))
