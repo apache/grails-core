@@ -1274,6 +1274,92 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         cs2?.close()
     }
 
+    void "create preserves scalar vs map representation precedence for nested driver properties"() {
+        given:
+        def scalarOverMap = new StandardEnvironment()
+        scalarOverMap.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:scalarOverMapDriver;DB_CLOSE_DELAY=-1',
+                        properties: [
+                                connectionProperties: [ssl: 'false']
+                        ]
+                ],
+                'dataSources.books.properties.connectionProperties.timeout': '30'
+        ]))
+        scalarOverMap.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books': [
+                        properties: [
+                                connectionProperties: 'ssl=true'
+                        ]
+                ]
+        ]))
+
+        def mapOverScalar = new StandardEnvironment()
+        mapOverScalar.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:mapOverScalarDriver;DB_CLOSE_DELAY=-1',
+                        properties: [
+                                connectionProperties: 'ssl=false'
+                        ]
+                ]
+        ]))
+        mapOverScalar.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books': [
+                        properties: [
+                                connectionProperties: [ssl: 'true']
+                        ]
+                ]
+        ]))
+
+        when:
+        def settings1 = DataSourceConnectionConfiguration.buildNamedSettings('books', scalarOverMap, null)
+        def settings2 = DataSourceConnectionConfiguration.buildNamedSettings('books', mapOverScalar, null)
+
+        then:
+        settings1.properties['connectionProperties'] == 'ssl=true'
+        settings2.properties['connectionProperties'] == [ssl: 'true']
+    }
+
+    void "create honors higher-priority non-enumerable parent map override for nested dataSourceProperties"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:nonEnumParentMapDriver;DB_CLOSE_DELAY=-1',
+                        type: HikariDataSource.name,
+                        properties: [
+                                dataSourceProperties: [
+                                        prepStmtCacheSize: '100',
+                                        cachePrepStmts: 'true'
+                                ]
+                        ]
+                ]
+        ]))
+        Map<String, Object> nonEnumOverrides = [
+                'dataSources.books.properties.dataSourceProperties': [
+                        prepStmtCacheSize: '900'
+                ]
+        ]
+        environment.propertySources.addFirst(new PropertySource<Map<String, Object>>('highNonEnum', nonEnumOverrides) {
+            @Override
+            Object getProperty(String name) {
+                return getSource().get(name)
+            }
+        })
+
+        when:
+        def cs = factory.create('books', environment)
+        HikariDataSource ds = (HikariDataSource) unwrap(cs.source)
+
+        then:
+        ds.dataSourceProperties.getProperty('prepStmtCacheSize') == '900'
+        ds.dataSourceProperties.getProperty('cachePrepStmts') == 'true'
+
+        cleanup:
+        cs?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

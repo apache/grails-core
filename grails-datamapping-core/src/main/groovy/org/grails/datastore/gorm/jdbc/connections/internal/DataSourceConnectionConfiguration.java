@@ -1358,7 +1358,15 @@ public final class DataSourceConnectionConfiguration {
                     if (names != null) {
                         for (String name : names) {
                             if (name != null && name.startsWith(prefix) && name.length() > prefix.length()) {
-                                discovered.add(name.substring(prefix.length()));
+                                String relative = name.substring(prefix.length());
+                                discovered.add(relative);
+                                int dot = relative.indexOf('.');
+                                if (dot > 0) {
+                                    String parentKey = relative.substring(0, dot);
+                                    if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(parentKey))) {
+                                        discovered.add(parentKey);
+                                    }
+                                }
                             }
                         }
                     }
@@ -1381,9 +1389,7 @@ public final class DataSourceConnectionConfiguration {
                                 }
                             }
                         }
-                        else {
-                            discovered.add(keyStr);
-                        }
+                        discovered.add(keyStr);
                     }
                 }
             }
@@ -1401,7 +1407,11 @@ public final class DataSourceConnectionConfiguration {
                 return;
             }
             if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) && value instanceof Map<?, ?> nestedMap) {
-                Map<Object, Object> container = getOrCreateNestedDriverContainer(merged, keyStr, normalizedKey);
+                Map<Object, Object> container = getOrCreateNestedDriverContainer(
+                        merged, seenNormalizedKeys, keyStr, normalizedKey);
+                if (container == null) {
+                    return;
+                }
                 for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
                     if (entry.getKey() == null || entry.getValue() == null) {
                         continue;
@@ -1421,8 +1431,9 @@ public final class DataSourceConnectionConfiguration {
                 String parentNorm = normalizePoolKey(parentKey);
                 String childNorm = normalizePoolKey(childKey);
                 if (NESTED_DRIVER_PROPERTY_KEYS.contains(parentNorm) && !childNorm.isEmpty()) {
-                    Map<Object, Object> container = getOrCreateNestedDriverContainer(merged, parentKey, parentNorm);
-                    if (findMatchingPoolKey(container, childNorm) == null) {
+                    Map<Object, Object> container = getOrCreateNestedDriverContainer(
+                            merged, seenNormalizedKeys, parentKey, parentNorm);
+                    if (container != null && findMatchingPoolKey(container, childNorm) == null) {
                         container.put(childKey, resolvePlaceholderIfString(value));
                     }
                     return;
@@ -1433,14 +1444,22 @@ public final class DataSourceConnectionConfiguration {
             }
         }
 
+        @Nullable
         @SuppressWarnings("unchecked")
         private static Map<Object, Object> getOrCreateNestedDriverContainer(
                 Map<String, Object> merged,
+                Set<String> seenNormalizedKeys,
                 String keyStr,
                 String normalizedKey) {
             Object existingKey = findMatchingPoolKey(merged, normalizedKey);
-            if (existingKey != null && merged.get(existingKey) instanceof Map<?, ?> existingMap) {
-                return (Map<Object, Object>) existingMap;
+            if (existingKey != null) {
+                if (merged.get(existingKey) instanceof Map<?, ?> existingMap) {
+                    return (Map<Object, Object>) existingMap;
+                }
+                return null;
+            }
+            if (!seenNormalizedKeys.add(normalizedKey)) {
+                return null;
             }
             Map<Object, Object> container = new LinkedHashMap<>();
             merged.put(keyStr, container);
