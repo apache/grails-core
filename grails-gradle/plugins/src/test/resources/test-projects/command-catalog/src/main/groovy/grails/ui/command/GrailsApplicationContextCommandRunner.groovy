@@ -24,7 +24,8 @@ import org.apache.grails.gradle.model.cli.CommandArgumentsFile
 // with, and what the arguments of the tool are once it has done what the real class does first
 // with them (a build can give them in a file), each as the bytes of its UTF-8 form, so that nothing
 // a terminal or a log does to a character can make two arguments look alike. It says its class path
-// as well, one entry a line.
+// as well, one entry a line. For the tool ask it reads a line of its standard input and says it, or that
+// there was none.
 class GrailsApplicationContextCommandRunner {
 
     static void main(String[] args) {
@@ -40,6 +41,11 @@ class GrailsApplicationContextCommandRunner {
             System.exit(1)
         }
         say('ARGUMENT', arguments)
+        // a tool that reads what is typed
+        if (arguments.length > 0 && arguments[0] == 'ask') {
+            String typed = System.in.newReader('UTF-8').readLine()
+            println(typed == null ? 'TYPED=nothing' : "TYPED=<${typed.getBytes('UTF-8').encodeHex()}>")
+        }
         // a tool that fails: the exit code the build is to report
         if (arguments.length > 0 && arguments[0] == 'fail') {
             System.exit(3)

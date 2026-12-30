@@ -82,6 +82,8 @@ abstract class ApplicationContextCommandTask extends JavaExec {
         project.providers.of(GrailsSystemPropertiesValueSource) {}.get()
         systemProperties(System.properties.findAll { it.key.toString().startsWith('grails.') } as Map<String, Object>)
         argumentsFileBase.convention(project.layout.projectDirectory)
+        // a tool that reads what is typed reads it from the build: a JavaExec task gives its JVM no input otherwise
+        standardInput = System.in
     }
 
     void setCommand(String commandName) {

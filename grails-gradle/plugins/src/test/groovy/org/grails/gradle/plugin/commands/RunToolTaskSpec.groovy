@@ -66,6 +66,32 @@ class RunToolTaskSpec extends CommandProjectSpecification {
         warned = deprecated ? ', after a line that says it is deprecated' : ''
     }
 
+    def "a tool run by #task reads #read of what the build is given to read"() {
+        given:
+        setupCommandProject()
+
+        when: 'the build is given its standard input, as a build started at a terminal is'
+        BuildResult result = runner.withArguments([task, '--arg=ask', '--stacktrace'])
+                .withStandardInput(new ByteArrayInputStream(typed.getBytes('UTF-8')))
+                .forwardOutput()
+                .build()
+
+        then: 'the JVM of the tool reads it'
+        arguments(result) == ['ask', 'example.Application']
+        result.output.readLines().findAll { String line -> line.startsWith('TYPED=') } == [said]
+
+        cleanup: 'the runner is the one of every feature of the spec'
+        runner?.withStandardInput(null)
+
+        where:
+        task         | typed            | said
+        'runTool'    | 'yes, delete\n'  | "TYPED=<${'yes, delete'.getBytes('UTF-8').encodeHex()}>"
+        'runTool'    | ''               | 'TYPED=nothing'
+        'runCommand' | 'yes, delete\n'  | "TYPED=<${'yes, delete'.getBytes('UTF-8').encodeHex()}>"
+
+        read = typed ? 'the line' : 'the end'
+    }
+
     def "#task runs with the classes of the application, of src/cli and of src/standalone, and with both scopes of tools"() {
         given:
         setupCommandProject('''
