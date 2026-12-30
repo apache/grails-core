@@ -1220,6 +1220,16 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
 - With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
+## GORM for Hibernate 5: dynamic finders on a `DetachedCriteria` use its alias
+
+- `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy` called on a `DetachedCriteria` that declares an alias, as in `new DetachedCriteria(Team, 't')`, now query with that alias, as `list()` and `count()` on the same criteria already did.
+- A join type requested through the alias, as in `join('t.club', JoinType.INNER)`, was ignored and now applies. `findBy` can return `null`, `findAllBy` can return fewer instances and `countBy` can report a lower count. `findOrCreateBy` returns a new instance where it found one, and `findOrSaveBy` saves a new one. To keep the earlier results, request `JoinType.LEFT` or remove the request.
+- A sort through the alias, as in `order('t.name')` or `sort: 't.name'`, was ignored and now sorts. A sort through an association, as in `sort: 't.club.name'`, also leaves out the instances without one. To keep the earlier results, remove the sort.
+- `this.` named the queried class in these finders and no longer does, as in `list()`. A join or a sort through `this.` is ignored, and a criterion or a subquery that uses `this.` throws. Write the declared alias, or no prefix, instead.
+- A criterion or a subquery that uses the alias threw, and now works.
+- Search for `new DetachedCriteria(` with a second argument, and follow the criteria to its `findBy`, `findAllBy`, `countBy`, `findOrCreateBy` and `findOrSaveBy` calls.
+
+
 # After the Upgrade
 
 ## Verification Checklist
