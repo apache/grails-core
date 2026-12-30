@@ -160,6 +160,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected boolean count;
     protected ProjectionList projectionList = Projections.projectionList();
     protected List<String> aliasStack = new ArrayList<>();
+    // true inside a block over a collection of basic values, where 'elements' names the value and not a property of the owner
+    private boolean basicCollectionBlock;
     protected List<Criteria> aliasInstanceStack = new ArrayList<>();
     protected Map<String, String> aliasMap = new HashMap<>();
     /** The aliases of association blocks that are branches of an "or", which join the association with a left join. */
@@ -524,6 +526,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
 
         return propertyName;
+    }
+
+    private String subqueryPropertyName(String propertyName) {
+        return basicCollectionBlock ? calculatePropertyName(propertyName) : propertyName;
     }
 
     private String getLastAlias() {
@@ -1032,7 +1038,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria inList(String propertyName, QueryableCriteria<?> subquery) {
-        addToCriteria(Property.forName(propertyName).in(convertToHibernateCriteria(subquery)));
+        addToCriteria(Property.forName(subqueryPropertyName(propertyName)).in(convertToHibernateCriteria(subquery)));
         return this;
     }
 
@@ -1048,7 +1054,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria notIn(String propertyName, QueryableCriteria<?> subquery) {
-        addToCriteria(Property.forName(propertyName).notIn(convertToHibernateCriteria(subquery)));
+        addToCriteria(Property.forName(subqueryPropertyName(propertyName)).notIn(convertToHibernateCriteria(subquery)));
         return this;
     }
 
@@ -2377,6 +2383,30 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
                     return name;
                 }
+                if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION) {
+                    // a collection of basic values (for example enums) is joined like an association and
+                    // its values are restricted through Hibernate's 'elements' pseudo property
+                    associationStack.add(name);
+                    final String associationPath = getAssociationPath();
+                    createAliasIfNeccessary(name, associationPath, joinType);
+                    logicalExpressionStack.add(new LogicalExpression(AND));
+                    basicCollectionBlock = true;
+                    try {
+                        invokeClosureNode(callable);
+                    } finally {
+                        basicCollectionBlock = false;
+                    }
+                    aliasStack.remove(aliasStack.size() - 1);
+                    if (!aliasInstanceStack.isEmpty()) {
+                        aliasInstanceStack.remove(aliasInstanceStack.size() - 1);
+                    }
+                    LogicalExpression logicalExpression = logicalExpressionStack.remove(logicalExpressionStack.size() - 1);
+                    if (!logicalExpression.args.isEmpty()) {
+                        addToCriteria(logicalExpression.toCriterion());
+                    }
+                    associationStack.remove(associationStack.size() - 1);
+                    return name;
+                }
                 if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED) {
                     associationStack.add(name);
                     logicalExpressionStack.add(new LogicalExpression(AND));
@@ -2611,6 +2641,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * a separate join table and require special handling for 'in' queries.
      */
     private boolean isBasicCollectionProperty(String propertyName) {
+        if (basicCollectionBlock) {
+            return false;
+        }
         if (datastore == null) {
             return false;
         }
