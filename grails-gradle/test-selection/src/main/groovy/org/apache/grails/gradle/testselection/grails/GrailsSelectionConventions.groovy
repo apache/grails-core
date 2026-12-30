@@ -31,9 +31,9 @@ import org.apache.grails.gradle.testselection.selection.SelectionRule
  *   <li>full-run paths ({@link #FULL_RUN_PATHS}): the application's configuration, bootstrap code and database
  *   migrations, which every test depends on, and the URL mappings, which are read once while the application starts,
  *   so that coverage credits them to the first test of each JVM only, while every later test depends on them;</li>
- *   <li>rules: a class added under {@code grails-app} runs everything ({@link GrailsAddedArtefactRule}), a view selects
- *   the tests of its controller ({@link ViewRule}), and an asset or a message bundle the browser tests
- *   ({@link BrowserResourceRule});</li>
+ *   <li>rules: an interceptor added under {@code grails-app} runs everything ({@link GrailsAddedInterceptorRule}),
+ *   a view selects the tests of its controller ({@link ViewRule}), and an asset or a message bundle the browser
+ *   tests ({@link BrowserResourceRule});</li>
  *   <li>a changed GSP template also changes the views and classes that render it by its absolute path
  *   ({@link ViewTemplates}).</li>
  * </ul>
@@ -61,7 +61,7 @@ class GrailsSelectionConventions extends SelectionConventions {
 
     @Override
     List<SelectionRule> getRules() {
-        [new GrailsAddedArtefactRule(), new ViewRule(), new BrowserResourceRule()] as List<SelectionRule>
+        [new GrailsAddedInterceptorRule(), new ViewRule(), new BrowserResourceRule()] as List<SelectionRule>
     }
 
     @Override

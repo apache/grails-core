@@ -413,7 +413,7 @@ Then each changed file goes through these rules, and the first that applies deci
    tests execute (a helper, an abstract base) selects those tests. A class the index never saw selects itself by name
    when it was added or looks like a test (a `testClassSuffixes` suffix and no `nonRunnablePrefixes` prefix), and is
    otherwise unmapped. A deleted test source selects nothing.
-4. **The rules of the `conventions`**, in the order of the conventions (with the Grails plugins: an artefact added
+4. **The rules of the `conventions`**, in the order of the conventions (with the Grails plugins: an interceptor added
    under `grails-app`, a view, an asset or a message bundle).
 5. **A production class** (any main source directory) selects every test that executed it and every test named after
    it (`BookServiceSpec` and `BookServiceIntegrationSpec` are named after `BookService`). When every test that executed
@@ -463,11 +463,13 @@ takes one out.
 
 **Rules**, tried after the test-source rule and before the production-class rule:
 
-1. **A class added under `grails-app`** (in a source directory below a `grails-app` directory: a controller, a service,
-   an interceptor, a tag library, a domain class, ...) runs everything: Grails picks an artefact up by convention, so it
-   can take effect without any other file of the change referring to it. The reason is "a class added under grails-app
-   takes effect by convention, without any other file changing: ...". A class renamed or moved there counts as added.
-   A modified or deleted artefact is left to the production-class rule.
+1. **An interceptor added under `grails-app`** (a class named `*Interceptor` in a source directory below a
+   `grails-app` directory) runs everything: Grails applies an interceptor to the requests it matches by convention, so
+   it changes what existing controllers do without any other file of the change referring to it. The reason is "an
+   added interceptor matches requests by convention, without any other file changing: ...". An interceptor renamed or
+   moved there counts as added. Any other added artefact (a controller, a service, a tag library, a domain class) only
+   takes effect through code that uses it, so it is left to the production-class rule like a class added anywhere
+   else, as is a modified or deleted interceptor.
 2. **A view** under `grails-app/views/<controller>/` (`.gsp`, `.gson`, `.gml`) selects the tests that executed
    `<Controller>Controller` and the tests named after it. Layouts, shared directories (`views/layouts`, a directory
    starting with `_`), views at the top of the views directory, other files there, and views of a controller the index
@@ -576,7 +578,7 @@ When everything runs
 - every change is ignorable, including an empty change: "no relevant changes against the base, running everything";
 - any change is a full-run file, a default one, one of the conventions' (with the Grails plugins the configuration and
   the URL mappings) or one of `fullRunPaths`: "build, configuration or resources changed: ...";
-- a rule of the conventions makes everything run: with the Grails plugins, a class added under `grails-app`;
+- a rule of the conventions makes everything run: with the Grails plugins, an interceptor added under `grails-app`;
 - more modified classes than `unindexedLimit` are missing from the index;
 - a change is unmapped and `unmappedFiles` is `FULL_RUN`;
 - the change adds a production class but selects no test and recommends no advisory task: "the change adds classes no

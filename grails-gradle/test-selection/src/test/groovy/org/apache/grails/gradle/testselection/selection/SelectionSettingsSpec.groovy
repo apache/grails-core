@@ -129,7 +129,7 @@ class SelectionSettingsSpec extends Specification {
         with.isFullRunPath('api/grails-app/conf/application.yml')
         !with.isIgnorable('app/notes/plan.draft')
         with.isIgnorable('api/notes/plan.draft')
-        with.conventionRules()*.getClass()*.simpleName == ['GrailsAddedArtefactRule', 'ViewRule', 'BrowserResourceRule']
+        with.conventionRules()*.getClass()*.simpleName == ['GrailsAddedInterceptorRule', 'ViewRule', 'BrowserResourceRule']
     }
 
     void 'the settings and their conventions survive serialization, as a task input stored in the configuration cache does'() {

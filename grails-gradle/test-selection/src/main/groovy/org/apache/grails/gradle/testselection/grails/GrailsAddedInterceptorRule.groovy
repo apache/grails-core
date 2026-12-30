@@ -26,19 +26,22 @@ import org.apache.grails.gradle.testselection.selection.SelectionContext
 import org.apache.grails.gradle.testselection.selection.SelectionRule
 
 /**
- * A class added under a {@code grails-app} source directory runs everything. It is an artefact (a controller, a
- * service, an interceptor, a tag library, a domain class...), which Grails picks up by convention: it can take effect
- * without any other file of the change referencing it, so no test the index knows needs to have executed anything that
- * changed. A class renamed or moved there counts as added. A modified or deleted artefact is left to the
- * production-class rule.
+ * An interceptor added under a {@code grails-app} source directory (a class named {@code *Interceptor}) runs
+ * everything. Grails applies an interceptor to the requests it matches by convention, so it changes what existing
+ * controllers do without any other file of the change referencing it, and no test the index knows has executed it. An
+ * interceptor renamed or moved there counts as added. Any other added artefact (a controller, a service, a tag
+ * library, a domain class) only takes effect through code that uses it, and is left to the production-class rule, as
+ * is a modified or deleted interceptor.
  */
 @CompileStatic
-class GrailsAddedArtefactRule implements SelectionRule {
+class GrailsAddedInterceptorRule implements SelectionRule {
 
     private static final long serialVersionUID = 1L
 
+    private static final String SUFFIX = 'Interceptor'
+
     /** The reason of the full run, followed by the files. */
-    static final String REASON = 'a class added under grails-app takes effect by convention, without any other file changing'
+    static final String REASON = 'an added interceptor matches requests by convention, without any other file changing'
 
     @Override
     boolean apply(ChangedFile change, SelectionContext context) {
@@ -46,7 +49,8 @@ class GrailsAddedArtefactRule implements SelectionRule {
             return false
         }
         DirMatch match = context.layout.find(change.path, DirKind.SOURCE)
-        if (match == null || match.className(context.settings.sourceExtensions) == null || !inGrailsApp(match.dir)) {
+        String className = match?.className(context.settings.sourceExtensions)
+        if (className == null || !className.endsWith(SUFFIX) || !inGrailsApp(match.dir)) {
             return false
         }
         context.runEverything(change.path, REASON)

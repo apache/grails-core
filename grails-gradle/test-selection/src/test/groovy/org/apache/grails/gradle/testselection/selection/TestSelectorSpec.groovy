@@ -638,18 +638,30 @@ class TestSelectorSpec extends Specification {
     }
 
     @Unroll
-    void 'an artefact added under grails-app runs everything with its own reason: #path'() {
+    void 'an interceptor added under grails-app runs everything with its own reason: #path'() {
         when:
         TestSelection s = select([['M', 'common/grails-app/services/com/example/book/BookService.groovy'], ['A', path]])
 
         then:
         !s.selective
-        s.reason == "a class added under grails-app takes effect by convention, without any other file changing: ${path}"
+        s.reason == "an added interceptor matches requests by convention, without any other file changing: ${path}"
         s.advisoryTasks.keySet() == [':app:nightlyTest', ':api:nightlyTest', ':common:nightlyTest'] as Set
 
         where:
-        path << ['app/grails-app/controllers/com/example/AuditInterceptor.groovy', 'app/grails-app/services/com/example/AuditService.groovy',
-                 'common/grails-app/taglib/com/example/FormatTagLib.groovy', 'api/grails-app/domain/com/example/api/Shipment.groovy']
+        path << ['app/grails-app/controllers/com/example/AuditInterceptor.groovy', 'api/grails-app/controllers/com/example/api/ApiAuditInterceptor.groovy']
+    }
+
+    @Unroll
+    void 'any other artefact added under grails-app selects like a class added anywhere: #path'() {
+        expect:
+        select([['M', 'common/grails-app/services/com/example/book/BookService.groovy'], ['A', path]]).selective
+        select([['M', 'common/grails-app/services/com/example/book/BookService.groovy'], ['A', path]]).tasks ==
+                select([['M', 'common/grails-app/services/com/example/book/BookService.groovy']]).tasks
+
+        where:
+        path << ['app/grails-app/services/com/example/AuditService.groovy', 'common/grails-app/taglib/com/example/FormatTagLib.groovy',
+                 'api/grails-app/domain/com/example/api/Shipment.groovy', 'app/grails-app/controllers/com/example/AuditController.groovy',
+                 'app/src/main/groovy/com/example/AuditInterceptor.groovy']
     }
 
     void 'a modified or deleted artefact, and a class added outside grails-app, select as the production-class rule says'() {
@@ -666,12 +678,12 @@ class TestSelectorSpec extends Specification {
 
     void 'the reasons of several files that run everything are listed together, each with its files'() {
         when:
-        TestSelection s = select([['A', 'app/grails-app/services/com/example/AuditService.groovy'], ['M', 'app/build.gradle'],
-                                  ['M', 'settings.gradle'], ['A', 'app/grails-app/services/com/example/ArchiveService.groovy']])
+        TestSelection s = select([['A', 'app/grails-app/controllers/com/example/AuditInterceptor.groovy'], ['M', 'app/build.gradle'],
+                                  ['M', 'settings.gradle'], ['A', 'app/grails-app/controllers/com/example/ArchiveInterceptor.groovy']])
 
         then:
-        s.reason == 'a class added under grails-app takes effect by convention, without any other file changing: ' +
-                'app/grails-app/services/com/example/AuditService.groovy, app/grails-app/services/com/example/ArchiveService.groovy; ' +
+        s.reason == 'an added interceptor matches requests by convention, without any other file changing: ' +
+                'app/grails-app/controllers/com/example/AuditInterceptor.groovy, app/grails-app/controllers/com/example/ArchiveInterceptor.groovy; ' +
                 'build, configuration or resources changed: app/build.gradle, settings.gradle'
     }
 

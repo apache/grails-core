@@ -156,7 +156,7 @@ class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
         selection().reason == 'build, configuration or resources changed: grails-app/controllers/com/example/UrlMappings.groovy'
     }
 
-    void 'an artefact added under grails-app runs everything, a class added elsewhere selects what it reaches'() {
+    void 'an interceptor added under grails-app runs everything, any other added class selects what it reaches'() {
         when:
         groovyClass('grails-app/controllers', 'com.example.AuditInterceptor')
         change('src/main/groovy/com/example/Service.groovy')
@@ -164,7 +164,7 @@ class SelectTestsFunctionalSpec extends TestSelectionFunctionalSpec {
 
         then:
         !selection().selective
-        selection().reason == 'a class added under grails-app takes effect by convention, without any other file changing: ' +
+        selection().reason == 'an added interceptor matches requests by convention, without any other file changing: ' +
                 'grails-app/controllers/com/example/AuditInterceptor.groovy'
 
         when:
