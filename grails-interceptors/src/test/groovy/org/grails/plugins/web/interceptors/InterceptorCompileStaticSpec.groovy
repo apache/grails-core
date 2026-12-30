@@ -78,7 +78,7 @@ class InterceptorCompileStaticSpec extends Specification {
             System.setProperty(INTERCEPTORS_PROPERTY, property)
         }
         Path project = Files.createDirectories(tempDir.resolve('plugin'))
-        if (recorded) {
+        if (recorded != 'no-file') {
             record(project.resolve('build'), project, recorded)
         }
 
@@ -86,12 +86,15 @@ class InterceptorCompileStaticSpec extends Specification {
         reloadFails(project) == refused
 
         where:
-        recorded | property | refused
-        'true'   | null     | true
-        'false'  | null     | false
-        'false'  | 'true'   | false
-        null     | 'true'   | true
-        null     | null     | false
+        recorded  | property | refused
+        'true'    | null     | true
+        'true'    | 'false'  | true
+        'false'   | null     | false
+        'false'   | 'true'   | false
+        null      | 'true'   | true
+        null      | null     | false
+        'no-file' | 'true'   | true
+        'no-file' | null     | false
     }
 
     void 'an application and a plugin with different opt-ins are each reloaded with their own, application #application'() {
@@ -272,10 +275,12 @@ class InterceptorCompileStaticSpec extends Specification {
 
     private static void record(Path buildDirectory, Path project, String optIn) {
         Files.createDirectories(buildDirectory)
-        Files.writeString(buildDirectory.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), """\
-            ${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}
-            ${INTERCEPTORS_PROPERTY}=${optIn}
-        """.stripIndent())
+        StringBuilder content = new StringBuilder()
+        content.append("${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}\n")
+        if (optIn != null) {
+            content.append("${INTERCEPTORS_PROPERTY}=${optIn}\n")
+        }
+        Files.writeString(buildDirectory.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), content.toString())
     }
 
     /** Whether development reloading refuses a changed interceptor that has a type error. */

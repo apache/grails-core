@@ -454,6 +454,54 @@ class GrailsAppRecompileSpec extends Specification {
         Files.isRegularFile(nestedPlugin.resolve(BuildSettings.BUILD_CLASSES_PATH).resolve('demo/NestedPluginHelper.class'))
     }
 
+    void 'reload matches build precedence for unset vs explicit false when JVM services property is #jvmProperty and recorded is #recorded'() {
+        given:
+        if (jvmProperty != null) {
+            System.setProperty(CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY, jvmProperty)
+        }
+        Path project = Files.createDirectories(tempDir.resolve('shop'))
+        Path buildDir = Files.createDirectories(project.resolve('build'))
+        StringBuilder props = new StringBuilder()
+        props.append("${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${project.toString().replace(File.separator, '/')}\n")
+        if (recorded != null) {
+            props.append("${CompileStaticArtefactInjector.COMPILE_STATIC_SERVICES_PROPERTY}=${recorded}\n")
+        }
+        Files.writeString(buildDir.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), props.toString())
+
+        Path brokenSource = writeSource(project.resolve('grails-app/services/demo/PrecedenceService.groovy'), '''
+            package demo
+
+            class PrecedenceService {
+                def execute() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                }
+            }
+        ''')
+        Path fallback = Files.createDirectories(tempDir.resolve('fallback'))
+
+        when:
+        String failure = null
+        try {
+            new GrailsApp(Object).recompile(brokenSource.toFile(), new CompilerConfiguration(), fallback.toString())
+        } catch (MultipleCompilationErrorsException e) {
+            failure = e.message
+        }
+
+        then:
+        (failure != null) == refused
+        !refused || failure.contains('noSuchMethodHere')
+
+        where:
+        recorded | jvmProperty | refused
+        null     | null        | false
+        null     | 'true'      | true
+        'false'  | 'true'      | false
+        'false'  | null        | false
+        'true'   | null        | true
+        'true'   | 'false'     | true
+    }
+
     private static Path writeSource(Path path, String source) {
         Files.createDirectories(path.parent)
         Files.writeString(path, source.stripIndent())

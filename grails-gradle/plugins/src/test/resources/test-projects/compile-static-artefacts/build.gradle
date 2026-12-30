@@ -4,6 +4,20 @@ plugins {
     id 'org.apache.grails.gradle.grails-app'
 }
 
+dependencies {
+    implementation localGroovy()
+}
+
+tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
+    c.groovyOptions.configurationScript = file('verify-compile-static.groovy')
+    if (providers.gradleProperty('fixtureJvmServices').present) {
+        c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.services.static=${providers.gradleProperty('fixtureJvmServices').get()}".toString()
+    }
+    if (providers.gradleProperty('fixtureJvmInterceptors').present) {
+        c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.interceptors.static=${providers.gradleProperty('fixtureJvmInterceptors').get()}".toString()
+    }
+}
+
 tasks.register('runsTheApplication', JavaExec) {
     classpath = files()
     mainClass = 'does.not.Matter'
@@ -26,18 +40,27 @@ tasks.register('inspectCompileStatic') {
     doLast {
         report.get().each { println it }
         def recorded = files.collect { file -> file.withReader('UTF-8') { new Properties().tap { p -> p.load(it) } } }
-        def types = { options -> options.findAll { it.value == 'true' }.keySet().collect { it.split('[.]')[-2] }.sort() }
-        println "RECORDED=${types(recorded[0])}"
-        println "PLUGIN_RECORDED=${types(recorded[1])}"
+        def entries = { Properties options ->
+            options.findAll { it.key.toString().contains('.artefacts.') }
+                    .collectEntries { k, v -> [(k.toString().split('[.]')[-2]): v.toString()] }
+                    .sort()
+        }
+        println "RECORDED=${entries(recorded[0])}"
+        println "PLUGIN_RECORDED=${entries(recorded[1])}"
         println "OWNERS=${[0, 1].collect { new File(recorded[it]['project.directory']).canonicalFile == owners[it].canonicalFile }}"
     }
 }
 
 // After the tasks, since the options are read when the arguments are
 grails {
+    bom = null
+    cliAutoProvision = false
     compileStatic {
         if (providers.gradleProperty('fixtureAll').present) {
             all = true
+        }
+        if (providers.gradleProperty('fixtureServices').present) {
+            services = providers.gradleProperty('fixtureServices').get().toBoolean()
         }
         if (providers.gradleProperty('fixtureInterceptors').present) {
             interceptors = providers.gradleProperty('fixtureInterceptors').get().toBoolean()

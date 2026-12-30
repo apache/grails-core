@@ -37,9 +37,24 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         new GrailsExtension(project).compileStatic
     }
 
-    void 'no arguments are emitted when the opt-ins are disabled (the default)'() {
+    void 'no arguments are emitted and no entries are configured when the opt-ins are unset (the default)'() {
+        given:
+        GrailsCompileStaticArtefactsProvider provider = new GrailsCompileStaticArtefactsProvider(options())
+
         expect:
-        new GrailsCompileStaticArtefactsProvider(options()).asArguments().toList() == []
+        provider.asArguments().toList() == []
+        provider.configuredOptIns.isEmpty()
+    }
+
+    void 'an artefact type explicitly set to false emits a false system property so it overrides ambient JVM properties'() {
+        given:
+        GrailsCompileStaticOptions compileStatic = options()
+        compileStatic.services.set(false)
+        GrailsCompileStaticArtefactsProvider provider = new GrailsCompileStaticArtefactsProvider(compileStatic)
+
+        expect:
+        provider.asArguments().toList() == ["-D${BuildSettings.COMPILE_STATIC_SERVICES}=false".toString()]
+        provider.configuredOptIns == [(BuildSettings.COMPILE_STATIC_SERVICES): false]
     }
 
     void 'the controllers opt-in is published as a system property'() {
@@ -92,7 +107,8 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
                 "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString(),
                 "-D${BuildSettings.COMPILE_STATIC_SERVICES}=true".toString(),
-                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString()
+                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=false".toString()
         ]
     }
 
@@ -151,6 +167,7 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         expect:
         new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
                 "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=true".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_SERVICES}=false".toString(),
                 "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=true".toString(),
                 "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=true".toString()
         ]
@@ -168,7 +185,12 @@ class GrailsCompileStaticArtefactsProviderSpec extends Specification {
         }
 
         expect:
-        new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == []
+        new GrailsCompileStaticArtefactsProvider(compileStatic).asArguments().toList() == [
+                "-D${BuildSettings.COMPILE_STATIC_CONTROLLERS}=false".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_SERVICES}=false".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_TAGLIBS}=false".toString(),
+                "-D${BuildSettings.COMPILE_STATIC_INTERCEPTORS}=false".toString()
+        ]
     }
 
     void 'an artefact type set to true is published where the all shortcut is off'() {

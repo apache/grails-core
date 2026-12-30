@@ -60,7 +60,7 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
     @TaskAction
     void writeOptions() {
         List<String> lines = ["${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${projectDirectory.get()}".toString()]
-        artefacts.get().optIns().each { String property, Boolean optedIn ->
+        artefacts.get().configuredOptIns.each { String property, Boolean optedIn ->
             lines.add("${property}=${optedIn}".toString())
         }
         outputFile.get().asFile.setText(lines.join('\n') + '\n', 'UTF-8')

@@ -6,7 +6,13 @@ plugins {
 layout.buildDirectory = layout.projectDirectory.dir('output')
 
 grails {
+    bom = null
+    cliAutoProvision = false
     compileStatic {
         services = true
     }
+}
+
+dependencies {
+    implementation localGroovy()
 }

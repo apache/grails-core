@@ -61,13 +61,18 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     }
 
     /**
-     * Whether an opt-in applies to a class compiled with the given configuration: as its project recorded it, else as
-     * the system property of that name says, which is how the build passes it to the compiler.
+     * Whether an opt-in applies to a class compiled with the given configuration: as its project explicitly
+     * recorded it ({@code true} or {@code false}), else as the system property of that name says, matching
+     * normal build compilation when the DSL option is left unset.
      */
     static boolean isOptedIn(CompilerConfiguration configuration, String property) {
-        configuration instanceof ProjectCompilerConfiguration ?
-                Boolean.parseBoolean(((ProjectCompilerConfiguration) configuration).options.getProperty(property)) :
-                Boolean.getBoolean(property)
+        if (configuration instanceof ProjectCompilerConfiguration) {
+            String recorded = ((ProjectCompilerConfiguration) configuration).options.getProperty(property)
+            if (recorded != null) {
+                return Boolean.parseBoolean(recorded)
+            }
+        }
+        Boolean.getBoolean(property)
     }
 
     private static Properties recordedOptions(File projectDirectory) {

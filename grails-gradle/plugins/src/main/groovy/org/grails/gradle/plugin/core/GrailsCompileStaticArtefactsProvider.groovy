@@ -20,6 +20,7 @@ package org.grails.gradle.plugin.core
 
 import groovy.transform.CompileStatic
 
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.process.CommandLineArgumentProvider
 
@@ -74,25 +75,43 @@ class GrailsCompileStaticArtefactsProvider implements CommandLineArgumentProvide
     }
 
     /**
-     * @return whether each artefact type is opted in, by the name of its system property
+     * @return the effective value for each artefact type explicitly configured by the DSL (or enabled
+     * through {@code all = true}), by the name of its system property. Unset artefact types are omitted so
+     * an ambient JVM system property keeps the same precedence during both compilation and development
+     * reloading, whereas an explicit {@code false} is included so both paths disable static compilation.
+     */
+    @Input
+    Map<String, Boolean> getConfiguredOptIns() {
+        Map<String, Boolean> configured = new LinkedHashMap<>()
+        addIfConfigured(configured, BuildSettings.COMPILE_STATIC_CONTROLLERS, compileStatic.controllers)
+        addIfConfigured(configured, BuildSettings.COMPILE_STATIC_SERVICES, compileStatic.services)
+        addIfConfigured(configured, BuildSettings.COMPILE_STATIC_TAGLIBS, compileStatic.tagLibs)
+        addIfConfigured(configured, BuildSettings.COMPILE_STATIC_INTERCEPTORS, compileStatic.interceptors)
+        configured
+    }
+
+    /**
+     * @return the effective value for each artefact type explicitly configured by the DSL, by the name of
+     * its system property
      */
     Map<String, Boolean> optIns() {
-        [
-                (BuildSettings.COMPILE_STATIC_CONTROLLERS): isCompileStaticControllers(),
-                (BuildSettings.COMPILE_STATIC_SERVICES): isCompileStaticServices(),
-                (BuildSettings.COMPILE_STATIC_TAGLIBS): isCompileStaticTagLibs(),
-                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): isCompileStaticInterceptors()
-        ]
+        getConfiguredOptIns()
     }
 
     @Override
     Iterable<String> asArguments() {
         List<String> args = []
-        optIns().each { String property, Boolean optedIn ->
-            if (optedIn) {
-                args.add("-D${property}=true".toString())
-            }
+        getConfiguredOptIns().each { String property, Boolean optedIn ->
+            args.add("-D${property}=${optedIn}".toString())
         }
         args
+    }
+
+    private void addIfConfigured(Map<String, Boolean> configured, String propertyName, Property<Boolean> option) {
+        if (option.present) {
+            configured.put(propertyName, option.get())
+        } else if (compileStatic.all.getOrElse(false)) {
+            configured.put(propertyName, Boolean.TRUE)
+        }
     }
 }
