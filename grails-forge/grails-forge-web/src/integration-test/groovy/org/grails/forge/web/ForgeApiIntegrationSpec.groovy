@@ -238,9 +238,26 @@ class ForgeApiIntegrationSpec extends Specification {
             group instanceof Map && group.options && group.defaultOption
         }
         options.type.options.any { it.name == 'web' }
-        (options.reloading.options*.value as Set) == (['DEVTOOLS', 'JREBEL', 'NONE'] as Set)
+        options.reloading.options*.value == ['DEVTOOLS', 'JREBEL', 'TRIUMPH_RELOAD', 'NONE']
+        options.reloading.options*.name == ['devtools', 'jrebel', 'triumph_reload', 'none']
+        options.reloading.options[2].label == 'Triumph Reload'
+        options.reloading.options[2].description == 'Triumph Reload'
         options.lang.options*.value == ['GROOVY']
         options.type.options*.value.containsAll(['WEB', 'REST_API', 'PLUGIN', 'WEB_PLUGIN'])
+    }
+
+    void "GET /preview/web/demo?reloading=triumph_reload configures Triumph Reload and settings.gradle"() {
+        when:
+        Map response = get('/preview/web/demo?reloading=triumph_reload')
+        Map body = json(response)
+        Map<String, String> contents = body.contents as Map<String, String>
+
+        then:
+        response.status == 200
+        contents['build.gradle'].contains('id "com.triumphinteractive.reload" version "')
+        !contents['build.gradle'].contains('spring-boot-devtools')
+        contents['settings.gradle'].contains('pluginManagement {')
+        contents['settings.gradle'].contains('id "org.gradle.toolchains.foojay-resolver-convention" version "')
     }
 
     void "GET / returns the plain text API description"() {

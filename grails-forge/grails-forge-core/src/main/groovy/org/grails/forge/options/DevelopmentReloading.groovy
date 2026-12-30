@@ -26,6 +26,7 @@ enum DevelopmentReloading {
 
     DEVTOOLS('Spring Boot DevTools'),
     JREBEL('JRebel'),
+    TRIUMPH_RELOAD('Triumph Reload'),
     NONE('None')
 
     public static final DevelopmentReloading DEFAULT_OPTION = DEVTOOLS
@@ -54,6 +55,7 @@ enum DevelopmentReloading {
         return switch (this) {
             case DEVTOOLS -> DevelopmentReloading.DEVTOOLS
             case JREBEL -> DevelopmentReloading.JREBEL
+            case TRIUMPH_RELOAD -> DevelopmentReloading.TRIUMPH_RELOAD
             default -> DevelopmentReloading.NONE
         }
     }

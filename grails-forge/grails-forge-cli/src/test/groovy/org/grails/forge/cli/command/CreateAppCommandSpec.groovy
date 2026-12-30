@@ -135,6 +135,27 @@ class CreateAppCommandSpec extends CommandSpec implements CommandFixture {
         out.toString().contains("Application created")
     }
 
+    void "test creating a project with the triumph_reload reloading option"() {
+        given:
+        ByteArrayOutputStream out = new ByteArrayOutputStream()
+        System.setOut(new PrintStream(out))
+
+        when:
+        CliRunner.run(CreateAppCommand, beanContext, "triumphapp", "--reloading", "triumph_reload")
+
+        then:
+        noExceptionThrown()
+        out.toString().contains("Application created")
+
+        and:
+        List<String> candidates = new CommandLine(CreateAppCommand, new GrailsPicocliFactory(beanContext))
+                .commandSpec
+                .findOption('--reloading')
+                .completionCandidates()
+                .toList()
+        candidates == ['devtools', 'jrebel', 'triumph_reload', 'none']
+    }
+
     void "the --features completion candidates are listed in name order"() {
         when:
         List<String> candidates = new CommandLine(CreateAppCommand, new GrailsPicocliFactory(beanContext))

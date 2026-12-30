@@ -70,5 +70,15 @@
             <artifactId>jboss-threads</artifactId>
             <version>3.9.2</version>
         </dependency>
+        <dependency>
+            <groupId>com.triumphinteractive.reload</groupId>
+            <artifactId>com.triumphinteractive.reload.gradle.plugin</artifactId>
+            <version>1.0.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.gradle.toolchains.foojay-resolver-convention</groupId>
+            <artifactId>org.gradle.toolchains.foojay-resolver-convention.gradle.plugin</artifactId>
+            <version>1.0.0</version>
+        </dependency>
     </dependencies>
 </project>

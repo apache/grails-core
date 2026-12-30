@@ -55,13 +55,20 @@ class SpringBootDevToolsSpec extends ApplicationContextSpec implements CommandOu
         when:
         def devtoolsOutput = generate(ApplicationType.WEB, new Options(DevelopmentReloading.DEVTOOLS), [])
         def jrebelOutput = generate(ApplicationType.WEB, new Options(DevelopmentReloading.JREBEL), [])
+        def triumphOutput = generate(ApplicationType.WEB, new Options(DevelopmentReloading.TRIUMPH_RELOAD), [])
 
         then:
         devtoolsOutput['build.gradle'].contains('developmentOnly "org.springframework.boot:spring-boot-devtools"')
         !devtoolsOutput['build.gradle'].contains('org.zeroturnaround.gradle.jrebel')
+        !devtoolsOutput['build.gradle'].contains('com.triumphinteractive.reload')
 
         jrebelOutput['build.gradle'].contains('org.zeroturnaround.gradle.jrebel')
         !jrebelOutput['build.gradle'].contains('developmentOnly "org.springframework.boot:spring-boot-devtools"')
+        !jrebelOutput['build.gradle'].contains('com.triumphinteractive.reload')
+
+        triumphOutput['build.gradle'].contains('com.triumphinteractive.reload')
+        !triumphOutput['build.gradle'].contains('developmentOnly "org.springframework.boot:spring-boot-devtools"')
+        !triumphOutput['build.gradle'].contains('org.zeroturnaround.gradle.jrebel')
     }
 
     void "test spring-boot-devtools is not applied when grails-micronaut is selected"() {
