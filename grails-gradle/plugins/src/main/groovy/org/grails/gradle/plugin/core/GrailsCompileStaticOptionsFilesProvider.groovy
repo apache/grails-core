@@ -18,9 +18,14 @@
  */
 package org.grails.gradle.plugin.core
 
+import java.nio.file.Path
+
 import groovy.transform.CompileStatic
 
+import org.gradle.api.file.FileCollection
+import org.gradle.api.file.FileSystemLocation
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.process.CommandLineArgumentProvider
 
@@ -28,14 +33,16 @@ import grails.util.BuildSettings
 
 /**
  * Supplies {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES} to forked application and test JVMs,
- * listing the {@code grails-compile-static.properties} file of the project and every Grails subproject
- * in the build so development reloading finds a plugin's options even when its
+ * listing the {@code grails-compile-static.properties} file of the project and each dependent Grails
+ * project plugin so development reloading finds a plugin's options even when its
  * {@code layout.buildDirectory} differs from the application's.
  *
- * <p>Both fields are marked {@link Internal} (matching {@link GrailsAppBaseDirProvider} and
- * {@link GrailsProjectOutputDirProvider}) so absolute machine paths do not poison task build cache keys.
- * A build that sets {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES} directly on the task keeps its
- * value.</p>
+ * <p>The raw file paths stay {@link Internal} so absolute machine paths do not poison task build
+ * cache keys, while {@link #normalizedOptIns} exposes each options file's project-relative path,
+ * normalized {@code project.directory}/{@code classes.directory} paths, and effective artefact
+ * opt-ins as an {@link Input} so cacheable tasks such as {@code Test} invalidate when reload
+ * options change without any bytecode change. A build that sets
+ * {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILES} directly on the task keeps its value.</p>
  *
  * @since 9.0
  */
@@ -43,15 +50,24 @@ import grails.util.BuildSettings
 class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProvider {
 
     @Internal
-    final Provider<List<String>> optionsFiles
+    final File projectDir
+
+    @Internal
+    final FileCollection optionsFiles
 
     @Internal
     final Map<String, ?> taskSystemProperties
 
-    GrailsCompileStaticOptionsFilesProvider(Provider<List<String>> optionsFiles,
+    @Input
+    final Provider<List<String>> normalizedOptIns
+
+    GrailsCompileStaticOptionsFilesProvider(File projectDir,
+                                            FileCollection optionsFiles,
                                             Map<String, ?> taskSystemProperties) {
+        this.projectDir = projectDir
         this.optionsFiles = optionsFiles
         this.taskSystemProperties = taskSystemProperties
+        this.normalizedOptIns = buildNormalizedOptIns(projectDir, optionsFiles, taskSystemProperties)
     }
 
     @Override
@@ -59,7 +75,69 @@ class GrailsCompileStaticOptionsFilesProvider implements CommandLineArgumentProv
         if (taskSystemProperties.containsKey(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)) {
             return []
         }
-        List<String> files = optionsFiles.getOrElse([])
+        List<String> files = optionsFiles.files.collect { File file -> file.absolutePath }
         files.isEmpty() ? [] : ["-D${BuildSettings.COMPILE_STATIC_OPTIONS_FILES}=${files.join(File.pathSeparator)}".toString()]
+    }
+
+    private static Provider<List<String>> buildNormalizedOptIns(File baseDir,
+                                                                FileCollection optionsFiles,
+                                                                Map<String, ?> systemProps) {
+        optionsFiles.elements.map { Set<FileSystemLocation> locations ->
+            if (systemProps.containsKey(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)) {
+                return Collections.<String> emptyList()
+            }
+            GrailsCompileStaticOptionsFilesProvider.normalizeOptionsFiles(baseDir, locations)
+        }
+    }
+
+    private static List<String> normalizeOptionsFiles(File baseDir, Set<FileSystemLocation> locations) {
+        Path basePath = canonicalPath(baseDir)
+        List<String> entries = []
+        for (FileSystemLocation location : locations) {
+            File file = location.asFile
+            String relativeFile = normalizePath(basePath, file)
+            if (!file.isFile()) {
+                entries.add("${relativeFile}|missing".toString())
+                continue
+            }
+            Properties options = new Properties()
+            try {
+                file.withReader('UTF-8') { Reader reader -> options.load(reader) }
+            } catch (IOException | IllegalArgumentException ignored) {
+                entries.add("${relativeFile}|invalid".toString())
+                continue
+            }
+            String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
+            String classesDir = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+            List<String> parts = [
+                    relativeFile,
+                    "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${owner ? normalizePath(basePath, new File(owner)) : ''}".toString(),
+                    "${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir ? normalizePath(basePath, new File(classesDir)) : ''}".toString()
+            ]
+            List<String> optionKeys = options.stringPropertyNames()
+                    .findAll { String key ->
+                        key != BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT &&
+                                key != BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES
+                    }
+                    .sort()
+            for (String key : optionKeys) {
+                parts.add("${key}=${options.getProperty(key)}".toString())
+            }
+            entries.add(parts.join('|'))
+        }
+        entries.sort()
+    }
+
+    private static String normalizePath(Path basePath, File target) {
+        String relative = GrailsProjectOutputDirProvider.relativePath(basePath, canonicalPath(target))
+        relative != null ? relative : target.name
+    }
+
+    private static Path canonicalPath(File file) {
+        try {
+            return file.canonicalFile.toPath().normalize()
+        } catch (IOException ignored) {
+            return file.toPath().toAbsolutePath().normalize()
+        }
     }
 }

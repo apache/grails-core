@@ -20,6 +20,9 @@ package org.grails.gradle.plugin.core
 
 import java.util.regex.Pattern
 
+import org.gradle.testkit.runner.BuildResult
+import org.gradle.testkit.runner.TaskOutcome
+
 /**
  * Covers where the {@code grails { compileStatic { } }} opt-ins for artefacts are published in a build.
  *
@@ -235,6 +238,164 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         then: 'the app JVM does not carry the compiler-only flag itself, yet sees services=true in the recorded options file'
         runOutput.contains('APP_JVM_SERVICES=null')
         runOutput.contains('RELOAD_RECORDED_SERVICES=true')
+    }
+
+    void 'changing recorded compileStatic opt-ins without changing bytecode invalidates incremental tasks and reuses configuration cache when unchanged'() {
+        given:
+        File projectDir = setupTestResourceProject('compile-static-artefacts').projectDir
+        File mainClass = new File(projectDir, 'src/main/groovy/demo/InspectOptionsMain.groovy')
+        mainClass.parentFile.mkdirs()
+        mainClass.text = '''\
+            package demo
+
+            import java.util.regex.Pattern
+
+            class InspectOptionsMain {
+                static void main(String[] args) {
+                    String prop = System.getProperty('grails.compile.static.options.files', '')
+                    List<String> entries = []
+                    for (String path in prop.split(Pattern.quote(File.pathSeparator))) {
+                        File f = new File(path)
+                        if (f.file) {
+                            Properties p = new Properties()
+                            f.withReader('UTF-8') { p.load(it) }
+                            entries.add("${f.parentFile.name}:${p.getProperty('grails.compile.artefacts.interceptors.static')}")
+                        }
+                    }
+                    String summary = entries.sort().join(',')
+                    if (args.length > 0) {
+                        File out = new File(args[0])
+                        out.parentFile.mkdirs()
+                        out.setText(summary, 'UTF-8')
+                    }
+                    println "OBSERVED=${summary}"
+                }
+            }
+        '''.stripIndent()
+        File observedFile = new File(projectDir, 'build/observed-reload-options.txt')
+
+        when: 'the task runs with default options and then again unchanged'
+        BuildResult firstRun = executeTask(':recordReloadOptions')
+        BuildResult repeatRun = executeTask(':recordReloadOptions')
+
+        then: 'the repeat run is UP-TO-DATE and reuses the configuration cache'
+        firstRun.task(':recordReloadOptions').outcome == TaskOutcome.SUCCESS
+        observedFile.text == 'build:null,output:null'
+        repeatRun.task(':recordReloadOptions').outcome == TaskOutcome.UP_TO_DATE
+        repeatRun.output.contains('Configuration cache entry reused.')
+
+        when: 'the app opts interceptors in without touching any Groovy source or changing bytecode'
+        BuildResult appEnabledRun = executeTask(':recordReloadOptions', ['-PfixtureInterceptors=true'])
+
+        then: 'the task is invalidated and observes the new recorded option'
+        appEnabledRun.task(':recordReloadOptions').outcome == TaskOutcome.SUCCESS
+        observedFile.text == 'build:true,output:null'
+
+        when: 'only the dependent plugin changes its interceptors opt-in without changing app bytecode'
+        BuildResult pluginEnabledRun = executeTask(':recordReloadOptions', ['-PfixtureInterceptors=true', '-PfixturePluginInterceptors=true'])
+
+        then: 'the app task is invalidated by the plugin options change as well'
+        pluginEnabledRun.task(':recordReloadOptions').outcome == TaskOutcome.SUCCESS
+        observedFile.text == 'build:true,output:true'
+    }
+
+    void 'options file discovery follows project dependencies transitively, ignores non-Grails libraries, and excludes unrelated plugins'() {
+        given:
+        File projectDir = setupTestResourceProject('compile-static-artefacts').projectDir
+
+        new File(projectDir, 'settings.gradle').text = '''\
+            rootProject.name = 'compile-static-artefacts'
+            include 'plugin', 'nested-plugin', 'plain-lib', 'unrelated-plugin'
+        '''.stripIndent()
+
+        new File(projectDir, 'build.gradle').append('''
+            dependencies {
+                implementation project(':plain-lib')
+            }
+        '''.stripIndent())
+
+        new File(projectDir, 'plugin/build.gradle').append('''
+            dependencies {
+                api project(':nested-plugin')
+            }
+        '''.stripIndent())
+
+        File nestedPluginDir = new File(projectDir, 'nested-plugin')
+        nestedPluginDir.mkdirs()
+        new File(nestedPluginDir, 'build.gradle').text = '''\
+            plugins {
+                id 'org.apache.grails.gradle.grails-plugin'
+            }
+            layout.buildDirectory = layout.projectDirectory.dir('nested-out')
+            grails {
+                bom = null
+                cliAutoProvision = false
+                compileStatic {
+                    interceptors = true
+                }
+            }
+            dependencies {
+                implementation localGroovy()
+            }
+        '''.stripIndent()
+
+        File plainLibDir = new File(projectDir, 'plain-lib')
+        plainLibDir.mkdirs()
+        new File(plainLibDir, 'build.gradle').text = '''\
+            plugins {
+                id 'java-library'
+            }
+        '''.stripIndent()
+
+        File unrelatedPluginDir = new File(projectDir, 'unrelated-plugin')
+        unrelatedPluginDir.mkdirs()
+        new File(unrelatedPluginDir, 'build.gradle').text = '''\
+            plugins {
+                id 'org.apache.grails.gradle.grails-plugin'
+            }
+            layout.buildDirectory = layout.projectDirectory.dir('unrelated-out')
+            grails {
+                bom = null
+                cliAutoProvision = false
+                compileStatic {
+                    interceptors = true
+                }
+            }
+            dependencies {
+                implementation localGroovy()
+            }
+        '''.stripIndent()
+
+        File mainClass = new File(projectDir, 'src/main/groovy/demo/InspectOptionsMain.groovy')
+        mainClass.parentFile.mkdirs()
+        mainClass.text = '''\
+            package demo
+
+            import java.util.regex.Pattern
+
+            class InspectOptionsMain {
+                static void main(String[] args) {
+                    String prop = System.getProperty('grails.compile.static.options.files', '')
+                    println "OPTIONS_FILES=${prop}"
+                }
+            }
+        '''.stripIndent()
+
+        when: 'the application runs twice (verifying both variant resolution and configuration cache reuse)'
+        BuildResult firstRun = executeTask(':runsTheApplication')
+        BuildResult secondRun = executeTask(':runsTheApplication')
+        List<File> published = optionsFilesFromOutput(firstRun.output).collect { it.canonicalFile }
+
+        then: 'app, direct plugin, and transitive nested plugin options are provided without plain-lib or unrelated-plugin'
+        published.contains(new File(projectDir, 'build/grails-compile-static.properties').canonicalFile)
+        published.contains(new File(projectDir, 'plugin/output/grails-compile-static.properties').canonicalFile)
+        published.contains(new File(projectDir, 'nested-plugin/nested-out/grails-compile-static.properties').canonicalFile)
+        published.every { !it.name.endsWith('.jar') }
+        !published.contains(new File(projectDir, 'unrelated-plugin/unrelated-out/grails-compile-static.properties').canonicalFile)
+        new File(projectDir, 'nested-plugin/nested-out/grails-compile-static.properties').file
+
+        and: 'the second invocation reuses the configuration cache'
+        secondRun.output.contains('Configuration cache entry reused.')
     }
 
     private static Properties loadProperties(File file) {

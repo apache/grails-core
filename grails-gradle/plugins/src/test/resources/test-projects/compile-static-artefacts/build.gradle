@@ -6,6 +6,7 @@ plugins {
 
 dependencies {
     implementation localGroovy()
+    implementation project(':plugin')
 }
 
 tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
@@ -21,6 +22,14 @@ tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
 tasks.register('runsTheApplication', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'demo.InspectOptionsMain'
+}
+
+tasks.register('recordReloadOptions', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'demo.InspectOptionsMain'
+    def outFile = layout.buildDirectory.file('observed-reload-options.txt')
+    outputs.file(outFile)
+    args(outFile.get().asFile.absolutePath)
 }
 
 tasks.register('inspectCompileStatic') {
