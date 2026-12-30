@@ -21,6 +21,8 @@ package org.grails.plugin.hibernate.support
 import java.lang.reflect.UndeclaredThrowableException
 import java.util.concurrent.Callable
 
+import jakarta.servlet.AsyncEvent
+
 import grails.gorm.annotation.Entity
 import groovy.transform.AutoImplement
 import org.grails.datastore.mapping.core.DatastoreUtils
@@ -46,6 +48,7 @@ import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest
+import org.springframework.web.context.request.async.DeferredResult
 import org.springframework.web.context.request.async.StandardServletAsyncWebRequest
 import org.springframework.web.context.request.async.WebAsyncManager
 import org.springframework.web.context.request.async.WebAsyncUtils
@@ -76,6 +79,65 @@ class MultiDataSourceSessionSpec extends Specification {
                 }
             }
         }
+    }
+
+    void 'lazy OSIV leaves unused sessions unopened through nested and asynchronous dispatch'() {
+        given:
+        SessionFactory primary = Mock()
+        SessionFactory secondary = Mock()
+        def interceptor = new GrailsOpenSessionInViewInterceptor(hibernateDatastore: datastoreWith([other: secondary], primary), lazy: true)
+        def request = webRequest()
+
+        when:
+        interceptor.preHandle(request)
+        interceptor.preHandle(request)
+        interceptor.postHandle(request, null)
+        interceptor.afterCompletion(request, null)
+        interceptor.afterConcurrentHandlingStarted(request)
+
+        then:
+        0 * primary.openSession()
+        0 * secondary.openSession()
+        !TransactionSynchronizationManager.hasResource(primary)
+        !TransactionSynchronizationManager.hasResource(secondary)
+
+        cleanup:
+        unbindIfBound(primary, secondary)
+    }
+
+    void 'failed lazy session setup closes the session and cleanup does not retry on #source'() {
+        given:
+        SessionFactory primary = Mock()
+        SessionFactory secondary = Mock()
+        SessionFactory selected = source == 'primary' ? primary : secondary
+        def interceptor = new GrailsOpenSessionInViewInterceptor(hibernateDatastore: datastoreWith([other: secondary], primary), lazy: true)
+        def request = webRequest()
+        Session failed = Mock()
+        failed.isOpen() >> true
+        failed.setHibernateFlushMode(_) >> { throw new IllegalStateException('setup failed') }
+        interceptor.preHandle(request)
+
+        when:
+        try {
+            boundSession(selected)
+        } finally {
+            interceptor.afterCompletion(request, null)
+        }
+
+        then:
+        def e = thrown(IllegalStateException)
+        e.message == 'setup failed'
+        1 * selected.openSession() >> failed
+        1 * failed.close()
+        0 * _.openSession()
+        !TransactionSynchronizationManager.hasResource(primary)
+        !TransactionSynchronizationManager.hasResource(secondary)
+
+        cleanup:
+        unbindIfBound(primary, secondary)
+
+        where:
+        source << ['primary', 'secondary']
     }
 
     def "withSession on default datasource works with OSIV"() {
@@ -896,6 +958,68 @@ class MultiDataSourceSessionSpec extends Specification {
         includes << [0, 1]
     }
 
+    void 'a timeout before first access releases lazy OSIV without opening a session'() {
+        given:
+        def servletRequest = new MockHttpServletRequest(asyncSupported: true)
+        def response = new MockHttpServletResponse()
+        def request = new ServletWebRequest(servletRequest, response)
+        def asyncManager = WebAsyncUtils.getAsyncManager(request)
+        def asyncRequest = new StandardServletAsyncWebRequest(servletRequest, response)
+        asyncManager.asyncWebRequest = asyncRequest
+        SessionFactory factory = Mock()
+        def interceptor = new GrailsOpenSessionInViewInterceptor(sessionFactory: factory, lazy: true)
+
+        when:
+        interceptor.preHandle(request)
+        asyncManager.startDeferredResultProcessing(new DeferredResult<String>())
+        interceptor.afterConcurrentHandlingStarted(request)
+        asyncRequest.onTimeout(new AsyncEvent(servletRequest.asyncContext))
+        servletRequest.asyncContext.complete()
+
+        then:
+        0 * factory.openSession()
+        !TransactionSynchronizationManager.hasResource(factory)
+
+        cleanup:
+        unbindIfBound(factory)
+    }
+
+    void 'a lazy session first opened by a Callable is closed on completion without redispatch'() {
+        given:
+        def servletRequest = new MockHttpServletRequest(asyncSupported: true)
+        def response = new MockHttpServletResponse()
+        def request = new ServletWebRequest(servletRequest, response)
+        def asyncManager = WebAsyncUtils.getAsyncManager(request)
+        asyncManager.asyncWebRequest = new StandardServletAsyncWebRequest(servletRequest, response)
+        List<Runnable> tasks = []
+        asyncManager.taskExecutor = { Runnable task -> tasks << task } as AsyncTaskExecutor
+        def factory = datastore.sessionFactory
+        def interceptor = new GrailsOpenSessionInViewInterceptor(sessionFactory: factory, lazy: true)
+        Session opened
+
+        when:
+        interceptor.preHandle(request)
+        asyncManager.startCallableProcessing({ -> opened = factory.currentSession } as Callable)
+        interceptor.afterConcurrentHandlingStarted(request)
+        tasks*.run()
+
+        then:
+        opened.open
+        !TransactionSynchronizationManager.hasResource(factory)
+
+        when:
+        servletRequest.asyncContext.complete()
+
+        then:
+        !opened.open
+
+        cleanup:
+        unbindIfBound(factory)
+        if (opened?.open) {
+            opened.close()
+        }
+    }
+
     def "a request that Spring redispatches after its Callable rebinds its default session through another interceptor using the same factory"() {
         given: "a request that supports asynchronous processing, whose Callable runs when the test runs it"
         MockHttpServletRequest servletRequest = new MockHttpServletRequest()
@@ -1350,9 +1474,9 @@ class MultiDataSourceSessionSpec extends Specification {
         OsivBook.withTransaction { OsivBook.list()*.delete(flush: true) }
     }
 
-    def "CRUD operations work on secondary datasource with OSIV"() {
+    def "CRUD operations work on secondary datasource with OSIV (lazy=#lazy)"() {
         given: "OSIV interceptor configured and preHandle called"
-        def interceptor = new GrailsOpenSessionInViewInterceptor()
+        def interceptor = new GrailsOpenSessionInViewInterceptor(lazy: lazy)
         interceptor.setHibernateDatastore(datastore)
         WebRequest webRequest = Mock(WebRequest)
         interceptor.preHandle(webRequest)
@@ -1381,6 +1505,9 @@ class MultiDataSourceSessionSpec extends Specification {
             OsivBook.list()*.delete(flush: true)
         }
         interceptor.afterCompletion(webRequest, null)
+
+        where:
+        lazy << [false, true]
     }
 
     private static String titleOf(SessionFactory sessionFactory, Class type, Serializable id) {
