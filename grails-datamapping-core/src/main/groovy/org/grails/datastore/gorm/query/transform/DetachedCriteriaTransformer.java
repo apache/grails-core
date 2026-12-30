@@ -210,7 +210,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             VariableExpression variable = (VariableExpression) target;
             // the type of a held query says its class, also when an inherited field holds it
             GenericsType[] generics = variable.getType().getGenericsTypes();
-            if (DETACHED_CRITERIA_CLASS_NODE.equals(variable.getType()) && generics != null) {
+            if (DETACHED_CRITERIA_CLASS_NODE.equals(variable.getType()) && generics != null &&
+                    generics.length == 1 && AstUtils.isDomainClass(generics[0].getType())) {
                 return generics[0].getType();
             }
             return staticDetachedCriteriaVariables.get(variable.getName());

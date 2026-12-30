@@ -221,6 +221,31 @@ class UnknownBook {
         noExceptionThrown()
     }
 
+    @Unroll
+    void "a where on a held query declared with #argument is checked against the holding class"() {
+        given: 'a declared type that does not say which domain class is queried'
+        String source = """
+import grails.gorm.annotation.Entity
+import grails.gorm.DetachedCriteria
+
+@Entity
+class VagueBook {
+    String title
+    private static final DetachedCriteria${argument} base = new DetachedCriteria(VagueBook)
+    private static final DetachedCriteria older = base.where { title == 'x' }
+}
+"""
+
+        when:
+        compile(source)
+
+        then:
+        noExceptionThrown()
+
+        where:
+        argument << ['<?>', '<? extends VagueBook>', '<Object>']
+    }
+
     void "a where on an inherited held query is on the class that query names"() {
         given:
         String source = """
