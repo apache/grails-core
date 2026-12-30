@@ -48,30 +48,13 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 public class DataSourceConnectionSourceFactory extends AbstractConnectionSourceFactory<DataSource, DataSourceSettings> {
     @Override
     protected <F extends ConnectionSourceSettings> DataSourceSettings buildSettings(String name, PropertyResolver configuration, F fallbackSettings, boolean isDefaultDataSource) {
-        String configurationPrefix = DataSourceConnectionConfiguration.resolveConfigurationPrefix(
-                name, configuration, isDefaultDataSource);
-        DataSourceSettings dsFallback = resolveFallbackSettings(
-                configuration, fallbackSettings, isDefaultDataSource, configurationPrefix);
-        DataSourceSettingsBuilder builder = new DataSourceSettingsBuilder(configuration, configurationPrefix, dsFallback);
-        return builder.build();
-    }
-
-    private <F extends ConnectionSourceSettings> DataSourceSettings resolveFallbackSettings(
-            PropertyResolver configuration,
-            F fallbackSettings,
-            boolean isDefaultDataSource,
-            String configurationPrefix) {
-        if (fallbackSettings instanceof DataSourceSettings dataSourceSettings) {
-            return dataSourceSettings;
+        DataSourceSettings dsFallback = fallbackSettings instanceof DataSourceSettings dataSourceSettings ?
+                dataSourceSettings :
+                null;
+        if (isDefaultDataSource) {
+            return DataSourceConnectionConfiguration.buildDefaultSettings(configuration, dsFallback);
         }
-        if (!isDefaultDataSource) {
-            String defaultPrefix = DataSourceConnectionConfiguration.resolveConfigurationPrefix(
-                    ConnectionSource.DEFAULT, configuration, true);
-            if (!configurationPrefix.equals(defaultPrefix)) {
-                return new DataSourceSettingsBuilder(configuration, defaultPrefix).build();
-            }
-        }
-        return null;
+        return DataSourceConnectionConfiguration.buildNamedSettings(name, configuration, dsFallback);
     }
 
     public ConnectionSource<DataSource, DataSourceSettings> create(String name, DataSourceSettings settings) {

@@ -605,6 +605,218 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         books?.close()
     }
 
+    void "create does not copy default credentials to a named data source with a different URL"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:factoryCredMain;DB_CLOSE_DELAY=-1',
+                'dataSource.username': 'mainuser',
+                'dataSource.password': 'mainpass',
+                'dataSources.books.url': 'jdbc:h2:mem:factoryCredBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.books.pooled': false,
+                'dataSources.books.lazy': false,
+                'dataSources.books.transactionAware': false
+        ]))
+
+        when:
+        def books = factory.create('books', environment)
+        String actualUser = books.source.connection.withCloseable { it.metaData.userName }
+
+        then:
+        books.settings.url == 'jdbc:h2:mem:factoryCredBooks;DB_CLOSE_DELAY=-1'
+        books.settings.username == null
+        books.settings.password == null
+        actualUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+
+        cleanup:
+        books?.close()
+    }
+
+    void "create does not redirect an explicitly configured named JDBC connection to a default jndiName"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.jndiName': 'java:comp/env/jdbc/mainOnly',
+                'dataSources.books.url': 'jdbc:h2:mem:factoryJndiBoundaryBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.books.pooled': false,
+                'dataSources.books.lazy': false,
+                'dataSources.books.transactionAware': false
+        ]))
+
+        when:
+        def books = factory.create('books', environment)
+        String actualUrl = books.source.connection.withCloseable { it.metaData.URL }
+
+        then:
+        books.settings.jndiName == null
+        books.settings.url == 'jdbc:h2:mem:factoryJndiBoundaryBooks;DB_CLOSE_DELAY=-1'
+        actualUrl.toLowerCase(Locale.ROOT).contains('factoryjndiboundarybooks')
+
+        cleanup:
+        books?.close()
+    }
+
+    void "create preserves nested named dataSource proxy settings over inherited default proxy settings"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:factoryNestedMain;DB_CLOSE_DELAY=-1',
+                'dataSource.transactionAware': false,
+                'dataSources.books.dataSource.url': 'jdbc:h2:mem:factoryNestedBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.books.dataSource.transactionAware': true
+        ]))
+
+        when:
+        def books = factory.create('books', environment)
+
+        then:
+        books.settings.url == 'jdbc:h2:mem:factoryNestedBooks;DB_CLOSE_DELAY=-1'
+        books.settings.transactionAware
+        books.source instanceof TransactionAwareDataSourceProxy
+
+        cleanup:
+        books?.close()
+    }
+
+    void "create preserves configured dataSource.url when a single qualified environment override is set"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': "jdbc:h2:mem:mainUrlPreserved_${key};DB_CLOSE_DELAY=-1",
+                'dataSource.transactionAware': baseTransactionAware
+        ]))
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', envOverrides))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+        String actualUrl = connectionSource.source.connection.withCloseable { it.metaData.URL }
+
+        then:
+        connectionSource.settings.url == "jdbc:h2:mem:mainUrlPreserved_${key};DB_CLOSE_DELAY=-1"
+        actualUrl.toLowerCase(Locale.ROOT).contains("mainurlpreserved_${key}".toLowerCase(Locale.ROOT))
+        !actualUrl.toLowerCase(Locale.ROOT).contains('grailsdb')
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        !(connectionSource.source instanceof TransactionAwareDataSourceProxy)
+
+        cleanup:
+        connectionSource?.close()
+
+        where:
+        key           | baseTransactionAware | envOverrides
+        'poolProp'    | false                | ['DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUMPOOLSIZE': '5']
+        'txSame'      | false                | ['DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false']
+        'txOverride'  | true                 | ['DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false']
+        'backupNamed' | false                | ['DATASOURCES_DATASOURCE_BACKUP_URL': 'jdbc:h2:mem:backupShouldNotMatch']
+    }
+
+    void "create reads proxy and url settings from a direct map at dataSources.dataSource"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('directMap', [
+                'dataSources.dataSource': [
+                        url: 'jdbc:h2:mem:factoryDirectParentMap;DB_CLOSE_DELAY=-1',
+                        transactionAware: false
+                ]
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+
+        then:
+        connectionSource.settings.url == 'jdbc:h2:mem:factoryDirectParentMap;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        !(connectionSource.source instanceof TransactionAwareDataSourceProxy)
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create respects property-source precedence between a higher-priority direct map and lower-priority flattened keys"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('devFlattened', [
+                'dataSources.dataSource.url': 'jdbc:h2:mem:devFlattened;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.transactionAware': true
+        ]))
+        environment.propertySources.addFirst(new MapPropertySource('prodMap', [
+                'dataSources.dataSource': [
+                        url: 'jdbc:h2:mem:prodDirectMap;DB_CLOSE_DELAY=-1',
+                        transactionAware: false
+                ]
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+
+        then:
+        connectionSource.settings.url == 'jdbc:h2:mem:prodDirectMap;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create resolves nested named dataSource settings inside a direct parent map"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('directNamedMap', [
+                'dataSource.url': 'jdbc:h2:mem:directNamedMain;DB_CLOSE_DELAY=-1',
+                'dataSource.transactionAware': true,
+                'dataSources.books': [
+                        dataSource: [
+                                url: 'jdbc:h2:mem:directNamedBooks;DB_CLOSE_DELAY=-1',
+                                transactionAware: false
+                        ]
+                ]
+        ]))
+
+        when:
+        def books = factory.create('books', environment)
+
+        then:
+        books.settings.url == 'jdbc:h2:mem:directNamedBooks;DB_CLOSE_DELAY=-1'
+        !books.settings.transactionAware
+        books.source instanceof LazyConnectionDataSourceProxy
+
+        cleanup:
+        books?.close()
+    }
+
+    void "create applies dotted qualified pool property override while preserving dataSource.url"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:mainWithQualPoolProp;DB_CLOSE_DELAY=-1',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.transactionAware': false,
+                'dataSources.dataSource.properties.maximumPoolSize': 5
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+        def dataSource = unwrap(connectionSource.source)
+
+        then:
+        connectionSource.settings.url == 'jdbc:h2:mem:mainWithQualPoolProp;DB_CLOSE_DELAY=-1'
+        !connectionSource.settings.transactionAware
+        connectionSource.source instanceof LazyConnectionDataSourceProxy
+        dataSource instanceof HikariDataSource
+        ((HikariDataSource) dataSource).maximumPoolSize == 5
+
+        cleanup:
+        connectionSource?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

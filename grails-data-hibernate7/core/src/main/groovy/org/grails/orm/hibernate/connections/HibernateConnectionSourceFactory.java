@@ -21,8 +21,6 @@ package org.grails.orm.hibernate.connections;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
-import java.util.Collections;
-import java.util.Map;
 
 import javax.sql.DataSource;
 
@@ -296,13 +294,10 @@ public class HibernateConnectionSourceFactory
     protected <F extends ConnectionSourceSettings> HibernateConnectionSourceSettings buildSettings(
             String name, PropertyResolver configuration, F fallbackSettings, boolean isDefaultDataSource) {
         if (isDefaultDataSource) {
-            String qualified = Settings.SETTING_DATASOURCES + '.' + Settings.SETTING_DATASOURCE;
             HibernateConnectionSourceSettings settings =
                     new HibernateConnectionSourceSettingsBuilder(configuration, "", fallbackSettings).build();
-            if (DataSourceConnectionConfiguration.hasQualifiedDefaultConfiguration(configuration)) {
-                DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
-                settings.setDataSource(new DataSourceSettingsBuilder(configuration, qualified, dsFallback).build());
-            }
+            DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
+            settings.setDataSource(DataSourceConnectionConfiguration.buildDefaultSettings(configuration, dsFallback));
             return settings;
         }
         return buildSettingsWithPrefix(configuration, fallbackSettings, Settings.SETTING_DATASOURCES + "." + name);
@@ -313,11 +308,12 @@ public class HibernateConnectionSourceFactory
         DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
         HibernateConnectionSourceSettings settings =
                 new HibernateConnectionSourceSettingsBuilder(configuration, prefix, fallbackSettings).build();
-        if (prefix.isEmpty() ||
-                configuration
-                        .getProperty(prefix + ".dataSource", Map.class, Collections.emptyMap())
-                        .isEmpty()) {
+        if (prefix.isEmpty()) {
             settings.setDataSource(new DataSourceSettingsBuilder(configuration, prefix, dsFallback).build());
+        }
+        else {
+            settings.setDataSource(DataSourceConnectionConfiguration.buildPrefixedSettings(
+                    prefix, configuration, dsFallback));
         }
         return settings;
     }

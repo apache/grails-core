@@ -185,6 +185,47 @@ class DatastoreUtilsSpec extends Specification {
         resolver.getProperty('dataSource.password', String) == null
     }
 
+    void "test prepare property source preserves dataSource.url alongside partial qualified environment overrides"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:preparedMain',
+                'dataSource.transactionAware': false
+        ]))
+        env.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUMPOOLSIZE': '5',
+                'DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false',
+                'DATASOURCES_DATASOURCE_BACKUP_URL': 'jdbc:h2:mem:backupOnly'
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSource.url', String) == 'jdbc:h2:mem:preparedMain'
+        resolver.getProperty('dataSources.dataSource.url', String) == null
+        resolver.getProperty('dataSources.dataSource.transactionAware', Boolean) == false
+    }
+
+    void "test prepare property source preserves higher-priority overrides for nested named dataSource settings"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSources.books.dataSource.url': 'jdbc:h2:mem:nestedBooks',
+                'dataSources.books.dataSource.transactionAware': false
+        ]))
+        env.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_BOOKS_DATASOURCE_TRANSACTIONAWARE': 'true'
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSources.books.dataSource.url', String) == 'jdbc:h2:mem:nestedBooks'
+        resolver.getProperty('dataSources.books.dataSource.transactionAware', Boolean) == true
+    }
+
     void "deferred close lifecycle is isolated on a virtual thread"() {
         given:
         Datastore datastore = Mock()

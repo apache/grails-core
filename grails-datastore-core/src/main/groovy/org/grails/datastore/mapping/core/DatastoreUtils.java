@@ -588,13 +588,24 @@ public abstract class DatastoreUtils {
             }
         }
         for (String dsPrefix : dataSourcePrefixes) {
-            for (String settingKey : DATA_SOURCE_SETTING_KEYS) {
-                String candidateKey = dsPrefix + '.' + settingKey;
-                if (matchesAnyPrefix(candidateKey, keyPrefixes) &&
-                        !discoveredKeys.contains(candidateKey) &&
-                        readEffectiveProperty(env, candidateKey) != null) {
-                    discoveredKeys.add(candidateKey);
-                }
+            probeDataSourceSettingKeys(env, dsPrefix, discoveredKeys, keyPrefixes);
+            if (dsPrefix.startsWith(DATA_SOURCES_DOT_PREFIX) && !QUALIFIED_DEFAULT_PREFIX.equals(dsPrefix)) {
+                probeDataSourceSettingKeys(env, dsPrefix + '.' + DATA_SOURCE_PREFIX, discoveredKeys, keyPrefixes);
+            }
+        }
+    }
+
+    private static void probeDataSourceSettingKeys(
+            ConfigurableEnvironment env,
+            String dsPrefix,
+            Set<String> discoveredKeys,
+            String... keyPrefixes) {
+        for (String settingKey : DATA_SOURCE_SETTING_KEYS) {
+            String candidateKey = dsPrefix + '.' + settingKey;
+            if (matchesAnyPrefix(candidateKey, keyPrefixes) &&
+                    !discoveredKeys.contains(candidateKey) &&
+                    readEffectiveProperty(env, candidateKey) != null) {
+                discoveredKeys.add(candidateKey);
             }
         }
     }
@@ -654,11 +665,11 @@ public abstract class DatastoreUtils {
 
     private static Object readEffectiveProperty(ConfigurableEnvironment env, String name) {
         for (PropertySource<?> propertySource : env.getPropertySources()) {
-            Object value = propertySource.getProperty(name);
+            Object value = readFromPropertySource(propertySource, name);
             if (value != null) {
-                if (value instanceof String) {
+                if (value instanceof String strVal) {
                     try {
-                        String resolved = env.getProperty(name);
+                        String resolved = env.resolveRequiredPlaceholders(strVal);
                         return resolved != null ? resolved : value;
                     } catch (IllegalArgumentException ignored) {
                         return value;
@@ -668,6 +679,53 @@ public abstract class DatastoreUtils {
             }
         }
         return null;
+    }
+
+    private static Object readFromPropertySource(PropertySource<?> propertySource, String name) {
+        if (propertySource instanceof CompositePropertySource composite) {
+            for (PropertySource<?> nested : composite.getPropertySources()) {
+                Object value = readFromPropertySource(nested, name);
+                if (value != null) {
+                    return value;
+                }
+            }
+            return null;
+        }
+        Object direct = propertySource.getProperty(name);
+        if (direct != null) {
+            return direct;
+        }
+        int dot = name.lastIndexOf('.');
+        while (dot > 0) {
+            String parentKey = name.substring(0, dot);
+            Object parent = propertySource.getProperty(parentKey);
+            if (parent instanceof Map<?, ?> map) {
+                Object nested = lookupInMap(map, name.substring(dot + 1));
+                if (nested != null) {
+                    return nested;
+                }
+            }
+            dot = name.lastIndexOf('.', dot - 1);
+        }
+        return null;
+    }
+
+    private static Object lookupInMap(Map<?, ?> map, String relativePath) {
+        if (map.containsKey(relativePath)) {
+            return map.get(relativePath);
+        }
+        String[] segments = relativePath.split("\\.");
+        Object current = map;
+        for (String segment : segments) {
+            if (!(current instanceof Map<?, ?> currentMap)) {
+                return null;
+            }
+            current = currentMap.get(segment);
+            if (current == null) {
+                return null;
+            }
+        }
+        return current;
     }
 
     private static void flattenCollidingMaps(ConfigurableEnvironment env, Map<String, Object> configuration) {

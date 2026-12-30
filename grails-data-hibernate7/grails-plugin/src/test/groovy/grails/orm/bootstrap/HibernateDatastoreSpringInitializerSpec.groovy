@@ -227,6 +227,36 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
         consumer.lazyDataSource.is(context.getBean('dataSource', DataSource))
         consumer.lazyDataSource.connection.withCloseable { it.metaData.URL } == 'jdbc:h2:mem:flattenedInitializerDefault'
     }
+
+    void "partial qualified environment overrides preserve dataSource.url through HibernateDatastoreSpringInitializer"() {
+        given: 'a StandardEnvironment with dataSource.url and a single qualified transactionAware override'
+        def environment = new org.springframework.core.env.StandardEnvironment()
+        environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:initializerPreservedMain;LOCK_TIMEOUT=10000',
+                'dataSource.transactionAware': true
+        ]))
+        environment.propertySources.addFirst(new org.springframework.core.env.SystemEnvironmentPropertySource('testEnv', [
+                'DATASOURCES_DATASOURCE_TRANSACTIONAWARE': 'false'
+        ]))
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(environment, Person)
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment = environment
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(context)
+        context.registerBeanDefinition('optionalProxyConsumer', new RootBeanDefinition(OptionalDefaultProxyConsumer))
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+
+        when: 'the context is refreshed'
+        context.refresh()
+        applicationContext = context
+        OptionalDefaultProxyConsumer consumer = context.getBean('optionalProxyConsumer', OptionalDefaultProxyConsumer)
+        HibernateDatastore datastore = context.getBean('hibernateDatastore', HibernateDatastore)
+
+        then: 'the configured main destination is preserved and the lazy proxy is injected'
+        consumer.transactionAwareDataSource == null
+        consumer.lazyDataSource != null
+        consumer.lazyDataSource.is(datastore.dataSource)
+        consumer.lazyDataSource.connection.withCloseable { it.metaData.URL } == 'jdbc:h2:mem:initializerPreservedMain'
+    }
 }
 
 class OptionalDefaultProxyConsumer {
