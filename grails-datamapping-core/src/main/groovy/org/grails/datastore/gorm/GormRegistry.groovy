@@ -60,6 +60,12 @@ import org.grails.datastore.mapping.transactions.TransactionCapableDatastore
 @CompileStatic
 class GormRegistry {
 
+    /**
+     * The normalized names of the entity classes. Each is kept with its class, so none of them keeps a class or its
+     * class loader in memory.
+     */
+    private static final ClassValue<String> NORMALIZED_ENTITY_KEYS = new NormalizedEntityKeys()
+
     private static final GormRegistry instance = new GormRegistry()
 
     /**
@@ -78,7 +84,6 @@ class GormRegistry {
     // strips the DEFAULT routing can be repaired deterministically rather than falling back to
     // entityDatastores' unspecified ConcurrentHashMap iteration order.
     private final Map<String, List<String>> entityConnectionOrder = new ConcurrentHashMap<>()
-    private final Map<Class, String> normalizedEntityKeysByClass = new ConcurrentHashMap<>()
     private final Map<String, String> normalizedEntityKeysByName = new ConcurrentHashMap<>()
     private final Map<String, String> normalizedQualifiers = new ConcurrentHashMap<>()
     final Map<Class, Datastore> datastoresByType = new ConcurrentHashMap<>()
@@ -111,7 +116,6 @@ class GormRegistry {
         datastoresByQualifier.clear()
         entityDatastores.clear()
         entityConnectionOrder.clear()
-        normalizedEntityKeysByClass.clear()
         normalizedEntityKeysByName.clear()
         normalizedQualifiers.clear()
         datastoresByType.clear()
@@ -351,11 +355,12 @@ class GormRegistry {
      * routes of its own and takes the default datastore.
      *
      * @param normalizedClassName The normalized name of the entity
-     * @return The datastore, or {@code null} if the entity has several routes or no datastore
+     * @return The datastore, or {@code null} if the entity has several routes or no datastore, or if this is a subclass
+     *         of the registry, which may override the methods that tell the datastores of an entity
      */
     @PackageScope
     Datastore findOnlyDatastore(String normalizedClassName) {
-        if (normalizedClassName == null) {
+        if (normalizedClassName == null || getClass() != GormRegistry) {
             return null
         }
         Map<String, Datastore> mappedDatastores = entityDatastores.get(normalizedClassName)
@@ -506,12 +511,10 @@ class GormRegistry {
         validationApiRegistry.removeDatastore(datastore)
 
         // When the last datastore goes away (application shutdown, or test/dev-reload cycles),
-        // drop the normalization caches too: normalizedEntityKeysByClass holds strong Class
-        // references (classloader retention across reloads) and normalizedQualifiers grows by one
-        // entry per tenant identifier ever seen.
+        // drop the normalization caches too: normalizedQualifiers grows by one entry per tenant
+        // identifier ever seen.
         if (allDatastores.isEmpty()) {
             removeConstraints()
-            normalizedEntityKeysByClass.clear()
             normalizedEntityKeysByName.clear()
             normalizedQualifiers.clear()
         }
@@ -715,6 +718,15 @@ class GormRegistry {
         }
     }
 
+    private static final class NormalizedEntityKeys extends ClassValue<String> {
+
+        @Override
+        protected String computeValue(Class<?> type) {
+            String normalized = NameUtils.getClassName(type).trim()
+            return normalized.isEmpty() ? null : normalized
+        }
+    }
+
     GormStaticApi resolveStaticApi(Class entityClass) {
         return resolveStaticApi(entityClass, (String) null)
     }
@@ -898,18 +910,7 @@ class GormRegistry {
             return null
         }
         if (entityKey instanceof Class) {
-            Class entityClass = (Class) entityKey
-            String existing = normalizedEntityKeysByClass.get(entityClass)
-            if (existing != null) {
-                return existing
-            }
-            String computed = NameUtils.getClassName(entityClass)
-            String normalized = normalizeEntityKey(computed)
-            if (normalized == null) {
-                return null
-            }
-            String prior = normalizedEntityKeysByClass.putIfAbsent(entityClass, normalized)
-            return prior != null ? prior : normalized
+            return NORMALIZED_ENTITY_KEYS.get((Class) entityKey)
         } else {
             String className = entityKey.toString()
             String existing = normalizedEntityKeysByName.get(className)

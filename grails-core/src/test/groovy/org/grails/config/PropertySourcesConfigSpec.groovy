@@ -31,6 +31,11 @@ import spock.lang.Ignore
 import spock.lang.Issue
 import spock.lang.Specification
 
+import java.lang.management.ManagementFactory
+import java.lang.ref.WeakReference
+
+import com.sun.management.ThreadMXBean
+import groovy.transform.CompileStatic
 import jakarta.persistence.FlushModeType
 
 /**
@@ -206,6 +211,103 @@ class PropertySourcesConfigSpec extends Specification {
         withDefault.isEmpty()
         config.getProperty('', String, 'default') == 'default'
         config.getProperty('.', String, 'default') == 'default'
+    }
+
+    void 'a map of a NavigableMap subclass is only asked for the keys it holds'() {
+        given:
+        def nested = new CreatingNavigableMap()
+        nested.put('held', 'value')
+        def config = new PropertySourcesConfig()
+        config.put('nested', nested)
+
+        expect:
+        config.getProperty('nested.missing', String, 'fallback') == 'fallback'
+        config.getProperty('nested.held', String, 'fallback') == 'value'
+    }
+
+    void 'a key of #length characters is read as a short one is'() {
+        given:
+        def name = 'n' * length
+        def config = new PropertySourcesConfig()
+        config.put('app', [(name): [value: 'found', ports: [1, 2]]])
+
+        expect:
+        config.getProperty("app.${name}.value") == 'found'
+        config.getProperty(".app..${name}.value.") == 'found'
+        config.getProperty("app.${name}.ports[1]", Integer) == 2
+        config.getProperty("app.${name}.ports.1", Integer) == 2
+        config.getProperty("app.${name}.missing", String, 'fallback') == 'fallback'
+        config.getProperty("app.${name}.value.deeper", String, 'fallback') == 'fallback'
+        config.getProperty('.' * length, String, 'fallback') == 'fallback'
+
+        when: 'the whole key is stored as written'
+        config.put("app.${name}.ports[1]".toString(), 3)
+
+        then: 'it wins over the element'
+        config.getProperty("app.${name}.ports[1]", Integer) == 3
+
+        where:
+        length << [10, 256, 257, 513, 4000]
+    }
+
+    void 'a long missing key is read up to its first missing segment and is not kept'() {
+        given:
+        def config = new PropertySourcesConfig()
+        config.merge(['app.name': 'name'])
+        config.getProperty('app.missing.warm.up')
+
+        when: 'keys of 200,000 characters and 100,000 segments are missing from the first or second segment on'
+        def reads = ['a.' * 100_000, 'app.' + 'a.' * 100_000].collect { readMissing(config, it) }
+
+        then: 'reading one takes less memory than a copy of it does'
+        reads.every { it.allocated < 100_000 }
+
+        when: 'many missing keys are read'
+        def references = (0..<900).collect { new WeakReference<Object>(readKey(config, "missing${it}." + 'a.' * 1750)) }
+
+        then: 'none of them stays in memory'
+        areCollected(references)
+
+        and: 'the config is still in use'
+        config.getProperty('app.name') == 'name'
+    }
+
+    @CompileStatic
+    private static Map<String, Long> readMissing(PropertySourcesConfig config, String key) {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean()
+        long threadId = Thread.currentThread().threadId()
+        long before = threads.getThreadAllocatedBytes(threadId)
+        String value = config.getProperty(key)
+        long allocated = threads.getThreadAllocatedBytes(threadId) - before
+        assert value == null
+        return [allocated: allocated]
+    }
+
+    @CompileStatic
+    private static String readKey(PropertySourcesConfig config, String key) {
+        String value = config.getProperty(key)
+        assert value == null
+        return key
+    }
+
+    @CompileStatic
+    private static boolean areCollected(List<WeakReference<Object>> references) {
+        for (int i = 0; i < 50; i++) {
+            System.gc()
+            if (references.every { WeakReference<Object> reference -> reference.get() == null }) {
+                return true
+            }
+            Thread.sleep(20)
+        }
+        return false
+    }
+
+    static class CreatingNavigableMap extends NavigableMap {
+
+        @Override
+        Object get(Object key) {
+            containsKey(key) ? super.get(key) : 'created'
+        }
     }
 
     void 'a dotted key that runs past a value that is not a map is absent'() {

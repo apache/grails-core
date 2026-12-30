@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.gorm
 
+import groovy.transform.AutoImplement
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.springframework.transaction.support.TransactionSynchronizationManager
@@ -144,6 +145,47 @@ class ActiveSessionDatastoreSelectorSpec extends Specification {
 
         expect:
         selector.select(registry, null) == null
+    }
+
+    void 'select honors hasCurrentSession overridden through the meta class, #description'() {
+        given:
+        def selector = new ActiveSessionDatastoreSelector()
+        GormRegistry registry = GormRegistry.instance
+        def books = new BooksDatastore()
+        registry.registerDatastore(ConnectionSource.DEFAULT, several ? Mock(Datastore) : books)
+        if (several) {
+            registry.registerEntityDatastore(TestEntity.name, ConnectionSource.DEFAULT, registry.defaultDatastore)
+            registry.registerEntityDatastore(TestEntity.name, 'books', books)
+        }
+        if (bound) {
+            TransactionSynchronizationManager.bindResource(books, new Object())
+        }
+        else {
+            registry.registerDatastore('books', books)
+        }
+
+        expect:
+        selector.select(registry, TestEntity.name) == null
+
+        when:
+        books.metaClass.hasCurrentSession = { -> true }
+
+        then:
+        selector.select(registry, TestEntity.name).is(books)
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(BooksDatastore)
+        TransactionSynchronizationManager.unbindResourceIfPossible(books)
+
+        where:
+        description                                       | several | bound
+        'for the datastore of an entity with one'         | false   | false
+        'for a registered one of an entity with several'  | true    | false
+        'for a bound one of an entity with several'       | true    | true
+    }
+
+    @AutoImplement
+    static class BooksDatastore implements Datastore {
     }
 
     private static class TestEntity {

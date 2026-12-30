@@ -20,8 +20,11 @@ package org.grails.datastore.gorm
 
 import grails.gorm.MultiTenant
 import grails.gorm.multitenancy.CurrentTenantHolder
+import groovy.transform.AutoImplement
+import groovy.transform.CompileStatic
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.core.connections.ConnectionSourceSettings
 import org.grails.datastore.mapping.core.connections.ConnectionSources
 import org.grails.datastore.mapping.core.connections.MultipleConnectionSourceCapableDatastore
 import org.grails.datastore.mapping.model.MappingContext
@@ -32,6 +35,11 @@ import org.grails.datastore.mapping.multitenancy.TenantResolver
 import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundException
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import spock.lang.Specification
+
+import java.lang.ref.WeakReference
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 
 class GormApiResolverSpec extends Specification {
 
@@ -320,6 +328,95 @@ class GormApiResolverSpec extends Specification {
         MultiTenancySettings.MultiTenancyMode.DATABASE      | true
         MultiTenancySettings.MultiTenancyMode.SCHEMA        | true
         MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR | false
+    }
+
+    void "findDatastore resolves a tenant through the String overload a datastore adds"() {
+        given:
+        def registry = new GormRegistry()
+        def resolver = new GormApiResolver(registry)
+        def tenantDs = Stub(Datastore)
+        def datastore = new OverloadedTenantDatastore(byString: tenantDs, bySerializable: Stub(Datastore))
+        registry.registerDatastore(datastore)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, datastore)
+
+        expect:
+        resolver.findDatastore(PlainEntity, 'tenant1').is(tenantDs)
+    }
+
+    void "findDatastore asks a registry that overrides #method for the datastores of an entity"() {
+        given: 'an entity with a single datastore, and an active session of one that only the override maps it to'
+        def booksDs = Stub(Datastore) {
+            hasCurrentSession() >> true
+        }
+        def registry = registryType.getDeclaredConstructor().newInstance()
+        registry.books = booksDs
+        def defaultDs = Stub(Datastore)
+        registry.registerDatastore(defaultDs)
+        registry.registerDatastore('books', booksDs)
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, defaultDs)
+
+        expect:
+        registry.apiResolver.findDatastore(PlainEntity).is(booksDs)
+
+        where:
+        method                           | registryType
+        'isDatastoreRegisteredForEntity' | RegisteringRegistry
+        'getDatastore(String, String)'   | RoutingRegistry
+    }
+
+    void "#method does not keep the class it is given, or its class loader, in memory"() {
+        given:
+        def registry = new GormRegistry()
+        registry.registerDatastore(new PlainDatastore())
+
+        when:
+        def references = lookUpTemporaryClasses(registry.apiResolver, method == 'findEntity')
+
+        then:
+        references.size() == 20
+        areCollected(references)
+
+        and: 'the registry is still in use'
+        registry.apiResolver.findDatastore(PlainEntity).is(registry.defaultDatastore)
+
+        where:
+        method << ['findDatastore', 'findEntity']
+    }
+
+    /**
+     * Statically compiled, so that no call site or meta class of the test refers to a temporary class.
+     */
+    @CompileStatic
+    private static List<WeakReference<Object>> lookUpTemporaryClasses(GormApiResolver resolver, boolean entity) {
+        List<WeakReference<Object>> references = []
+        for (int i = 0; i < 10; i++) {
+            URLClassLoader loader = new URLClassLoader(new URL[0], GormApiResolverSpec.classLoader)
+            InvocationHandler handler = { Object proxy, Method method, Object[] args -> null } as InvocationHandler
+            Class<?> temporary = Proxy.newProxyInstance(loader, [TemporaryEntity] as Class<?>[], handler).getClass()
+            boolean ownLoader = temporary.getClassLoader() == loader
+            assert ownLoader
+            if (entity) {
+                resolver.findEntity(temporary)
+            }
+            else {
+                resolver.findDatastore(temporary)
+            }
+            references.add(new WeakReference<Object>(temporary))
+            references.add(new WeakReference<Object>(loader))
+        }
+        return references
+    }
+
+    @CompileStatic
+    private static boolean areCollected(List<WeakReference<Object>> references) {
+        for (int i = 0; i < 50; i++) {
+            System.gc()
+            if (references.every { WeakReference<Object> reference -> reference.get() == null }) {
+                return true
+            }
+            Thread.sleep(20)
+        }
+        return false
     }
 
     void "findDatastoreByType returns the exact registered type"() {
@@ -1198,6 +1295,55 @@ class GormApiResolverSpec extends Specification {
     interface SubDatastore extends Datastore {}
     interface MultipleConnectionSourceDatastore extends Datastore, MultipleConnectionSourceCapableDatastore {}
     interface MixedDatastore extends MultiTenantCapableDatastore, MultipleConnectionSourceCapableDatastore, Datastore {}
+
+    interface TemporaryEntity {}
+
+    @AutoImplement
+    static class PlainDatastore implements Datastore {
+    }
+
+    static class OverloadedTenantDatastore extends PlainDatastore implements MultiTenantCapableDatastore<Object, ConnectionSourceSettings> {
+
+        Datastore byString
+        Datastore bySerializable
+        final MultiTenancySettings.MultiTenancyMode multiTenancyMode = MultiTenancySettings.MultiTenancyMode.DATABASE
+        final TenantResolver tenantResolver = null
+        final ConnectionSources<Object, ConnectionSourceSettings> connectionSources = null
+
+        @Override
+        <T1> T1 withNewSession(Serializable tenantId, Closure<T1> callable) {
+            callable.call()
+        }
+
+        @Override
+        Datastore getDatastoreForTenantId(Serializable tenantId) {
+            bySerializable
+        }
+
+        Datastore getDatastoreForTenantId(String tenantId) {
+            byString
+        }
+    }
+
+    static class RegisteringRegistry extends GormRegistry {
+
+        Datastore books
+
+        @Override
+        boolean isDatastoreRegisteredForEntity(String className, Datastore datastore) {
+            datastore.is(books) || super.isDatastoreRegisteredForEntity(className, datastore)
+        }
+    }
+
+    static class RoutingRegistry extends GormRegistry {
+
+        Datastore books
+
+        @Override
+        Datastore getDatastore(String className, String qualifier) {
+            className == PlainEntity.name ? books : super.getDatastore(className, qualifier)
+        }
+    }
 
     static class PlainEntity {
         Long id

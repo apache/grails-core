@@ -21,6 +21,7 @@ package org.grails.datastore.gorm
 import grails.gorm.MultiTenant
 import grails.gorm.multitenancy.CurrentTenantHolder
 import grails.gorm.multitenancy.Tenants
+import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import groovy.util.logging.Slf4j
@@ -331,7 +332,7 @@ class QualifiedDatastoreSelector {
         if (defaultDs instanceof MultiTenantCapableDatastore) {
             try {
                 stateRegistry.setResolvingDatastoreDepth(depth + 1)
-                ds = ((MultiTenantCapableDatastore) defaultDs).getDatastoreForTenantId(qualifier)
+                ds = datastoreForTenant((MultiTenantCapableDatastore) defaultDs, qualifier)
                 if (ds != null && ds != defaultDs) {
                     return ds
                 }
@@ -342,6 +343,15 @@ class QualifiedDatastoreSelector {
             }
         }
         return defaultDs
+    }
+
+    /**
+     * Called dynamically, as a datastore may add an overload for a {@code String} to the method for a
+     * {@code Serializable} of the interface, which is the only one a static call can select.
+     */
+    @CompileDynamic
+    private static Datastore datastoreForTenant(MultiTenantCapableDatastore datastore, String tenantId) {
+        return datastore.getDatastoreForTenantId(tenantId)
     }
 }
 
@@ -369,7 +379,7 @@ class ActiveSessionDatastoreSelector {
         for (Object key : TransactionSynchronizationManager.getResourceMap().keySet()) {
             if (key instanceof Datastore) {
                 Datastore ds = (Datastore) key
-                if (ds.hasCurrentSession() && isCandidate(registry, ds, className, defaultDs) &&
+                if (hasCurrentSession(ds) && isCandidate(registry, ds, className, defaultDs) &&
                         !shouldSkipActiveDatastore(ds, className, defaultDs)) {
                     return ds
                 }
@@ -389,7 +399,7 @@ class ActiveSessionDatastoreSelector {
         // a lookup that names no entity follows the session of a registered datastore only when there is no other
         if (className != null ? registered <= MAX_SCANNED_DATASTORES : registered == 1) {
             for (Datastore ds : allDatastores) {
-                if (ds.hasCurrentSession() && isCandidate(registry, ds, className, defaultDs) &&
+                if (hasCurrentSession(ds) && isCandidate(registry, ds, className, defaultDs) &&
                         !shouldSkipActiveDatastore(ds, className, defaultDs)) {
                     return ds
                 }
@@ -403,12 +413,20 @@ class ActiveSessionDatastoreSelector {
      * datastore itself is bound to the thread or it is one of few enough registered datastores to be asked.
      */
     private static boolean isActive(GormRegistry registry, Datastore ds) {
-        if (!ds.hasCurrentSession()) {
+        if (!hasCurrentSession(ds)) {
             return false
         }
         Set<Datastore> allDatastores = registry.allDatastores
         return (allDatastores.size() <= MAX_SCANNED_DATASTORES && allDatastores.contains(ds)) ||
                 TransactionSynchronizationManager.hasResource(ds)
+    }
+
+    /**
+     * Called dynamically, so that a {@code hasCurrentSession} set on the meta class of a datastore is the one asked.
+     */
+    @CompileDynamic
+    private static boolean hasCurrentSession(Datastore ds) {
+        return ds.hasCurrentSession()
     }
 
     /**

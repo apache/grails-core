@@ -74,6 +74,12 @@ public abstract class NavigableMapConfig implements Config {
     private static final int MAX_PARSED_KEYS = 1024;
 
     /**
+     * The longest key that is kept parsed. The keys an application is configured with are far shorter; without a limit,
+     * long keys made up at runtime could fill the heap before {@link #MAX_PARSED_KEYS} of them are reached.
+     */
+    private static final int MAX_PARSED_KEY_LENGTH = 256;
+
+    /**
      * The segments of the dotted keys read before. They depend on the key alone and not on what the config holds, so a
      * change to the config, to a map or list in it or to the environment never makes them stale.
      */
@@ -534,16 +540,28 @@ public abstract class NavigableMapConfig implements Config {
             return null;
         }
 
-        String[] segments = segmentsOf(key);
-        if (segments.length == 0) {
-            return null;
-        }
-        Object value = configMap;
+        // a long key is split as it is walked, so that nothing past its first missing segment is read or kept
+        String[] segments = key.length() > MAX_PARSED_KEY_LENGTH ? null : segmentsOf(key);
+        Object value = null;
         boolean storedKeyRead = false;
-        for (String segment : segments) {
-            Object parent = value;
-            // a value a nested map holds is read at once; any other kind of map may create an entry it is asked for
-            value = parent instanceof NavigableMap ? ((NavigableMap) parent).get(segment) : null;
+        int start = 0;
+        for (int i = 0; segments == null || i < segments.length; i++) {
+            String segment;
+            if (segments != null) {
+                segment = segments[i];
+            } else {
+                start = segmentStart(key, start);
+                if (start == key.length()) {
+                    break;
+                }
+                int end = segmentEnd(key, start);
+                segment = key.substring(start, end);
+                start = end;
+            }
+            Object parent = i == 0 ? configMap : value;
+            // a value a nested map holds is read at once; any other kind of map, a subclass of NavigableMap included,
+            // may create an entry it is asked for, so it is asked whether it holds the key first
+            value = parent.getClass() == NavigableMap.class ? ((NavigableMap) parent).get(segment) : null;
             if (value == null) {
                 if (parent instanceof Map<?, ?> map && map.containsKey(segment)) {
                     value = map.get(segment);
@@ -583,19 +601,29 @@ public abstract class NavigableMapConfig implements Config {
 
     private static String[] parse(String key) {
         List<String> segments = new ArrayList<>();
-        int length = key.length();
-        int start = 0;
-        while (start < length) {
-            int end = key.indexOf('.', start);
-            if (end < 0) {
-                end = length;
-            }
-            if (end > start) {
-                segments.add(key.substring(start, end));
-            }
-            start = end + 1;
+        int start = segmentStart(key, 0);
+        while (start < key.length()) {
+            int end = segmentEnd(key, start);
+            segments.add(key.substring(start, end));
+            start = segmentStart(key, end);
         }
         return segments.toArray(new String[0]);
+    }
+
+    /**
+     * Where the next segment that is not empty starts, or the length of the key if there is none.
+     */
+    private static int segmentStart(String key, int from) {
+        int start = from;
+        while (start < key.length() && key.charAt(start) == '.') {
+            start++;
+        }
+        return start;
+    }
+
+    private static int segmentEnd(String key, int start) {
+        int end = key.indexOf('.', start);
+        return end < 0 ? key.length() : end;
     }
 
     private static Object childOf(Object value, String segment) {
