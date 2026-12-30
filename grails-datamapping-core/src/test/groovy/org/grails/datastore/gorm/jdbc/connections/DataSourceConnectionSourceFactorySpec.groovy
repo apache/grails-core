@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.jdbc.connections
 
 import com.zaxxer.hikari.HikariDataSource
 import groovy.util.ConfigObject
+import org.grails.datastore.gorm.jdbc.connections.internal.DataSourceConnectionConfiguration
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.mapping.core.connections.ConnectionSource
@@ -28,7 +29,9 @@ import org.springframework.core.convert.converter.Converter
 import org.springframework.core.convert.support.DefaultConversionService
 import org.springframework.core.env.CompositePropertySource
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.MutablePropertySources
 import org.springframework.core.env.PropertySource
+import org.springframework.core.env.PropertySourcesPropertyResolver
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.jdbc.datasource.LazyConnectionDataSourceProxy
@@ -952,6 +955,165 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         cleanup:
         highBooks?.close()
         rootBooks?.close()
+    }
+
+    void "create sanitizes base properties credentials and nested driver credentials when qualified dataSources.dataSource changes URL"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:basePropCreds;DB_CLOSE_DELAY=-1',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.properties.username': 'mainuser',
+                'dataSource.properties.password': 'mainpass',
+                'dataSource.properties.connectionTimeout': 3000,
+                'dataSource.properties.dataSourceProperties.user': 'mainuser',
+                'dataSource.properties.dataSourceProperties.password': 'mainpass',
+                'dataSource.properties.dataSourceProperties.cachePrepStmts': 'true',
+                'dataSources.dataSource.url': 'jdbc:h2:mem:qualifiedNewUrlCreds;DB_CLOSE_DELAY=-1',
+                'dataSources.dataSource.lazy': false,
+                'dataSources.dataSource.transactionAware': false,
+                'dataSources.dataSource.properties.maximumPoolSize': 5
+        ]))
+
+        when:
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+        HikariDataSource hikari = (HikariDataSource) connectionSource.source
+        String actualUrl = hikari.connection.withCloseable { it.metaData.URL }
+        String actualUser = hikari.connection.withCloseable { it.metaData.userName }
+
+        then:
+        hikari.username == null
+        hikari.password == null
+        hikari.maximumPoolSize == 5
+        hikari.connectionTimeout == 3000
+        hikari.dataSourceProperties.getProperty('user') == null
+        hikari.dataSourceProperties.getProperty('password') == null
+        hikari.dataSourceProperties.getProperty('cachePrepStmts') == 'true'
+        actualUrl.toLowerCase(Locale.ROOT).contains('qualifiednewurlcreds')
+        actualUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+
+        cleanup:
+        connectionSource?.close()
+    }
+
+    void "create and product-type prediction resolve named and nested named maps from a non-ConfigurableEnvironment PropertyResolver"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def sources = new MutablePropertySources()
+        sources.addFirst(new MapPropertySource('nonEnv', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:nonEnvBooks;DB_CLOSE_DELAY=-1',
+                        transactionAware: false
+                ],
+                'dataSources.reports.dataSource': [
+                        url: 'jdbc:h2:mem:nonEnvReports;DB_CLOSE_DELAY=-1',
+                        transactionAware: false,
+                        lazy: false,
+                        type: HikariDataSource.name
+                ]
+        ]))
+        def resolver = new PropertySourcesPropertyResolver(sources)
+
+        when:
+        def books = factory.create('books', resolver)
+        def reports = factory.create('reports', resolver)
+
+        then:
+        DataSourceConnectionConfiguration.resolveProductType('books', resolver, getClass().classLoader) == LazyConnectionDataSourceProxy
+        DataSourceConnectionConfiguration.resolveProductType('reports', resolver, getClass().classLoader) == HikariDataSource
+        books.settings.url == 'jdbc:h2:mem:nonEnvBooks;DB_CLOSE_DELAY=-1'
+        !books.settings.transactionAware
+        books.source instanceof LazyConnectionDataSourceProxy
+        reports.settings.url == 'jdbc:h2:mem:nonEnvReports;DB_CLOSE_DELAY=-1'
+        !reports.settings.transactionAware
+        !reports.settings.lazy
+        reports.source instanceof HikariDataSource
+
+        cleanup:
+        books?.close()
+        reports?.close()
+    }
+
+    void "create merges mixed flattened and map-backed pool properties per normalized key in precedence order"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def flattenedOverMap = new StandardEnvironment()
+        flattenedOverMap.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books': [
+                        url: 'jdbc:h2:mem:mixedFlatOverMap;DB_CLOSE_DELAY=-1',
+                        type: HikariDataSource.name,
+                        properties: [
+                                maximumPoolSize: 20,
+                                connectionTimeout: 3000
+                        ]
+                ]
+        ]))
+        flattenedOverMap.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books.properties.maximumPoolSize': 5
+        ]))
+
+        def mapOverFlattened = new StandardEnvironment()
+        mapOverFlattened.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSources.books.url': 'jdbc:h2:mem:mixedMapOverFlat;DB_CLOSE_DELAY=-1',
+                'dataSources.books.type': HikariDataSource.name,
+                'dataSources.books.properties.maximumPoolSize': 20,
+                'dataSources.books.properties.connectionTimeout': 4000
+        ]))
+        mapOverFlattened.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSources.books': [
+                        properties: [
+                                maximumPoolSize: 7
+                        ]
+                ]
+        ]))
+
+        when:
+        def cs1 = factory.create('books', flattenedOverMap)
+        def cs2 = factory.create('books', mapOverFlattened)
+        HikariDataSource ds1 = (HikariDataSource) unwrap(cs1.source)
+        HikariDataSource ds2 = (HikariDataSource) unwrap(cs2.source)
+
+        then:
+        ds1.maximumPoolSize == 5
+        ds1.connectionTimeout == 3000
+        ds2.maximumPoolSize == 7
+        ds2.connectionTimeout == 4000
+
+        cleanup:
+        cs1?.close()
+        cs2?.close()
+    }
+
+    void "create preserves precedence between equivalent SystemEnvironmentPropertySource pool property spellings"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:envSpellingPrecedence;DB_CLOSE_DELAY=-1',
+                'dataSource.type': HikariDataSource.name
+        ]))
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('lowEnv', [
+                'DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUMPOOLSIZE': '12'
+        ]))
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('highEnv', [
+                'DATASOURCES_DATASOURCE_PROPERTIES_MAXIMUM_POOL_SIZE': '5'
+        ]))
+        def prepared = DatastoreUtils.preparePropertyResolver(environment, 'dataSource', 'dataSources')
+
+        when:
+        def direct = factory.create(ConnectionSource.DEFAULT, environment)
+        def fromPrepared = factory.create(ConnectionSource.DEFAULT, prepared)
+
+        then:
+        direct.settings.url == 'jdbc:h2:mem:envSpellingPrecedence;DB_CLOSE_DELAY=-1'
+        ((HikariDataSource) unwrap(direct.source)).maximumPoolSize == 5
+        fromPrepared.settings.url == 'jdbc:h2:mem:envSpellingPrecedence;DB_CLOSE_DELAY=-1'
+        ((HikariDataSource) unwrap(fromPrepared.source)).maximumPoolSize == 5
+
+        cleanup:
+        direct?.close()
+        fromPrepared?.close()
     }
 
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {

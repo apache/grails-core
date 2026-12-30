@@ -624,6 +624,7 @@ public abstract class DatastoreUtils {
         }
         String envDotPrefix = dotPropertiesPrefix.toLowerCase(Locale.ROOT);
         String envUnderscorePrefix = envDotPrefix.replace('.', '_');
+        Set<String> seenNormalizedEnvSuffixes = new LinkedHashSet<>();
         for (EnumerablePropertySource<?> eps : enumerableSources) {
             if (!(eps instanceof SystemEnvironmentPropertySource)) {
                 continue;
@@ -649,12 +650,27 @@ public abstract class DatastoreUtils {
                 if (suffix == null || suffix.isEmpty() || eps.getProperty(propertyName) == null) {
                     continue;
                 }
+                String normalizedSuffix = normalizePoolKey(suffix);
+                if (normalizedSuffix.isEmpty() || !seenNormalizedEnvSuffixes.add(normalizedSuffix)) {
+                    continue;
+                }
                 String candidateKey = dotPropertiesPrefix + suffix;
                 if (!containsIgnoreCase(discoveredKeys, candidateKey)) {
                     discoveredKeys.add(candidateKey);
                 }
             }
         }
+    }
+
+    private static String normalizePoolKey(String key) {
+        StringBuilder normalized = new StringBuilder(key.length());
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (c != '_' && c != '-' && c != '.') {
+                normalized.append(Character.toLowerCase(c));
+            }
+        }
+        return normalized.toString();
     }
 
     private static void collectSystemEnvNamedDataSourcePrefixes(

@@ -22,6 +22,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -90,6 +91,18 @@ public final class DataSourceConnectionConfiguration {
         "type"
     };
     private static final Set<String> DATA_SOURCE_SETTING_KEY_SET = Set.of(DATA_SOURCE_SETTING_KEYS);
+    private static final Set<String> DESTINATION_AND_CREDENTIAL_PROPERTY_KEYS = Set.of(
+            "url",
+            "jdbcurl",
+            "username",
+            "user",
+            "password"
+    );
+    private static final Set<String> NESTED_DRIVER_PROPERTY_KEYS = Set.of(
+            "datasourceproperties",
+            "dbproperties",
+            "connectionproperties"
+    );
 
     private DataSourceConnectionConfiguration() {
     }
@@ -115,7 +128,7 @@ public final class DataSourceConnectionConfiguration {
         if (hasFlattenedPrefixProperties(configuration, prefix)) {
             return true;
         }
-        PropertyResolver resolver = withAncestorMapSupport(configuration);
+        PropertyResolver resolver = withAncestorMapSupport(configuration, prefix);
         Map<?, ?> config = resolver.getProperty(prefix, Map.class, Collections.emptyMap());
         return config != null && !config.isEmpty();
     }
@@ -144,13 +157,14 @@ public final class DataSourceConnectionConfiguration {
     public static DataSourceSettings buildDefaultSettings(
             PropertyResolver configuration,
             @Nullable DataSourceSettings fallbackSettings) {
-        PropertyResolver effectiveResolver = withAncestorMapSupport(configuration);
+        PropertyResolver effectiveResolver = withAncestorMapSupport(
+                configuration, Settings.SETTING_DATASOURCE, QUALIFIED_DEFAULT_PREFIX);
         DataSourceSettings settings = new DataSourceSettingsBuilder(
                 effectiveResolver, Settings.SETTING_DATASOURCE, fallbackSettings).build();
         applySystemEnvPoolProperties(configuration, Settings.SETTING_DATASOURCE, settings);
         if (hasQualifiedDefaultConfiguration(configuration)) {
-            Map<?, ?> baseProperties = settings.getProperties();
             DataSourceSettings qualifiedFallback = prepareQualifiedDefaultFallback(effectiveResolver, settings);
+            Map<?, ?> baseProperties = qualifiedFallback.getProperties();
             settings = new DataSourceSettingsBuilder(
                     effectiveResolver, QUALIFIED_DEFAULT_PREFIX, qualifiedFallback).build();
             mergePoolProperties(baseProperties, settings);
@@ -198,11 +212,11 @@ public final class DataSourceConnectionConfiguration {
             String prefix,
             PropertyResolver configuration,
             @Nullable DataSourceSettings fallbackSettings) {
-        PropertyResolver effectiveResolver = withAncestorMapSupport(configuration);
+        String nestedPrefix = prefix + '.' + Settings.SETTING_DATASOURCE;
+        PropertyResolver effectiveResolver = withAncestorMapSupport(configuration, prefix, nestedPrefix);
         DataSourceSettings settings = new DataSourceSettingsBuilder(
                 effectiveResolver, prefix, fallbackSettings).build();
         applySystemEnvPoolProperties(configuration, prefix, settings);
-        String nestedPrefix = prefix + '.' + Settings.SETTING_DATASOURCE;
         if (hasPrefixConfiguration(configuration, nestedPrefix)) {
             Map<?, ?> namedProperties = settings.getProperties();
             settings = new DataSourceSettingsBuilder(effectiveResolver, nestedPrefix, settings).build();
@@ -218,6 +232,10 @@ public final class DataSourceConnectionConfiguration {
      * within each property source in exact precedence order alongside flattened keys.
      */
     public static PropertyResolver withAncestorMapSupport(PropertyResolver configuration) {
+        return withAncestorMapSupport(configuration, new String[0]);
+    }
+
+    private static PropertyResolver withAncestorMapSupport(PropertyResolver configuration, String... prefixes) {
         if (configuration instanceof AncestorMapPropertyResolver) {
             return configuration;
         }
@@ -227,7 +245,7 @@ public final class DataSourceConnectionConfiguration {
             }
             return new AncestorMapPropertyResolver(environment);
         }
-        if (hasNonEnvironmentDataSourceMapEntry(configuration)) {
+        if (hasNonEnvironmentDataSourceMapEntry(configuration, prefixes)) {
             return new AncestorMapPropertyResolver(configuration);
         }
         return configuration;
@@ -252,7 +270,19 @@ public final class DataSourceConnectionConfiguration {
         List<String> defaultPrefixes;
         List<String> ownPrefixes;
         try {
-            effectiveResolver = withAncestorMapSupport(configuration);
+            if (isDefaultDataSource) {
+                effectiveResolver = withAncestorMapSupport(
+                        configuration, Settings.SETTING_DATASOURCE, QUALIFIED_DEFAULT_PREFIX);
+            }
+            else {
+                String namedPrefix = Settings.SETTING_DATASOURCES + '.' + dataSourceName;
+                effectiveResolver = withAncestorMapSupport(
+                        configuration,
+                        namedPrefix,
+                        namedPrefix + '.' + Settings.SETTING_DATASOURCE,
+                        QUALIFIED_DEFAULT_PREFIX,
+                        Settings.SETTING_DATASOURCE);
+            }
             defaultPrefixes = buildDefaultPrefixes(configuration);
             ownPrefixes = isDefaultDataSource ?
                     defaultPrefixes :
@@ -345,12 +375,120 @@ public final class DataSourceConnectionConfiguration {
             return baseSettings;
         }
         DataSourceSettings adjusted = cloneDataSourceSettings(baseSettings);
+        boolean hadBaseJndi = baseSettings.getJndiName() != null && !baseSettings.getJndiName().isEmpty();
         adjusted.setJndiName(null);
-        if (hasQualifiedUrl && !qualifiedUrl.equals(baseSettings.getUrl())) {
+        String basePropertiesUrl = extractUrlFromProperties(baseSettings.getProperties());
+        boolean urlChanged = hasQualifiedUrl &&
+                (!qualifiedUrl.equals(baseSettings.getUrl()) ||
+                        (basePropertiesUrl != null && !qualifiedUrl.equals(basePropertiesUrl)));
+        if (urlChanged || hadBaseJndi) {
             adjusted.setUsername(null);
             adjusted.setPassword(null);
+            adjusted.setProperties(sanitizeDestinationAndCredentialProperties(adjusted.getProperties()));
         }
         return adjusted;
+    }
+
+    @Nullable
+    private static String extractUrlFromProperties(@Nullable Map<?, ?> properties) {
+        if (properties == null || properties.isEmpty()) {
+            return null;
+        }
+        for (Map.Entry<?, ?> entry : properties.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            String normalized = normalizePoolKey(entry.getKey().toString());
+            if ("url".equals(normalized) || "jdbcurl".equals(normalized)) {
+                String value = entry.getValue().toString();
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Map<Object, Object> sanitizeDestinationAndCredentialProperties(@Nullable Map<?, ?> properties) {
+        if (properties == null || properties.isEmpty()) {
+            return properties == null ? null : new LinkedHashMap<>();
+        }
+        Map<Object, Object> sanitized = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : properties.entrySet()) {
+            Object key = entry.getKey();
+            if (key == null) {
+                continue;
+            }
+            String keyStr = key.toString();
+            String normalizedKey = normalizePoolKey(keyStr);
+            if (DESTINATION_AND_CREDENTIAL_PROPERTY_KEYS.contains(normalizedKey)) {
+                continue;
+            }
+            int dot = keyStr.indexOf('.');
+            if (dot > 0) {
+                String parentNorm = normalizePoolKey(keyStr.substring(0, dot));
+                String childNorm = normalizePoolKey(keyStr.substring(dot + 1));
+                if (NESTED_DRIVER_PROPERTY_KEYS.contains(parentNorm) &&
+                        DESTINATION_AND_CREDENTIAL_PROPERTY_KEYS.contains(childNorm)) {
+                    continue;
+                }
+            }
+            Object value = entry.getValue();
+            if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey)) {
+                if (value instanceof Map<?, ?> nestedMap) {
+                    Map<Object, Object> sanitizedNested = sanitizeNestedDriverMap(nestedMap);
+                    if (!sanitizedNested.isEmpty()) {
+                        sanitized.put(key, sanitizedNested);
+                    }
+                    continue;
+                }
+                if (value instanceof String strVal && "connectionproperties".equals(normalizedKey)) {
+                    String sanitizedConnProps = sanitizeConnectionPropertiesString(strVal);
+                    if (!sanitizedConnProps.isEmpty()) {
+                        sanitized.put(key, sanitizedConnProps);
+                    }
+                    continue;
+                }
+            }
+            sanitized.put(key, value);
+        }
+        return sanitized;
+    }
+
+    private static Map<Object, Object> sanitizeNestedDriverMap(Map<?, ?> nestedMap) {
+        Map<Object, Object> sanitized = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+            Object key = entry.getKey();
+            if (key == null) {
+                continue;
+            }
+            if (DESTINATION_AND_CREDENTIAL_PROPERTY_KEYS.contains(normalizePoolKey(key.toString()))) {
+                continue;
+            }
+            sanitized.put(key, entry.getValue());
+        }
+        return sanitized;
+    }
+
+    private static String sanitizeConnectionPropertiesString(String raw) {
+        StringBuilder result = new StringBuilder();
+        for (String segment : raw.split(";")) {
+            String trimmed = segment.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            int eq = trimmed.indexOf('=');
+            String propKey = eq >= 0 ? trimmed.substring(0, eq).trim() : trimmed;
+            if (DESTINATION_AND_CREDENTIAL_PROPERTY_KEYS.contains(normalizePoolKey(propKey))) {
+                continue;
+            }
+            if (!result.isEmpty()) {
+                result.append(';');
+            }
+            result.append(trimmed);
+        }
+        return result.toString();
     }
 
     private static DataSourceSettings cloneDataSourceSettings(DataSourceSettings source) {
@@ -476,10 +614,28 @@ public final class DataSourceConnectionConfiguration {
         return false;
     }
 
-    private static boolean hasNonEnvironmentDataSourceMapEntry(PropertyResolver configuration) {
-        return hasMapProperty(configuration, Settings.SETTING_DATASOURCES) ||
+    private static boolean hasNonEnvironmentDataSourceMapEntry(
+            PropertyResolver configuration,
+            String... prefixes) {
+        if (hasMapProperty(configuration, Settings.SETTING_DATASOURCES) ||
                 hasMapProperty(configuration, Settings.SETTING_DATASOURCE) ||
-                hasMapProperty(configuration, QUALIFIED_DEFAULT_PREFIX);
+                hasMapProperty(configuration, QUALIFIED_DEFAULT_PREFIX)) {
+            return true;
+        }
+        for (String prefix : prefixes) {
+            if (prefix == null || prefix.isEmpty()) {
+                continue;
+            }
+            String current = prefix;
+            while (current != null && !current.isEmpty()) {
+                if (hasMapProperty(configuration, current)) {
+                    return true;
+                }
+                int dot = current.lastIndexOf('.');
+                current = dot > 0 ? current.substring(0, dot) : null;
+            }
+        }
+        return false;
     }
 
     private static boolean hasMapProperty(PropertyResolver configuration, String key) {
@@ -580,6 +736,7 @@ public final class DataSourceConnectionConfiguration {
             flattenPropertySources(propertySource, orderedSources);
         }
         Map<String, Object> envOverrides = new LinkedHashMap<>();
+        Set<String> seenNormalizedKeys = new LinkedHashSet<>();
         for (int sourceIndex = 0; sourceIndex < orderedSources.size(); sourceIndex++) {
             PropertySource<?> source = orderedSources.get(sourceIndex);
             if (!(source instanceof SystemEnvironmentPropertySource systemEnvironment)) {
@@ -591,7 +748,11 @@ public final class DataSourceConnectionConfiguration {
                 }
                 String lower = propertyName.toLowerCase(Locale.ROOT);
                 String suffix = extractPoolPropertySuffix(lower, envDotPrefix, envUnderscorePrefix);
-                if (suffix == null || suffix.isEmpty() || envOverrides.containsKey(suffix)) {
+                if (suffix == null || suffix.isEmpty()) {
+                    continue;
+                }
+                String normalizedKey = normalizePoolKey(suffix);
+                if (normalizedKey.isEmpty() || seenNormalizedKeys.contains(normalizedKey)) {
                     continue;
                 }
                 Object value = systemEnvironment.getProperty(propertyName);
@@ -606,6 +767,7 @@ public final class DataSourceConnectionConfiguration {
                         // Retain raw value if placeholders cannot be resolved.
                     }
                 }
+                seenNormalizedKeys.add(normalizedKey);
                 envOverrides.put(suffix, value);
             }
         }
@@ -1034,83 +1196,62 @@ public final class DataSourceConnectionConfiguration {
                 flattenPropertySources(propertySource, sources);
             }
             String prefix = propertiesKey + '.';
-            int firstMapIndex = -1;
-            Object firstMapValue = null;
-            int firstFlattenedIndex = -1;
-            for (int i = 0; i < sources.size(); i++) {
-                PropertySource<?> source = sources.get(i);
-                if (firstMapIndex < 0) {
-                    Object candidate = lookupInPropertySource(source, propertiesKey);
-                    if (candidate != null) {
-                        firstMapIndex = i;
-                        firstMapValue = candidate;
-                    }
-                }
-                if (firstFlattenedIndex < 0 && hasFlattenedEntry(source, prefix)) {
-                    firstFlattenedIndex = i;
-                }
-                if (firstMapIndex >= 0 && firstFlattenedIndex >= 0) {
-                    break;
-                }
-            }
-            if (firstFlattenedIndex >= 0 && (firstMapIndex < 0 || firstFlattenedIndex <= firstMapIndex)) {
-                return collectFlattenedPropertiesMap(environment, sources, prefix);
-            }
-            return firstMapValue;
-        }
-
-        private static boolean hasFlattenedEntry(PropertySource<?> source, String prefix) {
-            if (!(source instanceof EnumerablePropertySource<?> enumerable)) {
-                return false;
-            }
-            String[] names;
-            try {
-                names = enumerable.getPropertyNames();
-            } catch (UnsupportedOperationException | IllegalStateException ignored) {
-                return false;
-            }
-            for (String name : names) {
-                if (name != null &&
-                        name.startsWith(prefix) &&
-                        name.length() > prefix.length() &&
-                        source.getProperty(name) != null) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        @Nullable
-        private Map<String, Object> collectFlattenedPropertiesMap(
-                ConfigurableEnvironment environment,
-                List<PropertySource<?>> sources,
-                String prefix) {
-            Map<String, Object> result = new LinkedHashMap<>();
+            Map<String, Object> merged = new LinkedHashMap<>();
+            Set<String> seenNormalizedKeys = new LinkedHashSet<>();
+            Object firstNonMapValue = null;
             for (PropertySource<?> source : sources) {
-                if (!(source instanceof EnumerablePropertySource<?> enumerable)) {
-                    continue;
+                if (source instanceof EnumerablePropertySource<?> enumerable) {
+                    String[] names;
+                    try {
+                        names = enumerable.getPropertyNames();
+                    } catch (UnsupportedOperationException | IllegalStateException ignored) {
+                        names = null;
+                    }
+                    if (names != null) {
+                        for (String name : names) {
+                            if (name == null || !name.startsWith(prefix)) {
+                                continue;
+                            }
+                            String relative = name.substring(prefix.length());
+                            if (relative.isEmpty()) {
+                                continue;
+                            }
+                            Object value = source.getProperty(name);
+                            if (value == null) {
+                                continue;
+                            }
+                            String normalizedKey = normalizePoolKey(relative);
+                            if (!normalizedKey.isEmpty() && seenNormalizedKeys.add(normalizedKey)) {
+                                merged.put(relative, resolvePlaceholderIfString(value));
+                            }
+                        }
+                    }
                 }
-                String[] names;
-                try {
-                    names = enumerable.getPropertyNames();
-                } catch (UnsupportedOperationException | IllegalStateException ignored) {
-                    continue;
+                Object candidate = lookupInPropertySource(source, propertiesKey);
+                if (candidate instanceof Map<?, ?> map) {
+                    for (Map.Entry<?, ?> entry : map.entrySet()) {
+                        if (entry.getKey() == null || entry.getValue() == null) {
+                            continue;
+                        }
+                        String keyStr = entry.getKey().toString();
+                        String normalizedKey = normalizePoolKey(keyStr);
+                        if (!normalizedKey.isEmpty() && seenNormalizedKeys.add(normalizedKey)) {
+                            merged.put(keyStr, resolvePlaceholderIfString(entry.getValue()));
+                        }
+                    }
                 }
-                for (String name : names) {
-                    if (name == null || !name.startsWith(prefix)) {
-                        continue;
-                    }
-                    String relative = name.substring(prefix.length());
-                    if (relative.isEmpty() || result.containsKey(relative)) {
-                        continue;
-                    }
-                    Object value = lookupInEnvironment(environment, name);
-                    if (value != null) {
-                        result.put(relative, value);
-                    }
+                else if (candidate != null && firstNonMapValue == null) {
+                    firstNonMapValue = candidate;
                 }
             }
-            return result.isEmpty() ? null : result;
+            return !merged.isEmpty() ? merged : firstNonMapValue;
+        }
+
+        private Object resolvePlaceholderIfString(Object value) {
+            if (value instanceof String strVal) {
+                return this.delegate.resolveRequiredPlaceholders(strVal);
+            }
+            return value;
         }
 
         @Nullable
