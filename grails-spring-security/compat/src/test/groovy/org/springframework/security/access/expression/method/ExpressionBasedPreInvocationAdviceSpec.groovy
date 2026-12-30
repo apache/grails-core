@@ -25,6 +25,8 @@ import java.util.concurrent.Executors
 
 import org.aopalliance.intercept.MethodInvocation
 
+import org.springframework.core.convert.converter.ConverterRegistry
+import org.springframework.core.convert.support.DefaultConversionService
 import org.springframework.expression.EvaluationException
 import org.springframework.expression.ExpressionInvocationTargetException
 import org.springframework.expression.ParseException
@@ -131,6 +133,25 @@ class ExpressionBasedPreInvocationAdviceSpec extends Specification {
                   Optional.of(['a']), Optional.of(Optional.of('nested')), String,
                   Locale.ENGLISH, Thread.State.NEW, new StringBuilder('builder')]
         type = value == null ? 'null' : value.getClass().name
+    }
+
+    void 'converts target types and roles at evaluation time as SpEL does'() {
+        given:
+        def call = invocation(ReportService.getMethod('lookup', Long), [42L] as Object[])
+        def byId = attribute("hasPermission(#a, 'T', admin)")
+        def byRole = attribute("!hasPermission(#a, #a) or hasRole('ROLE_USER')")
+        permissionEvaluator.granted = [16, 42L]
+        def registry = (ConverterRegistry) DefaultConversionService.sharedInstance
+        registry.addConverter(String, String, { String value -> value.toLowerCase(Locale.ROOT) })
+
+        expect:
+        advice.before(authentication, call, byId)
+        permissionEvaluator.takeCalls() == [[42L, 't', 16]]
+        !advice.before(authentication, call, byRole)
+        permissionEvaluator.takeCalls() == [[42L, 42L]]
+
+        cleanup:
+        registry.removeConvertible(String, String)
     }
 
     void 'passes on a buffer as SpEL does'() {
@@ -354,6 +375,9 @@ class ExpressionBasedPreInvocationAdviceSpec extends Specification {
     static class ReportService {
 
         void update(@P('id') Long id, @P('report') String report, Object unnamed, @P('role') String role) {
+        }
+
+        void lookup(@P('a') Long a) {
         }
 
         void any(@P('report') Object report) {

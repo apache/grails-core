@@ -51,6 +51,9 @@ import org.springframework.expression.spel.support.StandardTypeConverter
 @PackageScope
 class MethodSecurityExpression {
 
+    private static final TypeConverter TYPE_CONVERTER = new StandardTypeConverter()
+    private static final TypeDescriptor STRING = TypeDescriptor.valueOf(String)
+
     static final Object READ = 1
     static final Object WRITE = 2
     static final Object CREATE = 4
@@ -268,7 +271,8 @@ class MethodSecurityExpression {
 
         @Override
         boolean test(AbstractMethodSecurityExpressionRoot root, String[] variableNames, Object[] variableValues) {
-            ((ExpressionBasedPreInvocationAdvice.MethodSecurityExpressionRoot) root).hasRole(role)
+            ((ExpressionBasedPreInvocationAdvice.MethodSecurityExpressionRoot) root).hasRole(
+                    role == null ? null : (String) TYPE_CONVERTER.convertValue(role, STRING, STRING))
         }
     }
 
@@ -308,7 +312,7 @@ class MethodSecurityExpression {
         boolean test(AbstractMethodSecurityExpressionRoot root, String[] variableNames, Object[] variableValues) {
             root.hasPermission(
                     targetId.argument(root, variableNames, variableValues),
-                    targetType,
+                    (String) TYPE_CONVERTER.convertValue(targetType, STRING, STRING),
                     permission.argument(root, variableNames, variableValues))
         }
     }
@@ -316,7 +320,6 @@ class MethodSecurityExpression {
     @CompileStatic
     private static abstract class Operand {
 
-        private static final TypeConverter TYPE_CONVERTER = new StandardTypeConverter()
         private static final TypeDescriptor OBJECT = TypeDescriptor.valueOf(Object)
 
         abstract Object read(AbstractMethodSecurityExpressionRoot root, String[] variableNames, Object[] variableValues)
