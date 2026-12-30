@@ -103,21 +103,31 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         criteria.list()*.email.sort() == ['user2@a', 'user3@a']
     }
 
-    void "an executed scalar comparison can be reused as a notIn subquery"() {
+    void "an executed #comparison subquery can be reused in notIn and inList"() {
         given:
-        User first = createUser('first@a')
-        User second = createUser('second@a')
-        def minimum = new DetachedCriteria(User).min('id')
-        def earliest = new DetachedCriteria(User).build { eq('id', minimum) }
+        def emails = ['first@a', 'middle@a', 'last@a']
+        emails.each { createUser(it) }
+        def middleId = User.where { email == 'middle@a' }.id()
+        def matching = new DetachedCriteria(User).build { "$comparison"('id', middleId) }
 
         expect:
-        earliest.list()*.id == [first.id]
+        matching.list()*.email.toSet() == expected.toSet()
 
         when:
-        def others = new DetachedCriteria(User).build { notIn('id', earliest.id()) }
+        def matchingIds = matching.id()
 
         then:
-        others.list()*.id == [second.id]
+        new DetachedCriteria(User).build { notIn('id', matchingIds) }.list()*.email.toSet() == (emails - expected).toSet()
+        new DetachedCriteria(User).build { inList('id', matchingIds) }.list()*.email.toSet() == expected.toSet()
+
+        where:
+        comparison | expected
+        'eq'       | ['middle@a']
+        'ne'       | ['first@a', 'last@a']
+        'gt'       | ['last@a']
+        'ge'       | ['middle@a', 'last@a']
+        'lt'       | ['first@a']
+        'le'       | ['first@a', 'middle@a']
     }
 
     void "a scalar subquery with notIn in a disjunction can be executed twice"() {
