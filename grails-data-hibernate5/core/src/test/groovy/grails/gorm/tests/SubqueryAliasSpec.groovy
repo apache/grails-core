@@ -60,6 +60,48 @@ class SubqueryAliasSpec extends Specification {
     }
 
     @Rollback
+    void "a subquery that compares the club of the enclosing alias with its own identifier keeps that comparison"() {
+        given:
+        Club united = new Club(name: "Manchester United").save()
+        Club arsenal = new Club(name: "Arsenal").save()
+        new Team(name: "United First Team", club: united).save()
+        new Team(name: "Arsenal First Team", club: arsenal).save(flush: true)
+
+        when:
+        List<String> idFirst = Team.where {
+            def t = Team
+            exists(Club.where {
+                name == "Manchester United"
+                id == t.club
+            }.property('name'))
+        }.list()*.name
+
+        then:
+        idFirst == ['United First Team']
+    }
+
+    @Rollback
+    void "a subquery that compares the club of the enclosing alias with a different identifier keeps that comparison"() {
+        given:
+        Club united = new Club(name: "Manchester United").save()
+        Club arsenal = new Club(name: "Arsenal").save()
+        new Team(name: "United First Team", club: united).save()
+        new Team(name: "Arsenal First Team", club: arsenal).save(flush: true)
+
+        when:
+        List<String> idFirst = Team.where {
+            def t = Team
+            exists(Club.where {
+                name == "Manchester United"
+                id != t.club
+            }.property('name'))
+        }.list()*.name
+
+        then:
+        idFirst == ['Arsenal First Team']
+    }
+
+    @Rollback
     @Issue('https://github.com/apache/grails-core/issues/17177')
     void "a subquery that uses the enclosing alias is one side of an or or an and"() {
         given:
