@@ -134,6 +134,13 @@ class GrailsGradlePlugin implements Plugin<Project> {
     /** The switch that turns query-tail capture on, which a Gradle property given without a value sets. */
     private static final String QUERY_TAIL_ENABLED = QUERY_TAIL_PROPERTY_PREFIX + 'enabled'
 
+    private static final List<String> COMPILE_STATIC_ARTEFACT_PROPERTIES = [
+            BuildSettings.COMPILE_STATIC_CONTROLLERS,
+            BuildSettings.COMPILE_STATIC_SERVICES,
+            BuildSettings.COMPILE_STATIC_TAGLIBS,
+            BuildSettings.COMPILE_STATIC_INTERCEPTORS
+    ].asImmutable()
+
     /**
      * A {@code configurationScript} configured on a GroovyCompile task, keyed by compile task name
      * and captured when the task graph is ready, for the generator task to fold into the combined
@@ -405,6 +412,10 @@ class GrailsGradlePlugin implements Plugin<Project> {
                 GrailsCompileStaticOptionsTask) { GrailsCompileStaticOptionsTask t ->
             t.description = 'Records the compileStatic options of the project for development reloading'
             t.artefacts.set(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic))
+            t.compilerOptIns.set(project.providers.provider {
+                GroovyCompile compile = (GroovyCompile) project.tasks.findByName('compileGroovy')
+                extractCompileStaticJvmArgs(compile?.groovyOptions?.forkOptions?.jvmArgs)
+            })
             t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
             t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
         }
@@ -413,6 +424,26 @@ class GrailsGradlePlugin implements Plugin<Project> {
                 c.dependsOn(optionsTask)
             }
         }
+    }
+
+    private static Map<String, Boolean> extractCompileStaticJvmArgs(List<String> jvmArgs) {
+        Map<String, Boolean> optIns = new LinkedHashMap<>()
+        if (!jvmArgs) {
+            return optIns
+        }
+        for (String arg : jvmArgs) {
+            if (arg == null || !arg.startsWith('-D')) {
+                continue
+            }
+            for (String property : COMPILE_STATIC_ARTEFACT_PROPERTIES) {
+                if (arg == "-D${property}") {
+                    optIns.put(property, Boolean.FALSE)
+                } else if (arg.startsWith("-D${property}=")) {
+                    optIns.put(property, Boolean.valueOf(Boolean.parseBoolean(arg.substring(property.length() + 3))))
+                }
+            }
+        }
+        optIns
     }
 
     private TaskProvider<GrailsCompilerConfigScriptTask> groovyCompilerConfigGenerator(Project project, String compileTaskName) {

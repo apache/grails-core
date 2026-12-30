@@ -151,7 +151,7 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         value ? value.split(Pattern.quote(File.pathSeparator)).collect { new File(it) } : []
     }
 
-    void 'compilation honors ambient JVM property when DSL is unset, and overrides it on explicit false: #description'() {
+    void 'compilation and recorded options stay consistent across unset DSL, compiler-only JVM args, and explicit false: #description'() {
         given:
         def runner = setupTestResourceProject('compile-static-artefacts')
         File projectDir = runner.projectDir
@@ -176,16 +176,62 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         then:
         !shouldFail || result.output.contains('noSuchMethodHere')
 
-        and: 'the recorded options file matches the DSL configuration'
+        and: 'the recorded options file matches what compileGroovy actually enforced'
         loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
                 .getProperty('grails.compile.artefacts.services.static') == expectedRecorded
 
         where:
-        description                      | arguments                                               | shouldFail | expectedRecorded
-        'unset DSL, no JVM property'     | []                                                      | false      | null
-        'unset DSL, JVM property true'   | ['-PfixtureJvmServices=true']                           | true       | null
-        'explicit false, JVM true'       | ['-PfixtureServices=false', '-PfixtureJvmServices=true'] | false      | 'false'
-        'explicit true, no JVM property' | ['-PfixtureServices=true']                              | true       | 'true'
+        description                                  | arguments                                                | shouldFail | expectedRecorded
+        'unset DSL, no compiler JVM arg'             | []                                                       | false      | null
+        'unset DSL, compiler-only JVM arg true'      | ['-PfixtureJvmServices=true']                            | true       | 'true'
+        'explicit false, compiler-only JVM arg true' | ['-PfixtureServices=false', '-PfixtureJvmServices=true'] | false      | 'false'
+        'explicit true, no compiler JVM arg'         | ['-PfixtureServices=true']                               | true       | 'true'
+    }
+
+    void 'a compiler-only JVM arg recorded into grails-compile-static.properties reaches a forked app JVM that does not set it'() {
+        given:
+        File projectDir = setupTestResourceProject('compile-static-artefacts').projectDir
+        File validService = new File(projectDir, 'grails-app/services/demo/ValidFixtureService.groovy')
+        validService.parentFile.mkdirs()
+        validService.text = '''\
+            package demo
+
+            class ValidFixtureService {
+                String ok() {
+                    'ok'
+                }
+            }
+        '''.stripIndent()
+        File mainClass = new File(projectDir, 'src/main/groovy/demo/InspectOptionsMain.groovy')
+        mainClass.parentFile.mkdirs()
+        mainClass.text = '''\
+            package demo
+
+            import java.util.regex.Pattern
+
+            class InspectOptionsMain {
+                static void main(String[] args) {
+                    println "APP_JVM_SERVICES=${System.getProperty('grails.compile.artefacts.services.static')}"
+                    String prop = System.getProperty('grails.compile.static.options.files', '')
+                    for (String path in prop.split(Pattern.quote(File.pathSeparator))) {
+                        File f = new File(path)
+                        if (f.file && f.parentFile.name == 'build') {
+                            Properties p = new Properties()
+                            f.withReader('UTF-8') { p.load(it) }
+                            println "RELOAD_RECORDED_SERVICES=${p.getProperty('grails.compile.artefacts.services.static')}"
+                        }
+                    }
+                }
+            }
+        '''.stripIndent()
+
+        when: 'compileGroovy has a compiler-only -Dgrails.compile.artefacts.services.static=true while DSL is unset'
+        executeTask(':compileGroovy', ['-PfixtureJvmServices=true'])
+        String runOutput = executeTask(':runsTheApplication', ['-PfixtureJvmServices=true']).output
+
+        then: 'the app JVM does not carry the compiler-only flag itself, yet sees services=true in the recorded options file'
+        runOutput.contains('APP_JVM_SERVICES=null')
+        runOutput.contains('RELOAD_RECORDED_SERVICES=true')
     }
 
     private static Properties loadProperties(File file) {
