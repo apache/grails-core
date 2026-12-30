@@ -1947,3 +1947,7 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== A remembered user who opens the login page sees the full login form
+
+Before, `/login/auth` redirected a user who was logged in only by a remember-me cookie to the default target page, as it does a fully authenticated user. It now redirects such a user to `/login/full`, so a page that needs a full login can be reached. An application that wants the earlier result extends `LoginController` and overrides `auth`.
