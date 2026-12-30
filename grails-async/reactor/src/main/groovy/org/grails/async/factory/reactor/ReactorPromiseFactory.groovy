@@ -30,7 +30,8 @@ import reactor.core.scheduler.Scheduler
 import reactor.core.scheduler.Schedulers
 
 import grails.async.Promise
-import grails.async.PromiseList
+import grails.async.PromiseMap
+import grails.async.decorator.PromiseDecorator
 import grails.async.factory.AbstractPromiseFactory
 import org.grails.async.factory.BoundPromise
 
@@ -76,15 +77,39 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
     @Override
     <T> Promise<T> createPromise(Closure<T>[] closures) {
         if (closures.length == 1) {
-            return new ReactorPromise<T>(this, closures[0], scheduler)
+            return createPromise(closures[0], null)
         }
-        else {
-            def promiseList = new PromiseList()
-            for (Closure closure : closures) {
-                promiseList.add(closure)
+        return (Promise<T>) createPromise(Arrays.asList(closures), null)
+    }
+
+    @Override
+    protected <T> Promise<T> createPromiseInternal(Closure<T> closure) {
+        new ReactorPromise<T>(this, closure, scheduler)
+    }
+
+    @Override
+    <T> Promise<List<T>> createPromise(List<Closure<T>> closures, List<PromiseDecorator> decorators) {
+        List<Promise<T>> tasks = (closures ?: Collections.<Closure<T>>emptyList()).collect { Closure<T> task ->
+            createPromise(task, decorators)
+        }
+        new ReactorPromise<List<T>>(this, values(tasks))
+    }
+
+    @Override
+    <K, V> Promise<Map<K, V>> createPromise(Map<K, V> map, List<PromiseDecorator> decorators) {
+        PromiseMap<K, V> result = new PromiseMap<>()
+        map.each { K key, V value ->
+            if (value instanceof Closure) {
+                result.put(key, createPromise((Closure<V>) value, decorators))
             }
-            return promiseList
+            else if (value instanceof Promise) {
+                result.put(key, (Promise<V>) value)
+            }
+            else {
+                result.put(key, createBoundPromise(value))
+            }
         }
+        result
     }
 
     @Override
@@ -94,7 +119,12 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
 
     @Override
     <T> List<T> waitAll(List<Promise<T>> promises, long timeout, TimeUnit units) {
-        promises.collect { Promise<T> p -> p.get(timeout, units) }
+        long budget = units.toNanos(timeout)
+        long start = System.nanoTime()
+        promises.collect { Promise<T> p ->
+            long elapsed = System.nanoTime() - start
+            p.get(budget > elapsed ? budget - elapsed : 0L, TimeUnit.NANOSECONDS)
+        }
     }
 
     @Override

@@ -21,6 +21,7 @@ package org.grails.async.factory.reactor
 import grails.async.Promise
 import grails.async.Promises
 import grails.async.decorator.PromiseDecorator
+import grails.async.decorator.PromiseDecoratorLookupStrategy
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
@@ -280,5 +281,73 @@ class ReactorPromiseSpec extends Specification {
 
         expect:
             Promises.onComplete([Promises.createPromise { 1 }, foreign]) { it }.get(30, TimeUnit.SECONDS) == [1, 2]
+    }
+
+    void 'single, batch and named tasks use their own scheduler and apply each decorator once'() {
+        given:
+            def scheduler = Schedulers.newSingle('private')
+            def factory = new ReactorPromiseFactory(scheduler)
+            def lookup = { Closure original -> return { 'lookup-' + original() } } as PromiseDecorator
+            def explicit = { Closure original -> return { 'explicit-' + original() } } as PromiseDecorator
+            factory.addPromiseDecoratorLookupStrategy({ [lookup] } as PromiseDecoratorLookupStrategy)
+            def task = { Thread.currentThread().name }
+
+        expect:
+            factory.createPromise(task).get().startsWith('lookup-private-')
+            factory.createPromise(task, [explicit]).get().startsWith('lookup-explicit-private-')
+            factory.createPromise(task, task).get()*.startsWith('lookup-private-') == [true, true]
+            factory.createPromise([task, task]).get()*.startsWith('lookup-private-') == [true, true]
+            factory.createPromise([task], [explicit]).get().first().startsWith('lookup-explicit-private-')
+            factory.createPromise([a: task], [explicit]).get().a.startsWith('lookup-explicit-private-')
+
+        cleanup:
+            scheduler.dispose()
+    }
+
+    void 'waitAll passes only the remaining timeout to subsequent promises'() {
+        given:
+            def factory = new ReactorPromiseFactory()
+            def budgets = []
+            Promise task = Stub() {
+                get(_, _) >> { long timeout, TimeUnit unit ->
+                    budgets << unit.toNanos(timeout)
+                    1
+                }
+            }
+
+        expect:
+            factory.waitAll([task, task], 1, TimeUnit.MINUTES) == [1, 1]
+            budgets[1] < budgets[0]
+    }
+
+    void 'cancel(false) leaves a running task uninterrupted and skips queued work'() {
+        given:
+            def scheduler = Schedulers.newSingle('cancel')
+            def factory = new ReactorPromiseFactory(scheduler)
+            def started = new CountDownLatch(1)
+            def release = new CountDownLatch(1)
+            def completed = []
+            def running = factory.createPromise {
+                started.countDown()
+                release.await()
+                completed << 'running'
+            }
+            assert started.await(10, TimeUnit.SECONDS)
+            def queued = factory.createPromise { completed << 'queued' }
+
+        when:
+            queued.cancel(false)
+            running.cancel(false)
+            release.countDown()
+            factory.createPromise { true }.get(10, TimeUnit.SECONDS)
+
+        then:
+            running.cancelled
+            queued.cancelled
+            completed == ['running']
+
+        cleanup:
+            release.countDown()
+            scheduler.dispose()
     }
 }

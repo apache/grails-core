@@ -31,6 +31,7 @@ import grails.events.bus.EventBusBuilder
 import grails.events.subscriber.EventSubscriber
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
+import org.grails.events.bus.spring.EventBusFactoryBean
 
 class ReactorEventBusSpec extends Specification {
 
@@ -258,5 +259,137 @@ class ReactorEventBusSpec extends Specification {
         then: 'every event arrives, and those of one publisher in the order it sent them'
             remaining.await(60, TimeUnit.SECONDS)
             (0..<publishers).every { received[it] == (0..<eventsEach).toList() }
+    }
+
+    void 'nested publication reaches both subscribers in order across interpolated and plain ids'() {
+        given:
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            String id = 'test'
+            def first = []
+            def second = []
+            def subscription = bus.on("${id}") { value ->
+                first << value
+                if (value == 1) {
+                    bus.notify(id, 2)
+                }
+            }
+
+        when:
+            bus.notify(id, 0)
+            bus.on(id) { second << it }
+            bus.notify(id, 1)
+            bus.unsubscribeAll(id)
+
+        then:
+            first == [0, 1, 2]
+            second == [1, 2]
+            subscription.cancelled
+    }
+
+    void 'functional subscribers reply once on success and failure and keep listening'() {
+        given:
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            def replies = []
+            def failure = new IllegalArgumentException()
+            bus.subscribe('test', { String value ->
+                if (value == 'bad') {
+                    throw failure
+                }
+                value.toUpperCase()
+            } as Subscriber)
+
+        when:
+            bus.sendAndReceive('test', 'bad') { Throwable error -> replies << error }
+            bus.sendAndReceive('test', 'ok') { replies << it }
+
+        then:
+            replies == [failure, 'OK']
+    }
+
+    void 'a failing reply is called only once and does not disconnect the event subscriber'() {
+        given:
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            def replies = []
+            bus.subscribe('test', { Event event -> event.data } as EventSubscriber)
+
+        when:
+            bus.sendAndReceive('test', 'one') {
+                replies << it
+                throw new IllegalStateException()
+            }
+            bus.sendAndReceive('test', 'two') { replies << it }
+
+        then:
+            replies == ['one', 'two']
+    }
+
+    void 'a full scheduler retries the rejected event and keeps the subscription'() {
+        given:
+            def scheduler = Schedulers.newBoundedElastic(1, 1, 'saturated')
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            scheduler.schedule { started.countDown(); release.await() }
+            assert started.await(10, TimeUnit.SECONDS)
+            scheduler.schedule { }
+            def bus = new ReactorEventBus(scheduler)
+            def received = new LinkedBlockingQueue()
+            def subscription = bus.on('test') { received.add(it) }
+
+        when:
+            bus.notify('test', 1)
+            release.countDown()
+            bus.notify('test', 2)
+
+        then:
+            received.poll(10, TimeUnit.SECONDS) == 1
+            received.poll(10, TimeUnit.SECONDS) == 2
+            !subscription.cancelled
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            scheduler.dispose()
+    }
+
+    void 'Spring destroys the bus and cancels both kinds of subscriber'() {
+        given:
+            def factory = new EventBusFactoryBean()
+            factory.afterPropertiesSet()
+            def bus = factory.object
+            def first = bus.on('test') { }
+            def second = bus.subscribe('test', { } as Subscriber)
+
+        when:
+            factory.destroy()
+
+        then:
+            !bus.active
+            first.cancelled
+            second.cancelled
+    }
+
+    void 'close cancels queued delivery and leaves the supplied scheduler usable'() {
+        given:
+            def scheduler = Schedulers.newSingle('queued')
+            def release = new CountDownLatch(1)
+            scheduler.schedule { release.await() }
+            def bus = new ReactorEventBus(scheduler)
+            def received = []
+            bus.on('test') { received << it }
+            def drained = new CountDownLatch(1)
+
+        when:
+            bus.notify('test', 1)
+            bus.close()
+            release.countDown()
+            scheduler.schedule { drained.countDown() }
+
+        then:
+            drained.await(10, TimeUnit.SECONDS)
+            received.empty
+
+        cleanup:
+            release.countDown()
+            scheduler.dispose()
     }
 }

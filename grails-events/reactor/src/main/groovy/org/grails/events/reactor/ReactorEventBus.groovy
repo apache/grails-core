@@ -19,8 +19,10 @@
 
 package org.grails.events.reactor
 
+import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.RejectedExecutionException
 import java.util.function.Consumer
 
 import groovy.transform.AutoFinal
@@ -29,9 +31,11 @@ import groovy.util.logging.Slf4j
 
 import reactor.core.Disposable
 import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
 import reactor.core.publisher.Sinks
 import reactor.core.scheduler.Scheduler
 import reactor.core.scheduler.Schedulers
+import reactor.util.retry.Retry
 
 import grails.events.Event
 import grails.events.subscriber.Subscriber
@@ -52,9 +56,10 @@ import org.grails.events.registry.EventSubscriberSubscription
 @Slf4j
 @AutoFinal
 @CompileStatic
-class ReactorEventBus extends AbstractEventBus {
+class ReactorEventBus extends AbstractEventBus implements Closeable {
 
-    protected final Map<String, Sinks.Many<Object>> sinks = new ConcurrentHashMap<String, Sinks.Many<Object>>()
+    private final Map<String, Channel> channels = new ConcurrentHashMap<>()
+    private volatile boolean active = true
 
     /**
      * The scheduler the subscribers are called on
@@ -77,59 +82,110 @@ class ReactorEventBus extends AbstractEventBus {
     }
 
     @Override
+    boolean isActive() {
+        active
+    }
+
+    @Override
+    synchronized void close() {
+        active = false
+        subscriptions.values().each { Collection<Subscription> group ->
+            group.each { Subscription subscription -> subscription.cancel() }
+        }
+        subscriptions.clear()
+        channels.clear()
+    }
+
+    @Override
     protected Callable buildNotificationCallable(Event event, Collection<Subscription> eventSubscriptions, Closure reply) {
         return {
-            Sinks.Many<Object> sink = sinkFor(event.id)
-            Object signal = reply != null ? new EventWithReply(event, reply) : event
-            // the sink does not serialize its callers, and Reactive Streams forbids concurrent signals
-            synchronized (sink) {
-                sink.tryEmitNext(signal)
+            channels.get(event.id)?.emit(new Notification(event, reply))
+        }
+    }
+
+    @Override
+    protected synchronized EventSubscriberSubscription buildSubscriberSubscription(CharSequence eventId, Subscriber subscriber) {
+        String key = eventId.toString()
+        return new ReactorEventSubscriberSubscription(key, subscriptions, subscriber, eventsFor(key))
+    }
+
+    @Override
+    protected synchronized ClosureSubscription buildClosureSubscription(CharSequence eventId, Closure subscriber) {
+        String key = eventId.toString()
+        return new ReactorClosureSubscription(key, subscriptions, subscriber, eventsFor(key))
+    }
+
+    private static class Channel {
+        final Sinks.Many<Notification> sink = Sinks.unsafe().many().multicast().directBestEffort()
+        private final Queue<Notification> pending = new ArrayDeque<>()
+        private boolean emitting
+
+        synchronized void emit(Notification signal) {
+            pending.add(signal)
+            // An immediate scheduler can publish again before the multicast reaches its last listener.
+            if (emitting) {
+                return
+            }
+            emitting = true
+            try {
+                while (!pending.empty) {
+                    sink.tryEmitNext(pending.remove())
+                }
+            }
+            finally {
+                emitting = false
             }
         }
     }
 
-    @Override
-    protected EventSubscriberSubscription buildSubscriberSubscription(CharSequence eventId, Subscriber subscriber) {
-        return new ReactorEventSubscriberSubscription(eventId, subscriptions, subscriber, eventsFor(eventId))
-    }
-
-    @Override
-    protected ClosureSubscription buildClosureSubscription(CharSequence eventId, Closure subscriber) {
-        return new ReactorClosureSubscription(eventId, subscriptions, subscriber, eventsFor(eventId))
-    }
-
-    private Sinks.Many<Object> sinkFor(CharSequence eventId) {
-        return sinks.computeIfAbsent(eventId.toString()) { String key ->
-            Sinks.unsafe().many().multicast().<Object>directBestEffort()
+    private Flux<Notification> eventsFor(String key) {
+        if (!active) {
+            throw new IllegalStateException('Event bus is closed')
+        }
+        Channel channel = channels.computeIfAbsent(key) { new Channel() }
+        // Retry only the rejected scheduling operation, keeping this subscriber and its queue intact.
+        Retry retry = Retry.backoff(Long.MAX_VALUE, Duration.ofMillis(10))
+                .maxBackoff(Duration.ofSeconds(1))
+                .filter { Throwable error -> error instanceof RejectedExecutionException && !scheduler.disposed }
+        channel.sink.asFlux().onBackpressureBuffer().concatMap { Notification signal ->
+            Mono.just(signal).publishOn(scheduler).retryWhen(retry)
         }
     }
 
-    /**
-     * @return the events with the given id, as one subscriber receives them: buffered without a bound, so the sink
-     * never finds the subscriber without demand, and delivered on the scheduler of the bus
-     */
-    private Flux<Object> eventsFor(CharSequence eventId) {
-        return sinkFor(eventId).asFlux().onBackpressureBuffer().publishOn(scheduler)
-    }
-
-    private static Disposable deliver(Flux<Object> events, CharSequence eventId, Consumer<Object> listener) {
-        return events.subscribe({ Object signal ->
+    private static Disposable deliver(Flux<Notification> events, CharSequence eventId, Subscription listener) {
+        return events.subscribe({ Notification signal ->
             try {
-                listener.accept(signal)
+                signal.deliverTo(listener)
             } catch (Throwable t) {
                 log.error("Error occurred triggering event listener for event [$eventId]: ${t.message}", t)
             }
-        } as Consumer<Object>)
+        } as Consumer<Notification>, { Throwable error ->
+            log.error("Delivery stopped for event [$eventId]", error)
+        } as Consumer<Throwable>)
     }
 
-    private static class EventWithReply {
+    private static class Notification {
 
         final Event event
         final Closure reply
 
-        EventWithReply(Event event, Closure reply) {
+        Notification(Event event, Closure reply) {
             this.event = event
             this.reply = reply
+        }
+
+        void deliverTo(Subscription listener) {
+            Object result
+            try {
+                result = listener.buildTrigger(event).proceed()
+            }
+            catch (Throwable failure) {
+                if (!reply?.parameterTypes || !reply.parameterTypes[0].isInstance(failure)) {
+                    throw failure
+                }
+                result = failure
+            }
+            reply?.call(result)
         }
     }
 
@@ -137,17 +193,9 @@ class ReactorEventBus extends AbstractEventBus {
 
         final Disposable subscription
 
-        ReactorClosureSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Closure subscriber, Flux<Object> events) {
+        ReactorClosureSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Closure subscriber, Flux<Notification> events) {
             super(eventId, subscriptions, subscriber)
-            this.subscription = deliver(events, eventId) { Object signal ->
-                if (signal instanceof EventWithReply) {
-                    EventWithReply eventWithReply = (EventWithReply) signal
-                    buildTrigger(eventWithReply.event, eventWithReply.reply).proceed()
-                }
-                else {
-                    buildTrigger((Event) signal).proceed()
-                }
-            }
+            this.subscription = deliver(events, eventId, this)
         }
 
         @Override
@@ -166,12 +214,9 @@ class ReactorEventBus extends AbstractEventBus {
 
         final Disposable subscription
 
-        ReactorEventSubscriberSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Subscriber subscriber, Flux<Object> events) {
+        ReactorEventSubscriberSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Subscriber subscriber, Flux<Notification> events) {
             super(eventId, subscriptions, subscriber)
-            this.subscription = deliver(events, eventId) { Object signal ->
-                Event event = signal instanceof EventWithReply ? ((EventWithReply) signal).event : (Event) signal
-                buildTrigger(event).proceed()
-            }
+            this.subscription = deliver(events, eventId, this)
         }
 
         @Override

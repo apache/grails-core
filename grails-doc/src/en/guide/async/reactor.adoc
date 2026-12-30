@@ -21,7 +21,7 @@ Grails integrates https://projectreactor.io[Project Reactor] at three points. Th
 
 ==== Promises on Reactor
 
-`grails-async-reactor` provides a `grails.async.PromiseFactory` backed by Reactor, so every `Promise` the application creates is a subscription to a Reactor `Mono`:
+`grails-async-reactor` provides a `grails.async.PromiseFactory` that runs each task using a Reactor `Mono`:
 
 [source,groovy]
 .build.gradle
@@ -34,7 +34,9 @@ A task starts when its promise is created and runs once, however many callbacks 
 The factory keeps to the following contract:
 
 * `get()`, with or without a timeout, throws the failure of the task itself, not an `ExecutionException` that wraps it.
-* An `onError` callback observes the failure; the promise `onError` returns stays failed.
+* For a failed task, `onError` observes the failure and returns a promise that stays failed. For a bound promise created with `Promises.createBoundPromise(failure)`, the callback's return value becomes the value of the new bound promise.
+* The timeout passed to `waitAll` applies to the whole list.
+* `cancel(false)` skips a queued task and lets a running task finish without interruption.
 * A cancelled promise is done, and `get()` on it throws a `java.util.concurrent.CancellationException`.
 * A promise that holds `null` resolves to `null`, as with every other factory, although a Reactor stream cannot carry `null` itself.
 
@@ -50,10 +52,10 @@ Add only one promise factory module to an application: the first `PromiseFactory
 runtimeOnly 'org.apache.grails.events:grails-events-reactor'
 ----
 
-Subscribers are called on `Schedulers.boundedElastic()`, off the publishing thread. Each subscriber receives the events of an id one at a time, in the order they were published, and events published from several threads at once are all delivered. A subscriber that is slower than the publishers queues the events it has not handled yet, without a bound, so no event is dropped. A subscriber that throws stays subscribed and receives the events that follow; the failure goes to the reply of a `sendAndReceive` that accepts a `Throwable`, and is logged otherwise.
+Subscribers are called on `Schedulers.boundedElastic()`, off the publishing thread. Each subscriber receives the events of an id one at a time, in the order they were published, and events published from several threads at once are all delivered. A subscriber that is slower than the publishers queues the events it has not handled yet, without a bound. If the scheduler temporarily rejects delivery, the bus retries that event before delivering the next one. A subscriber that throws stays subscribed and receives the events that follow; the failure goes to the reply of a `sendAndReceive` that accepts a `Throwable`, and is logged otherwise.
 
 See <<events,Events>>.
 
 ==== Reactor Results from Controllers
 
-A Reactor `Flux` is a Reactive Streams `Publisher`, so an action can return one and Grails streams every item it emits to the client as a server-sent event, while a `Mono` is resolved and its value is the result of the action. Neither needs one of the modules above. See <<asyncStreaming,Streaming Responses>>.
+A Reactor `Flux` is a Reactive Streams `Publisher`, so an action can return one and Grails streams every item it emits to the client as a server-sent event, while Grails resolves a `Mono` asynchronously. A `Map` supplies the view model. Any other value or an empty completion leaves the response to what the action rendered. A failure fails the request. Neither needs one of the modules above. See <<asyncStreaming,Streaming Responses>>.

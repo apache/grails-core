@@ -29,6 +29,7 @@ import groovy.transform.AutoFinal
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
+import reactor.core.Disposable
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Scheduler
 
@@ -59,17 +60,29 @@ class ReactorPromise<T> implements Promise<T> {
     static final Object NULL_VALUE = new Object()
 
     protected final ReactorPromiseFactory promiseFactory
-    protected final CompletableFuture<Object> future
+    private volatile boolean started
+    private final Disposable subscription
+    protected final CompletableFuture<Object> future = new CompletableFuture<>()
     protected final Mono<Object> result
 
     ReactorPromise(ReactorPromiseFactory promiseFactory, Closure callable, Scheduler scheduler) {
-        this(promiseFactory, Mono.fromCallable { wrap(callable.call()) }.subscribeOn(scheduler))
+        this.promiseFactory = promiseFactory
+        this.result = Mono.fromFuture(future, true)
+        this.subscription = subscribe(Mono.fromCallable {
+            started = true
+            future.isCancelled() ? NULL_VALUE : wrap(callable.call())
+        }.subscribeOn(scheduler))
     }
 
     ReactorPromise(ReactorPromiseFactory promiseFactory, Mono<?> source) {
         this.promiseFactory = promiseFactory
-        this.future = ((Mono<Object>) source).toFuture()
+        this.subscription = subscribe(source)
         this.result = Mono.fromFuture(future, true)
+    }
+
+    private Disposable subscribe(Mono<?> source) {
+        source.subscribe({ Object value -> future.complete(value) },
+                { Throwable failure -> future.completeExceptionally(failure) })
     }
 
     /**
@@ -108,8 +121,14 @@ class ReactorPromise<T> implements Promise<T> {
     }
 
     @Override
-    boolean cancel(boolean mayInterruptIfRunning) {
-        return future.cancel(mayInterruptIfRunning)
+    synchronized boolean cancel(boolean mayInterruptIfRunning) {
+        if (future.isDone() || !future.cancel(false)) {
+            return false
+        }
+        if (mayInterruptIfRunning || !started) {
+            subscription.dispose()
+        }
+        return true
     }
 
     @Override

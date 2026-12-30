@@ -739,11 +739,12 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - [ ] With the Spring Security plugin's `digest.useCleartextPasswords`, stored passwords carry no `{noop}` prefix
 - [ ] In an application using the GraphQL plugin, queries stay within 100 levels and 100,000 fields or `QueryComplexityLimits.setDefaultLimits` is called at startup, and no `GraphQLSchemaInterceptor` deprecates a required argument or input field
 - [ ] The application and every affected plugin were rebuilt from `./gradlew clean`
-- [ ] No source file imports `rx.` or `io.reactivex.` without the `rxjava3` segment
-- [ ] No test calls `toBlocking()`
-- [ ] No build file declares `io.reactivex:rxjava`, `io.reactivex.rxjava2:rxjava`, `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` or `grails-events-rxjava2`
-- [ ] Every `Observer` implementation has `onSubscribe(Disposable)` and `onComplete()`
-- [ ] Every `switchMap` and `flatMap` function returns an `ObservableSource`, never `null`
+- [ ] No RxGORM code imports `rx.` or `io.reactivex.` without the `rxjava3` segment
+- [ ] No RxGORM test calls `toBlocking()`
+- [ ] Independent integrations that still need `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` declare an explicit version
+- [ ] No build file declares `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` or `grails-events-rxjava2`
+- [ ] Every RxJava 3 `Observer` implementation has `onSubscribe(Disposable)` and `onComplete()`
+- [ ] Every RxJava 3 `switchMap` and `flatMap` function returns an `ObservableSource`, never `null`
 - [ ] No build file declares `grails-async-gpars` or `grails-events-gpars`, and no source file imports `groovyx.gpars`
 - [ ] No source file calls `GParsPool.withPool` or `GParsConfig`
 - [ ] No build file sets `grails { indy = true }`, and build logic reads `grails.indy` with `getOrElse` or `present`
@@ -776,10 +777,10 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 
 ## Pitfalls to Avoid
 
-- Do not add `io.reactivex:rxjava` back to make old imports compile; port the code instead. Two RxJava generations on one classpath hide the mismatch until a datastore or plugin hands the application the wrong `Observable`.
+- Do not add `io.reactivex:rxjava` back to make old RxGORM imports compile; port the code instead. Two RxJava generations on one classpath hide the mismatch until a datastore or plugin hands the application the wrong `Observable`.
 - Do not compare a blocking result with `null` to detect an empty result; RxJava 3 throws instead.
 - Do not keep a `Subscription` field for an RxGORM subscription; the handle is the `Disposable` passed to `onSubscribe`.
-- Do not pin Groovy, Spock or RxJava versions in the application build; the Grails BOM manages them.
+- Do not pin Groovy, Spock or RxJava 3 versions in the application build; the Grails BOM manages them.
 - Do not add the Groovy concurrency module alongside the GPars one to migrate gradually; only one implementation of each contract is used, and the event bus builder fails when it finds two.
 - Do not set `grails { indy = false }` to avoid porting code; it needs `groovy-callsite` on every source set and rules out a GraalVM native image.
 - Do not leave `grails.converters.json.legacy` unset; the default changes in Grails 10, so an application that has not checked its JSON with `false` will change output without a code change.
