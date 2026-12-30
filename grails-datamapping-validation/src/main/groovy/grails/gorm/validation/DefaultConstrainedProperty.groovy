@@ -137,7 +137,8 @@ class DefaultConstrainedProperty implements ConstrainedProperty {
      * Copies this constrained property, so that changing the constraints, the attributes or the meta constraints of
      * the copy leaves this one as it is, and the other way around. This is a shallow copy. The {@link Constraint}
      * instances and their parameters are shared, except for {@code inList}, which gets its own list of the same elements
-     * unless it is a {@link Range}.
+     * unless it is a {@link Range}. The list of the copy is an {@code ArrayList} and its attributes a
+     * {@code LinkedHashMap}, so a list or a map that compares its elements or keys in another way loses that.
      *
      * @return The copy, which is a {@code DefaultConstrainedProperty} even when this is an instance of a subclass
      * @since 10.0

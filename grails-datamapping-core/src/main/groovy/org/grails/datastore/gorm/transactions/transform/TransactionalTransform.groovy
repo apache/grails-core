@@ -68,6 +68,7 @@ import static org.codehaus.groovy.ast.tools.GeneralUtils.classX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.constX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ctorX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.declS
+import static org.codehaus.groovy.ast.tools.GeneralUtils.equalsNullX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.fieldX
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ifElseS
 import static org.codehaus.groovy.ast.tools.GeneralUtils.ifS
@@ -111,9 +112,12 @@ import static org.grails.datastore.mapping.reflect.AstUtils.varThis
  *      {@code @Autowired}
  *      PlatformTransactionManager transactionManager
  *
- *      private static final CustomizableRollbackTransactionAttribute $transactionAttribute$0 = ...
+ *      private static volatile CustomizableRollbackTransactionAttribute $transactionAttribute$0
  *
  *      void saveBook(String title) {
+ *           if ($transactionAttribute$0 == null) {
+ *                $transactionAttribute$0 = $createTransactionAttribute$0()
+ *           }
  *           GrailsTransactionTemplate.execute(getTransactionManager(), $transactionAttribute$0, null) { TransactionStatus status ->
  *                new Book(title:title).save()
  *           }
@@ -378,8 +382,10 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
 
     /**
      * The transaction attribute of a woven method depends only on its annotation and on the names of the class and
-     * the method, so it is built once, when the class is initialized, and held in a {@code private static final}
-     * field. A trait cannot declare such a field, so its methods build the attribute on each call.
+     * the method, so it is built once and held in a static field. That happens on the first call of the method rather
+     * than when the class is initialized, so that an annotation with invalid settings fails the calls of its own
+     * method and not the whole class. Threads racing on the first call each build an equal attribute. A trait cannot
+     * declare such a field, so its methods build the attribute on each call.
      *
      * @return the expression that reads the attribute
      */
@@ -403,7 +409,9 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
         attributeBody.addStatement(returnS(transactionAttributeVar))
 
         int index = 0
-        while (classNode.getDeclaredField('$transactionAttribute$' + index) != null) {
+        // any method of that name counts, as one with default arguments also has a variant without parameters
+        while (classNode.getDeclaredField('$transactionAttribute$' + index) != null ||
+                !classNode.getMethods('$createTransactionAttribute$' + index).isEmpty()) {
             index++
         }
         MethodNode factory = classNode.addMethod('$createTransactionAttribute$' + index,
@@ -417,16 +425,17 @@ class TransactionalTransform extends AbstractDatastoreMethodDecoratingTransforma
             compileMethodStatically(sourceUnit, factory)
         }
 
-        MethodCallExpression initialValue = callX(classX(classNode), factory.name)
-        initialValue.setMethodTarget(factory)
-        FieldNode field = new FieldNode('$transactionAttribute$' + index,
-                Modifier.PRIVATE | Modifier.STATIC | Modifier.FINAL | Opcodes.ACC_SYNTHETIC,
+        FieldNode field = classNode.addField('$transactionAttribute$' + index,
+                Modifier.PRIVATE | Modifier.STATIC | Modifier.VOLATILE | Opcodes.ACC_SYNTHETIC,
                 transactionAttributeClassNode,
-                classNode,
-                initialValue)
-        // first, so that it is assigned before any other static initialization of the class can call the method
-        classNode.addFieldFirst(field)
+                null)
         markAsGenerated(classNode, field)
+
+        MethodCallExpression createAttribute = callX(classX(classNode), factory.name)
+        createAttribute.setMethodTarget(factory)
+        newMethodBody.addStatement(
+                ifS(equalsNullX(fieldX(field)), assignS(fieldX(field), createAttribute))
+        )
         return fieldX(field)
     }
 

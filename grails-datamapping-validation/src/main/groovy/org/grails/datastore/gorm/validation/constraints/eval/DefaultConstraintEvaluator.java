@@ -110,6 +110,14 @@ public class DefaultConstraintEvaluator implements ConstraintsEvaluator {
         this.defaultNullable = defaultNullable;
     }
 
+    /**
+     * @return The registry of the constraints that this evaluator applies
+     * @since 10.0
+     */
+    public ConstraintRegistry getConstraintRegistry() {
+        return constraintRegistry;
+    }
+
     @Override
     public Map<String, Object> getDefaultConstraints() {
         return null;

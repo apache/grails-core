@@ -28,6 +28,7 @@ Activate this skill when:
 - Fixing tests, build failures, runtime failures, or behavior changes after moving from Grails 9.x to Grails 10.
 - Setting `grails.web.rendering.json.spring`, `grails.converters.json.legacy`, `grails.databinding.json.jackson`, `grails.exceptionresolver.springHandlers` or `grails.controllers.responseBody` explicitly ahead of the upgrade.
 - Deciding whether an application declares `grails-xml` itself.
+- Checking `constraints` blocks that read a limit from a setting or a static property.
 
 ## Which Parts Apply
 
@@ -60,7 +61,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development and does not differ from Grails 9 yet: the upgrade guide lists no change an application has to act on. Read the guide of the target version before relying on that, since each change is added to it, and to this skill, with the pull request that makes it.
+Grails 10 is in development. Read the upgrade guide of the target version, since each change is added to it, and to this skill, with the pull request that makes it.
 
 Verify these before touching application code:
 
@@ -100,6 +101,27 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## Constraints Evaluated Once per Class
+
+Grails 10 evaluates the `constraints` block of a class that is not a domain class once, where the framework looks its constraints up, instead of on each lookup. Data binding does so to read `bindable` for a class that does not implement `grails.validation.Validateable` itself, such as a subclass of one that does, and plugins do so through the framework's validation support.
+
+- `validate()` of a class that implements `Validateable` still evaluates the block on each call. Domain classes evaluated it once before Grails 10 too.
+- The block is still evaluated on each lookup with a replaced constraints evaluator, including a subclass of the default one, with a custom constraint or a `validator`, with a value that can change such as `max: new Date()`, and while development reloading is enabled.
+- Search `constraints` blocks for values read from elsewhere, such as `name maxSize: Limits.maximum`. The first value stays in force. Use a `validator`, which runs on each validation:
+
+  ```groovy
+  static constraints = {
+      name validator: { value -> value == null || value.size() <= Limits.maximum }
+  }
+  ```
+
+## Transaction Settings Built Once per Method
+
+A method annotated with `@Transactional`, `@ReadOnly` or `@Rollback` builds its transaction settings on its first call and reuses them. An application has nothing to change.
+
+- Invalid settings, such as an empty `rollbackForClassName`, still fail when that method is called, and leave the other methods of the class working.
+- A `PlatformTransactionManager` still receives a `TransactionDefinition` of its own on each call, so a custom transaction manager that changes the definition affects only that call.
+
 ## MongoDB Subqueries Carried Forward from Grails 9
 
 Grails 10 includes the MongoDB subquery correction carried by Grails 9.0.0. An application that has already applied those upgrade notes needs no further change for it.
@@ -120,6 +142,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] The application was on the last Grails 9 release, with its tests passing, before the upgrade.
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
+- [ ] Limits that can change at runtime are checked by a `validator`, not given as a constraint value.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.
 

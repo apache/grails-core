@@ -21,10 +21,13 @@ package grails.gorm.transactions
 import java.lang.reflect.UndeclaredThrowableException
 
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.interceptor.NoRollbackRuleAttribute
+import org.springframework.transaction.interceptor.RuleBasedTransactionAttribute
 import org.springframework.transaction.support.CallbackPreferringPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionDefinition
 import org.springframework.transaction.support.TransactionCallback
 import spock.lang.Specification
 
@@ -73,9 +76,11 @@ class GrailsTransactionTemplateSpec extends Specification {
         1 * status.setRollbackOnly()
     }
 
-    void "the static execute passes the attribute to the transaction manager and commits"() {
+    void "the static execute passes the settings of the attribute to the transaction manager and commits"() {
         given:
-        def attribute = new CustomizableRollbackTransactionAttribute()
+        def attribute = new CustomizableRollbackTransactionAttribute(name: 'named', timeout: 7, readOnly: true,
+                isolationLevel: TransactionDefinition.ISOLATION_SERIALIZABLE,
+                propagationBehavior: TransactionDefinition.PROPAGATION_REQUIRES_NEW)
 
         when:
         def result = GrailsTransactionTemplate.execute(transactionManager, attribute, null) { TransactionStatus s ->
@@ -85,7 +90,11 @@ class GrailsTransactionTemplateSpec extends Specification {
 
         then:
         result == 'the result'
-        1 * transactionManager.getTransaction({ it.is(attribute) }) >> status
+        1 * transactionManager.getTransaction({ TransactionDefinition definition ->
+            definition.name == 'named' && definition.timeout == 7 && definition.readOnly &&
+                    definition.isolationLevel == TransactionDefinition.ISOLATION_SERIALIZABLE &&
+                    definition.propagationBehavior == TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }) >> status
         1 * transactionManager.commit(status)
         0 * transactionManager.rollback(_)
         0 * status.setRollbackOnly()
@@ -194,7 +203,7 @@ class GrailsTransactionTemplateSpec extends Specification {
 
         then:
         result == 'the result'
-        1 * transactionManager.getTransaction({ it.is(attribute) }) >> status
+        1 * transactionManager.getTransaction({ !it.is(attribute) }) >> status
         1 * status.setRollbackOnly()
         1 * transactionManager.commit(status)
     }
@@ -221,7 +230,7 @@ class GrailsTransactionTemplateSpec extends Specification {
 
         then:
         result == 'the result'
-        1 * callbackManager.execute({ it.is(attribute) }, _) >> { definition, TransactionCallback callback ->
+        1 * callbackManager.execute({ !it.is(attribute) }, _) >> { definition, TransactionCallback callback ->
             callback.doInTransaction(status)
         }
         0 * callbackManager.getTransaction(_)
@@ -247,6 +256,118 @@ class GrailsTransactionTemplateSpec extends Specification {
         then:
         def e = thrown(IOException)
         e.message == 'io boom'
+    }
+
+    void "a change that a transaction manager makes to the definition does not outlast the call of the static #method"() {
+        given:
+        def timeouts = []
+        def attribute = new CustomizableRollbackTransactionAttribute()
+
+        when:
+        2.times {
+            GrailsTransactionTemplate."$method"(transactionManager, attribute, null) { 'done' }
+        }
+
+        then:
+        2 * transactionManager.getTransaction(_) >> { DefaultTransactionDefinition definition ->
+            timeouts << definition.timeout
+            definition.timeout = 42
+            status
+        }
+        timeouts == [TransactionDefinition.TIMEOUT_DEFAULT] * 2
+        attribute.timeout == TransactionDefinition.TIMEOUT_DEFAULT
+
+        where:
+        method << ['execute', 'executeAndRollback']
+    }
+
+    void "a transaction manager cannot reach the rollback rules through the definition"() {
+        given:
+        def attribute = new CustomizableRollbackTransactionAttribute()
+        attribute.rollbackRules.add(new NoRollbackRuleAttribute(IOException))
+
+        when:
+        GrailsTransactionTemplate.execute(transactionManager, attribute, null) { throw new IOException('expected') }
+
+        then:
+        thrown(IOException)
+        1 * transactionManager.getTransaction(_) >> { TransactionDefinition definition ->
+            clearRollbackRules(definition)
+            status
+        }
+        1 * transactionManager.commit(status)
+        0 * transactionManager.rollback(_)
+        attribute.rollbackRules.size() == 1
+    }
+
+    void "a transaction manager that prefers callbacks cannot change the attribute either"() {
+        given:
+        def timeouts = []
+        def attribute = new CustomizableRollbackTransactionAttribute()
+        attribute.rollbackRules.add(new NoRollbackRuleAttribute(IOException))
+        CallbackPreferringPlatformTransactionManager callbackManager = Stub() {
+            execute(_, _) >> { DefaultTransactionDefinition definition, TransactionCallback callback ->
+                timeouts << definition.timeout
+                definition.timeout = 42
+                clearRollbackRules(definition)
+                callback.doInTransaction(status)
+            }
+        }
+
+        when:
+        2.times {
+            GrailsTransactionTemplate.execute(callbackManager, attribute, null) { 'done' }
+        }
+
+        then:
+        timeouts == [TransactionDefinition.TIMEOUT_DEFAULT] * 2
+        attribute.rollbackRules.size() == 1
+    }
+
+    void "a transaction attribute set on the template while the action runs decides whether to roll back"() {
+        given:
+        def replacement = new CustomizableRollbackTransactionAttribute()
+        replacement.rollbackRules.add(new NoRollbackRuleAttribute(IOException))
+
+        when:
+        template.execute {
+            template.transactionAttribute = replacement
+            throw new IOException('expected')
+        }
+
+        then:
+        def e = thrown(IOException)
+        e.message == 'expected'
+        1 * transactionManager.getTransaction(_) >> status
+        1 * transactionManager.commit(status)
+        0 * transactionManager.rollback(_)
+    }
+
+    void "a transaction attribute set on the template while the action runs decides whether rollback-only is inherited"() {
+        given:
+        status.isRollbackOnly() >> true
+
+        when:
+        template.execute {
+            template.transactionAttribute = new CustomizableRollbackTransactionAttribute(inheritRollbackOnly: false)
+        }
+
+        then:
+        0 * status.setRollbackOnly()
+    }
+
+    void "a template that overrides getTransactionAttribute decides whether to roll back"() {
+        given:
+        def overriding = new CommittingTransactionTemplate(transactionManager)
+
+        when:
+        overriding.execute { throw new IOException('expected') }
+
+        then:
+        thrown(IOException)
+        1 * transactionManager.getTransaction(_) >> status
+        1 * transactionManager.commit(status)
+        0 * transactionManager.rollback(_)
     }
 
     void "a missing transaction manager is reported"() {
@@ -285,5 +406,25 @@ class GrailsTransactionTemplateSpec extends Specification {
 
         where:
         method << ['execute', 'executeAndRollback']
+    }
+
+    private static void clearRollbackRules(TransactionDefinition definition) {
+        if (definition instanceof RuleBasedTransactionAttribute) {
+            definition.rollbackRules.clear()
+        }
+    }
+}
+
+class CommittingTransactionTemplate extends GrailsTransactionTemplate {
+
+    CommittingTransactionTemplate(PlatformTransactionManager transactionManager) {
+        super(transactionManager)
+    }
+
+    @Override
+    CustomizableRollbackTransactionAttribute getTransactionAttribute() {
+        def attribute = new CustomizableRollbackTransactionAttribute()
+        attribute.rollbackRules.add(new NoRollbackRuleAttribute(IOException))
+        attribute
     }
 }

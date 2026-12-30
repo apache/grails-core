@@ -18,21 +18,30 @@
  */
 package org.grails.web.plugins.support
 
+import java.lang.ref.WeakReference
+
 import org.springframework.context.ApplicationContext
+import org.springframework.context.MessageSource
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.context.support.StaticMessageSource
 import org.springframework.validation.Errors
 import spock.lang.Specification
 
 import grails.core.GrailsApplication
 import grails.gorm.validation.DefaultConstrainedProperty
+import grails.util.Environment
 import grails.util.Holders
 import grails.validation.Constrained
+import grails.validation.ConstrainedDelegate
 import grails.validation.ValidationErrors
+import org.grails.core.lifecycle.ShutdownOperations
 import org.grails.core.support.GrailsApplicationDiscoveryStrategy
+import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
 import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 
 class ValidationSupportSpec extends Specification {
 
@@ -44,6 +53,7 @@ class ValidationSupportSpec extends Specification {
     }
 
     void cleanup() {
+        ValidationSupport.clearConstraintsCache()
         Holders.clear()
         contexts*.close()
     }
@@ -138,35 +148,229 @@ class ValidationSupportSpec extends Specification {
         other.errors.getFieldError('due').code == 'max.exceeded'
     }
 
-    void 'cache eligibility depends on the values shared by a property with #description'() {
+    void 'constraints are evaluated #evaluations time(s) in two calls for a property with #description'() {
         given:
-        ConstraintsEvaluator evaluator = Mock()
-        useApplicationContext(evaluator)
-        def registry = new DefaultConstraintRegistry()
+        useApplicationContext(new DefaultConstraintEvaluator())
+        ConfigurableCommand.rules = rules
 
         when:
-        2.times { ValidationSupport.getConstrainedPropertiesForClass(DueCommand) }
+        2.times { ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand) }
 
         then:
-        evaluations * evaluator.evaluate(DueCommand, false) >> {
-            def property = new DefaultConstrainedProperty(DueCommand, 'due', Date, registry)
-            configure.call(property)
-            [due: property]
-        }
+        EvaluationCounter.count == evaluations
+
+        cleanup:
+        ConfigurableCommand.rules = null
 
         where:
-        description           | configure                                                                             || evaluations
-        'a minimum date'      | { it.applyConstraint('min', new Date(1L)) }                                           || 2
-        'an excluded date'    | { it.applyConstraint('notEqual', new Date(1L)) }                                      || 2
-        'a range of dates'    | { it.applyConstraint('range', new ObjectRange(new Date(1L), new Date(2L))) }          || 2
-        'a list of dates'     | { it.applyConstraint('inList', [new Date(1L)]) }                                      || 2
-        'a validator closure' | { it.applyConstraint('validator', { value -> value != null }) }                       || 2
-        'mutable metadata'    | { it.addMetaConstraint('example', new Date(1L)) }                                     || 2
-        'an array'            | { it.addMetaConstraint('example', [1, 2] as int[]) }                                  || 2
-        'nested attributes'   | { it.attributes = [options: ['a']] }                                                  || 2
-        'immutable metadata'  | { it.addMetaConstraint('example', java.time.Instant.EPOCH) }                          || 1
-        'immutable ranges'    | { it.attributes = [sizes: 1..5, letters: 'a'..'z', numbers: 1G..5G] }                 || 1
-        'a zone and an enum'  | { it.attributes = [zone: java.time.ZoneOffset.UTC, day: java.time.DayOfWeek.MONDAY] } || 1
+        description              | rules                                                                               || evaluations
+        'a minimum date'         | { due min: new Date(1L) }                                                           || 2
+        'an excluded date'       | { due notEqual: new Date(1L) }                                                      || 2
+        'a range of dates'       | { due range: new ObjectRange(new Date(1L), new Date(2L)) }                          || 2
+        'a list of dates'        | { due inList: [new Date(1L)] }                                                      || 2
+        'a validator closure'    | { due validator: { value -> value != null } }                                       || 2
+        'mutable metadata'       | { due example: new Date(1L) }                                                       || 2
+        'an array'               | { due example: [1, 2] as int[] }                                                    || 2
+        'nested attributes'      | { due attributes: [options: ['a']] }                                                || 2
+        'sorted attributes'      | { due attributes: new TreeMap(a: 1) }                                               || 2
+        'read-only attributes'   | { due attributes: Collections.unmodifiableMap([a: 1]) }                             || 2
+        'a list of its own kind' | { name inList: new CaseInsensitiveList(['a']) }                                     || 2
+        'an unmodifiable list'   | { name inList: Collections.unmodifiableList(['a']) }                                || 2
+        'an array list'          | { name inList: ['a', 'b'] }                                                         || 1
+        'a linked list'          | { name inList: new LinkedList(['a']) }                                              || 1
+        'a list of an array'     | { name inList: Arrays.asList('a') }                                                 || 1
+        'an immutable list'      | { name inList: List.of('a', 'b', 'c') }                                             || 1
+        'an empty range'         | { name inList: new EmptyRange('a') }                                                || 1
+        'plain attributes'       | { due attributes: [rows: 2] }                                                       || 1
+        'immutable metadata'     | { due example: java.time.Instant.EPOCH }                                            || 1
+        'immutable ranges'       | { due attributes: [sizes: 1..5, letters: 'a'..'z', numbers: 1G..5G] }               || 1
+        'a zone and an enum'     | { due attributes: [zone: java.time.ZoneOffset.UTC, day: java.time.DayOfWeek.MONDAY] } || 1
+        'built-in constraints'   | { name blank: false, email: true, creditCard: false, matches: '.*', size: 1..9, minSize: 1, notEqual: 'x', url: true, nullable: true } || 1
+    }
+
+    void 'reading an inList of its own kind does not change what it contains'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        ConfigurableCommand.rules = { name inList: new CaseInsensitiveList(['a']) }
+        ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand)
+        def constrained = ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand).name
+        def command = new ConfigurableCommand(name: 'A')
+        def errors = new ValidationErrors(command)
+
+        expect:
+        constrained.inList.contains('A')
+
+        when:
+        constrained.validate(command, command.name, errors)
+
+        then:
+        !errors.hasErrors()
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
+    void 'the attributes that a constraints block gives keep the way they compare their keys'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def attributes = new TreeMap(String.CASE_INSENSITIVE_ORDER)
+        attributes.rows = 2
+        ConfigurableCommand.rules = { due attributes: attributes }
+
+        when:
+        ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand)
+        def constrained = ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand).due
+
+        then:
+        constrained.property.attributes.get('ROWS') == 2
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
+    void 'a subclass of the default evaluator is asked on every call'() {
+        given:
+        def evaluator = new LimitingEvaluator()
+        useApplicationContext(evaluator)
+
+        when:
+        evaluator.limit = 3
+        def first = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+        evaluator.limit = 4
+        def second = ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+
+        then:
+        first.name.maxSize == 3
+        second.name.maxSize == 4
+    }
+
+    void 'the default evaluator is asked on every call when it has a registry of its own kind'() {
+        given:
+        def registry = new DefaultConstraintRegistry(new StaticMessageSource()) {
+        }
+        useApplicationContext(new DefaultConstraintEvaluator(registry, new KeyValueMappingContext('test'), [:]))
+
+        when:
+        2.times { ValidationSupport.getConstrainedPropertiesForClass(CountedCommand) }
+
+        then:
+        EvaluationCounter.count == 2
+    }
+
+    void 'the state of a custom constraint does not reach other callers'() {
+        given:
+        def registry = new DefaultConstraintRegistry(new StaticMessageSource())
+        registry.addConstraint(OnceConstraint)
+        useApplicationContext(new DefaultConstraintEvaluator(registry, new KeyValueMappingContext('test'), [:]))
+        ConfigurableCommand.rules = { name once: true }
+
+        when:
+        def errorCounts = (1..2).collect {
+            def command = new ConfigurableCommand(name: 'a')
+            def errors = new ValidationErrors(command)
+            ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand).name.validate(command, command.name, errors)
+            errors.errorCount
+        }
+
+        then:
+        errorCounts == [0, 0]
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
+    void 'enabling reloading evaluates the constraints again, and so does disabling it'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+        def limit = 5
+        ConfigurableCommand.rules = { name maxSize: limit }
+        def environment = Environment.current
+        def maxSize = { ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand).name.maxSize }
+
+        expect: 'the constraints are cached'
+        maxSize() == 5
+
+        when:
+        System.setProperty(Environment.RELOAD_LOCATION, '.')
+        System.setProperty(Environment.RELOAD_ENABLED, 'true')
+        limit = 6
+
+        then:
+        maxSize() == 6
+
+        when:
+        limit = 7
+
+        then:
+        maxSize() == 7
+
+        when:
+        System.clearProperty(Environment.RELOAD_ENABLED)
+        System.clearProperty(Environment.RELOAD_LOCATION)
+        environment.@reloadLocation = null
+        limit = 8
+
+        then:
+        maxSize() == 8
+
+        cleanup:
+        System.clearProperty(Environment.RELOAD_ENABLED)
+        System.clearProperty(Environment.RELOAD_LOCATION)
+        environment.@reloadLocation = null
+        ConfigurableCommand.rules = null
+    }
+
+    void 'every shutdown clears the cached constraints'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+
+        when:
+        2.times {
+            2.times { ValidationSupport.getConstrainedPropertiesForClass(CountedCommand) }
+            ShutdownOperations.runOperations()
+        }
+
+        then:
+        EvaluationCounter.count == 2
+    }
+
+    void 'an application that has been shut down can be garbage collected'() {
+        given:
+        WeakReference<ConstraintsEvaluator> evaluator = cacheConstraintsOfTemporaryApplication()
+
+        when:
+        ShutdownOperations.runOperations()
+
+        then:
+        isCollected(evaluator)
+    }
+
+    void 'the message source of an application that has been shut down can be garbage collected'() {
+        given:
+        WeakReference<MessageSource> messageSource = cacheConstraintsOfTemporaryMessageSource()
+
+        when:
+        ShutdownOperations.runOperations()
+
+        then:
+        isCollected(messageSource)
+    }
+
+    void 'the cache does not keep a class from being garbage collected while the application runs'() {
+        given:
+        useApplicationContext(new DefaultConstraintEvaluator())
+
+        when:
+        WeakReference<Class> type = cacheConstraintsOfTemporaryClass()
+
+        then:
+        EvaluationCounter.count == 1
+
+        when: 'Groovy, which keeps soft references to the meta data of a class whether or not it is cached, drops them'
+        clearSoftReferences()
+
+        then:
+        isCollected(type)
     }
 
     void 'the list in a validation error cannot change the cached inList constraint'() {
@@ -271,7 +475,7 @@ class ValidationSupportSpec extends Specification {
         !first.name.@property.is(second.name.@property)
     }
 
-    void 'constrained properties that cannot be copied are evaluated on every call'() {
+    void 'an evaluator that is not the default one is asked on every call'() {
         given:
         ConstraintsEvaluator evaluator = Mock()
         useApplicationContext(evaluator)
@@ -303,32 +507,19 @@ class ValidationSupportSpec extends Specification {
     }
 
     void 'a replaced evaluator evaluates the constraints again'() {
-        given:
-        ConstraintsEvaluator firstEvaluator = Mock()
-        ConstraintsEvaluator secondEvaluator = Mock()
-        def evaluated = new DefaultConstraintEvaluator().evaluate(CountedCommand, false)
-
         when:
-        useApplicationContext(firstEvaluator)
+        useApplicationContext(new DefaultConstraintEvaluator())
         2.times { ValidationSupport.getConstrainedPropertiesForClass(CountedCommand) }
 
         then:
-        1 * firstEvaluator.evaluate(CountedCommand, false) >> evaluated
+        EvaluationCounter.count == 1
 
         when:
-        useApplicationContext(secondEvaluator)
+        useApplicationContext(new DefaultConstraintEvaluator())
         2.times { ValidationSupport.getConstrainedPropertiesForClass(CountedCommand) }
 
         then:
-        0 * firstEvaluator._
-        1 * secondEvaluator.evaluate(CountedCommand, false) >> evaluated
-
-        when:
-        useApplicationContext(firstEvaluator)
-        ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
-
-        then:
-        1 * firstEvaluator.evaluate(CountedCommand, false) >> evaluated
+        EvaluationCounter.count == 2
     }
 
     void 'without an application context the constraints are evaluated on every call'() {
@@ -406,6 +597,45 @@ class ValidationSupportSpec extends Specification {
         thing.errors.getFieldError('name').code == 'custom.error'
     }
 
+    void 'validateInstance calls a validate method added to the meta class of #description'() {
+        given:
+        def constraint = newConstraint.call()
+        constraint.metaClass.validate = { Object target, Object value, Errors errors ->
+            errors.rejectValue('name', 'added.error')
+        }
+        def thing = new CustomConstraintThing(constraint: constraint, name: 'valid')
+
+        expect:
+        !ValidationSupport.validateInstance(thing)
+        thing.errors.getFieldError('name').code == 'added.error'
+
+        where:
+        description              | newConstraint
+        'a constraint delegate'  | { new ConstrainedDelegate(new CustomConstrainedProperty()) }
+        'a constrained property' | { new CustomConstrainedProperty() }
+    }
+
+    void 'validateInstance uses a property name added to the meta class of a constraint'() {
+        given:
+        def constraint = new ConstrainedDelegate(new CustomConstrainedProperty())
+        constraint.metaClass.getPropertyName = { -> 'other' }
+        def validated = []
+        constraint.metaClass.validate = { Object target, Object value, Errors errors -> validated << value }
+        def thing = new CustomConstraintThing(constraint: constraint, name: 'name value', other: 'other value')
+
+        when:
+        ValidationSupport.validateInstance(thing, ['name'])
+
+        then:
+        validated.empty
+
+        when:
+        ValidationSupport.validateInstance(thing, ['other'])
+
+        then:
+        validated == ['other value']
+    }
+
     void 'validateInstance accepts an object without constraints'() {
         expect:
         ValidationSupport.validateInstance(new Object())
@@ -416,6 +646,61 @@ class ValidationSupportSpec extends Specification {
         def errors = new ValidationErrors(command)
         constrained.validate(command, command.price, errors)
         errors
+    }
+
+    private WeakReference<ConstraintsEvaluator> cacheConstraintsOfTemporaryApplication() {
+        def evaluator = new DefaultConstraintEvaluator()
+        useTemporarily(evaluator)
+        new WeakReference<ConstraintsEvaluator>(evaluator)
+    }
+
+    private WeakReference<MessageSource> cacheConstraintsOfTemporaryMessageSource() {
+        def messageSource = new StaticMessageSource()
+        useTemporarily(new DefaultConstraintEvaluator(messageSource))
+        new WeakReference<MessageSource>(messageSource)
+    }
+
+    private void useTemporarily(ConstraintsEvaluator evaluator) {
+        useApplicationContext(evaluator)
+        2.times { ValidationSupport.getConstrainedPropertiesForClass(CountedCommand) }
+        assert EvaluationCounter.count == 1
+        Holders.clear()
+        contexts*.close()
+        contexts.clear()
+    }
+
+    private static WeakReference<Class> cacheConstraintsOfTemporaryClass() {
+        def loader = new GroovyClassLoader(ValidationSupportSpec.classLoader)
+        def type = loader.parseClass("""
+class TemporaryCommand {
+    String name
+    static constraints = {
+        org.grails.web.plugins.support.EvaluationCounter.count++
+        name maxSize: 5
+    }
+}
+""")
+        2.times { ValidationSupport.getConstrainedPropertiesForClass(type) }
+        new WeakReference<Class>(type)
+    }
+
+    /**
+     * The virtual machine clears all soft references before it fails an allocation, here of more than the whole heap.
+     */
+    private static void clearSoftReferences() {
+        try {
+            new long[(Runtime.runtime.maxMemory().intdiv(8) + 1) as int]
+        } catch (OutOfMemoryError ignored) {
+            // as intended
+        }
+    }
+
+    private static boolean isCollected(WeakReference<?> reference) {
+        for (int i = 0; i < 50 && reference.get() != null; i++) {
+            System.gc()
+            sleep(20)
+        }
+        reference.get() == null
     }
 
     private void useApplicationContext(ConstraintsEvaluator evaluator) {
@@ -468,6 +753,81 @@ class CountedThing {
 
     Map<String, Constrained> getConstraints() {
         ValidationSupport.getConstrainedPropertiesForClass(CountedCommand)
+    }
+}
+
+class ConfigurableCommand {
+
+    static Closure rules
+
+    String name
+    Date due
+
+    static constraints = {
+        EvaluationCounter.count++
+        def configured = (Closure) rules.clone()
+        configured.delegate = delegate
+        configured.resolveStrategy = Closure.DELEGATE_FIRST
+        configured.call()
+    }
+}
+
+class CaseInsensitiveList extends ArrayList<String> {
+
+    CaseInsensitiveList(Collection<String> values) {
+        super(values)
+    }
+
+    @Override
+    boolean contains(Object value) {
+        any { it.equalsIgnoreCase(value as String) }
+    }
+}
+
+/**
+ * Accepts a value only the first time it validates.
+ */
+class OnceConstraint extends AbstractConstraint {
+
+    private boolean used
+
+    OnceConstraint(Class<?> owner, String propertyName, Object parameter, MessageSource messageSource) {
+        super(owner, propertyName, parameter, messageSource)
+    }
+
+    @Override
+    protected Object validateParameter(Object parameter) {
+        parameter
+    }
+
+    @Override
+    protected void processValidate(Object target, Object value, Errors errors) {
+        if (used) {
+            errors.rejectValue(constraintPropertyName, 'used')
+        }
+        used = true
+    }
+
+    @Override
+    boolean supports(Class type) {
+        true
+    }
+
+    @Override
+    String getName() {
+        'once'
+    }
+}
+
+class LimitingEvaluator extends DefaultConstraintEvaluator {
+
+    int limit
+
+    @Override
+    Map evaluate(Class type, boolean defaultNullable) {
+        def constrainedProperties = super.evaluate(type, defaultNullable)
+        constrainedProperties.name.applyConstraint('maxSize', limit)
+        constrainedProperties
     }
 }
 
@@ -560,7 +920,9 @@ class CustomConstraint {
 
 class CustomConstraintThing {
 
+    Object constraint = new CustomConstraint()
     String name
+    String other
     Errors errors
 
     Errors getErrors() {
@@ -571,6 +933,6 @@ class CustomConstraintThing {
     }
 
     Map getConstraints() {
-        [name: new CustomConstraint()]
+        [name: constraint]
     }
 }

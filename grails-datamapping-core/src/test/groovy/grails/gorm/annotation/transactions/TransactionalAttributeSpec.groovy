@@ -21,6 +21,7 @@ package grails.gorm.annotation.transactions
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.DefaultTransactionDefinition
 import spock.lang.Specification
 
 import org.grails.datastore.gorm.GormRegistry
@@ -45,7 +46,7 @@ class TransactionalAttributeSpec extends Specification {
         GormRegistry.instance.reset()
     }
 
-    void 'the attribute of a method has the settings of its annotation and is the same on every call'() {
+    void 'the definition of a method has the settings of its annotation on every call'() {
         given:
         def service = newService('''
 import grails.gorm.transactions.Transactional
@@ -67,17 +68,139 @@ ConfiguredService
         then:
         results == ['configured', 'configured']
         definitions.size() == 2
-        definitions[0].is(definitions[1])
-        with(definitions[0]) {
-            name == 'ConfiguredService.configured'
-            propagationBehavior == TransactionDefinition.PROPAGATION_REQUIRES_NEW
-            isolationLevel == TransactionDefinition.ISOLATION_SERIALIZABLE
-            timeout == 42
-            !readOnly
-            !rollbackOn(new IllegalArgumentException())
-            rollbackOn(new IOException())
-            rollbackRules.size() == 2
+        !definitions[0].is(definitions[1])
+        definitions.every {
+            it.name == 'ConfiguredService.configured' &&
+                    it.propagationBehavior == TransactionDefinition.PROPAGATION_REQUIRES_NEW &&
+                    it.isolationLevel == TransactionDefinition.ISOLATION_SERIALIZABLE &&
+                    it.timeout == 42 &&
+                    !it.readOnly
         }
+    }
+
+    void 'the rollback rules of the annotation decide what happens for #thrownException.class.simpleName, on every call'() {
+        given:
+        def service = newService('''
+import grails.gorm.transactions.Transactional
+
+class RuledService {
+
+    @Transactional(noRollbackFor = [IllegalArgumentException], rollbackForClassName = 'java.io.IOException')
+    void fail(Throwable e) { throw e }
+}
+RuledService
+''')
+
+        when:
+        def caught = (1..2).collect {
+            try {
+                service.fail(thrownException)
+            } catch (Throwable e) {
+                return e
+            }
+        }
+
+        then:
+        caught.every { it.is(thrownException) }
+        commits * transactionManager.commit(status)
+        rollbacks * transactionManager.rollback(status)
+
+        where:
+        thrownException                || commits | rollbacks
+        new IllegalArgumentException() || 2       | 0
+        new IOException()              || 0       | 2
+    }
+
+    void 'a change that the transaction manager makes to a definition does not reach the next call'() {
+        given:
+        def timeouts = []
+        def service = newService('''
+import grails.gorm.transactions.Transactional
+
+class TimedService {
+    @Transactional(timeout = 5)
+    void work() {}
+}
+TimedService
+''')
+
+        when:
+        2.times { service.work() }
+
+        then:
+        2 * transactionManager.getTransaction(_) >> { DefaultTransactionDefinition definition ->
+            timeouts << definition.timeout
+            definition.timeout = 42
+            status
+        }
+        timeouts == [5, 5]
+    }
+
+    void 'an annotation with invalid settings fails the calls of its own method only'() {
+        given:
+        def service = newService('''
+import grails.gorm.transactions.Transactional
+
+class PartlyInvalidService {
+    @Transactional
+    String healthy() { 'healthy' }
+
+    @Transactional(rollbackForClassName = '')
+    String invalid() { 'never' }
+}
+PartlyInvalidService
+''')
+
+        when:
+        service.invalid()
+
+        then:
+        thrown(IllegalArgumentException)
+
+        when: 'it is called again'
+        service.invalid()
+
+        then: 'it fails in the same way'
+        thrown(IllegalArgumentException)
+
+        and:
+        service.healthy() == 'healthy'
+        definitions*.name == ['PartlyInvalidService.healthy']
+    }
+
+    void 'a class can have members with the names that the transform would give to those it adds'() {
+        given:
+        def service = newService('''
+import grails.gorm.transactions.Transactional
+
+class TakenNamesParent {
+    String $createTransactionAttribute$2() { 'inherited' }
+}
+class TakenNamesService extends TakenNamesParent {
+
+    static String $transactionAttribute$3 = 'field'
+
+    static String $createTransactionAttribute$0() { 'method' }
+
+    String $createTransactionAttribute$1(String value = 'default') { value }
+
+    @Transactional(timeout = 5)
+    String first() { 'first' }
+
+    @Transactional(timeout = 6)
+    String second() { 'second' }
+}
+TakenNamesService
+''')
+
+        expect:
+        service.first() == 'first'
+        service.second() == 'second'
+        definitions*.timeout == [5, 6]
+        service.$createTransactionAttribute$0() == 'method'
+        service.$createTransactionAttribute$1() == 'default'
+        service.$createTransactionAttribute$2() == 'inherited'
+        service.$transactionAttribute$3 == 'field'
     }
 
     void 'every method has an attribute of its own, overloads included'() {

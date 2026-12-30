@@ -33,6 +33,7 @@ import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.TransactionSystemException
 import org.springframework.transaction.interceptor.TransactionAttribute
 import org.springframework.transaction.support.CallbackPreferringPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionDefinition
 import org.springframework.transaction.support.TransactionCallback
 import org.springframework.util.Assert
 
@@ -129,7 +130,15 @@ class GrailsTransactionTemplate {
         try {
             Object result = transactionTemplate.execute(new TransactionCallback() {
                 Object doInTransaction(TransactionStatus status) {
-                    return invokeWithRollbackRules(status, transactionAttribute, action)
+                    // the attribute is read after the action has run, which may have replaced it
+                    try {
+                        return action.call(status)
+                    }
+                    catch (Throwable e) {
+                        return rollbackOrHold(getTransactionAttribute(), e)
+                    } finally {
+                        inheritRollbackOnly(getTransactionAttribute(), status)
+                    }
                 }
             })
             return (T) unwrapResult(result)
@@ -142,8 +151,8 @@ class GrailsTransactionTemplate {
     /**
      * Runs the action in a transaction as {@link #execute(Closure)} does, without creating a template. The methods
      * that {@code @Transactional} and {@code @ReadOnly} annotate call this with one attribute shared by every call,
-     * so the attribute must not be modified once it has been passed here. It is the attribute itself that the
-     * transaction manager receives as the transaction definition.
+     * so the attribute must not be modified once it has been passed here. The transaction manager receives a copy of
+     * its transaction definition, made for this call, so that a change the manager makes does not reach other calls.
      *
      * @param transactionManager The transaction manager
      * @param transactionAttribute The transaction attribute
@@ -198,9 +207,12 @@ class GrailsTransactionTemplate {
                                           Closure<?> action,
                                           boolean alwaysRollback) throws TransactionException {
         Assert.state(transactionManager != null, 'No PlatformTransactionManager set')
+        // The attribute is shared by every call, so the manager, which may change what it is given, gets a copy. The
+        // rollback rules are not part of it: as with Spring's TransactionTemplate, only this class applies them.
+        TransactionDefinition definition = new DefaultTransactionDefinition(transactionAttribute)
         try {
             if (transactionManager instanceof CallbackPreferringPlatformTransactionManager) {
-                Object result = ((CallbackPreferringPlatformTransactionManager) transactionManager).execute(transactionAttribute, new TransactionCallback<Object>() {
+                Object result = ((CallbackPreferringPlatformTransactionManager) transactionManager).execute(definition, new TransactionCallback<Object>() {
                     Object doInTransaction(TransactionStatus status) {
                         return alwaysRollback ? invokeAndRollback(status, action) : invokeWithRollbackRules(status, transactionAttribute, action)
                     }
@@ -208,7 +220,7 @@ class GrailsTransactionTemplate {
                 return unwrapResult(result)
             }
 
-            TransactionStatus status = transactionManager.getTransaction(transactionAttribute)
+            TransactionStatus status = transactionManager.getTransaction(definition)
             Object result
             try {
                 result = alwaysRollback ? invokeAndRollback(status, action) : invokeWithRollbackRules(status, transactionAttribute, action)
@@ -241,28 +253,35 @@ class GrailsTransactionTemplate {
         }
     }
 
-    private static Object invokeWithRollbackRules(TransactionStatus status, TransactionAttribute transactionAttribute, Closure<?> action) {
+    private static Object invokeWithRollbackRules(TransactionStatus status, CustomizableRollbackTransactionAttribute transactionAttribute, Closure<?> action) {
         try {
             return action.call(status)
         }
         catch (Throwable e) {
-            if (transactionAttribute.rollbackOn(e)) {
-                if (e instanceof RuntimeException) {
-                    throw e
-                } else {
-                    throw new ThrowableHolderException(e)
-                }
-            } else {
-                return new ThrowableHolder(e)
-            }
+            return rollbackOrHold(transactionAttribute, e)
         } finally {
-            boolean inheritRollbackOnly = true
-            if (transactionAttribute instanceof CustomizableRollbackTransactionAttribute) {
-                inheritRollbackOnly = ((CustomizableRollbackTransactionAttribute) transactionAttribute).isInheritRollbackOnly()
+            inheritRollbackOnly(transactionAttribute, status)
+        }
+    }
+
+    /**
+     * Throws what the action threw when the attribute says to roll back for it, and otherwise returns it in a holder,
+     * so that it is thrown after the commit.
+     */
+    private static ThrowableHolder rollbackOrHold(CustomizableRollbackTransactionAttribute transactionAttribute, Throwable e) {
+        if (transactionAttribute.rollbackOn(e)) {
+            if (e instanceof RuntimeException) {
+                throw e
             }
-            if (inheritRollbackOnly && status.isRollbackOnly()) {
-                status.setRollbackOnly()
-            }
+            throw new ThrowableHolderException(e)
+        }
+        return new ThrowableHolder(e)
+    }
+
+    private static void inheritRollbackOnly(CustomizableRollbackTransactionAttribute transactionAttribute, TransactionStatus status) {
+        boolean inherit = transactionAttribute == null || transactionAttribute.isInheritRollbackOnly()
+        if (inherit && status.isRollbackOnly()) {
+            status.setRollbackOnly()
         }
     }
 

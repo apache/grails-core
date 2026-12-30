@@ -18,6 +18,7 @@
  */
 package org.grails.web.plugins.support
 
+import java.lang.ref.WeakReference
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -31,12 +32,12 @@ import java.time.Year
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentMap
 import java.util.regex.Pattern
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+
+import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.NoSuchBeanDefinitionException
@@ -52,11 +53,26 @@ import grails.util.Holders
 import grails.validation.Constrained
 import grails.validation.ConstrainedDelegate
 import grails.validation.ValidationErrors
+import org.grails.core.lifecycle.ShutdownOperations
 import org.grails.datastore.gorm.support.BeforeValidateHelper
+import org.grails.datastore.gorm.validation.constraints.BlankConstraint
+import org.grails.datastore.gorm.validation.constraints.CreditCardConstraint
+import org.grails.datastore.gorm.validation.constraints.EmailConstraint
 import org.grails.datastore.gorm.validation.constraints.InListConstraint
+import org.grails.datastore.gorm.validation.constraints.MatchesConstraint
+import org.grails.datastore.gorm.validation.constraints.MaxConstraint
+import org.grails.datastore.gorm.validation.constraints.MaxSizeConstraint
+import org.grails.datastore.gorm.validation.constraints.MinConstraint
+import org.grails.datastore.gorm.validation.constraints.MinSizeConstraint
+import org.grails.datastore.gorm.validation.constraints.NotEqualConstraint
+import org.grails.datastore.gorm.validation.constraints.NullableConstraint
+import org.grails.datastore.gorm.validation.constraints.RangeConstraint
+import org.grails.datastore.gorm.validation.constraints.ScaleConstraint
+import org.grails.datastore.gorm.validation.constraints.SizeConstraint
 import org.grails.datastore.gorm.validation.constraints.UrlConstraint
 import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
+import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 
 @CompileStatic
 class ValidationSupport {
@@ -70,14 +86,46 @@ class ValidationSupport {
             Year, YearMonth, MonthDay, Duration, Period)
 
     /**
-     * The constraints evaluated by the most recently used {@link ConstraintsEvaluator} bean.
-     * <p>
-     * One entry on purpose: an application has one evaluator, while a map keyed by evaluator would retain the
-     * application context of every evaluator ever seen. A different evaluator, as after the context is replaced,
-     * replaces the entry. Volatile so that a thread seeing an entry sees it fully constructed; a race merely
-     * evaluates some constraints twice.
+     * The constraints that keep no state between validations, so that callers can share an instance. A
+     * {@code ValidatorConstraint} is not one of them, as it sets the delegate of its closure on each validation.
      */
-    private static volatile EvaluatedConstraints evaluatedConstraints
+    private static final Set<Class> STATELESS_CONSTRAINTS = Set.of(
+            BlankConstraint, CreditCardConstraint, EmailConstraint, InListConstraint, MatchesConstraint, MaxConstraint,
+            MaxSizeConstraint, MinConstraint, MinSizeConstraint, NotEqualConstraint, NullableConstraint, RangeConstraint,
+            ScaleConstraint, SizeConstraint, UrlConstraint)
+
+    /** The lists that contain what equals one of their elements, as the {@code ArrayList} they are copied to does */
+    private static final Set<Class> COPYABLE_LISTS = [
+            ArrayList, LinkedList, Arrays.asList(1).getClass(), Collections.emptyList().getClass(),
+            Collections.singletonList(1).getClass(), List.of().getClass(), List.of(1).getClass(), List.of(1, 2, 3).getClass()
+    ] as Set<Class>
+
+    /** The maps that a copy into a {@code LinkedHashMap} behaves like; the empty map is the default of a property */
+    private static final Set<Class> COPYABLE_MAPS = [
+            HashMap, LinkedHashMap, Collections.emptyMap().getClass()
+    ] as Set<Class>
+
+    /**
+     * The evaluated constraints, held by the class they belong to, so that the class can be unloaded.
+     */
+    private static final ClassValue<CachedConstraints> CACHED_CONSTRAINTS = new ClassValue<CachedConstraints>() {
+        @Override
+        protected CachedConstraints computeValue(Class<?> type) {
+            return new CachedConstraints()
+        }
+    }
+
+    /** What {@link #clearConstraintsCache()} has to empty. Weak, as the classes hold their constraints. */
+    private static final Set<CachedConstraints> FILLED = Collections.newSetFromMap(new WeakHashMap<CachedConstraints, Boolean>())
+
+    /** Incremented when the cache is cleared, so that constraints evaluated before that are not cached after it */
+    private static volatile int generation
+
+    static {
+        ShutdownOperations.addOperation({
+            clearConstraintsCache()
+        } as Runnable, true)
+    }
 
     static boolean validateInstance(Object object, List fieldsToValidate = null) {
         beforeValidateHelper.invokeBeforeValidate(object, fieldsToValidate)
@@ -115,8 +163,9 @@ class ValidationSupport {
     }
 
     /**
-     * The constraints of a class. Those evaluated by the application's {@link ConstraintsEvaluator} bean are
-     * evaluated once for each class and evaluator when reloading is disabled and all values can be safely shared.
+     * The constraints of a class. They are evaluated once for each class when reloading is disabled, the application's
+     * {@link ConstraintsEvaluator} bean is a plain {@link DefaultConstraintEvaluator} and all constraints and their
+     * values can be safely shared, and on every call otherwise.
      *
      * @return a new map, which the caller may change, as well as the constrained properties in it, without affecting
      * other callers
@@ -125,36 +174,64 @@ class ValidationSupport {
         ConstraintsEvaluator evaluator = findConstraintsEvaluator()
         if (evaluator == null) {
             // there is no evaluator to cache for, only one made for this call
-            evaluatedConstraints = null
+            clearConstraintsCache()
             return delegateTo(new DefaultConstraintEvaluator().evaluate(clazz, defaultNullable))
         }
-
-        EvaluatedConstraints evaluated = evaluatedConstraints
-        if (evaluated == null || !evaluated.evaluator.is(evaluator)) {
-            evaluated = new EvaluatedConstraints(evaluator, !Environment.current.isReloadEnabled())
-            evaluatedConstraints = evaluated
+        if (Environment.current.isReloadEnabled()) {
+            clearConstraintsCache()
+            return delegateTo(evaluator.evaluate(clazz, defaultNullable))
         }
-        if (!evaluated.cacheable) {
+        if (!isStandard(evaluator)) {
             return delegateTo(evaluator.evaluate(clazz, defaultNullable))
         }
 
-        ConcurrentMap<Class<?>, Map<String, DefaultConstrainedProperty>> constraintsByClass =
-                defaultNullable ? evaluated.defaultNullable : evaluated.defaultRequired
-        Map<String, DefaultConstrainedProperty> cached = constraintsByClass.get(clazz)
+        CachedConstraints cachedConstraints = CACHED_CONSTRAINTS.get(clazz)
+        Map<String, DefaultConstrainedProperty> cached = cachedConstraints.find(evaluator, defaultNullable)
         if (cached == null) {
-            // not computeIfAbsent, as a constraints block may ask for the constraints of another class
+            int startedIn = generation
             Map<String, ConstrainedProperty> constrainedProperties = evaluator.evaluate(clazz, defaultNullable)
             cached = asCopyable(constrainedProperties)
             if (cached == null) {
                 return delegateTo(constrainedProperties)
             }
-            constraintsByClass.putIfAbsent(clazz, cached)
+            cache(cachedConstraints, new EvaluatedConstraints(evaluator, cached), defaultNullable, startedIn)
         }
         Map<String, Constrained> constraints = new LinkedHashMap<>()
         for (Map.Entry<String, DefaultConstrainedProperty> entry in cached.entrySet()) {
             constraints.put(entry.key, ConstrainedDelegate.copyOnWrite(entry.value))
         }
         return constraints
+    }
+
+    /**
+     * Forgets the constraints evaluated so far, so that they are evaluated again when next asked for. Shutting the
+     * application down does so too.
+     *
+     * @since 10.0
+     */
+    static synchronized void clearConstraintsCache() {
+        generation++
+        for (CachedConstraints cachedConstraints in FILLED) {
+            cachedConstraints.clear()
+        }
+        FILLED.clear()
+    }
+
+    private static synchronized void cache(CachedConstraints cachedConstraints, EvaluatedConstraints evaluated,
+                                           boolean defaultNullable, int startedIn) {
+        if (startedIn == generation) {
+            cachedConstraints.put(evaluated, defaultNullable)
+            FILLED.add(cachedConstraints)
+        }
+    }
+
+    /**
+     * Whether the evaluator is known to evaluate a class to the same constraints each time. The exact classes, as a
+     * subclass can evaluate them in any way.
+     */
+    private static boolean isStandard(ConstraintsEvaluator evaluator) {
+        evaluator.getClass() == DefaultConstraintEvaluator &&
+                ((DefaultConstraintEvaluator) evaluator).getConstraintRegistry()?.getClass() == DefaultConstraintRegistry
     }
 
     private static ConstraintsEvaluator findConstraintsEvaluator() {
@@ -191,12 +268,15 @@ class ValidationSupport {
     private static boolean isSafelyCacheable(DefaultConstrainedProperty property) {
         // copy() duplicates the maps and the inList container, but their contents and other parameters are shared.
         for (Constraint constraint in property.appliedConstraints) {
+            if (!STATELESS_CONSTRAINTS.contains(constraint.getClass())) {
+                return false
+            }
             // UrlConstraint normalizes its parameter to its own immutable URL validator.
             if (constraint.getClass() == UrlConstraint) {
                 continue
             }
             Object parameter = constraint.parameter
-            if (constraint.getClass() == InListConstraint && !(parameter instanceof Range)) {
+            if (constraint.getClass() == InListConstraint && COPYABLE_LISTS.contains(parameter.getClass())) {
                 if (!((List) parameter).every { isImmutableValue(it) }) {
                     return false
                 }
@@ -205,7 +285,9 @@ class ValidationSupport {
                 return false
             }
         }
-        return hasImmutableEntries(property.metaConstraints) && hasImmutableEntries(property.attributes)
+        return hasImmutableEntries(property.metaConstraints) &&
+                (property.attributes == null || COPYABLE_MAPS.contains(property.attributes.getClass())) &&
+                hasImmutableEntries(property.attributes)
     }
 
     private static boolean hasImmutableEntries(Map<?, ?> entries) {
@@ -216,7 +298,7 @@ class ValidationSupport {
         if (value == null || value instanceof Enum || value instanceof ZoneId || IMMUTABLE_TYPES.contains(value.getClass())) {
             return true
         }
-        if (value.getClass() == ObjectRange || value.getClass() == NumberRange) {
+        if (value.getClass() == ObjectRange || value.getClass() == NumberRange || value.getClass() == EmptyRange) {
             Range range = (Range) value
             return isImmutableValue(range.from) && isImmutableValue(range.to) &&
                     (!(value instanceof NumberRange) || isImmutableValue(((NumberRange) value).stepSize))
@@ -233,17 +315,30 @@ class ValidationSupport {
     }
 
     private static String getPropertyName(Object constraint) {
-        constraint instanceof ConstrainedProperty ?
-                ((ConstrainedProperty) constraint).propertyName :
+        isStaticallyCallable(constraint) ?
+                ((ConstrainedProperty) constraint).getPropertyName() :
                 getPropertyNameDynamically(constraint)
     }
 
     private static void validateProperty(Object constraint, Object target, Object value, Errors errors) {
-        if (constraint instanceof ConstrainedProperty) {
+        if (isStaticallyCallable(constraint)) {
             ((ConstrainedProperty) constraint).validate(target, value, errors)
         } else {
             validatePropertyDynamically(constraint, target, value, errors)
         }
+    }
+
+    /**
+     * Whether a static call does what a dynamic one does, which it does not when methods were added to the meta class.
+     */
+    private static boolean isStaticallyCallable(Object constraint) {
+        if (!(constraint instanceof ConstrainedProperty)) {
+            return false
+        }
+        // not constraint.metaClass, for which Groovy creates a wrapper that hides whether there are changes
+        MetaClass metaClass = InvokerHelper.getMetaClass(constraint)
+        return metaClass.getClass() == MetaClassImpl ||
+                metaClass.getClass() == ExpandoMetaClass && !((ExpandoMetaClass) metaClass).isModified()
     }
 
     @CompileDynamic
@@ -276,16 +371,45 @@ class ValidationSupport {
         object.getProperty(propertyName)
     }
 
+    /**
+     * The constraints of one class, for each default of nullable.
+     */
+    private static final class CachedConstraints {
+
+        private volatile EvaluatedConstraints defaultRequired
+        private volatile EvaluatedConstraints defaultNullable
+
+        Map<String, DefaultConstrainedProperty> find(ConstraintsEvaluator evaluator, boolean nullable) {
+            EvaluatedConstraints evaluated = nullable ? defaultNullable : defaultRequired
+            return evaluated != null && evaluated.evaluator.refersTo(evaluator) ? evaluated.constrainedProperties : null
+        }
+
+        void put(EvaluatedConstraints evaluated, boolean nullable) {
+            if (nullable) {
+                defaultNullable = evaluated
+            } else {
+                defaultRequired = evaluated
+            }
+        }
+
+        void clear() {
+            defaultNullable = null
+            defaultRequired = null
+        }
+    }
+
+    /**
+     * The constraints that an evaluator evaluated. Immutable, so that a thread that sees them sees all of them. The
+     * evaluator is only compared with, and held weakly, as it can belong to an application that has been shut down.
+     */
     private static final class EvaluatedConstraints {
 
-        final ConstraintsEvaluator evaluator
-        final boolean cacheable
-        final ConcurrentMap<Class<?>, Map<String, DefaultConstrainedProperty>> defaultRequired = new ConcurrentHashMap<>()
-        final ConcurrentMap<Class<?>, Map<String, DefaultConstrainedProperty>> defaultNullable = new ConcurrentHashMap<>()
+        final WeakReference<ConstraintsEvaluator> evaluator
+        final Map<String, DefaultConstrainedProperty> constrainedProperties
 
-        EvaluatedConstraints(ConstraintsEvaluator evaluator, boolean cacheable) {
-            this.evaluator = evaluator
-            this.cacheable = cacheable
+        EvaluatedConstraints(ConstraintsEvaluator evaluator, Map<String, DefaultConstrainedProperty> constrainedProperties) {
+            this.evaluator = new WeakReference<>(evaluator)
+            this.constrainedProperties = constrainedProperties
         }
     }
 }

@@ -134,6 +134,10 @@ class ConstrainedDelegate implements Constrained, ConstrainedProperty {
 
     @Override
     List getInList() {
+        if (!shared) {
+            return property.getInList()
+        }
+        // without an inList there is nothing the caller could change, so the property can stay shared
         return property.getInList() == null ? null : ownProperty().getInList()
     }
 
