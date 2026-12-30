@@ -187,6 +187,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
         } finally {
             currentClassNode = null;
             detachedCriteriaVariables.clear();
+            staticDetachedCriteriaVariables.clear();
             rewrittenClosures.clear();
         }
     }
@@ -241,6 +242,10 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                                 ClassNode type = ve.getType();
                                 if (type.equals(DETACHED_CRITERIA_CLASS_NODE)) {
                                     // don't turn into build method if the target is a DetachedCriteria instance
+                                    if (node.isDynamicTyped()) {
+                                        // typed, so that a where on this field is called on the query it holds
+                                        node.setType(getParameterizedDetachedCriteriaClassNode(queriedClassNode));
+                                    }
                                     staticDetachedCriteriaVariables.put(node.getName(), queriedClassNode);
                                     return;
                                 }
