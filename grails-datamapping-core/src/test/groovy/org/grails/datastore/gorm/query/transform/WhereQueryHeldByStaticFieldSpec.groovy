@@ -36,6 +36,10 @@ class WhereQueryHeldByStaticFieldSpec extends Specification {
         unit.compile(Phases.CLASS_GENERATION)
     }
 
+    private static final String RAW_CRITERIA = 'grails.gorm.DetachedCriteria'
+
+    private static final String ITEM_CRITERIA = 'grails.gorm.DetachedCriteria<ChainedItem>'
+
     private static final Map<String, Closure<String>> WHERE_QUERY_HOLDERS = [
         'a static field'                 : { String q -> "static final DetachedCriteria field = ${q}" },
         'a static field with a modifier' : { String q -> "private static DetachedCriteria field = ${q}" },
@@ -117,7 +121,7 @@ class HolderBook {
     }
 
     @Unroll
-    void "a where on a static field that holds a query takes the class of that query, with #kind"() {
+    void "a where on a static field that holds a query takes the class of that query, with #kind and #annotation"() {
         given: 'a property that only the queried class has'
         String source = """
 import grails.gorm.annotation.Entity
@@ -129,7 +133,7 @@ class ChainedItem {
     Integer age
 }
 
-@ApplyDetachedCriteriaTransform
+${annotation == 'the annotation' ? '@ApplyDetachedCriteriaTransform' : ''}
 @Entity
 class ChainedBook {
     String title
@@ -142,14 +146,20 @@ class ChainedBook {
         when:
         GroovyClassLoader loader = new GroovyClassLoader()
         loader.parseClass(source)
+        Class<?> type = loader.loadClass('ChainedBook')
 
-        then:
-        noExceptionThrown()
+        then: 'no field is declared as a criteria of the holding class'
+        ['recent', 'older', 'oldest'].collect { type.getDeclaredField(it).genericType.typeName } == declaredTypes
 
         where:
-        kind                | declaration
-        'a typed field'     | 'static final DetachedCriteria'
-        'a static property' | 'static'
+        [declared, annotation] << [[
+                ['a typed field', 'static final DetachedCriteria', [ITEM_CRITERIA, RAW_CRITERIA, RAW_CRITERIA]],
+                ['a static property', 'static', [ITEM_CRITERIA] * 3],
+                ['a static final property', 'static final', [ITEM_CRITERIA] * 3],
+        ], ['the annotation', 'the global transform alone']].combinations()
+        kind = declared[0]
+        declaration = declared[1]
+        declaredTypes = declared[2]
     }
 
     void "a #method of a class that is not a domain class, held by a static #kind of a domain class, is left as written"() {
