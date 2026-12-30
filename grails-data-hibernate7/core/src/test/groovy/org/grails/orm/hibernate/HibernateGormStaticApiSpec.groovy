@@ -28,6 +28,9 @@ import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.query.event.AbstractQueryEvent
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
+import org.grails.orm.hibernate.query.HibernateQuery
+import org.grails.orm.hibernate.query.MutationHqlQuery
+import org.grails.orm.hibernate.query.SelectHqlQuery
 import org.hibernate.Hibernate
 import org.hibernate.jpa.AvailableHints
 import org.springframework.context.ApplicationEvent
@@ -685,6 +688,7 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         then:
         events*.class == [PreQueryEvent, PostQueryEvent]
         events[0].query.is(events[1].query)
+        queryType.isInstance(events[0].query)
         events[0].query.entity.javaClass == HibernateGormStaticApiEntity
         ((PostQueryEvent) events[1]).results == results
 
@@ -692,11 +696,11 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         listening = false
 
         where:
-        description     | results   | call
-        'executeQuery'  | ['test1'] | { HibernateGormStaticApiEntity.executeQuery('select h.name from HibernateGormStaticApiEntity h') }
-        'count'         | [1L]      | { HibernateGormStaticApiEntity.count() }
-        'list'          | []        | { HibernateGormStaticApiEntity.list(offset: 1) }
-        'executeUpdate' | [1]       | { HibernateGormStaticApiEntity.executeUpdate("update HibernateGormStaticApiEntity set name = 'test2'") }
+        description     | queryType        | results   | call
+        'executeQuery'  | SelectHqlQuery   | ['test1'] | { HibernateGormStaticApiEntity.executeQuery('select h.name from HibernateGormStaticApiEntity h') }
+        'count'         | SelectHqlQuery   | [1L]      | { HibernateGormStaticApiEntity.count() }
+        'list'          | SelectHqlQuery   | []        | { HibernateGormStaticApiEntity.list(offset: 1) }
+        'executeUpdate' | MutationHqlQuery | [1]       | { HibernateGormStaticApiEntity.executeUpdate("update HibernateGormStaticApiEntity set name = 'test2'") }
     }
 
     void "Test read(id) publishes one PreQueryEvent and one PostQueryEvent with the same query"() {
@@ -717,6 +721,7 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         loaded.is(saved)
         events*.class == [PreQueryEvent, PostQueryEvent]
         events[0].query.is(events[1].query)
+        events[0].query instanceof HibernateQuery
         events[0].query.entity.javaClass == HibernateGormStaticApiEntity
         ((PostQueryEvent) events[1]).results == [saved]
 
@@ -745,6 +750,45 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         Book.executeQuery(hql)*.title == ['Emma']
         Book.executeQuery(hql, [:], [offset: 1])*.title == ['Persuasion']
         Book.executeQuery(hql, [:], [max: 2])*.title == ['Emma', 'Persuasion']
+
+        cleanup:
+        listening = false
+    }
+
+    void "list reports the pagination it applies when a listener sets max and offset"() {
+        given:
+        (1..6).each { new Book(title: "Book $it", author: 'Author').save(failOnError: true) }
+        manager.session.flush()
+        boolean listening = true
+        PostQueryEvent completed
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                if (event instanceof PreQueryEvent) {
+                    event.query.max(1)
+                    event.query.offset(3)
+                }
+                else if (event instanceof PostQueryEvent) {
+                    completed = event
+                }
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when:
+        def page = Book.list(max: 5, offset: 0)
+
+        then:
+        page.size() == 5
+        page.max == 5
+        page.offset == 0
+
+        when: 'without explicit max, list returns a plain list and the event carries the pagination'
+        def limited = Book.list()
+
+        then:
+        limited.size() == 1
+        completed.query.max == 1
+        completed.query.offset == 3
+        Book.list(sort: 'title')*.title == ['Book 4']
 
         cleanup:
         listening = false

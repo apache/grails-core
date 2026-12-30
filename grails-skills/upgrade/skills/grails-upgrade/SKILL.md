@@ -105,6 +105,8 @@ The `grails-upgrade` skill of the last Grails 9 release describes what each sett
 ## Hibernate 7 Query Event Listeners
 
 - Review `PreQueryEvent` and `PostQueryEvent` listeners for HQL operations such as `executeQuery`, `count`, `list` and `executeUpdate`. Both events now carry the query that runs. In Grails 9, each event carried a separate query.
+- Use the common `Query` API or check `event.query instanceof HibernateQuery` before casting. For HQL operations, `event.query` is now a `SelectHqlQuery` (`list`, `count`, `executeQuery`) or a `MutationHqlQuery` (`executeUpdate`). Both extend `org.grails.datastore.mapping.query.Query` directly. `read(id)` still publishes a `HibernateQuery`.
+- In subclasses of `HibernateGormStaticApi`, update protected overrides and calls to `super` from `firePreQueryEvent()` to `firePreQueryEvent(GormQuery)` and from `firePostQueryEvent(Object)` to `firePostQueryEvent(GormQuery, Object)`. `GormQuery` is an import alias for `org.grails.datastore.mapping.query.Query`.
 - Check pagination in existing `PreQueryEvent` listeners. With two matching books, `event.query.max(1)` now makes `Book.executeQuery('from Book b order by b.title')` return only the first book. Explicit `max` and `offset` arguments to `executeQuery` take precedence over the corresponding listener settings.
 - Remove pagination calls from listeners that only observe queries. For intentional limits, test the returned rows with and without explicit pagination.
 
