@@ -145,6 +145,87 @@ class TagLibraryNamespaceSpec extends Specification {
         new BaseCallerTagLib().taglibNamespace == 'base'
     }
 
+    void 'a getProperty that takes #parameter, added to the metaclass of one instance, supplies the namespace'() {
+        given:
+        BaseCallerTagLib tagLib = new BaseCallerTagLib()
+        ExpandoMetaClass metaClass = new ExpandoMetaClass(BaseCallerTagLib, false, true)
+        metaClass.getProperty = getProperty
+        metaClass.initialize()
+        tagLib.metaClass = metaClass
+
+        expect:
+        namespaceOf(tagLib) == 'redirected'
+        namespaceOf(new BaseCallerTagLib()) == 'base'
+
+        where:
+        parameter             | getProperty
+        'an untyped name'     | { name -> name == 'namespace' ? 'redirected' : null }
+        'an Object name'      | { Object name -> name == 'namespace' ? 'redirected' : null }
+        'a CharSequence name' | { CharSequence name -> name == 'namespace' ? 'redirected' : null }
+    }
+
+    void 'a getProperty added to the metaclass of #type.simpleName is inherited and supplies the namespace'() {
+        given:
+        type.metaClass.getProperty = { String name -> name == 'namespace' ? 'redirected' : null }
+        ChildCallerTagLib tagLib = new ChildCallerTagLib()
+        ExpandoMetaClass metaClass = new ExpandoMetaClass(ChildCallerTagLib, false, true)
+        metaClass.initialize()
+        tagLib.metaClass = metaClass
+
+        expect:
+        namespaceOf(tagLib) == 'redirected'
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(type)
+        GroovySystem.metaClassRegistry.removeMetaClass(ChildCallerTagLib)
+
+        where:
+        type << [ParentCallerTagLib, CallerMarker, Object]
+    }
+
+    void 'a mixed in getProperty supplies the namespace'() {
+        given:
+        MixedCallerTagLib.mixin(RedirectingMixin)
+
+        expect:
+        namespaceOf(new MixedCallerTagLib()) == 'redirected'
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(MixedCallerTagLib)
+        GroovySystem.metaClassRegistry.removeMetaClass(RedirectingMixin)
+    }
+
+    void 'an ExpandoMetaClass that does not add a getProperty leaves the namespace alone'() {
+        given:
+        BaseCallerTagLib tagLib = new BaseCallerTagLib()
+        ExpandoMetaClass metaClass = new ExpandoMetaClass(BaseCallerTagLib, false, true)
+        metaClass.unrelated = { -> 'unrelated' }
+        metaClass.initialize()
+        tagLib.metaClass = metaClass
+
+        expect:
+        namespaceOf(tagLib) == 'base'
+    }
+
+    void 'a category supplies the namespace while it is active'() {
+        given:
+        BaseCallerTagLib tagLib = new BaseCallerTagLib()
+
+        expect:
+        namespaceOf(tagLib) == 'base'
+        use(NamespaceCategory) { namespaceOf(tagLib) } == 'category'
+        namespaceOf(tagLib) == 'base'
+    }
+
+    void 'the entry of a tag library that is a map takes precedence over a private getter'() {
+        given:
+        MapTagLib tagLib = new MapTagLib()
+        tagLib.put('namespace', 'entry')
+
+        expect:
+        namespaceOf(tagLib) == 'entry'
+    }
+
     void 'a metaclass that implements property access itself supplies the namespace'() {
         given:
         BaseCallerTagLib tagLib = new BaseCallerTagLib()
@@ -259,6 +340,46 @@ class BaseCallerTagLib {
 
     String callWhereTag() {
         "${whereTag()}"
+    }
+}
+
+interface CallerMarker {
+}
+
+@TagLib
+class ParentCallerTagLib {
+
+    String namespace = 'base'
+}
+
+class ChildCallerTagLib extends ParentCallerTagLib implements CallerMarker {
+}
+
+@TagLib
+class MixedCallerTagLib {
+
+    String namespace = 'base'
+}
+
+class RedirectingMixin {
+
+    Object getProperty(String name) {
+        name == 'namespace' ? 'redirected' : null
+    }
+}
+
+class NamespaceCategory {
+
+    static String getNamespace(BaseCallerTagLib tagLib) {
+        'category'
+    }
+}
+
+@TagLib
+class MapTagLib extends HashMap<String, Object> {
+
+    private String getNamespace() {
+        'getter'
     }
 }
 
