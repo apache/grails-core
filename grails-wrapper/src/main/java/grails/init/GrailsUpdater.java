@@ -26,6 +26,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -281,7 +282,8 @@ public class GrailsUpdater {
                 transfer(part, inputStream, contentLength[0]);
             } catch (IOException e) {
                 // the repository could not be reached, answered with an error and not with the jar, or its
-                // download broke off before the end of the jar: the next repository is asked
+                // download broke off before the end of the jar: the next repository is asked. What the home
+                // refuses is not among these: transfer says it as a home that cannot be written to
                 throw new GrailsDownloadException("the download failed: " + describe(e));
             }
             try {
@@ -294,8 +296,9 @@ public class GrailsUpdater {
             if (part != null) {
                 deleteQuietly(part);
             }
-            // only a directory that is empty is removed: an installed jar, or the download of another wrapper, keeps it
-            if (!Files.isSymbolicLink(directory.toPath())) {
+            // only a directory that is empty is removed: an installed jar, or the download of another wrapper, keeps it.
+            // A link is not removed, and neither is a file in the place of the directory, which the wrapper did not make
+            if (Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 directory.delete();
             }
         }
@@ -368,8 +371,20 @@ public class GrailsUpdater {
         }
     }
 
+    /**
+     * Writes a download to its file. What the repository does wrong is an {@link IOException}, after which the
+     * next repository is asked. What the home refuses, when the file is opened, written to or closed, is not a
+     * fault of the repository, and the next one would meet it again: it ends the wrapper.
+     */
     private void transfer(Path downloadJarLocation, InputStream inputStream, long expectedSize) throws IOException {
-        try (OutputStream fos = Files.newOutputStream(downloadJarLocation)) {
+        File directory = downloadJarLocation.getParent().toFile();
+        OutputStream fos;
+        try {
+            fos = Files.newOutputStream(downloadJarLocation);
+        } catch (IOException e) {
+            throw unwritableHome(directory, e);
+        }
+        try {
             byte[] buffer = new byte[8192];
             int bytesRead;
             long totalBytesRead = 0;
@@ -383,7 +398,7 @@ public class GrailsUpdater {
                         fos.write(buffer, 0, bytesRead);
                     } catch (IOException e) {
                         // a full disk is not a fault of the repository, and the next one would fill it again
-                        throw unwritableHome(downloadJarLocation.getParent().toFile(), e);
+                        throw unwritableHome(directory, e);
                     }
                     totalBytesRead += bytesRead;
 
@@ -419,6 +434,19 @@ public class GrailsUpdater {
             if (expectedSize >= 0 && totalBytesRead != expectedSize) {
                 throw cutOff(totalBytesRead, expectedSize, null);
             }
+        } catch (IOException | RuntimeException e) {
+            try {
+                fos.close();
+            } catch (IOException ignored) {
+                // what ended the download is what is said
+            }
+            throw e;
+        }
+        try {
+            // a file system can refuse what was written only now, as one over a network does with a quota
+            fos.close();
+        } catch (IOException e) {
+            throw unwritableHome(directory, e);
         }
     }
 

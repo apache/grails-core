@@ -558,6 +558,57 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
         'no repository has the jar'                            | false
     }
 
+    @Unroll
+    def "a file in the place of the directory of a version is kept when #situation"() {
+        given: 'a file of the user where the wrapper keeps the command line of the version'
+        File named = repository('named')
+        if (published) {
+            publishRelease(named, '9.0.0', 'the command line')
+        }
+        new File(home, 'wrapper').mkdirs()
+        File inThePlace = installed('9.0.0').parentFile
+        inThePlace.text = 'what the user keeps there'
+
+        when:
+        Map result = attempt([named], [GrailsReleaseType.RELEASE], '9.0.0')
+
+        then: 'nothing is installed, and the reason is the one of the repository or of the home'
+        result.thrown.message.startsWith(message(inThePlace))
+
+        and: 'the file is as it was'
+        inThePlace.isFile()
+        inThePlace.text == 'what the user keeps there'
+        new File(home, 'wrapper').list() == ['9.0.0']
+
+        where:
+        situation                     | published | message
+        'a repository has the jar'    | true      | { File file -> "The Grails wrapper cannot write to [${file.canonicalPath}], where it keeps the command line it downloads (" }
+        'no repository has the jar'   | false     | { File file -> 'Could not find the Grails CLI in any repository:' }
+    }
+
+    @IgnoreIf({ os.windows })
+    def "a jar that the home has no room for ends the wrapper, which names the home, and the next repository is not asked"() {
+        given: 'two repositories that have the command line, the jar of the first larger than a file may become'
+        File first = repository('first')
+        File second = repository('second')
+        publishRelease(first, '9.0.0', 'of the first').bytes = CliJars.jar('of the first', new byte[2 * 1024 * 1024])
+        publishRelease(second, '9.0.0', 'of the second')
+
+        when: 'the wrapper is run with a limit on the size of the files it writes'
+        Map result = runWrapper([GRAILS_REPO_URL: "${first.path};${second.path}".toString(), PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'], 1024)
+
+        then: 'it ends with the home and the way to name another, and says nothing of a repository'
+        result.status == 1
+        result.err.contains("Unable to execute Grails Wrapper: The Grails wrapper cannot write to [${installed('9.0.0').canonicalFile.parentFile.path}], " +
+                'where it keeps the command line it downloads (')
+        result.err.contains('name another home for the wrapper with the environment variable GRAILS_WRAPPER_HOME.')
+        !result.err.contains('could not be taken from the repository')
+        result.out.empty
+
+        and: 'neither the jar of the second repository nor the file of the download is in the home'
+        new File(home, 'wrapper').list().length == 0
+    }
+
     def "a repository named by an address that is not HTTPS ends the wrapper with status 1, and nothing is asked of any repository"() {
         when:
         Map result = runWrapper([GRAILS_REPO_URL: 'http://repository.example.invalid/releases', PREFERRED_GRAILS_VERSION: '9.0.0'], ['help'])
@@ -986,14 +1037,20 @@ class GrailsUpdaterRepositoriesSpec extends Specification {
     /**
      * Runs the wrapper in a JVM of its own, as {@code grailsw} does, in a directory that is no project.
      *
+     * @param fileSizeLimit the most blocks a file that the wrapper writes may have, or null for no limit
      * @return status, and what was written to out and err
      */
-    private Map runWrapper(Map<String, String> environment, List<String> arguments = []) {
+    private Map runWrapper(Map<String, String> environment, List<String> arguments = [], Integer fileSizeLimit = null) {
         File workingDirectory = new File(dir, 'working')
         workingDirectory.mkdirs()
         File out = new File(dir, 'out.txt')
         File err = new File(dir, 'err.txt')
-        List<String> command = [new File(System.getProperty('java.home'), 'bin/java').path]
+        List<String> command = []
+        if (fileSizeLimit != null) {
+            // the limit of the shell on the size of a file, in blocks of 512 or 1024 bytes: a write past it fails as one to a full disk does
+            command.addAll(['sh', '-c', "ulimit -f ${fileSizeLimit} && exec \"\$@\"".toString(), 'sh'])
+        }
+        command.add(new File(System.getProperty('java.home'), 'bin/java').path)
         command.addAll(StartedJvmCoverage.jvmArguments())
         command.addAll(proxy.systemProperties.collect { String name, String value -> "-D${name}=${value}".toString() })
         command.add("-Duser.home=${new File(dir, 'user').path}".toString())
