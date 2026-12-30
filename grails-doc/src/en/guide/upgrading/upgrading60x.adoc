@@ -1666,6 +1666,10 @@ With a `version` and `id generator: 'assigned'`, an instance that the session ho
 * An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
 * When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
 
+==== HTML encoding for link IDs
+
+The `elementId` attribute of `g:link` now uses the same HTML encoding as other attributes. Pass plain characters, for example `a&b`, so that the generated markup contains `+id="a&amp;b"+` and the browser sees `a&b`. A value passed directly from `encodeAsHTML()` keeps its encoding, and `raw()` still bypasses encoding. A literal character reference or a string built by joining pre-encoded fragments can be encoded again. Build the complete ID from plain values and let the tag encode it. No compatibility switch is provided because all attributes use the same encoding rule.
+
 ==== In-memory datastore: a block on an association that is mapped under another key
 
 With the in-memory datastore of GORM, the one that unit tests use, an association block in a criteria query, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored the association under another key, as in `static mapping = { holder key: 'stored_holder' }` (issue https://github.com/apache/grails-core/issues/17112[#17112]). As of Grails 7.0.19 it reads the association under the key of its mapping, as any other property is read.

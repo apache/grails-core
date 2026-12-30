@@ -56,6 +56,7 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
 
         where:
         tag                    | attribute               | template                                                                                    || expected
+        'g:link'               | 'elementId'             | '<g:link url="/books" elementId="${value}">Books</g:link>'                                || ' id="' + ENCODED + '"'
         'g:form'               | 'url'                   | '<g:form url="/books?q=${value}"></g:form>'                                                 || '<form action="/books?q=' + ENCODED + '" '
         'g:form'               | 'uri'                   | '<g:form uri="/books?q=${value}"></g:form>'                                                 || '<form action="/books?q=' + ENCODED + '" '
         'g:form'               | 'base'                  | '<g:form base="https://example.org/${value}" controller="book" action="list"></g:form>'     || '<form action="https://example.org/' + ENCODED + '/book/list" '
@@ -93,6 +94,7 @@ class TagAttributeEncodingSpec extends Specification implements TagLibUnitTest<F
 
         where:
         tag                    | template                                                                                || expected
+        'g:link'               | '<g:link url="/books" elementId="${value.encodeAsHTML()}">Books</g:link>'               || ' id="' + ENCODED + '"'
         'g:checkBox'           | '<g:checkBox name="${value.encodeAsHTML()}" value="${value.encodeAsHTML()}"/>'           || '<input type="hidden" name="_' + ENCODED + '" /><input type="checkbox" name="' + ENCODED + '" checked="checked" value="' + ENCODED + '" '
         'g:actionSubmit'       | '<g:actionSubmit value="${value.encodeAsHTML()}"/>'                                     || '<input type="submit" name="_action_' + ENCODED + '" value="' + ENCODED + '" '
         'g:actionSubmitImage'  | '<g:actionSubmitImage value="${value.encodeAsHTML()}" src="${value.encodeAsHTML()}"/>'  || '<input type="image" name="_action_' + ENCODED + '" value="' + ENCODED + '" src="' + ENCODED + '" '

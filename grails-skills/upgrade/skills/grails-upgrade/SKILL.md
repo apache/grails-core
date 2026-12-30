@@ -1069,6 +1069,10 @@ A formula property of a joined or union subclass was mapped to a column of its t
   - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
   - When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
 
+## HTML encoding for link IDs
+
+Review `g:link` calls with `elementId`. Replace literal character references and concatenated, pre-encoded fragments with plain characters. Direct `encodeAsHTML()` results retain their encoding, and `raw()` still bypasses it. Test the resulting DOM ID, especially for ampersands and quotes.
+
 ## In-memory datastore: a block on an association that is mapped under another key
 
 An association block in a criteria query on the in-memory datastore, such as `Owner.createCriteria().list { holder { eq('name', 'h1') } }`, read the association under its property name, so it found no owner when the mapping stored it under another key, as in `static mapping = { holder key: 'stored_holder' }`. As of 7.0.19 it reads it under the key of its mapping, and returns the owners the block matches.

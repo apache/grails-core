@@ -341,6 +341,39 @@ class ApplicationTagLibTests extends Specification implements TagLibUnitTest<App
         assertOutputEquals('<a href="/foo/list" id="myId">bar</a>', template)
     }
 
+    void testLinkHtmlEncodesElementIdAndHref() {
+        given:
+        unRegisterRequestDataValueProcessor()
+        def template = '<g:link elementId="${linkId}" url="${linkUrl}">book</g:link>'
+
+        when:
+        def result = applyTemplate(template, [linkId: elementId, linkUrl: 'https://example.org/books?first=1&second="two"'])
+
+        then:
+        result == '<a href="https://example.org/books?first=1&amp;second=&quot;two&quot;" id="' + encodedId + '">book</a>'
+
+        where:
+        elementId                 | encodedId
+        'book-link'               | 'book-link'
+        'x" onmouseover="probe'   | 'x&quot; onmouseover=&quot;probe'
+    }
+
+    void 'link respects the encoding state of elementId'() {
+        given:
+        unRegisterRequestDataValueProcessor()
+
+        expect:
+        applyTemplate(template, [linkId: 'a&b']) == '<a href="/x" id="' + encodedId + '">book</a>'
+
+        where:
+        template                                                                  | encodedId
+        '<g:link elementId="${linkId.encodeAsHTML()}" url="/x">book</g:link>'     | 'a&amp;b'
+        '<g:link elementId="${raw(linkId)}" url="/x">book</g:link>'                | 'a&b'
+        '<g:link elementId="a&amp;b" url="/x">book</g:link>'                      | 'a&amp;amp;b'
+        '<g:link elementId="row-${linkId.encodeAsHTML()}" url="/x">book</g:link>' | 'row-a&amp;amp;b'
+        '<g:link elementId="row-${linkId}" url="/x">book</g:link>'                | 'row-a&amp;b'
+    }
+
     void testLikeWithElementIdAndRequestDataValueProcessor() {
         def template = '<g:link elementId="myId" controller="foo" action="list">bar</g:link>'
         assertOutputEquals('<a href="/foo/list?requestDataValueProcessorParamName=paramValue" id="myId">bar</a>', template)

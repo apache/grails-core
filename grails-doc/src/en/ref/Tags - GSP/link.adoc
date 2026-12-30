@@ -115,7 +115,7 @@ Attributes
 * `resource` (optional)   - the name of the resource url mapping to use in the link; if not specified controller should be used
 * `namespace` (optional) - the namespace of the controller to use in the link
 * `plugin` (optional) - the name of the plugin which provides the controller
-* `elementId` (optional) - this value will be used to populate the `id` attribute of the generated href
+* `elementId` (optional) - the HTML `id` of the generated `<a>` element. Pass plain characters, such as `a&b`. Grails HTML-encodes this value like other attributes. A literal character reference such as `+a&amp;b+` is encoded again.
 * `id` (optional) - the id to use in the link
 * `fragment` (optional) - The link fragment (often called anchor tag) to use
 * `mapping` (optional) - The link:{guidePath}/theWebLayer.html#namedMappings[named URL mapping] to use to rewrite the link
