@@ -85,63 +85,39 @@ trait JsonView extends GrailsView {
     }
 
     /**
-     * The HAL view helper
+     * The HAL view helper, created on first use unless it was set, possibly to null
      */
-    HalViewHelper hal
-
-    private boolean halInitialized
+    HalViewHelper hal = JsonViewDefaults.UNSET_HAL
 
     HalViewHelper getHal() {
-        if (!this.halInitialized) {
+        if (this.hal.is(JsonViewDefaults.UNSET_HAL)) {
             this.hal = new DefaultHalViewHelper(this, defaultViewHelper())
-            this.halInitialized = true
         }
         return this.hal
     }
 
-    void setHal(HalViewHelper hal) {
-        this.hal = hal
-        this.halInitialized = true
-    }
-
     /**
-     * The JSON API view helper
+     * The JSON API view helper, created on first use unless it was set, possibly to null
      */
-    JsonApiViewHelper jsonapi
-
-    private boolean jsonapiInitialized
+    JsonApiViewHelper jsonapi = JsonViewDefaults.UNSET_JSONAPI
 
     JsonApiViewHelper getJsonapi() {
-        if (!this.jsonapiInitialized) {
+        if (this.jsonapi.is(JsonViewDefaults.UNSET_JSONAPI)) {
             this.jsonapi = new DefaultJsonApiViewHelper(this, defaultViewHelper())
-            this.jsonapiInitialized = true
         }
         return this.jsonapi
     }
 
-    void setJsonapi(JsonApiViewHelper jsonapi) {
-        this.jsonapi = jsonapi
-        this.jsonapiInitialized = true
-    }
-
     /**
-     * The template namespace
+     * The template namespace, created on first use unless it was set, possibly to null
      */
-    TemplateRenderer tmpl
-
-    private boolean tmplInitialized
+    TemplateRenderer tmpl = JsonViewDefaults.UNSET_TMPL
 
     TemplateRenderer getTmpl() {
-        if (!this.tmplInitialized) {
+        if (this.tmpl.is(JsonViewDefaults.UNSET_TMPL)) {
             this.tmpl = new TemplateRenderer(defaultViewHelper())
-            this.tmplInitialized = true
         }
         return this.tmpl
-    }
-
-    void setTmpl(TemplateRenderer tmpl) {
-        this.tmpl = tmpl
-        this.tmplInitialized = true
     }
 
     void setGenerator(JsonGenerator jsonGenerator) {

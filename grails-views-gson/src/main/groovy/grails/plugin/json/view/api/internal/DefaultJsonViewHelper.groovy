@@ -72,29 +72,21 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
      */
     String ASSOCIATIONS = 'associations'
 
-    protected static final Set<String> TO_STRING_TYPES = Collections.singleton('org.bson.types.ObjectId')
+    protected final Set<String> TO_STRING_TYPES = [
+            'org.bson.types.ObjectId'
+    ] as Set
 
-    private JsonOutput.JsonWritable nullOutput
+    protected final JsonOutput.JsonWritable NULL_OUTPUT = new JsonOutput.JsonWritable() {
+        @Override
+        Writer writeTo(Writer out) throws IOException {
+            out.write(JsonOutput.NULL_VALUE)
+            return out
+        }
+    }
 
     IncludeExcludeSupport<String> simpleIncludeExcludeSupport = UNINITIALIZED_SUPPORT
     IncludeExcludeSupport<String> validateableIncludeExcludeSupport = UNINITIALIZED_SUPPORT
     IncludeExcludeSupport<String> includeExcludeSupport = UNINITIALIZED_SUPPORT
-
-    /**
-     * @return the writable that writes null, which is mutable and therefore belongs to this helper alone
-     */
-    protected JsonOutput.JsonWritable getNULL_OUTPUT() {
-        if (this.nullOutput == null) {
-            this.nullOutput = new JsonOutput.JsonWritable() {
-                @Override
-                Writer writeTo(Writer out) throws IOException {
-                    out.write(JsonOutput.NULL_VALUE)
-                    return out
-                }
-            }
-        }
-        return this.nullOutput
-    }
 
     IncludeExcludeSupport<String> getSimpleIncludeExcludeSupport() {
         if (this.simpleIncludeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {

@@ -19,10 +19,13 @@
 package grails.plugin.json.view
 
 import java.lang.management.ManagementFactory
+import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 
 import com.sun.management.ThreadMXBean
 
 import groovy.text.Template
+import groovy.transform.CompileStatic
 
 import spock.lang.Requires
 import spock.lang.Specification
@@ -32,6 +35,7 @@ import grails.plugin.json.view.api.GrailsJsonViewHelper
 import grails.plugin.json.view.api.JsonView
 import grails.plugin.json.view.api.internal.DefaultGrailsJsonViewHelper
 import grails.plugin.json.view.api.internal.DefaultJsonViewHelper
+import grails.views.api.GrailsView
 import grails.views.json.test.JsonViewUnitTest
 
 /**
@@ -238,6 +242,64 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         thrown(MissingMethodException)
     }
 
+    void 'a subclass of the helper can add types that are written as strings, for itself only'() {
+        given:
+        GrailsView view = (GrailsView) templateEngine.createTemplate('json(1)').make()
+        StringTypesHelper first = new StringTypesHelper(view)
+        StringTypesHelper second = new StringTypesHelper(view)
+
+        when:
+        first.addStringType(Person)
+
+        then:
+        first.isStringType(Person)
+        !second.isStringType(Person)
+        !view.g.isStringType(Person)
+    }
+
+    void 'the #name field of the helper is a protected instance field that subclasses were compiled against'() {
+        given:
+        Field field = DefaultJsonViewHelper.getDeclaredField(name)
+
+        expect:
+        field.type == type
+        field.modifiers == (Modifier.PROTECTED | Modifier.FINAL)
+
+        where:
+        name              | type
+        'NULL_OUTPUT'     | JsonOutput.JsonWritable
+        'TO_STRING_TYPES' | Set
+    }
+
+    void 'a subclass of the helper reads its own writable for null from the field'() {
+        given:
+        GrailsView view = (GrailsView) templateEngine.createTemplate('json(1)').make()
+        StringTypesHelper first = new StringTypesHelper(view)
+
+        expect:
+        first.nullOutput().toString() == 'null'
+        first.nullOutput().is(first.nullOutput())
+        !first.nullOutput().is(new StringTypesHelper(view).nullOutput())
+    }
+
+    void 'the JsonView trait requires no other fields or accessors of the classes that were compiled against it'() {
+        given:
+        Class<?> fields = JsonView.classLoader.loadClass(JsonView.name + '$Trait$FieldHelper')
+        String prefix = 'grails_plugin_json_view_api_JsonView__'
+        Map<String, String> properties = [
+                generator: 'JsonGenerator', jsonApiIdRenderStrategy: 'JsonApiIdRenderStrategy', json: 'StreamingJsonBuilder',
+                parentData: 'Collection', hal: 'HalViewHelper', jsonapi: 'JsonApiViewHelper', tmpl: 'TemplateRenderer'
+        ]
+
+        expect:
+        signatures(JsonView).findAll { !it.contains(' json(') } == (properties.collectMany { name, type ->
+            ["$type get${name.capitalize()}()".toString(), "void set${name.capitalize()}($type)".toString()]
+        } + ['GrailsJsonViewHelper getG()', 'void inherits(Map)']) as Set
+        signatures(fields) == (properties + [viewHelper: 'GrailsJsonViewHelper']).collectMany { name, type ->
+            ["$type $prefix$name\$get()".toString(), "$type $prefix$name\$set($type)".toString()]
+        } as Set
+    }
+
     void 'a template renders each model it is given'() {
         given:
         Template template = templateEngine.createTemplate('''
@@ -293,6 +355,12 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         perRender < 500_000
     }
 
+    private static Set<String> signatures(Class<?> type) {
+        type.declaredMethods.findAll { Modifier.isAbstract(it.modifiers) && !it.bridge }.collect {
+            "$it.returnType.simpleName $it.name(${it.parameterTypes*.simpleName.join(', ')})".toString()
+        } as Set
+    }
+
     private static String text(Template template, Map model) {
         StringWriter writer = new StringWriter()
         template.make(model).writeTo(writer)
@@ -324,6 +392,22 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         @Override
         Object run() {
             null
+        }
+    }
+
+    @CompileStatic
+    static class StringTypesHelper extends DefaultJsonViewHelper {
+
+        StringTypesHelper(GrailsView view) {
+            super(view)
+        }
+
+        void addStringType(Class<?> type) {
+            TO_STRING_TYPES.add(type.name)
+        }
+
+        JsonOutput.JsonWritable nullOutput() {
+            NULL_OUTPUT
         }
     }
 

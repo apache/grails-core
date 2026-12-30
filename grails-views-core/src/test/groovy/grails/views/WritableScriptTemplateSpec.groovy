@@ -18,9 +18,12 @@
  */
 package grails.views
 
+import java.lang.reflect.Modifier
+
 import spock.lang.Specification
 
 import grails.views.api.GrailsView
+import grails.views.api.HttpView
 import grails.views.api.http.Parameters
 import grails.views.api.internal.EmptyParameters
 
@@ -118,6 +121,29 @@ class WritableScriptTemplateSpec extends Specification {
 
         then:
         unused.getParams() == null
+    }
+
+    void 'the HttpView trait requires no other methods of the classes that were compiled against it'() {
+        given:
+        Class<?> fields = HttpView.classLoader.loadClass(HttpView.name + '$Trait$FieldHelper')
+        String prefix = 'grails_views_api_HttpView__'
+
+        expect:
+        signatures(HttpView) == [
+                'Request getPage()',
+                'Request getRequest()', 'void setRequest(Request)',
+                'Response getResponse()', 'void setResponse(Response)',
+                'Parameters getParams()', 'void setParams(Parameters)'
+        ] as Set
+        signatures(fields) == [request: 'Request', response: 'Response', params: 'Parameters'].collectMany { name, type ->
+            ["$type $prefix$name\$get()".toString(), "$type $prefix$name\$set($type)".toString()]
+        } as Set
+    }
+
+    private static Set<String> signatures(Class<?> type) {
+        type.declaredMethods.findAll { Modifier.isAbstract(it.modifiers) }.collect {
+            "$it.returnType.simpleName $it.name(${it.parameterTypes*.simpleName.join(', ')})".toString()
+        } as Set
     }
 
     private static String text(Writable writable) {
