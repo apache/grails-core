@@ -31,6 +31,7 @@ import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
 import net.bytebuddy.implementation.Implementation;
+import net.bytebuddy.implementation.MethodDelegation;
 import net.bytebuddy.implementation.bytecode.constant.ClassConstant;
 import net.bytebuddy.implementation.bytecode.member.MethodInvocation;
 import net.bytebuddy.implementation.bytecode.member.MethodReturn;
@@ -41,6 +42,9 @@ import org.hibernate.proxy.ProxyConfiguration;
 import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyProxyHelper;
 
 import org.springframework.util.ClassUtils;
+
+import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.returns;
 
 /**
  * Builds the proxy class Hibernate instantiates for an entity.
@@ -90,6 +94,13 @@ public final class GroovyProxyClassBuilder {
                     persistentClass,
                     new TypeCache.SimpleKey(hibernateProxyClass, GroovyProxyMetaClassDispatcher.class),
                     byteBuddy -> {
+                        if (hasMetaClassOverload(hibernateProxyClass)) {
+                            // Every overload needs the fallback, whatever its signature
+                            return byteBuddy.subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
+                                    .implement(hibernateProxyClass.getInterfaces())
+                                    .method(named("getMetaClass").and(returns(MetaClass.class)))
+                                    .intercept(MethodDelegation.to(new GroovyProxyMetaClassDispatcher(persistentClass)));
+                        }
                         var wrapper = byteBuddy.with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
                                 .subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
                                 // declared again so Class#getInterfaces() still shows HibernateProxy on the wrapper
@@ -106,6 +117,26 @@ public final class GroovyProxyClassBuilder {
         catch (RuntimeException e) {
             throw new HibernateException("Unable to generate Groovy proxy for " + entityName, e);
         }
+    }
+
+    private static boolean hasMetaClassOverload(Class<?> proxyClass) {
+        for (Class<?> type = proxyClass; type != null && type != Object.class; type = type.getSuperclass()) {
+            if (declaresMetaClassOverload(type.getDeclaredMethods())) {
+                return true;
+            }
+        }
+        // the default methods of interfaces
+        return declaresMetaClassOverload(proxyClass.getMethods());
+    }
+
+    private static boolean declaresMetaClassOverload(Method[] methods) {
+        for (Method method : methods) {
+            if ("getMetaClass".equals(method.getName()) && method.getParameterCount() > 0 && method.getReturnType() == MetaClass.class &&
+                    (method.getModifiers() & (Modifier.STATIC | Modifier.FINAL | Modifier.PRIVATE)) == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Emit resolve(super.getMetaClass(), Entity.class) directly. Neither the inherited method

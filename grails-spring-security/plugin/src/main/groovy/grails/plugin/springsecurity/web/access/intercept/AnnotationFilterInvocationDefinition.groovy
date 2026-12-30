@@ -76,7 +76,8 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
 
     protected static String SLASH = '/'
 
-    private static final ActionMethods ACTIONS = new ActionMethods()
+    // Only set while initializing: a class can be redefined with other annotations before it is initialized again
+    private ActionMethods actionMethods
 
     protected UrlMappingsHolder urlMappingsHolder
 
@@ -232,12 +233,18 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
         Map<String, List<InterceptedUrl>> actionClosures = [:]
         List<InterceptedUrl> classClosures = []
 
-        for (GrailsClass controllerClass in controllerClasses) {
-            findControllerAnnotations((GrailsControllerClass) controllerClass, actionRoles, classRoles, actionClosures, classClosures)
-        }
+        actionMethods = new ActionMethods()
+        try {
+            for (GrailsClass controllerClass in controllerClasses) {
+                findControllerAnnotations((GrailsControllerClass) controllerClass, actionRoles, classRoles, actionClosures, classClosures)
+            }
 
-        for (GrailsClass domainClass in domainClasses) {
-            findDomainAnnotations((GrailsDomainClass) domainClass, actionRoles, classRoles, actionClosures, classClosures)
+            for (GrailsClass domainClass in domainClasses) {
+                findDomainAnnotations((GrailsDomainClass) domainClass, actionRoles, classRoles, actionClosures, classClosures)
+            }
+        }
+        finally {
+            actionMethods = null
         }
 
         compileStaticRules staticRules
@@ -500,24 +507,43 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
     }
 
     protected Collection<Method> findActions(Class<?> clazz) {
-        new ArrayList<Method>(ACTIONS.get(clazz))
+        new ArrayList<Method>((actionMethods ?: new ActionMethods()).get(clazz))
     }
 
     /**
      * The public action methods of a controller, as <code>Class.getMethods()</code> would list them. They are read for
      * the roles and again for the closures, and that list also holds every method of the traits, GroovyObject and Object.
      */
-    private static class ActionMethods extends ClassValue<List<Method>> {
+    private static class ActionMethods {
 
-        private static final InterfaceActions INTERFACE_ACTIONS = new InterfaceActions()
+        private final Map<Class<?>, List<Method>> actionsByController = [:]
+        // Interfaces, usually traits shared by many controllers, and whether they declare or inherit an action
+        private final Map<Class<?>, Boolean> actionInterfaces = [:]
 
-        @Override
-        protected List<Method> computeValue(Class<?> clazz) {
+        List<Method> get(Class<?> clazz) {
+            List<Method> actions = actionsByController.get(clazz)
+            if (actions == null) {
+                actions = find(clazz)
+                actionsByController.put(clazz, actions)
+            }
+            actions
+        }
+
+        private boolean hasActions(Class<?> type) {
+            Boolean found = actionInterfaces.get(type)
+            if (found == null) {
+                found = !annotated(type.methods).empty
+                actionInterfaces.put(type, found)
+            }
+            found
+        }
+
+        private List<Method> find(Class<?> clazz) {
             List<Class<?>> types = []
             for (Class<?> type = clazz; type != null && type != Object; type = type.superclass) {
                 types << type
                 for (Class<?> declared in type.interfaces) {
-                    if (INTERFACE_ACTIONS.get(declared)) {
+                    if (hasActions(declared)) {
                         // Which interface methods a class inherits is for the JDK to resolve
                         return annotated(clazz.methods)
                     }
@@ -551,7 +577,7 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
             false
         }
 
-        static List<Method> annotated(Method[] methods) {
+        private static List<Method> annotated(Method[] methods) {
             List<Method> actions = []
             for (Method method in methods) {
                 if (method.getAnnotation(Action) != null) {
@@ -559,15 +585,6 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
                 }
             }
             actions
-        }
-    }
-
-    /** Whether an interface, usually a trait shared by many controllers, declares or inherits an action. */
-    private static class InterfaceActions extends ClassValue<Boolean> {
-
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            !ActionMethods.annotated(type.methods).empty
         }
     }
 

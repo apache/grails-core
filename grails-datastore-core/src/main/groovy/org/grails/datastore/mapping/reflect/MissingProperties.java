@@ -18,6 +18,8 @@
  */
 package org.grails.datastore.mapping.reflect;
 
+import java.beans.BeanInfo;
+import java.beans.Introspector;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -49,6 +51,9 @@ final class MissingProperties {
 
     private static final String[] ACCESSOR_PREFIXES = {"get", "is", "set"};
 
+    /** The package the JDK searches for the BeanInfo of its own classes, unless told otherwise. */
+    private static final String DEFAULT_BEAN_INFO_PACKAGE = "sun.beans.infos";
+
     /** The names of the fields and accessors one type declares itself, or null when they cannot be read. */
     private static final ClassValue<DeclaredNames> DECLARED_NAMES = new ClassValue<>() {
         @Override
@@ -79,21 +84,58 @@ final class MissingProperties {
         }
     };
 
+    /**
+     * Whether the type comes with a BeanInfo, which can name properties after any method. Looked up where the
+     * {@link Introspector} does, which a MetaClass takes its properties from.
+     */
+    private static final ClassValue<Boolean> EXPLICIT_BEAN_INFO = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            if (BeanInfo.class.isAssignableFrom(type)) {
+                return true;
+            }
+            String name = type.getName() + "BeanInfo";
+            if (name.startsWith("java.")) {
+                return false;
+            }
+            ClassLoader contextLoader = Thread.currentThread().getContextClassLoader();
+            return isBeanInfo(name, type.getClassLoader()) ||
+                    (contextLoader != type.getClassLoader() && isBeanInfo(name, contextLoader));
+        }
+
+        private boolean isBeanInfo(String name, ClassLoader loader) {
+            try {
+                return BeanInfo.class.isAssignableFrom(Class.forName(name, false, loader));
+            }
+            catch (ClassNotFoundException e) {
+                return false;
+            }
+            catch (LinkageError e) {
+                return true;
+            }
+        }
+    };
+
     private MissingProperties() {
     }
 
     /**
      * @return whether the class has, or would be given, a MetaClass that reflects nothing but its declared members
-     * and the registered extension methods. Changes to the MetaClass of a superclass or an interface count, since
-     * Groovy looks for a property there too.
+     * and the registered extension methods, none of which a BeanInfo describes differently. Changes to the MetaClass
+     * of a superclass or an interface count, since Groovy looks for a property there too.
      */
     static boolean hasStockMetaClass(Class<?> clazz) {
         MetaClassRegistry.MetaClassCreationHandle handle = GroovySystem.getMetaClassRegistry().getMetaClassCreationHandler();
         if (handle.getClass() != MetaClassRegistry.MetaClassCreationHandle.class && handle.getClass() != ExpandoMetaClassCreationHandle.class) {
             return false;
         }
+        for (String searched : Introspector.getBeanInfoSearchPath()) {
+            if (!DEFAULT_BEAN_INFO_PACKAGE.equals(searched)) {
+                return false;
+            }
+        }
         for (ClassInfo info : ClassInfo.getClassInfo(clazz).getCachedClass().getHierarchy()) {
-            if (!isStock(info)) {
+            if (!isStock(info) || EXPLICIT_BEAN_INFO.get(info.getTheClass())) {
                 return false;
             }
         }

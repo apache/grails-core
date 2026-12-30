@@ -162,17 +162,82 @@ class DefaultGrailsControllerClassSpec extends Specification {
         controllerClass.invoke(controller, 'inherited') == 'inherited from the superclass'
     }
 
-    void 'the nearest static action wins and inherited default and trait actions remain callable'() {
+    void 'the static action of the uppermost class wins and inherited default and trait actions remain callable'() {
         given:
         def controllerClass = new DefaultGrailsControllerClass(MixedActionsController)
         def controller = new MixedActionsController()
 
         expect:
         controllerClass.actions == ['model', 'fromInterface', 'fromTrait', 'inherited', 'overridden'] as Set
-        controllerClass.invoke(controller, 'model') == 'child'
+        controllerClass.invoke(controller, 'model') == 'parent'
         controllerClass.invoke(controller, 'fromInterface') == 'default'
         controllerClass.invoke(controller, 'fromTrait') == 'trait'
         controllerClass.invoke(controller, 'overridden') == 'overridden by the subclass'
+    }
+
+    void 'an action with a single varargs parameter is invoked without arguments'() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(controller)
+
+        expect:
+        controllerClass.actions == actions as Set
+        controllerClass.defaultAction == defaultAction
+        controllerClass.invoke(controller.newInstance(), 'export') == expected
+
+        where:
+        controller                  | actions                   | defaultAction || expected
+        VarargsController           | ['export']                | 'export'      || 'exported []'
+        VarargsChildController      | ['export', 'other']       | 'index'       || 'child exported []'
+        InterfaceVarargsController  | ['export']                | 'export'      || 'default export of 0'
+    }
+
+    void 'a method annotated as an action that cannot be called without arguments is not an action'() {
+        expect:
+        new DefaultGrailsControllerClass(UncallableActionsController).actions == ['index'] as Set
+    }
+
+    void 'a protected default action is still the default next to a single public action'() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(ProtectedDefaultController)
+
+        expect:
+        controllerClass.actions == ['save'] as Set
+        controllerClass.defaultAction == 'index'
+    }
+
+    static class VarargsController {
+        @Action
+        String export(String... formats) { "exported $formats" }
+    }
+
+    static class VarargsChildController extends VarargsController {
+        @Override
+        @Action
+        String export(String... formats) { "child exported $formats" }
+
+        @Action
+        String other() { 'other' }
+    }
+
+    static class InterfaceVarargsController implements VarargsActionProvider {}
+
+    static class UncallableActionsController {
+        @Action
+        String index() { 'index' }
+
+        @Action
+        String show(String id) { id }
+
+        @Action
+        String list(Integer max, String... formats) { formats }
+    }
+
+    static class ProtectedDefaultController {
+        @Action
+        protected String index() { 'index' }
+
+        @Action
+        String save() { 'save' }
     }
 
     static class StaticActionsController extends OverridingController {

@@ -128,9 +128,11 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
     private void methodStrategy(Map<String, MethodHandle> methodNames) {
 
         MethodHandles.Lookup lookup = MethodHandles.lookup();
+        // An action of a superclass replaces one of the same name: a superclass method that is overridden still runs the
+        // override, and a static action answers with the version of the uppermost class that declares it
         for (Class<?> type = getClazz(); type != null && type != Object.class && type != GroovyObject.class; type = type.getSuperclass()) {
             for (Method method : type.getDeclaredMethods()) {
-                if (isAction(method) && !methodNames.containsKey(method.getName())) {
+                if (isAction(method)) {
                     methodNames.put(method.getName(), actionHandle(lookup, method));
                 }
             }
@@ -139,21 +141,23 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
                     continue;
                 }
                 for (Method method : DEFAULT_ACTIONS.get(iface)) {
-                    if (!methodNames.containsKey(method.getName()) && method.equals(ClassUtils.getMethodIfAvailable(type, method.getName()))) {
+                    if (method.equals(ClassUtils.getMethodIfAvailable(type, method.getName(), method.getParameterTypes()))) {
                         methodNames.put(method.getName(), actionHandle(lookup, method));
                     }
                 }
             }
         }
 
-        if (methodNames.size() == 1 && !methodNames.containsKey(defaultActionName) && !isReadableProperty("scaffold")) {
+        if (methodNames.size() == 1 && !isActionMethod(defaultActionName) && !isReadableProperty("scaffold")) {
             defaultActionName = methodNames.keySet().iterator().next();
         }
     }
 
     private static boolean isAction(Method method) {
+        // An action is invoked without arguments, which a single varargs parameter accepts too.
         // Command object actions also have a generated zero-argument entry point.
-        return method.getParameterCount() == 0 && Modifier.isPublic(method.getModifiers()) &&
+        boolean callable = method.getParameterCount() == 0 || (method.isVarArgs() && method.getParameterCount() == 1);
+        return callable && Modifier.isPublic(method.getModifiers()) &&
                 !method.isSynthetic() && !method.isBridge() && method.isAnnotationPresent(Action.class);
     }
 

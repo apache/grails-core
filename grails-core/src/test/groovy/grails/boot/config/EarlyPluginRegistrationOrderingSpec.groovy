@@ -39,6 +39,7 @@ import grails.util.Environment
 import grails.util.Holders
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
+import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
 import spock.lang.Specification
 
 /**
@@ -80,6 +81,32 @@ class EarlyPluginRegistrationOrderingSpec extends Specification {
 
         where:
             iteration << [1, 2]
+    }
+
+    void 'a class transformed after the early phase is an artefact although the scan is shared (limited: #limited)'() {
+        given:
+            def ctx = new AnnotationConfigApplicationContext()
+            promoteDiscovery(ctx, earlyOrderingPluginClass)
+            ctx.register(application)
+            new GrailsPluginLifecycleInitializer().initialize(ctx)
+
+        when:
+            ctx.refresh()
+
+        then: 'the early phase could not know the class that the late one finds'
+            !ctx.getBean(application).firstScan
+            ctx.getBean(GrailsApplicationPostProcessor).classes.contains(transformed)
+
+        cleanup:
+            ctx.close()
+            Holders.clear()
+            Environment.setInitializing(false)
+            AbstractGrailsArtefactTransformer.@KNOWN_TRANSFORMED_CLASSES.remove(transformed.name)
+
+        where:
+            limited | application                  | transformed
+            true    | LateTransformingApplication  | LateTransformedController
+            false   | UnlimitedLateTransformingApplication | UnlimitedLateTransformedController
     }
 
     void 'a plugin doWithSpring bean registered early makes a @ConditionalOnMissingBean auto-config bean defer'() {
@@ -600,3 +627,37 @@ class EarlyOrderingOverrideApplication extends GrailsAutoConfiguration {
         }
     }
 }
+
+/** Registers a transformed class right after its first, early, scan. */
+@Configuration
+class LateTransformingApplication extends GrailsAutoConfiguration {
+
+    boolean firstScan
+
+    protected Class<?> getTransformed() { LateTransformedController }
+
+    @Override
+    Collection<String> packageNames() { List.of('grails.boot.config.tools') }
+
+    @Override
+    Collection<Class> classes() {
+        def classes = super.classes()
+        firstScan = !classes.contains(transformed)
+        AbstractGrailsArtefactTransformer.addToTransformedClasses(transformed.name)
+        classes
+    }
+}
+
+@Configuration
+class UnlimitedLateTransformingApplication extends LateTransformingApplication {
+
+    @Override
+    protected boolean limitScanningToApplication() { false }
+
+    @Override
+    protected Class<?> getTransformed() { UnlimitedLateTransformedController }
+}
+
+class LateTransformedController {}
+
+class UnlimitedLateTransformedController {}

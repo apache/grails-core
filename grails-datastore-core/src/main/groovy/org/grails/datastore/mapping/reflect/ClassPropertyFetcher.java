@@ -192,6 +192,9 @@ public class ClassPropertyFetcher {
     }
 
     public static <T> T getStaticPropertyValue(Class clazz, String name, Class<T> requiredType) {
+        if (name == null) {
+            return null;
+        }
         ClassInfo info = ClassInfo.getClassInfo(clazz);
         if (MissingProperties.hasStockMetaClass(clazz)) {
             if (MissingProperties.isStaticPropertyMissing(clazz, name)) {
@@ -201,7 +204,7 @@ public class ClassPropertyFetcher {
             if (info.getMetaClassForClass() == null) {
                 Method getter = staticGetter(clazz, name);
                 if (getter != null && !MissingProperties.hasCompetingAccessor(clazz, name) && getter.trySetAccessible()) {
-                    return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.invokeMethod(getter, null), requiredType);
+                    return returnOnlyIfInstanceOf(invokeStaticGetter(clazz, getter), requiredType);
                 }
                 Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
                 // An accessor, even of an instance or in another case, can shadow the field or make the property non-static
@@ -214,6 +217,11 @@ public class ClassPropertyFetcher {
         // Always honor an installed MetaClass, including a plugin's replacement of a real static getter, on the
         // class or on a supertype: Groovy inherits it even before the subclass has a MetaClass of its own.
         return returnOnlyIfInstanceOf(getStaticPropertyValue(info.getMetaClass(), name), requiredType);
+    }
+
+    // Invoked by Groovy, so that whatever the getter throws reaches the caller as it does from the getter of a MetaClass
+    private static Object invokeStaticGetter(Class<?> clazz, Method getter) {
+        return new CachedMethod(getter).invoke(clazz, MetaClassHelper.EMPTY_ARRAY);
     }
 
     private static Method staticGetter(Class<?> clazz, String name) {
@@ -258,6 +266,9 @@ public class ClassPropertyFetcher {
     }
 
     private static <T> List<T> getStaticPropertyValuesFromInheritanceHierarchy(ClassInfo classInfo, String name, Class<T> c) {
+        if (name == null) {
+            return Collections.emptyList();
+        }
         CachedClass cachedClass = classInfo.getCachedClass();
         Collection<ClassInfo> hierarchy = cachedClass.getHierarchy();
         Class javaClass = cachedClass.getTheClass();
@@ -282,7 +293,7 @@ public class ClassPropertyFetcher {
                             !hasInterfaceConstant(hierarchy, name)) {
                         Method getter = staticGetter(owner, name);
                         if (getter != null && isReadableAs(getter.getReturnType(), c) && getter.trySetAccessible()) {
-                            addIfInstanceOf(values, org.springframework.util.ReflectionUtils.invokeMethod(getter, null), c);
+                            addIfInstanceOf(values, invokeStaticGetter(owner, getter), c);
                             continue;
                         }
                     }

@@ -20,7 +20,6 @@ package grails.boot.config;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -123,8 +122,9 @@ public class GrailsEarlyPluginRegistrationPostProcessor
 
     private final ConfigurableApplicationContext applicationContext;
 
-    // Only the default scan is shared. A custom classes() may add different classes on the
-    // Spring-managed application instance, or mutate the collection returned by super.classes().
+    // Only the default scan of the class path is shared, without the classes registered by artefact
+    // transformations, of which there can be more later. A custom classes() may add different classes on
+    // the Spring-managed application instance, or mutate the collection returned by super.classes().
     static final class StartupScans {
         private record Scan(Class<?> source, boolean limited, List<String> packages) { }
 
@@ -132,7 +132,7 @@ public class GrailsEarlyPluginRegistrationPostProcessor
 
         Collection<Class> scan(Class<?> source, boolean limited, Collection<String> packages, Supplier<Collection<Class>> scanner) {
             Scan key = new Scan(source, limited, new ArrayList<>(packages));
-            return new LinkedHashSet<>(results.computeIfAbsent(key, ignored -> scanner.get()));
+            return results.computeIfAbsent(key, ignored -> scanner.get());
         }
     }
 

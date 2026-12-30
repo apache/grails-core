@@ -18,8 +18,14 @@
  */
 package grails.plugin.springsecurity.web.access.intercept
 
+import java.lang.instrument.ClassDefinition
+import java.lang.reflect.Method
+
 import groovy.util.logging.Slf4j
 
+import net.bytebuddy.agent.ByteBuddyAgent
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import spock.lang.Ignore
 import spock.lang.Shared
 
@@ -325,6 +331,71 @@ class AnnotationFilterInvocationDefinitionSpec extends AbstractUnitSpec {
         roles(definition, '/securedchildactions/index', null) == ['ROLE_CHILD']
         roles(definition, '/securedchildactions/save', HttpMethod.POST) == ['ROLE_EDITOR']
         definition.getInterceptedUrl('/securedchildactions/guarded', null) == null
+    }
+
+    void 'initialize reads the annotations of a class that was redefined since it was last initialized'() {
+        given:
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def controller = loader.defineClass('RedefinedController', redefinedController('ROLE_BEFORE').RedefinedController)
+        def definition = new AnnotationFilterInvocationDefinition(httpServletResponseExtension: httpServletResponseExtension,
+                application: grailsApplication, grailsUrlConverter: new CamelCaseUrlConverter())
+        def urlMappingsHolder = [matchAll: { String uri, String httpMethod, String version -> [] as UrlMappingInfo[] }] as UrlMappingsHolder
+        GrailsClass[] controllerClasses = [new DefaultGrailsControllerClass(controller)]
+        grailsApplication.addArtefact(ControllerArtefactHandler.TYPE, controllerClasses[0])
+
+        when:
+        definition.initialize([], urlMappingsHolder, controllerClasses, [] as GrailsClass[])
+
+        then:
+        roles(definition, '/redefined/index', null) == ['ROLE_BEFORE']
+
+        when: 'only the annotation of the action changes, as a class reloading agent would have it'
+        ByteBuddyAgent.install().redefineClasses(new ClassDefinition(controller, redefinedController('ROLE_AFTER').RedefinedController))
+        definition.initialize([], urlMappingsHolder, controllerClasses, [] as GrailsClass[])
+
+        then:
+        roles(definition, '/redefined/index', null) == ['ROLE_AFTER']
+        definition.findActions(controller).first().getAnnotation(Secured).value() == ['ROLE_AFTER'] as String[]
+    }
+
+    void 'the actions of a controller are only read once by each initialize'() {
+        given:
+        def found = []
+        def definition = new AnnotationFilterInvocationDefinition() {
+            @Override
+            protected Collection<Method> findActions(Class<?> clazz) {
+                def actions = super.findActions(clazz)
+                found << actions.find { it.name == 'index' }
+                actions
+            }
+        }
+        definition.application = grailsApplication
+        definition.grailsUrlConverter = new CamelCaseUrlConverter()
+        def urlMappingsHolder = [matchAll: { String uri, String httpMethod, String version -> [] as UrlMappingInfo[] }] as UrlMappingsHolder
+        GrailsClass[] controllerClasses = [new DefaultGrailsControllerClass(SecuredActionsController)]
+        grailsApplication.addArtefact(ControllerArtefactHandler.TYPE, controllerClasses[0])
+
+        when:
+        2.times { definition.initialize([], urlMappingsHolder, controllerClasses, [] as GrailsClass[]) }
+
+        then: 'the roles and the closures of one initialization share the reflected methods'
+        found.size() == 4
+        found[0].is(found[1])
+        found[2].is(found[3])
+        !found[0].is(found[2])
+    }
+
+    private static Map<String, byte[]> redefinedController(String role) {
+        def unit = new CompilationUnit()
+        unit.addSource('RedefinedController.groovy', """
+            class RedefinedController {
+                @grails.web.Action
+                @grails.plugin.springsecurity.annotation.Secured('$role')
+                def index() {}
+            }
+        """)
+        unit.compile(Phases.CLASS_GENERATION)
+        unit.classes.collectEntries { [it.name, it.bytes] }
     }
 
     private static List<String> roles(AnnotationFilterInvocationDefinition definition, String pattern, HttpMethod method) {

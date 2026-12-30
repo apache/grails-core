@@ -104,6 +104,30 @@ class GroovyProxyClassBuilderSpec extends Specification {
         answer == assigned
     }
 
+    void 'an overload of getMetaClass declared by #entity.simpleName falls back to the MetaClass of the entity'() {
+        given:
+        def wrapper = builder.build(entity.simpleName, entity, INTERFACES)
+        def proxy = wrapper.getConstructor().newInstance()
+
+        expect: 'the stock proxy has no interceptor yet and answers null'
+        wrapper.getMethod('getMetaClass', String).invoke(proxy, 'key') == InvokerHelper.getMetaClass(entity)
+        wrapper.getMethod('getMetaClass').invoke(proxy) == InvokerHelper.getMetaClass(entity)
+        wrapper.interfaces.toList().containsAll(INTERFACES.toList())
+
+        where:
+        entity << [MetaClassOverloadEntity, MetaClassOverloadChildEntity, MetaClassDefaultOverloadEntity]
+    }
+
+    void 'an overload that cannot be overridden keeps the generated getMetaClass'() {
+        given:
+        def wrapper = builder.build('FinalOverloadEntity', FinalMetaClassOverloadEntity, INTERFACES)
+        def proxy = wrapper.getConstructor().newInstance()
+
+        expect:
+        wrapper.declaredMethods.findAll { !it.synthetic }*.name == ['getMetaClass']
+        proxy.getMetaClass() == InvokerHelper.getMetaClass(FinalMetaClassOverloadEntity)
+    }
+
     @CompileStatic
     private static MetaClass installInterceptorAndReadMetaClass(ProxyConfiguration proxy, MetaClass assigned) {
         proxy.$$_hibernate_set_interceptor((instance, method, args) -> method.name == 'getMetaClass' ? assigned : null)
@@ -160,4 +184,27 @@ class ProxyConstructorEntity {
         constructed = "$name:$id:$amount"
         duringConstruction = getMetaClass()
     }
+}
+
+class MetaClassOverloadEntity {
+    Long id
+
+    MetaClass getMetaClass(String key) { null }
+}
+
+class MetaClassOverloadChildEntity extends MetaClassOverloadEntity {}
+
+interface MetaClassOverloadContract {
+
+    default MetaClass getMetaClass(String key) { null }
+}
+
+class MetaClassDefaultOverloadEntity implements MetaClassOverloadContract {
+    Long id
+}
+
+class FinalMetaClassOverloadEntity {
+    Long id
+
+    final MetaClass getMetaClass(String key) { null }
 }

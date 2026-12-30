@@ -201,6 +201,7 @@ class ClassPathScanner {
         // Not Closure<Boolean>, for which a filter that relies on Groovy truth would fail with a ClassCastException
         private final Closure<?> annotationFilter
         private final Map<String, Boolean> selectableAnnotations = new HashMap<>()
+        private final AnnotationValueVisitor valueVisitor
         String className
         boolean matched
 
@@ -208,6 +209,7 @@ class ClassPathScanner {
             super(Opcodes.ASM9)
             this.classLoader = classLoader
             this.annotationFilter = annotationFilter
+            this.valueVisitor = new AnnotationValueVisitor(classLoader)
         }
 
         @Override
@@ -218,13 +220,14 @@ class ClassPathScanner {
 
         @Override
         AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-            if (visible && !matched) {
-                String name = Type.getType(descriptor).className
-                // The filter is application code: only give it names it can load
-                matched = isSelectable(name) && annotationFilter.call(name)
+            String name = Type.getType(descriptor).className
+            // The filter is application code: only give it names it can load
+            if (!visible || !isSelectable(name)) {
+                return null
             }
-            // Leave annotation values and all member visitors to ASM to skip.
-            return null
+            matched = matched || annotationFilter.call(name)
+            // Leave all member visitors to ASM to skip.
+            return valueVisitor
         }
 
         /**
@@ -328,6 +331,54 @@ class ClassPathScanner {
             } catch (ClassNotFoundException cnfe) {
                 return applicationClass.getClassLoader().loadClass(name)
             }
+        }
+    }
+
+    /**
+     * Rejects the annotation values that Spring's annotation metadata cannot represent either: an enum constant and a
+     * nested annotation need their type, whereas a class value is only known by its name and may be absent.
+     */
+    private static class AnnotationValueVisitor extends AnnotationVisitor {
+
+        private final ClassLoader classLoader
+        private final Map<String, Class> types = new HashMap<>()
+
+        AnnotationValueVisitor(ClassLoader classLoader) {
+            super(Opcodes.ASM9)
+            this.classLoader = classLoader
+        }
+
+        @Override
+        void visitEnum(String name, String descriptor, String value) {
+            Enum.valueOf((Class) resolve(Type.getType(descriptor).className), value)
+        }
+
+        @Override
+        AnnotationVisitor visitAnnotation(String name, String descriptor) {
+            String annotationName = Type.getType(descriptor).className
+            if (AnnotationFilter.PLAIN.matches(annotationName)) {
+                return null
+            }
+            resolve(annotationName)
+            return this
+        }
+
+        @Override
+        AnnotationVisitor visitArray(String name) {
+            return this
+        }
+
+        private Class resolve(String typeName) {
+            Class type = types.get(typeName)
+            if (type == null) {
+                try {
+                    type = ClassUtils.forName(typeName, classLoader)
+                } catch (ClassNotFoundException | LinkageError e) {
+                    throw new TypeNotPresentException(typeName, e)
+                }
+                types.put(typeName, type)
+            }
+            return type
         }
     }
 }

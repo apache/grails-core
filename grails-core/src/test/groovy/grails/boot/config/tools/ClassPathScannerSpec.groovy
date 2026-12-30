@@ -24,6 +24,8 @@ import java.nio.file.Path
 
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver
+import org.springframework.core.type.classreading.SimpleMetadataReaderFactory
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -148,6 +150,75 @@ class ClassPathScannerSpec extends Specification {
 
         cleanup:
         loader?.close()
+    }
+
+    void 'an annotation value of #annotation without #missing is answered like Spring answers it'(@TempDir Path classes) {
+        given:
+        def unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: classes.toFile()))
+        unit.addSource('Values.groovy', '''
+            package values
+            import java.lang.annotation.Retention
+            import java.lang.annotation.RetentionPolicy
+
+            enum Kind { YES }
+            class Referenced {}
+
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Nested {}
+
+            @Retention(RetentionPolicy.RUNTIME)
+            @interface Marker {
+                Kind kind() default Kind.YES
+                Kind[] kinds() default []
+                Class type() default Object
+                Nested[] nested() default []
+            }
+        ''')
+        unit.addSource('Target.groovy', """
+            package values
+            @Marker($annotation)
+            class Target {}
+        """)
+        unit.compile()
+        if (missing) {
+            Files.delete(classes.resolve("values/${missing}.class"))
+        }
+        def loader = new URLClassLoader([classes.toUri().toURL()] as URL[], getClass().classLoader)
+        def scanner = new ClassPathScanner()
+        def resolver = new PathMatchingResourcePatternResolver(loader)
+
+        when:
+        def expected = outcome {
+            def reader = new SimpleMetadataReaderFactory(loader).getMetadataReader('values.Target')
+            reader.annotationMetadata.annotationTypes.contains('values.Marker')
+        }
+        def actual = outcome {
+            scanner.scan(loader, resolver, ['values']) { String name -> name == 'values.Marker' }*.name.contains('values.Target')
+        }
+
+        then:
+        actual == expected
+        actual == (typeName ? [TypeNotPresentException, typeName] : true)
+
+        cleanup:
+        loader?.close()
+
+        where:
+        annotation            | missing      || typeName
+        'kind = Kind.YES'     | null         || null
+        'kind = Kind.YES'     | 'Kind'       || 'values.Kind'
+        'kinds = [Kind.YES]'  | 'Kind'       || 'values.Kind'
+        'nested = [@Nested]'  | null         || null
+        'nested = [@Nested]'  | 'Nested'     || 'values.Nested'
+        'type = Referenced'   | 'Referenced' || null
+    }
+
+    private static Object outcome(Closure<Boolean> scan) {
+        try {
+            scan.call()
+        } catch (TypeNotPresentException e) {
+            [e.class, e.typeName()]
+        }
     }
 
     void 'the same immutable package list can be reused across startup phases'() {

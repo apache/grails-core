@@ -19,6 +19,9 @@
 
 package org.grails.datastore.mapping.reflect
 
+import java.beans.Introspector
+import java.beans.PropertyDescriptor
+import java.beans.SimpleBeanInfo
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -374,10 +377,165 @@ class StaticPropertyFetcherSpec extends Specification {
         'public static String getScope() { return "getter"; } public static void setScope(Integer scope) {}' || null
     }
 
+    void 'a property that only a BeanInfo of the #owner names is found'() {
+        given:
+        assert ClassInfo.getClassInfo(type).metaClassForClass == null
+
+        expect:
+        ClassPropertyFetcher.getPropertyType(type, 'scope') == String
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'scope', String) == 'described'
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, 'scope', String) == values
+        ClassPropertyFetcher.forClass(type).getStaticPropertyValue('scope', String) == 'described'
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'missing', String) == null
+
+        where:
+        owner        | type           || values
+        'class'      | Described      || ['described']
+        'superclass' | DescribedChild || ['described', 'described']
+    }
+
+    void 'a BeanInfo replaces the getter of a property'() {
+        given:
+        assert ClassInfo.getClassInfo(Redescribed).metaClassForClass == null
+
+        when:
+        def cold = ClassPropertyFetcher.getStaticPropertyValue(Redescribed, 'scope', String)
+
+        then:
+        cold == GroovySystem.metaClassRegistry.getMetaClass(Redescribed).getMetaProperty('scope').getProperty(Redescribed)
+    }
+
+    void 'a BeanInfo is also found on the search path of the Introspector'() {
+        given:
+        def searchPath = Introspector.beanInfoSearchPath
+        def loader = compileFixture('''
+            package beaninfos;
+            import java.beans.*;
+            public class Fixture extends SimpleBeanInfo {
+                public static class Bean {
+                    public static String readScope() { return "searched"; }
+                }
+                @Override public PropertyDescriptor[] getPropertyDescriptors() {
+                    try {
+                        return new PropertyDescriptor[] {new PropertyDescriptor("scope", Bean.class.getMethod("readScope"), null)};
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+        ''')
+        // The BeanInfo of the search path is loaded by the class loader of the bean
+        def bean = loader.loadClass('beaninfos.Fixture$Bean')
+        def file = Files.writeString(fixtures.resolve('Fixture$BeanBeanInfo.java'),
+                'package searched; public class Fixture$BeanBeanInfo extends beaninfos.Fixture {}')
+        assert ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none', '-cp', fixtures.toString(),
+                '-d', fixtures.toString(), file.toString()) == 0
+
+        when:
+        Introspector.beanInfoSearchPath = ['searched'] as String[]
+
+        then:
+        ClassPropertyFetcher.getStaticPropertyValue(bean, 'scope', String) == 'searched'
+        ClassPropertyFetcher.getPropertyType(bean, 'scope') == String
+
+        cleanup:
+        Introspector.beanInfoSearchPath = searchPath
+        loader?.close()
+    }
+
+    void 'a #failure.simpleName that a static getter #declares reaches the caller as it does from a metaclass'() {
+        given:
+        assert ClassInfo.getClassInfo(type).metaClassForClass == null
+
+        when: 'read before there is a metaclass'
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'scope', String)
+
+        then:
+        def cold = thrown(failure)
+        cold.message == 'read'
+
+        when:
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, 'scope', String)
+
+        then:
+        def hierarchy = thrown(failure)
+        hierarchy.message == 'read'
+        ClassInfo.getClassInfo(type).metaClassForClass == null
+
+        when: 'read with a metaclass'
+        GroovySystem.metaClassRegistry.getMetaClass(type)
+        ClassPropertyFetcher.getStaticPropertyValue(type, 'scope', String)
+
+        then:
+        def warm = thrown(failure)
+        warm.message == 'read'
+
+        where:
+        type              | failure        | declares
+        DeclaredFailure   | IOException    | 'declares'
+        UndeclaredFailure | IOException    | 'does not declare'
+        ErrorFailure      | AssertionError | 'does not declare'
+    }
+
+    void 'there is no property without a name'() {
+        expect:
+        ClassPropertyFetcher.getStaticPropertyValue(NamelessProperties, name, Object) == null
+        ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(NamelessProperties, name, Object) == []
+        ClassPropertyFetcher.getPropertyType(NamelessProperties, name) == null
+        ClassPropertyFetcher.forClass(FetchedProperties).getStaticPropertyValue(name, Object) == null
+
+        where:
+        name << [null, '']
+    }
+
     private URLClassLoader compileFixture(String source) {
         def file = Files.writeString(fixtures.resolve('Fixture.java'), source)
         assert ToolProvider.systemJavaCompiler.run(null, null, null, '-proc:none', '-d', fixtures.toString(), file.toString()) == 0
         new URLClassLoader([fixtures.toUri().toURL()] as URL[], getClass().classLoader)
+    }
+
+    static class Described {
+        static String readScope() { 'described' }
+    }
+
+    // Static, since dynamic code would need the metaclass that is being created
+    @CompileStatic
+    static class DescribedBeanInfo extends SimpleBeanInfo {
+        @Override
+        PropertyDescriptor[] getPropertyDescriptors() {
+            [new PropertyDescriptor('scope', Described.getMethod('readScope'), null)] as PropertyDescriptor[]
+        }
+    }
+
+    static class DescribedChild extends Described {}
+
+    static class Redescribed {
+        static String getScope() { 'getter' }
+        static String readScope() { 'described' }
+    }
+
+    @CompileStatic
+    static class RedescribedBeanInfo extends SimpleBeanInfo {
+        @Override
+        PropertyDescriptor[] getPropertyDescriptors() {
+            [new PropertyDescriptor('scope', Redescribed.getMethod('readScope'), null)] as PropertyDescriptor[]
+        }
+    }
+
+    static class DeclaredFailure {
+        static String getScope() throws IOException { throw new IOException('read') }
+    }
+
+    static class UndeclaredFailure {
+        static String getScope() { throw new IOException('read') }
+    }
+
+    static class ErrorFailure {
+        static String getScope() { throw new AssertionError((Object) 'read') }
+    }
+
+    static class NamelessProperties {
+        static String scope = 'scope'
     }
 
     static class MissingParent implements MissingContract {}
