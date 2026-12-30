@@ -69,6 +69,7 @@ public class DefaultConvertersConfiguration {
         LocaleAwareBigDecimalConverter converter = new LocaleAwareBigDecimalConverter();
         converter.setTargetType(BigDecimal.class);
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         return converter;
     }
 
@@ -197,6 +198,7 @@ public class DefaultConvertersConfiguration {
         LocaleAwareBigDecimalConverter converter = new LocaleAwareBigDecimalConverter();
         converter.setTargetType(BigInteger.class);
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         return converter;
     }
 
@@ -222,6 +224,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter shortConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(Short.class);
         return converter;
     }
@@ -230,6 +233,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter primitiveShortConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(short.class);
         return converter;
     }
@@ -238,6 +242,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter integerConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(Integer.class);
         return converter;
     }
@@ -246,6 +251,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter primitiveIntConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(int.class);
         return converter;
     }
@@ -254,6 +260,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter floatConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(Float.class);
         return converter;
     }
@@ -262,6 +269,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter primitiveFloattConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(float.class);
         return converter;
     }
@@ -270,6 +278,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter longConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(Long.class);
         return converter;
     }
@@ -278,6 +287,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter primitiveLongConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(long.class);
         return converter;
     }
@@ -286,6 +296,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter doubleConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(Double.class);
         return converter;
     }
@@ -294,6 +305,7 @@ public class DefaultConvertersConfiguration {
     protected LocaleAwareNumberConverter primitiveDoubleConverter() {
         final LocaleAwareNumberConverter converter = new LocaleAwareNumberConverter();
         converter.setLocaleResolver(localResolver);
+        converter.setParsePlainNumbersFirst(configurationProperties.isParsePlainNumbersFirst());
         converter.setTargetType(double.class);
         return converter;
     }
