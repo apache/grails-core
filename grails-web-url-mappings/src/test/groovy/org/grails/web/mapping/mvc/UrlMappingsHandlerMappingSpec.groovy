@@ -41,9 +41,11 @@ import org.grails.web.mapping.DefaultUrlMappingInfo
 import org.grails.web.mapping.DefaultUrlMappingsHolder
 import org.grails.web.mapping.ForwardUrlMappingInfo
 import org.grails.web.mime.DefaultMimeTypeResolver
+import org.grails.web.mime.HttpServletResponseExtension
 import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.web.util.WebUtils
 import org.springframework.http.server.observation.ServerRequestObservationContext
+import org.springframework.mock.web.MockMultipartHttpServletRequest
 import org.springframework.ui.ModelMap
 import org.springframework.web.context.WebApplicationContext
 import org.springframework.web.context.request.RequestContextHolder
@@ -929,6 +931,52 @@ class UrlMappingsHandlerMappingSpec extends AbstractUrlMappingsSpec {
         'when the request names a format as a parameter'   | 'json'          | null            | false
         'when a format is already set for the response'    | null            | 'json'          | false
         'with the content negotiation of Spring MVC'       | null            | null            | true
+    }
+
+    void 'a format a filter puts in the params before routing is the format of the response'() {
+        given: 'a request without a format of its own'
+        def handler = fooHandlerMapping {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def webRequest = GrailsWebMockUtil.bindMockWebRequest()
+        webRequest.request.requestURI = '/foo/bar'
+        webRequest.request.addHeader('Accept', 'application/xml')
+
+        and: 'a filter that names one'
+        webRequest.params.format = 'json'
+
+        when:
+        def chain = handler.getHandler(webRequest.request)
+
+        then: 'matching reset the params, and the format still applies'
+        chain.handler.actionName == 'bar'
+        webRequest.params.format == null
+        HttpServletResponseExtension.getFormat(webRequest.response) == 'json'
+    }
+
+    void 'a format field of a multipart request takes precedence over the extension of the URI'() {
+        given:
+        def handler = fooHandlerMapping {
+            "/foo/bar(.$format)?"(controller: 'foo', action: 'bar')
+        }
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def webRequest = GrailsWebMockUtil.bindMockWebRequest()
+        webRequest.request.method = 'POST'
+        webRequest.request.requestURI = '/foo/bar.xml'
+
+        and: 'the multipart request the dispatcher resolved, whose fields the request itself does not have'
+        def multipartRequest = new MockMultipartHttpServletRequest()
+        multipartRequest.addParameter('format', 'json')
+        webRequest.request.setAttribute(WebUtils.MULTIPART_HTTP_SERVLET_REQUEST_ATTRIBUTE, multipartRequest)
+
+        when:
+        def chain = handler.getHandler(webRequest.request)
+
+        then:
+        chain.handler.actionName == 'bar'
+        webRequest.params.format == 'xml'
+        HttpServletResponseExtension.getFormat(webRequest.response) == 'json'
     }
 
     void 'the version of the negotiated MIME type selects between versioned mappings'() {

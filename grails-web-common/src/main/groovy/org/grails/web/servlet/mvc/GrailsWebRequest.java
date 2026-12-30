@@ -40,6 +40,7 @@ import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.servlet.handler.DispatcherServletWebRequest;
 import org.springframework.web.servlet.support.RequestContextUtils;
 import org.springframework.web.util.UrlPathHelper;
@@ -323,6 +324,31 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
             originalParams = new GrailsParameterMap(getRequest());
         }
         return originalParams;
+    }
+
+    /**
+     * Whether {@link #getParams()} has a value for the given name, without creating the params where nothing has read
+     * them yet. In that case the parameters of the request are consulted, along with the text fields of its resolved
+     * multipart request, but not its uploaded files.
+     *
+     * @param name The name of the parameter
+     * @return true if there is a value, which may be empty
+     * @since 10.0
+     */
+    public boolean hasParameter(String name) {
+        if (params != null) {
+            return params.get(name) != null;
+        }
+        if (originalParams != null) {
+            return originalParams.get(name) != null;
+        }
+        HttpServletRequest request = getRequest();
+        if (WebUtils.readParameter(request, name) != null) {
+            return true;
+        }
+        MultipartHttpServletRequest multipartRequest = WebUtils.resolveMultipartRequest(request);
+        return multipartRequest != null && multipartRequest != request &&
+                WebUtils.readParameter(multipartRequest, name) != null;
     }
 
     /**

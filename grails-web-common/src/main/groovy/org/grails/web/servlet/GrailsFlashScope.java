@@ -49,7 +49,7 @@ import org.grails.web.util.GrailsApplicationAttributes;
 public class GrailsFlashScope implements FlashScope {
 
     private static final long serialVersionUID = 1457772347769500476L;
-    private Map current = new ConcurrentHashMap();
+    private volatile Map current = new ConcurrentHashMap();
     private Map next = new ConcurrentHashMap();
     public static final String ERRORS_PREFIX = "org.codehaus.groovy.grails.ERRORS_";
     private static final String ERRORS_PROPERTY = "errors";
@@ -59,8 +59,12 @@ public class GrailsFlashScope implements FlashScope {
     /**
      * Whether a caller may hold a reference through which it can still write to {@link #current}.
      * Not serialized, but assumed after deserialization, as another object of the same graph may refer to the map.
+     * <p>
+     * Requests of the same session can run at the same time, so {@link #next()} resets this before it publishes a new
+     * map, and whoever hands out the map sets it once more after reading {@link #current}: a caller that got the new
+     * map then sets it after the reset, whatever the interleaving, and at worst a map is replaced that need not be.
      */
-    private transient boolean currentExposed;
+    private transient volatile boolean currentExposed;
 
     public GrailsFlashScope() {
         this(true);
@@ -83,11 +87,13 @@ public class GrailsFlashScope implements FlashScope {
         if (next.isEmpty()) {
             // The map can only be reused where the previous request has no way left to write to it
             if (currentExposed) {
+                // Before the new map is published, so as not to undo what a reader of the new map sets
                 currentExposed = false;
                 current = new ConcurrentHashMap();
             }
             return;
         }
+        // Before the new map is published, as above
         currentExposed = false;
         current = new ConcurrentHashMap(next);
         next.clear();
@@ -96,7 +102,10 @@ public class GrailsFlashScope implements FlashScope {
 
     public Map getNow() {
         currentExposed = true;
-        return current;
+        Map map = current;
+        // Again, as next() may have reset it before publishing the map just read
+        currentExposed = true;
+        return map;
     }
 
     private void reassociateObjectsWithErrors(Map scope) {
@@ -164,10 +173,12 @@ public class GrailsFlashScope implements FlashScope {
 
     public Set<Map.Entry<String, Object>> entrySet() {
         Set entrySet = new HashSet();
-        if (!current.isEmpty()) {
+        Map currentMap = current;
+        if (!currentMap.isEmpty()) {
             // The set is a copy, but Map.Entry.setValue writes through to the map
             currentExposed = true;
-            entrySet.addAll(current.entrySet());
+            entrySet.addAll(currentMap.entrySet());
+            currentExposed = true;
         }
         entrySet.addAll(next.entrySet());
         return entrySet;

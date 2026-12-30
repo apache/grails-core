@@ -18,6 +18,13 @@
  */
 package org.grails.web.servlet
 
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+import groovy.transform.CompileStatic
+
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.mock.web.MockHttpSession
@@ -139,6 +146,55 @@ class FlashScopeRequestIsolationSpec extends Specification {
         queued << [false, true]
     }
 
+    void 'flash.now obtained on another thread is detached by the next request when #scenario'() {
+        given:
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        FlashScope flash = beginRequest()
+
+        when: 'another thread obtains flash.now, and writes to it once the next request has begun'
+        Map obtained = executor.submit({ flash.now } as Callable<Map>).get(10, TimeUnit.SECONDS)
+        if (queued) {
+            flash.queued = queued
+        }
+        beginRequest()
+        executor.submit({ obtained.note = 'late' } as Runnable).get(10, TimeUnit.SECONDS)
+
+        then:
+        flash.note == null
+        flash.queued == queued
+
+        cleanup:
+        executor.shutdownNow()
+
+        where:
+        scenario                    | queued
+        'nothing is queued'         | null
+        'a flash message is queued' | 'fromA'
+    }
+
+    void 'flash.now obtained while a request begins is detached by the one after when #scenario'() {
+        expect:
+        new ConcurrentNowReader().countLeaks(1_000_000, 3_000, queued) == 0
+
+        where:
+        scenario                    | queued
+        'nothing is queued'         | null
+        'a flash message is queued' | 'fromA'
+    }
+
+    void 'the serialized form of the flash scope is the one sessions were stored with'() {
+        when:
+        def descriptor = ObjectStreamClass.lookup(GrailsFlashScope)
+
+        then:
+        descriptor.serialVersionUID == 1457772347769500476L
+        descriptor.fields.collectEntries { [it.name, it.type] } == [
+                current            : Map,
+                next               : Map,
+                registerWithSession: boolean
+        ]
+    }
+
     /**
      * Begins a request in the shared session the way the Grails web request filter does.
      */
@@ -149,5 +205,72 @@ class FlashScopeRequestIsolationSpec extends Specification {
         FlashScope flash = attributes.getFlashScope(request)
         flash.next()
         flash
+    }
+
+    /**
+     * Obtains flash.now on one thread at the moment another begins a request, over and over. The threads hand over by
+     * spinning, as the interleavings of interest are a few instructions wide, which a blocking hand-over never hits.
+     */
+    @CompileStatic
+    private static class ConcurrentNowReader {
+
+        private final GrailsFlashScope flash = new GrailsFlashScope(false)
+        private volatile int started
+        private volatile int finished
+        private volatile boolean stopped
+        private volatile Map obtained
+
+        /**
+         * @return how often a request saw what was written to a flash.now obtained before that request began
+         */
+        int countLeaks(int rounds, long maxMillis, String queued) {
+            Thread reader = Thread.startDaemon('flash-now-reader') { obtainNowEachRound() }
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(maxMillis)
+            int leaks = 0
+            try {
+                for (int round = 1; round <= rounds && System.nanoTime() < deadline; round++) {
+                    flash.getNow()
+                    if (queued != null) {
+                        flash.put('queued', queued)
+                    }
+                    started = round
+                    // Varies which of the two threads is ahead
+                    for (int i = round & 31; i > 0; i--) {
+                        Thread.onSpinWait()
+                    }
+                    flash.next()
+                    while (finished != round) {
+                        assert reader.alive
+                        Thread.onSpinWait()
+                    }
+
+                    // A request that begins after both must not see what is written to the map obtained
+                    flash.next()
+                    obtained.put('note', 'late')
+                    if (flash.get('note') != null) {
+                        leaks++
+                    }
+                    flash.clear()
+                }
+            }
+            finally {
+                stopped = true
+                reader.join(10_000)
+            }
+            leaks
+        }
+
+        private void obtainNowEachRound() {
+            int round = 0
+            while (!stopped) {
+                if (started == round) {
+                    Thread.onSpinWait()
+                    continue
+                }
+                round = started
+                obtained = flash.getNow()
+                finished = round
+            }
+        }
     }
 }

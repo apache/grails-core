@@ -325,17 +325,16 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
     /**
      * Whether matching negotiates the response MIME type of the request, which reads its {@code Accept} header and
      * builds its parameters. The default holder only needs the version it may carry where a mapping declares one,
-     * so otherwise negotiation is left until something asks for it. A format the request names is
-     * still resolved here, ahead of the mapping adding parameters of its own, and so is every request with
-     * {@code grails.mime.negotiation.spring}.
+     * so otherwise negotiation is left until something asks for it. A format the request names, in a multipart field
+     * too, or that a filter put in its params, is still resolved here, ahead of the params being reset and the mapping
+     * adding parameters of its own, and so is every request with {@code grails.mime.negotiation.spring}.
      */
     private boolean resolvesMimeTypeWhileMatching(GrailsWebRequest webRequest) {
         if (markHandledRequests || mayMatchByVersion()) {
             return true
         }
-        HttpServletRequest request = webRequest.request
-        return request.getAttribute(GrailsApplicationAttributes.RESPONSE_FORMAT) != null ||
-                WebUtils.readParameter(request, 'format') != null
+        return webRequest.request.getAttribute(GrailsApplicationAttributes.RESPONSE_FORMAT) != null ||
+                webRequest.hasParameter('format')
     }
 
     private boolean mayMatchByVersion() {
