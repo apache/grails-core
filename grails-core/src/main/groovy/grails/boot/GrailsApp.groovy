@@ -23,6 +23,7 @@ import java.lang.management.ManagementFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -380,42 +381,56 @@ class GrailsApp extends SpringApplication {
                 compilerConfig.setTargetDirectory(classesDir)
 
                 while (isDevelopmentModeActive() && watcherActive.get()) {
-                    for (File redefined in redefinedClasses.redefined()) {
-                        if (!watcherActive.get()) {
-                            break
-                        }
-                        log.debug('The class compiled from [{}] was redefined after the plugins were told of it, telling them again', redefined)
-                        pluginManager.informOfFileChange(redefined)
-                    }
-
-                    // Workaround for some IDE / OS combos - 2 events (new + update) for the same file
-                    def uniqueChangedFiles = changedFiles as Set<File>
-
-                    if (uniqueChangedFiles && watcherActive.get()) {
-                        changedFiles.clear()
-                        // Groovy files within the 'conf' directory are not compiled
-                        String confPath = "${File.separator}grails-app${File.separator}conf${File.separator}"
-                        List<File> changed = uniqueChangedFiles.findAll { File file -> !file.path.contains(confPath) }.toList()
-                        List<File> retried = []
-                        List<File> refused = []
-                        if (changed) {
-                            synchronized (RECOMPILE_LOCK) {
-                                // what was refused may compile now that another class has changed
-                                retried = pendingRecompilations.pendingExcluding(changed)
-                                refused = recompile(changed, retried, compilerConfig, location)
-                                pendingRecompilations.record(changed + retried, refused)
-                            }
-                        }
-                        List<File> reloaded = (uniqueChangedFiles + retried - refused).toList()
-                        for (File file in reloaded) {
+                    try {
+                        for (File redefined in redefinedClasses.redefined()) {
                             if (!watcherActive.get()) {
                                 break
                             }
-                            redefinedClasses.tell(file) { pluginManager.informOfFileChange(file) }
-                            if (reloaded.size() > 1 && watcherActive.get()) {
-                                sleep(1000)
+                            log.debug('The class compiled from [{}] was redefined after the plugins were told of it, telling them again', redefined)
+                            pluginManager.informOfFileChange(redefined)
+                        }
+
+                        // Workaround for some IDE / OS combos - 2 events (new + update) for the same file
+                        def uniqueChangedFiles = changedFiles as Set<File>
+
+                        if (uniqueChangedFiles && watcherActive.get()) {
+                            changedFiles.clear()
+                            // Groovy files within the 'conf' directory are not compiled
+                            String confPath = "${File.separator}grails-app${File.separator}conf${File.separator}"
+                            List<File> changed = uniqueChangedFiles.findAll { File file -> !file.path.contains(confPath) }.toList()
+                            List<File> retried = []
+                            List<File> refused = []
+                            if (changed) {
+                                synchronized (RECOMPILE_LOCK) {
+                                    // what was refused may compile now that another class has changed
+                                    retried = pendingRecompilations.pendingExcluding(changed)
+                                    try {
+                                        refused = recompile(changed, retried, compilerConfig, location)
+                                    }
+                                    catch (IOException | RuntimeException e) {
+                                        log.error('Development recompilation failed unexpectedly: {}', e.message, e)
+                                        refused = (changed + retried).findAll { File file -> file.exists() }
+                                    }
+                                    pendingRecompilations.record(changed + retried, refused)
+                                }
+                            }
+                            List<File> reloaded = (uniqueChangedFiles + retried - refused).toList()
+                            for (File file in reloaded) {
+                                if (!watcherActive.get()) {
+                                    break
+                                }
+                                redefinedClasses.tell(file) { pluginManager.informOfFileChange(file) }
+                                if (reloaded.size() > 1 && watcherActive.get()) {
+                                    sleep(1000)
+                                }
                             }
                         }
+                    }
+                    catch (Throwable t) {
+                        if (t instanceof Error && !(t instanceof LinkageError)) {
+                            throw (Error) t
+                        }
+                        log.error('Development reloading encountered an unexpected error and will continue watching: {}', t.message, t)
                     }
 
                     if (watcherActive.get()) {
@@ -493,7 +508,7 @@ class GrailsApp extends SpringApplication {
             Map<File, Object> refused = new LinkedHashMap<>()
             Map<File, List<File>> projects = pending.groupBy { File file -> findProject(file, application) }
             projects.sort { Map.Entry<File, List<File>> project -> project.key == application ? 1 : 0 }.each { File project, List<File> files ->
-                refused.putAll(recompile(files, compilerConfig, project))
+                refused.putAll(recompile(files, compilerConfig, project, application))
             }
             if (refused.size() == pending.size()) {
                 logCompilationFailures(refused.subMap(changedFiles.intersect(pending)).values())
@@ -517,8 +532,9 @@ class GrailsApp extends SpringApplication {
 
     protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
         File canonical = changedFile.canonicalFile
+        File application = new File(location).canonicalFile
         println("File $canonical changed, recompiling...")
-        Map<File, Object> refused = recompile([canonical], compilerConfig, findProject(canonical, new File(location).canonicalFile))
+        Map<File, Object> refused = recompile([canonical], compilerConfig, findProject(canonical, application), application)
         if (refused) {
             Object failure = refused[canonical]
             if (failure instanceof CompilationFailedException) {
@@ -530,12 +546,23 @@ class GrailsApp extends SpringApplication {
         }
     }
 
-    private Map<File, Object> recompile(List<File> changedFiles, CompilerConfiguration compilerConfig, File project) {
-        File loadedFrom = watchedPlugins[project]
-        Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
+    private File resolveTargetDirectory(File project, File application, File loadedFrom) {
         // the classes path is that of the application: a plugin built elsewhere is written to where its build put it
         boolean compiledThere = loadedFrom != null && ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) == project
-        File targetDirectory = compiledThere ? loadedFrom : new File(project, BuildSettings.BUILD_CLASSES_PATH)
+        if (compiledThere) {
+            return loadedFrom
+        }
+        if (project == application) {
+            return resolveClassesDirectory(project)
+        }
+        File configured = new File(BuildSettings.BUILD_CLASSES_PATH)
+        configured.absolute ? new File(project, 'build/classes/groovy/main') : new File(project, BuildSettings.BUILD_CLASSES_PATH)
+    }
+
+    private Map<File, Object> recompile(List<File> changedFiles, CompilerConfiguration compilerConfig, File project, File application) {
+        File loadedFrom = watchedPlugins[project]
+        Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
+        File targetDirectory = resolveTargetDirectory(project, application, loadedFrom)
         compilerConfig.setTargetDirectory(targetDirectory)
 
         Map<Boolean, List<File>> byLanguage = changedFiles.groupBy { File changedFile -> changedFile.name.endsWith('.java') }
@@ -559,40 +586,76 @@ class GrailsApp extends SpringApplication {
             return refused
         }
 
-        // Stage the preliminary Java pass in a temporary directory so Groovy sees new or changed Java signatures
-        // without leaving stale Java bytecode in the real target directory, then recompile every Java file against
-        // the final Groovy class files.
-        Path stagedJavaDir = Files.createTempDirectory('grails-java-recompile')
+        // Stage both languages into temporary directories so only mutually compatible bytecode is published
+        // to the live target directory.
+        Path stagingRoot = Files.createTempDirectory('grails-recompile')
         try {
-            CompilerConfiguration stagedJavaConfig = new CompilerConfiguration(compilerConfig)
-            stagedJavaConfig.setTargetDirectory(stagedJavaDir.toFile())
-            List<String> stagedClasspath = [targetDirectory.absolutePath]
-            if (compilerConfig.classpath) {
-                stagedClasspath.addAll(compilerConfig.classpath)
-            }
-            stagedJavaConfig.setClasspathList(stagedClasspath)
+            File stagedJavaPass1 = Files.createDirectories(stagingRoot.resolve('java-pass1')).toFile()
+            File stagedGroovy = Files.createDirectories(stagingRoot.resolve('groovy-pass1')).toFile()
+            File stagedJavaFinal = Files.createDirectories(stagingRoot.resolve('java-final')).toFile()
 
-            Map<File, String> pass1JavaRefused = compileJavaTogether(javaFiles, stagedJavaConfig)
+            Map<File, String> pass1JavaRefused = compileJavaTogether(
+                    javaFiles, javaConfig(compilerConfig, stagedJavaPass1, [targetDirectory]))
             Map<File, CompilationFailedException> groovyRefused = compileTogether(
-                    groovyFiles, new ProjectCompilerConfiguration(compilerConfig, options), [stagedJavaDir.toFile(), targetDirectory])
-            Map<File, String> finalJavaRefused = compileJavaTogether(javaFiles, compilerConfig)
+                    groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJavaPass1, targetDirectory])
+            Map<File, String> finalJavaRefused = compileJavaTogether(
+                    javaFiles, javaConfig(compilerConfig, stagedJavaFinal, [stagedGroovy, targetDirectory]))
 
-            boolean javaNewlyCompiled = pass1JavaRefused.keySet().any { File javaFile -> !finalJavaRefused.containsKey(javaFile) }
-            if (javaNewlyCompiled) {
-                List<File> compiledGroovy = groovyFiles.findAll { File file -> !groovyRefused.containsKey(file) }
-                if (compiledGroovy) {
-                    groovyRefused.putAll(compileTogether(
-                            compiledGroovy, new ProjectCompilerConfiguration(compilerConfig, options), [targetDirectory]))
+            if (pass1JavaRefused.keySet() != finalJavaRefused.keySet()) {
+                // Either a previously failing Java file compiled or a preliminary Java success failed:
+                // recompile Groovy against only the final Java outputs and the live target directory.
+                Set<File> previousGroovyRefused = new LinkedHashSet<>(groovyRefused.keySet())
+                stagedGroovy = Files.createDirectories(stagingRoot.resolve('groovy-final')).toFile()
+                groovyRefused = compileTogether(
+                        groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJavaFinal, targetDirectory])
+
+                if (previousGroovyRefused != groovyRefused.keySet()) {
+                    stagedJavaFinal = Files.createDirectories(stagingRoot.resolve('java-revalidated')).toFile()
+                    finalJavaRefused = compileJavaTogether(
+                            javaFiles, javaConfig(compilerConfig, stagedJavaFinal, [stagedGroovy, targetDirectory]))
                 }
             }
+
+            copyDirectory(stagedGroovy.toPath(), targetDirectory.toPath())
+            copyDirectory(stagedJavaFinal.toPath(), targetDirectory.toPath())
 
             refused.putAll(groovyRefused)
             refused.putAll(finalJavaRefused)
         }
         finally {
-            deleteRecursively(stagedJavaDir)
+            deleteRecursively(stagingRoot)
         }
         refused
+    }
+
+    private static CompilerConfiguration javaConfig(CompilerConfiguration base, File targetDirectory, List<File> extraClasspath) {
+        CompilerConfiguration copy = new CompilerConfiguration(base)
+        copy.setTargetDirectory(targetDirectory)
+        List<String> classpath = extraClasspath.findAll { File dir -> dir != null }.collect { File dir -> dir.absolutePath }
+        if (base.classpath) {
+            classpath.addAll(base.classpath)
+        }
+        copy.setClasspathList(classpath)
+        copy
+    }
+
+    private static CompilerConfiguration groovyConfig(CompilerConfiguration base, Properties options, File targetDirectory) {
+        CompilerConfiguration copy = new ProjectCompilerConfiguration(base, options)
+        copy.setTargetDirectory(targetDirectory)
+        copy
+    }
+
+    private static void copyDirectory(Path source, Path target) {
+        if (source == null || !Files.exists(source)) {
+            return
+        }
+        Files.walk(source).withCloseable { Stream<Path> paths ->
+            paths.filter { Path path -> Files.isRegularFile(path) }.forEach { Path file ->
+                Path destination = target.resolve(source.relativize(file))
+                Files.createDirectories(destination.parent)
+                Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
     }
 
     /**

@@ -98,6 +98,7 @@ class DevelopmentReloadSpec extends Specification {
         sources << write('src/main/groovy/demo/OrderSecond.groovy', 'String one() { "one" }')
         sources << write('src/main/groovy/demo/Counter.groovy', 'int count() { 1 }')
         sources << write('src/main/groovy/demo/JavaLaterTarget.groovy', 'String one() { "one" }')
+        sources << write('grails-app/services/demo/DropTargetService.groovy', 'String oldMethod() { "old" }')
         sources << write('grails-app/services/demo/ReverseService.groovy', 'ReverseInterceptor used\n    def run() { used.toString() }')
         sources << write('grails-app/controllers/demo/ReverseInterceptor.groovy', 'boolean before() { true }')
         CompilerConfiguration configuration = new CompilerConfiguration()
@@ -108,9 +109,18 @@ class DevelopmentReloadSpec extends Specification {
 
         File callerJava = write('src/main/groovy/demo/Caller.java', 'public long run() { return 0L; }', 'public ')
         File javaHelper = write('src/main/groovy/demo/JavaHelper.java', 'public int count() { return 1; }', 'public ')
-        compileJava(classes, callerJava, javaHelper)
+        File dropJava = write('grails-app/services/demo/DropJava.java', 'public String stable() { return "v1"; }', 'public ')
+        compileJava(classes, callerJava, javaHelper, dropJava)
 
-        List<String> initialClasses = sources*.name*.replace('.groovy', '') + ['Caller', 'JavaHelper']
+        File dropConsumer = write('grails-app/services/demo/DropConsumerService.groovy', 'String run() { new DropJava().stable() }')
+        CompilerConfiguration consumerConfig = new CompilerConfiguration()
+        consumerConfig.targetDirectory = classes.toFile()
+        consumerConfig.classpathList = [classes.toString()]
+        CompilationUnit consumerUnit = new CompilationUnit(consumerConfig)
+        consumerUnit.addSources(dropConsumer)
+        consumerUnit.compile()
+
+        List<String> initialClasses = sources*.name*.replace('.groovy', '') + ['Caller', 'JavaHelper', 'DropJava', 'DropConsumerService']
         process = new ProcessBuilder(
                 Path.of(System.getProperty('java.home'), 'bin', 'java').toString(),
                 "-D${Environment.KEY}=development".toString(),
@@ -207,8 +217,12 @@ class DevelopmentReloadSpec extends Specification {
         when: 'a Java caller references a Groovy method that does not exist yet'
         write('src/main/groovy/demo/JavaLaterCaller.java', 'public String run() { return new JavaLaterTarget().added(); }', 'public ')
 
-        then: 'the failure is logged and no reload notification is published'
-        eventually { assert log.text.contains('JavaLaterCaller.java') }
+        then: 'the javac error diagnostic is logged and no reload notification is published'
+        eventually {
+            assert log.text.contains('Compilation Error:')
+            assert log.text.contains('JavaLaterCaller.java')
+            assert log.text.contains('cannot find symbol')
+        }
         !log.text.contains('RELOADED JavaLaterCaller')
         !application.resolve('build/classes/groovy/main/demo/JavaLaterCaller.class').toFile().exists()
 
@@ -221,6 +235,23 @@ class DevelopmentReloadSpec extends Specification {
             assert log.text.contains('RELOADED JavaLaterCaller')
         }
         run('JavaLaterCaller') == 'ready'
+    }
+
+    void 'a Groovy consumer of a Java class whose final pass fails is not published with incompatible bytecode'() {
+        when: 'DropTargetService removes oldMethod while DropJava calls oldMethod and adds added(), which DropConsumerService calls'
+        write('grails-app/services/demo/DropTargetService.groovy', 'String current() { "new" }')
+        write('grails-app/services/demo/DropJava.java', 'public String stable() { return new DropTargetService().oldMethod(); }\n    public String added() { return "v2"; }', 'public ')
+        write('grails-app/services/demo/DropConsumerService.groovy', 'String run() { new DropJava().added() }')
+
+        then: 'DropTargetService reloads, DropJava and DropConsumerService are both refused, and the existing consumer class stays intact'
+        eventually {
+            assert log.text.contains('RELOADED DropTargetService')
+            assert log.text.contains('DropJava.java')
+            assert log.text.contains('Cannot find matching method demo.DropJava#added()')
+        }
+        !log.text.contains('RELOADED DropJava')
+        !log.text.contains('RELOADED DropConsumerService')
+        run('DropConsumerService') == 'v1'
     }
 
     void 'a Groovy class saved together with a changed Java return type compiles against the new Java signature'() {
@@ -613,6 +644,7 @@ class ReloadObserverGrailsPlugin extends Plugin {
     def version = '1.0'
     def watchedResources = [
             'file:./grails-app/services/**/*Service.groovy',
+            'file:./grails-app/services/demo/*.java',
             'file:./grails-app/controllers/**/*Interceptor.groovy',
             'file:./src/main/groovy/demo/*.groovy',
             'file:./src/main/groovy/demo/*.java'
