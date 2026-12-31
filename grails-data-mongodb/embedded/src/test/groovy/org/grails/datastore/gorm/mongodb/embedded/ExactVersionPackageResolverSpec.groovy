@@ -32,6 +32,7 @@ import com.sun.net.httpserver.HttpServer
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.MapPropertySource
 
+import spock.lang.Isolated
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -42,6 +43,7 @@ import spock.lang.Unroll
  * defaults through the public {@link EmbeddedMongoInitializer} API across platforms using
  * Flapdoodle's OS override, an isolated artifact cache, and a local HTTP stub.
  */
+@Isolated
 class ExactVersionPackageResolverSpec extends Specification {
 
     private static final String OS_OVERRIDE_PROPERTY = 'de.flapdoodle.os.override'

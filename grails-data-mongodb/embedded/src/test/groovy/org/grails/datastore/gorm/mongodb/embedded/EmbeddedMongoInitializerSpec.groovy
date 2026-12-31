@@ -33,6 +33,7 @@ import org.springframework.context.aot.AbstractAotProcessor
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.MapPropertySource
 
+import spock.lang.Isolated
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -44,6 +45,7 @@ import spock.lang.TempDir
  * feature. And the worker exits through {@code System.exit}, which waits for every shutdown hook to
  * finish: a stop that hangs there keeps a build whose tests have all passed from ever finishing.
  */
+@Isolated
 class EmbeddedMongoInitializerSpec extends Specification {
 
     @TempDir

@@ -18,9 +18,14 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded
 
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+
 import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
 
 import de.flapdoodle.os.Architecture
 import de.flapdoodle.os.CommonArchitecture
@@ -46,15 +51,21 @@ import de.flapdoodle.os.linux.UbuntuVersion
 
 import org.bson.Document
 
+import spock.lang.Isolated
 import spock.lang.Requires
 import spock.lang.Specification
+import spock.lang.TempDir
 import spock.lang.Unroll
 
 /**
  * Covers {@link FlapdoodleMongoBackend} availability, version validation, exact-version startup,
  * and download failure reporting.
  */
+@Isolated
 class FlapdoodleMongoBackendSpec extends Specification {
+
+    @TempDir
+    Path artifactsDir
 
     FlapdoodleMongoBackend backend = new FlapdoodleMongoBackend()
 
@@ -155,18 +166,44 @@ class FlapdoodleMongoBackendSpec extends Specification {
         'Debian 12 x86_64'          | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Debian, DebianVersion.DEBIAN_12) || true
         'Amazon Linux 2023 x86_64'  | linuxPlatform(CommonArchitecture.X86_64, LinuxDistribution.Amazon, AmazonVersion.AmazonLinux2023) || true
         'Amazon Linux 2023 ARM64'   | linuxPlatform(CommonArchitecture.ARM_64, LinuxDistribution.Amazon, AmazonVersion.AmazonLinux2023) || true
+        'Ubuntu 24.04 x86_32'       | linuxPlatform(CommonArchitecture.X86_32, LinuxDistribution.Ubuntu, UbuntuVersion.Ubuntu_24_04) || false
+        'Debian 12 x86_32'          | linuxPlatform(CommonArchitecture.X86_32, LinuxDistribution.Debian, DebianVersion.DEBIAN_12) || false
+        'Amazon Linux 2023 ARM32'   | linuxPlatform(CommonArchitecture.ARM_32, LinuxDistribution.Amazon, AmazonVersion.AmazonLinux2023) || false
         'macOS x86_64'              | ImmutablePlatform.builder().operatingSystem(CommonOS.OS_X).architecture(CommonArchitecture.X86_64).build() || true
         'macOS ARM64'               | ImmutablePlatform.builder().operatingSystem(CommonOS.OS_X).architecture(CommonArchitecture.ARM_64).build() || true
         'Windows x86_64'            | ImmutablePlatform.builder().operatingSystem(CommonOS.Windows).architecture(CommonArchitecture.X86_64).build() || true
     }
 
     void 'a release MongoDB does not offer for this platform is reported as such'() {
+        given: 'a local HTTP server returning 403 and an isolated artifact store'
+        List<String> requestedPaths = new CopyOnWriteArrayList<>()
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            requestedPaths.add(exchange.requestURI.rawPath)
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        String baseUrl = "http://127.0.0.1:${server.address.port}"
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+
         when:
         backend.start(new EmbeddedMongoSettings(27965, '9.0.999', null))
 
         then: 'rather than as a port something else is using'
         IllegalStateException ex = thrown(IllegalStateException)
+        requestedPaths.size() == 1
+        requestedPaths[0].contains('9.0.999')
         ex.message.startsWith("${EmbeddedMongoInitializer.VERSION}=9.0.999 could not be downloaded")
+        ex.message.contains(baseUrl + requestedPaths[0])
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
+        server?.stop(0)
     }
 
     static boolean mongo9ArchiveAvailableForCurrentPlatform() {
@@ -182,6 +219,10 @@ class FlapdoodleMongoBackendSpec extends Specification {
             return platform.architecture() == CommonArchitecture.X86_64
         }
         if (platform.operatingSystem() != CommonOS.Linux || platform.version().isEmpty()) {
+            return false
+        }
+        if (platform.architecture() != CommonArchitecture.X86_64 &&
+                platform.architecture() != CommonArchitecture.ARM_64) {
             return false
         }
         de.flapdoodle.os.Version version = platform.version().get()
@@ -230,5 +271,14 @@ class FlapdoodleMongoBackendSpec extends Specification {
                 .operatingSystem(CommonOS.Linux)
                 .architecture(architecture)
                 .build()
+    }
+
+    private static void restoreSystemProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key)
+        }
+        else {
+            System.setProperty(key, previous)
+        }
     }
 }
