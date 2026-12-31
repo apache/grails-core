@@ -729,6 +729,138 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         listening = false
     }
 
+    void "a session property that a listener sets for one read(id) is not visible to the next"() {
+        given:
+        Serializable id = Book.withNewTransaction {
+            new Book(title: 'Emma', author: 'Jane Austen').save(flush: true, failOnError: true).id
+        }
+        List<AbstractQueryEvent> events = []
+        List<Object> seenBefore = []
+        List<Object> seenAfter = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                events << event
+                if (event instanceof PreQueryEvent) {
+                    seenBefore << event.query.session.getSessionProperty('read')
+                    event.query.session.setSessionProperty('read', "read ${seenBefore.size()}".toString())
+                }
+                else {
+                    seenAfter << event.query.session.getSessionProperty('read')
+                }
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when:
+        List<String> titles = (1..2).collect { Book.withNewSession { Book.read(id).title } }
+
+        then:
+        titles == ['Emma', 'Emma']
+        events*.class == [PreQueryEvent, PostQueryEvent, PreQueryEvent, PostQueryEvent]
+
+        and: 'the two events of one read carry the same query'
+        events[0].query.is(events[1].query)
+        events[2].query.is(events[3].query)
+        !events[0].query.is(events[2].query)
+
+        and: 'the property reaches the second event of its own read only'
+        seenBefore == [null, null]
+        seenAfter == ['read 1', 'read 2']
+
+        cleanup:
+        listening = false
+    }
+
+    void "a listener that sets #pagination pages through the rows of a list but not through a count"() {
+        given:
+        List<Book> books = ['Emma', 'Persuasion', 'Sanditon', 'Lady Susan'].collect {
+            new Book(title: it, author: 'Jane Austen').save(failOnError: true)
+        }
+        manager.session.flush()
+        List<PostQueryEvent> completed = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                if (event instanceof PreQueryEvent) {
+                    paginate.call(event.query)
+                }
+                else {
+                    completed << event
+                }
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        expect: 'the counts are those of all rows'
+        Book.count() == 4
+        Book.exists(books[0].id)
+        !Book.exists(-1L)
+
+        and: 'the queries of the counts report that they are not paged'
+        completed*.results == [[4L], [1L], [0L]]
+        completed*.query*.max == [-1, -1, -1]
+        completed*.query*.offset == [0, 0, 0]
+
+        and: 'the row queries are paged'
+        Book.list(sort: 'title')*.title == titles
+        Book.findAll('from Book b order by b.title')*.title == titles
+        Book.executeQuery('select b.title from Book b order by b.title') == titles
+
+        cleanup:
+        listening = false
+
+        where:
+        pagination             | titles                                   | paginate
+        'offset(1)'            | ['Lady Susan', 'Persuasion', 'Sanditon'] | { it.offset(1) }
+        'max(0)'               | []                                       | { it.max(0) }
+        'max(2) and offset(1)' | ['Lady Susan', 'Persuasion']             | { it.max(2).offset(1) }
+    }
+
+    void "a page of list publishes only the first event for its rows and both events for its total"() {
+        given:
+        ['Emma', 'Persuasion', 'Sanditon', 'Lady Susan'].each {
+            new Book(title: it, author: 'Jane Austen').save(failOnError: true)
+        }
+        manager.session.flush()
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                events << event
+                if (event instanceof PreQueryEvent) {
+                    event.query.offset(1)
+                }
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when:
+        def page = Book.list(sort: 'title', max: 2)
+
+        then: 'the offset of the listener applies to the rows'
+        page*.title == ['Lady Susan', 'Persuasion']
+        page.max == 2
+        page.offset == 1
+        events*.class == [PreQueryEvent]
+
+        when:
+        int total = page.totalCount
+
+        then: 'but not to the total'
+        total == 4
+        events*.class == [PreQueryEvent, PreQueryEvent, PostQueryEvent]
+        events.every { it.query.is(events[0].query) }
+        ((PostQueryEvent) events[2]).results == [4L]
+
+        when: 'the total is read again'
+        total = page.totalCount
+
+        then: 'it is not counted again'
+        total == 4
+        events.size() == 3
+
+        cleanup:
+        listening = false
+    }
+
     void "executeQuery applies a PreQueryEvent listener's limit unless the caller supplies max"() {
         given:
         new Book(title: 'Emma', author: 'Jane Austen').save(failOnError: true)

@@ -337,7 +337,10 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
         // Keep a query so tenant and application filters apply, even for an id already in the session.
         // Only the id varies. Bind it directly and let Hibernate inherit the transaction's flush mode.
-        HibernateQuery eventQuery = new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
+        // Both events carry one query, on a GORM session of its own: this API outlives a Hibernate session, so what a
+        // listener stores in the GORM session of the API would be visible to every later read.
+        HibernateSession eventSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
+        HibernateQuery eventQuery = new HibernateQuery(eventSession, (GrailsHibernatePersistentEntity) persistentEntity)
         firePreQueryEvent(eventQuery)
         GrailsHibernateTemplate.HibernateCallback<D> readById = (Session session) ->
                 session.createQuery(readByIdHql, persistentClass)
@@ -387,7 +390,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     @Override
     Long count() {
         String entity = persistentEntity.name
-        doSingleInternal("select count(*) from $entity" as String, [:], [], [:], false) as Long
+        executeCountHqlQuery("select count(*) from $entity" as String, [:])
     }
 
     @Override
@@ -396,7 +399,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         if (converted == null) return false
         String entity = persistentEntity.name
         String idName = persistentEntity.identity.name
-        (doSingleInternal("select count(*) from $entity where $idName = :id" as String, [id: converted], [], [:], false) as Long) > 0
+        executeCountHqlQuery("select count(*) from $entity where $idName = :id" as String, [id: converted]) > 0
     }
 
     @Override
@@ -869,6 +872,19 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         def sm = hqlQuery.singleResult()
         firePostQueryEvent(hqlQuery, sm)
         return (D) sm
+    }
+
+    /**
+     * Runs a count of this API, which has one row. The {@code max} and {@code offset} that a listener sets limit the
+     * rows of a query, and would discard that row, so they do not apply to a count.
+     */
+    private Long executeCountHqlQuery(String hql, Map<String, Object> namedParams) {
+        GormQuery hqlQuery = prepareHqlQuery(hql, false, false, namedParams, Collections.emptyList(), Collections.emptyMap())
+        firePreQueryEvent(hqlQuery)
+        hqlQuery.max(-1).offset(-1)
+        Object count = hqlQuery.singleResult()
+        firePostQueryEvent(hqlQuery, count)
+        return count as Long
     }
 
     @Override
