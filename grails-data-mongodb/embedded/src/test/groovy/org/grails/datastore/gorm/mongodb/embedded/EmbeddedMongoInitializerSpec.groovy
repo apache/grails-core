@@ -673,21 +673,21 @@ class EmbeddedMongoInitializerSpec extends Specification {
         server?.stop(0)
     }
 
-    void 'a failed MongoDB HTTP download omits credentials from the reported mirror URL'() {
-        given: 'a local HTTP mirror configured with embedded credentials returning HTTP 403'
+    void 'a failed MongoDB HTTP download omits credentials and query tokens from message and stack trace (#label)'() {
+        given: 'a local HTTP mirror configured with credentials or query tokens returning HTTP 403'
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
         server.createContext('/') { HttpExchange exchange ->
             exchange.sendResponseHeaders(403, -1)
             exchange.close()
         }
         server.start()
-        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-credentials'))
-        String sanitizedBaseUrl = "http://127.0.0.1:${server.address.port}"
-        String credentialBaseUrl = "http://mirror-user:super-secret@127.0.0.1:${server.address.port}"
+        Path artifactsDir = Files.createDirectories(temp.resolve("artifacts-$label"))
+        String sanitizedHost = "127.0.0.1:${server.address.port}"
+        String mirrorBaseUrl = mirrorTemplate.replace('{host}', sanitizedHost)
         String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
         String previousOverride = System.getProperty('de.flapdoodle.os.override')
         String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
-        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', credentialBaseUrl)
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', mirrorBaseUrl)
         System.setProperty('de.flapdoodle.os.override', 'Linux|X86_64|Ubuntu|Ubuntu_20_04')
         System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
         GenericApplicationContext context = contextWith([
@@ -701,16 +701,24 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         then:
         IllegalStateException e = thrown()
+        StringWriter stackTrace = new StringWriter()
+        e.printStackTrace(new PrintWriter(stackTrace))
+        String rendered = stackTrace.toString()
         e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.9 could not be downloaded")
-        e.message.contains(sanitizedBaseUrl + '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz')
-        !e.message.contains('mirror-user')
-        !e.message.contains('super-secret')
+        e.message.contains(sanitizedHost)
+        !rendered.contains(secret)
 
         cleanup:
         restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
         restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
         restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
         server?.stop(0)
+
+        where:
+        label               | mirrorTemplate                                     | secret
+        'userinfo'          | 'http://mirror-user:super-secret@{host}'           | 'super-secret'
+        'uppercase-scheme'  | 'HTTP://mirror-user:upper-secret@{host}'           | 'upper-secret'
+        'semicolon-query'   | 'http://{host}/mirror?x=1;token=query-secret'      | 'query-secret'
     }
 
     void 'a port held by another process still reports a possible port conflict for flapdoodle'() {

@@ -127,6 +127,10 @@ final class ExactVersionPackageResolver implements PackageResolver {
         NumericVersion wanted = NumericVersion.of(wantedPath);
         Platform platform = distribution.platform();
 
+        if (isUnavailableAmazonLinux2023V60(platform, wanted)) {
+            throw new UnresolvedPackageException(distribution, notListed);
+        }
+
         Package resolved = resolveFromSameLine(wanted, wantedPath, platform);
         if (resolved != null) {
             return resolved;
@@ -400,6 +404,11 @@ final class ExactVersionPackageResolver implements PackageResolver {
     private static boolean isAmazonLinux2023(Platform platform) {
         return platform.operatingSystem() == CommonOS.Linux &&
                 platform.version().map(AmazonVersion.AmazonLinux2023::equals).orElse(false);
+    }
+
+    private static boolean isUnavailableAmazonLinux2023V60(Platform platform, NumericVersion wanted) {
+        return isAmazonLinux2023(platform) && wanted.major() == 6 && wanted.minor() == 0 &&
+                wanted.patch() < AMAZON_LINUX_2023_MIN_6_0_PATCH;
     }
 
     private static boolean isPublishedAmazonLinux2023V60(NumericVersion wanted) {

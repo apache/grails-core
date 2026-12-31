@@ -19,9 +19,14 @@
 package org.grails.datastore.gorm.mongodb.embedded;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import de.flapdoodle.embed.mongo.commands.ImmutableMongodArguments;
@@ -74,9 +79,11 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     private static final String UNRESOLVED_CATALOG_PREFIX = "could not resolve package for ";
 
-    private static final Pattern URL_USERINFO = Pattern.compile("(https?://)[^/\\s]+@");
+    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://[^\\s\"'<>]+");
 
-    private static final Pattern URL_QUERY = Pattern.compile("(https?://[^\\s?]+)\\?[^\\s,;)]*");
+    private static final Pattern FALLBACK_URL_USERINFO = Pattern.compile("(?i)(https?://)[^/\\s]+@");
+
+    private static final Pattern FALLBACK_URL_QUERY_OR_FRAGMENT = Pattern.compile("(?i)(https?://[^\\s?#]+)[?#]\\S*");
 
     /** What runs {@code replSetInitiate}, which only a driver can send. */
     private static final String MONGO_CLIENTS_CLASS = "com.mongodb.client.MongoClients";
@@ -152,9 +159,12 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         }
         String failedDownload = failedDownload(failure);
         if (failedDownload != null) {
-            return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
+            String message = EmbeddedMongoInitializer.VERSION + "=" + versionName +
                     " could not be downloaded. Either MongoDB does not offer it for this platform or its " +
-                    "download server cannot be reached: " + failedDownload, failure);
+                    "download server cannot be reached: " + failedDownload;
+            return containsSensitiveUrl(failure) ?
+                    new IllegalStateException(message) :
+                    new IllegalStateException(message, failure);
         }
         return failure;
     }
@@ -190,16 +200,81 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
      */
     private static String failedDownload(RuntimeException failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause.getMessage() != null && cause.getMessage().startsWith("could not download ")) {
-                return sanitizeUrls(cause.getMessage());
+            String message = cause.getMessage();
+            if (message != null && message.startsWith("could not download ")) {
+                String sanitized = sanitizeUrls(message);
+                if (!sanitized.equals(message)) {
+                    int hintIndex = sanitized.indexOf(" (");
+                    if (hintIndex > 0) {
+                        return sanitized.substring(0, hintIndex);
+                    }
+                }
+                return sanitized;
             }
         }
         return null;
     }
 
+    private static boolean containsSensitiveUrl(Throwable failure) {
+        return containsSensitiveUrl(failure, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private static boolean containsSensitiveUrl(Throwable failure, Set<Throwable> seen) {
+        if (failure == null || !seen.add(failure)) {
+            return false;
+        }
+        String message = failure.getMessage();
+        if (message != null && !message.equals(sanitizeUrls(message))) {
+            return true;
+        }
+        if (containsSensitiveUrl(failure.getCause(), seen)) {
+            return true;
+        }
+        for (Throwable suppressed : failure.getSuppressed()) {
+            if (containsSensitiveUrl(suppressed, seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String sanitizeUrls(String message) {
-        String withoutUserInfo = URL_USERINFO.matcher(message).replaceAll("$1");
-        return URL_QUERY.matcher(withoutUserInfo).replaceAll("$1");
+        Matcher matcher = HTTP_URL.matcher(message);
+        if (!matcher.find()) {
+            return message;
+        }
+        StringBuilder sanitized = new StringBuilder(message.length());
+        matcher.reset();
+        while (matcher.find()) {
+            matcher.appendReplacement(sanitized, Matcher.quoteReplacement(sanitizeUrlToken(matcher.group())));
+        }
+        matcher.appendTail(sanitized);
+        return sanitized.toString();
+    }
+
+    private static String sanitizeUrlToken(String token) {
+        try {
+            URI uri = URI.create(token);
+            if (uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+                return token;
+            }
+            if (uri.getScheme() != null && uri.getHost() != null) {
+                StringBuilder rebuilt = new StringBuilder();
+                rebuilt.append(uri.getScheme()).append("://").append(uri.getHost());
+                if (uri.getPort() != -1) {
+                    rebuilt.append(':').append(uri.getPort());
+                }
+                if (uri.getRawPath() != null) {
+                    rebuilt.append(uri.getRawPath());
+                }
+                return rebuilt.toString();
+            }
+        }
+        catch (IllegalArgumentException ignored) {
+            // Fall through to regex-based stripping for non-RFC URLs (e.g. unencoded '@' in passwords).
+        }
+        String withoutUserInfo = FALLBACK_URL_USERINFO.matcher(token).replaceAll("$1");
+        return FALLBACK_URL_QUERY_OR_FRAGMENT.matcher(withoutUserInfo).replaceAll("$1");
     }
 
     /**
