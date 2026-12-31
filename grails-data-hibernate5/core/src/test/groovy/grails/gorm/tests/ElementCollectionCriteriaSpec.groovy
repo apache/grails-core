@@ -29,7 +29,7 @@ import spock.lang.Unroll
 class ElementCollectionCriteriaSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([EcContact, EcPerson, EcAlloy, EcWanted, EcShelf, EcLabelledShelf, EcRack])
+        manager.domainClasses.addAll([EcContact, EcPerson, EcAlloy, EcWanted, EcShelf, EcLabelledShelf, EcRack, EcTicket, EcQueue])
     }
 
     void setup() {
@@ -194,6 +194,8 @@ class ElementCollectionCriteriaSpec extends GrailsDataTckSpec<GrailsDataHibernat
             EcRack.createCriteria().list { shelf { "$collection"(restriction) } }*.name == ['r']
         }
         EcLabelledShelf.createCriteria().list { "$collection" { notIn('elements', wanted) } }*.name == ['z']
+        EcLabelledShelf.createCriteria().list { inList(collection, [value]) }*.name == ['a']
+        EcRack.createCriteria().list { shelf { inList(collection, [value]) } }*.name == ['r']
 
         where:
         collection  | value  | wantedProperty
@@ -203,6 +205,43 @@ class ElementCollectionCriteriaSpec extends GrailsDataTckSpec<GrailsDataHibernat
         'collected' | 'iron' | 'metal'
         'keyed'     | 'iron' | 'metal'
         'numbers'   | 1      | 'number'
+    }
+
+    @Issue('https://github.com/apache/grails-core/issues/17763')
+    @Unroll
+    void 'in on the collection inside an association block: #name'() {
+        given:
+        def a = EcContact.findByName('a')
+        def b = EcContact.findByName('b')
+        def t1 = new EcTicket(name: 't1', contact: a, backup: b).save(flush: true, failOnError: true)
+        def t2 = new EcTicket(name: 't2', contact: b, backup: a).save(flush: true, failOnError: true)
+        new EcQueue(name: 'q1', ticket: t1).save(flush: true, failOnError: true)
+        new EcQueue(name: 'q2', ticket: t2).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        type.createCriteria().list(criteria)*.name.sort() == expected
+        type.createCriteria().list([max: 10], criteria)*.name.sort() == expected
+
+        where:
+        name                                         | type     | criteria || expected
+        'inList a list'                              | EcTicket | { contact { inList('kinds', [EcKind.Phone]) } } || ['t1']
+        'inList an array'                            | EcTicket | { contact { inList('kinds', [EcKind.Phone] as Object[]) } } || ['t1']
+        'in a list'                                  | EcTicket | { contact { 'in'('kinds', [EcKind.Phone]) } } || ['t1']
+        'in an array'                                | EcTicket | { contact { 'in'('kinds', [EcKind.Phone] as Object[]) } } || ['t1']
+        'a row for each matching value'              | EcTicket | { contact { inList('kinds', [EcKind.Email, EcKind.Phone]) } } || ['t1', 't1']
+        'an empty list'                              | EcTicket | { contact { inList('kinds', []) } } || []
+        'with a criterion of the block'              | EcTicket | { contact { inList('kinds', [EcKind.Phone, EcKind.None]); eq('name', 'b') } } || ['t2']
+        'in an or'                                   | EcTicket | { contact { or { inList('kinds', [EcKind.Phone]); inList('kinds', [EcKind.None]) } } } || ['t1', 't2']
+        'in a not'                                   | EcTicket | { contact { not { inList('kinds', [EcKind.Phone, EcKind.Email]) } } } || ['t2']
+        'twice, for one element'                     | EcTicket | { contact { inList('kinds', [EcKind.Phone]); inList('kinds', [EcKind.Email]) } } || []
+        'after a block, for one element'             | EcTicket | { contact { kinds { eq('elements', EcKind.Email) }; inList('kinds', [EcKind.Phone]) } } || []
+        'before a block, for one element'            | EcTicket | { contact { inList('kinds', [EcKind.Phone]); kinds { eq('elements', EcKind.Email) } } } || []
+        'with an alias made before'                  | EcTicket | { createAlias('contact', 'c'); createAlias('c.kinds', 'k'); contact { inList('kinds', [EcKind.Phone]) }; eq('k.elements', EcKind.Phone) } || ['t1']
+        'with an alias made before, for one element' | EcTicket | { createAlias('contact', 'c'); createAlias('c.kinds', 'k'); contact { inList('kinds', [EcKind.Phone]) }; eq('k.elements', EcKind.Email) } || []
+        'in the blocks of two contacts'              | EcTicket | { contact { inList('kinds', [EcKind.Phone]) }; backup { inList('kinds', [EcKind.None]) } } || ['t1']
+        'in a nested block'                          | EcQueue  | { ticket { contact { inList('kinds', [EcKind.Phone]) } } } || ['q1']
+        'in two nested blocks'                       | EcQueue  | { ticket { contact { inList('kinds', [EcKind.None]) }; backup { inList('kinds', [EcKind.Phone]) } } } || ['q2']
     }
 
     void "a property other than elements is rejected"() {
@@ -264,4 +303,17 @@ class EcLabelledShelf extends EcShelf {
 class EcRack {
     String name
     EcShelf shelf
+}
+
+@Entity
+class EcTicket {
+    String name
+    EcContact contact
+    EcContact backup
+}
+
+@Entity
+class EcQueue {
+    String name
+    EcTicket ticket
 }
