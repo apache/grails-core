@@ -432,6 +432,13 @@ class GrailsGradlePlugin implements Plugin<Project> {
         project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
             if (c.name == 'compileGroovy') {
                 c.dependsOn(optionsTask)
+                // Track only the recorded artefact opt-ins (without machine-specific project/classes paths)
+                // derived lazily from the options task output so dynamic providers invalidate compileGroovy too.
+                c.inputs.property('grailsCompileStaticOptIns', optionsTask.flatMap { GrailsCompileStaticOptionsTask task ->
+                    task.outputFile
+                }.map { RegularFile file ->
+                    GrailsCompileStaticOptionsTask.readRecordedOptIns(file.asFile)
+                })
             }
         }
     }

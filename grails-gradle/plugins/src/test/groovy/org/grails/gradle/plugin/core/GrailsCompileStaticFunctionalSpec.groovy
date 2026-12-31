@@ -219,18 +219,24 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
                 .getProperty('grails.compile.artefacts.interceptors.static') == 'true'
 
-        when: 'a provider whose backing value is not annotated as a Gradle @Input changes between runs reusing configuration cache'
+        when: 'a provider whose backing value is not annotated as a Gradle @Input changes between consecutive compileGroovy runs reusing configuration cache'
         File flagFile = new File(projectDir, 'provider-flag.txt')
         flagFile.text = 'false'
-        executeTask(':generateCompileStaticOptions', ['-PfixtureAll=true', '-PfixtureDynamicProviderFile=provider-flag.txt'])
+        executeTask(':compileGroovy', ['-PfixtureAll=true', '-PfixtureDynamicProviderFile=provider-flag.txt'])
         String firstRecorded = loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
                 .getProperty('grails.compile.artefacts.interceptors.static')
         flagFile.text = 'true'
-        def secondResult = executeTask(':generateCompileStaticOptions', ['-PfixtureAll=true', '-PfixtureDynamicProviderFile=provider-flag.txt'])
+        def secondFailed = runner.withArguments([
+                ':compileGroovy',
+                '--stacktrace',
+                '-PfixtureAll=true',
+                '-PfixtureDynamicProviderFile=provider-flag.txt'
+        ]).forwardOutput().buildAndFail()
 
-        then: 'the options task stays configuration-cache compatible and updates the recorded value on the second run'
+        then: 'configuration cache is reused, both generateCompileStaticOptions and compileGroovy re-run, and compilation rejects the interceptor'
         firstRecorded == 'false'
-        secondResult.output.contains('Reusing configuration cache')
+        secondFailed.output.contains('Reusing configuration cache')
+        secondFailed.output.contains('noSuchMethodHere')
         loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
                 .getProperty('grails.compile.artefacts.interceptors.static') == 'true'
     }

@@ -160,6 +160,27 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
         optIns
     }
 
+    /**
+     * Reads only the recorded artefact opt-in entries from the generated options file, excluding
+     * machine-specific project and classes directory paths so callers can track the effective
+     * compileStatic settings as a relocatable task input.
+     */
+    static Map<String, Boolean> readRecordedOptIns(File file) {
+        Map<String, Boolean> optIns = new LinkedHashMap<>()
+        if (file == null || !file.file) {
+            return optIns
+        }
+        Properties properties = new Properties()
+        file.withReader('UTF-8') { Reader reader -> properties.load(reader) }
+        for (String property : COMPILE_STATIC_ARTEFACT_PROPERTIES) {
+            String value = properties.getProperty(property)
+            if (value != null) {
+                optIns.put(property, Boolean.valueOf(Boolean.parseBoolean(value)))
+            }
+        }
+        optIns
+    }
+
     @CompileStatic
     private static final class OutputMatchesEffectiveOptionsSpec implements Spec<Task> {
 
