@@ -75,6 +75,7 @@ import org.grails.datastore.mapping.proxy.ProxyHandler
 import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.types.Association
+import org.grails.datastore.mapping.model.types.ToOne
 import org.grails.datastore.mapping.model.types.Embedded
 import org.grails.datastore.mapping.model.types.ToMany
 import org.grails.datastore.mapping.query.api.BuildableCriteria as GrailsCriteria
@@ -519,6 +520,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
         }
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, criteriaArguments)
         if (query instanceof HibernateQuery) {
+            selectNamedToOnes((HibernateQuery) query, args)
             // a sorted call hands the driver a fetchSize argument that is not positive in place of the fetch size hint,
             // also with a join type, as GORM for Hibernate 5 does, which reads no fetch size hint there
             Object fetchSizeArgument = args.get(HibernateQueryArgument.FETCH_SIZE.value())
@@ -549,6 +551,25 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
             mode instanceof JoinType || (mode instanceof FetchType ? mode : DynamicFinder.getFetchMode(mode)) == FetchType.EAGER
         })
         arguments
+    }
+
+    /**
+     * Tells the query the to-one associations that the {@code fetch} argument names with a select, which the arguments
+     * that populate it leave out, so that it does not fetch them for their {@code fetch: 'join'} mapping.
+     */
+    private void selectNamedToOnes(HibernateQuery query, Map<String, Object> args) {
+        Object fetch = args.get(DynamicFinder.ARGUMENT_FETCH)
+        if (!(fetch instanceof Map)) {
+            return
+        }
+        ((Map) fetch).each { Object path, Object mode ->
+            PersistentProperty property = persistentEntity.getPropertyByName(path.toString())
+            // a select of an embedded property would be a projection of its value
+            if (!(mode instanceof JoinType) && property instanceof ToOne && !(property instanceof Embedded) &&
+                    (mode instanceof FetchType ? mode : DynamicFinder.getFetchMode(mode)) == FetchType.LAZY) {
+                query.select(path.toString())
+            }
+        }
     }
 
     /**
@@ -982,6 +1003,7 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
                 fetchesCollection(withListFetches(arguments)) ? queryListingEachInstanceOnce(hibernateSession) :
                 new HibernateQuery(hibernateSession, (GrailsHibernatePersistentEntity) persistentEntity)
         DynamicFinder.populateArgumentsForCriteria(persistentClass, query, withListFetches(arguments))
+        selectNamedToOnes(query, arguments)
         applyQuerySettings(query, arguments, true)
         applyTimeoutThatIsNotPositive(query, arguments)
         query.setRowForEachElement(true)

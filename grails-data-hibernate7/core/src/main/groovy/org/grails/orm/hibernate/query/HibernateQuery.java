@@ -480,6 +480,10 @@ public class HibernateQuery extends Query implements QueryArgumentsAware {
         return super.cache(cache);
     }
 
+    boolean isLocking() {
+        return lockResult != null && lockResult != jakarta.persistence.LockModeType.NONE;
+    }
+
     @Override
     public Query lock(boolean lock) {
         return super.lock(lock);
