@@ -115,6 +115,11 @@ dependencies {
 	}
 	compileOnly 'org.apache.groovy:groovy' // Provided as this is a Grails plugin
 
+	testImplementation project(':grails-testing-support-web')
+	testImplementation 'org.spockframework:spock-core'
+
+	testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
+
 	integrationTestImplementation project(':grails-testing-support-web')
 	integrationTestImplementation 'org.spockframework:spock-core'
 

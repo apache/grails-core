@@ -18,7 +18,10 @@
  */
 package grails.plugin.springsecurity.acl
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.cache.jcache.JCacheCacheManager
+import org.springframework.core.env.Environment
 import org.springframework.expression.spel.standard.SpelExpressionParser
 import org.springframework.security.access.annotation.SecuredAnnotationSecurityMetadataSource as SpringSecuredAnnotationSecurityMetadataSource
 import org.springframework.security.access.expression.method.DefaultMethodSecurityExpressionHandler
@@ -57,6 +60,7 @@ import org.springframework.security.crypto.password.StandardPasswordEncoder
 import org.springframework.security.crypto.scrypt.SCryptPasswordEncoder
 
 import grails.plugin.springsecurity.BeanTypeResolver
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.acl.access.GroovyAwareAclVoter
 import grails.plugin.springsecurity.acl.access.method.ProxyAwareDelegatingMethodSecurityMetadataSource
@@ -70,6 +74,8 @@ import grails.plugin.springsecurity.acl.jdbc.GormAclLookupStrategy
 import grails.plugin.springsecurity.acl.model.GormObjectIdentityRetrievalStrategy
 import grails.plugins.Plugin
 import grails.util.GrailsClassUtils as GCU
+
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
 /**
  * @author <a href='mailto:burt@burtbeckwith.com'>Burt Beckwith</a>
@@ -99,60 +105,69 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
     def loadAfter = ['springSecurityCore']
     def profiles = ['web']
 
+    private static final String PLUGIN_NAME = 'springSecurityAcl'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityAclBeanDefinitionsPostProcessor'
+
     private beanTypeResolver
 
-    Closure doWithSpring() {
-        { ->
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
 
-            def conf = SpringSecurityUtils.securityConfig
-            if (!conf || !conf.active) {
-                return
-            }
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
 
-            SpringSecurityUtils.loadSecondaryConfig 'DefaultAclSecurityConfig'
-            // have to get again after overlaying DefaultAclSecurityConfig
-            conf = SpringSecurityUtils.securityConfig
-
-            if (!conf.acl.active) {
-                return
-            }
-
-            Class beanTypeResolverClass = conf.beanTypeResolverClass ?: BeanTypeResolver
-            beanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
-
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
-
-            if (printStatusMessages) {
-                println '\nConfiguring Spring Security ACL ...'
-            }
-
-            if (conf.useRunAs) {
-                SpringSecurityUtils.registerProvider 'runAsAuthenticationProvider'
-            }
-
-            Map voterConfig = buildVoterConfig(conf)
-            debug "voterConfig: $voterConfig"
-
-            // core beans
-            configureCoreBeans.delegate = delegate
-            configureCoreBeans conf
-
-            // expression support
-            configureExpressionBeans.delegate = delegate
-            configureExpressionBeans conf
-
-            // secured beans
-            configureSecuredBeans.delegate = delegate
-            configureSecuredBeans conf
-
-            // MetadataSource
-            configureSecurityMetadataSource.delegate = delegate
-            configureSecurityMetadataSource conf, voterConfig
-
-            if (printStatusMessages) {
-                println '... finished configuring Spring Security ACL\n'
-            }
+        def conf = SpringSecurityUtils.securityConfig
+        if (!conf || !conf.active) {
+            return null
         }
+
+        SpringSecurityUtils.loadSecondaryConfig 'DefaultAclSecurityConfig'
+        // have to get again after overlaying DefaultAclSecurityConfig
+        conf = SpringSecurityUtils.securityConfig
+
+        if (!conf.acl.active) {
+            return null
+        }
+
+        Class beanTypeResolverClass = conf.beanTypeResolverClass ?: BeanTypeResolver
+        beanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
+
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+
+        if (printStatusMessages) {
+            println '\nConfiguring Spring Security ACL ...'
+        }
+
+        if (conf.useRunAs) {
+            SpringSecurityUtils.registerProvider 'runAsAuthenticationProvider'
+        }
+
+        Map voterConfig = buildVoterConfig(conf)
+        debug "voterConfig: $voterConfig"
+
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
+
+        // core beans
+        configureCoreBeans beans, conf
+
+        // expression support
+        configureExpressionBeans beans, conf
+
+        // secured beans
+        configureSecuredBeans beans, conf
+
+        // MetadataSource
+        configureSecurityMetadataSource beans, conf, voterConfig
+
+        if (printStatusMessages) {
+            println '... finished configuring Spring Security ACL\n'
+        }
+
+        beans
     }
 
     void doWithApplicationContext() {
@@ -170,99 +185,97 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
         ]
     }
 
-    private configureCoreBeans = { conf ->
+    private void configureCoreBeans(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
-        sidRetrievalStrategy(SidRetrievalStrategyImpl, ref('roleHierarchy'))
+        beans.bean('sidRetrievalStrategy', SidRetrievalStrategyImpl)
+                .constructorArg(ref('roleHierarchy'))
 
-        objectIdentityRetrievalStrategy(GormObjectIdentityRetrievalStrategy)
+        beans.bean('objectIdentityRetrievalStrategy', GormObjectIdentityRetrievalStrategy)
 
         // acl cache
-        aclCacheManager(JCacheCacheManager)
-        aclCache(SpringAclCacheFactoryBean) {
-            cacheManager = ref('aclCacheManager')
-            cacheName = 'aclCache'
-            permissionGrantingStrategy = ref('aclPermissionGrantingStrategy')
-            aclAuthorizationStrategy = ref('aclAuthorizationStrategy')
-        }
+        beans.bean('aclCacheManager', JCacheCacheManager)
+        beans.bean('aclCache', SpringAclCacheFactoryBean)
+                .property('cacheManager', ref('aclCacheManager'))
+                .property('cacheName', 'aclCache')
+                .property('permissionGrantingStrategy', ref('aclPermissionGrantingStrategy'))
+                .property('aclAuthorizationStrategy', ref('aclAuthorizationStrategy'))
 
-        aclPermissionGrantingStrategy(DefaultPermissionGrantingStrategy, ref('aclAuditLogger'))
+        beans.bean('aclPermissionGrantingStrategy', DefaultPermissionGrantingStrategy)
+                .constructorArg(ref('aclAuditLogger'))
 
-        aclAuthorizationStrategy(AclAuthorizationStrategyImpl,
-                AuthorityUtils.createAuthorityList(
+        beans.bean('aclAuthorizationStrategy', AclAuthorizationStrategyImpl)
+                .constructorArg(AuthorityUtils.createAuthorityList(
                         conf.acl.authority.changeOwnership,
                         conf.acl.authority.modifyAuditingDetails,
-                        conf.acl.authority.changeAclDetails) as GrantedAuthority[]) {
-            sidRetrievalStrategy = ref('sidRetrievalStrategy')
-        }
+                        conf.acl.authority.changeAclDetails) as GrantedAuthority[])
+                .property('sidRetrievalStrategy', ref('sidRetrievalStrategy'))
 
-        aclAuditLogger(NullAclAuditLogger)
+        beans.bean('aclAuditLogger', NullAclAuditLogger)
 
         def permissionClass = conf.acl.permissionClass
         if (permissionClass instanceof String) {
-            permissionClass = classLoader.loadClass(permissionClass)
+            permissionClass = grailsApplication.classLoader.loadClass(permissionClass)
         }
-        aclPermissionFactory(DefaultPermissionFactory, permissionClass ?: BasePermission)
+        beans.bean('aclPermissionFactory', DefaultPermissionFactory)
+                .constructorArg(permissionClass ?: BasePermission)
 
-        aclLookupStrategy(GormAclLookupStrategy) {
-            aclAuthorizationStrategy = ref('aclAuthorizationStrategy')
-            aclCache = ref('aclCache')
-            permissionFactory = ref('aclPermissionFactory')
-            permissionGrantingStrategy = ref('aclPermissionGrantingStrategy')
-        }
+        beans.bean('aclLookupStrategy', GormAclLookupStrategy)
+                .property('aclAuthorizationStrategy', ref('aclAuthorizationStrategy'))
+                .property('aclCache', ref('aclCache'))
+                .property('permissionFactory', ref('aclPermissionFactory'))
+                .property('permissionGrantingStrategy', ref('aclPermissionGrantingStrategy'))
         String algorithm = conf.password.algorithm
-        passwordEncoder(classFor('passwordEncoder', DelegatingPasswordEncoder), algorithm, idToPasswordEncoder(conf))
+        beans.bean('passwordEncoder', classFor('passwordEncoder', DelegatingPasswordEncoder))
+                .constructorArg(algorithm)
+                .constructorArg(idToPasswordEncoder(conf))
     }
 
-    private configureExpressionBeans = { conf ->
+    private void configureExpressionBeans(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
-        permissionEvaluator(AclPermissionEvaluator, ref('aclService')) {
-            objectIdentityRetrievalStrategy = ref('objectIdentityRetrievalStrategy')
-            objectIdentityGenerator = ref('objectIdentityRetrievalStrategy')
-            sidRetrievalStrategy = ref('sidRetrievalStrategy')
-            permissionFactory = ref('aclPermissionFactory')
-        }
+        beans.bean('permissionEvaluator', AclPermissionEvaluator)
+                .constructorArg(ref('aclService'))
+                .property('objectIdentityRetrievalStrategy', ref('objectIdentityRetrievalStrategy'))
+                .property('objectIdentityGenerator', ref('objectIdentityRetrievalStrategy'))
+                .property('sidRetrievalStrategy', ref('sidRetrievalStrategy'))
+                .property('permissionFactory', ref('aclPermissionFactory'))
 
-        expressionParser(SpelExpressionParser)
+        beans.bean('expressionParser', SpelExpressionParser)
 
-        aclPermissionCacheOptimizer(AclPermissionCacheOptimizer, ref('aclService')) {
-            objectIdentityRetrievalStrategy = ref('objectIdentityRetrievalStrategy')
-            sidRetrievalStrategy = ref('sidRetrievalStrategy')
-        }
+        beans.bean('aclPermissionCacheOptimizer', AclPermissionCacheOptimizer)
+                .constructorArg(ref('aclService'))
+                .property('objectIdentityRetrievalStrategy', ref('objectIdentityRetrievalStrategy'))
+                .property('sidRetrievalStrategy', ref('sidRetrievalStrategy'))
 
-        expressionHandler(DefaultMethodSecurityExpressionHandler) {
-            permissionCacheOptimizer = ref('aclPermissionCacheOptimizer')
-            expressionParser = ref('expressionParser')
-            roleHierarchy = ref('roleHierarchy')
-            permissionEvaluator = ref('permissionEvaluator')
-        }
+        beans.bean('expressionHandler', DefaultMethodSecurityExpressionHandler)
+                .property('permissionCacheOptimizer', ref('aclPermissionCacheOptimizer'))
+                .property('expressionParser', ref('expressionParser'))
+                .property('roleHierarchy', ref('roleHierarchy'))
+                .property('permissionEvaluator', ref('permissionEvaluator'))
     }
 
-    private configureSecuredBeans = { conf ->
+    private void configureSecuredBeans(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
         debug 'configuring secured services'
 
         if (conf.useRunAs) {
-            runAsManager(RunAsManagerImpl) {
-                key = conf.runAs.key
-            }
+            beans.bean('runAsManager', RunAsManagerImpl)
+                    .property('key', conf.runAs.key)
 
-            runAsAuthenticationProvider(RunAsImplAuthenticationProvider) {
-                key = conf.runAs.key
-            }
+            beans.bean('runAsAuthenticationProvider', RunAsImplAuthenticationProvider)
+                    .property('key', conf.runAs.key)
         }
 
-        securedBeansInterceptor(AclAutoProxyCreator) {
-            grailsApplication = grailsApplication
-            interceptorNames = ['methodSecurityInterceptor']
-            proxyTargetClass = true
-        }
+        beans.bean('securedBeansInterceptor', AclAutoProxyCreator)
+                .property('grailsApplication', grailsApplication)
+                .property('interceptorNames', ['methodSecurityInterceptor'])
+                .property('proxyTargetClass', true)
     }
 
-    private configureSecurityMetadataSource = { conf, voterConfig ->
+    private void configureSecurityMetadataSource(SpringSecurityBeanDefinitionsPostProcessor beans, conf, Map voterConfig) {
 
         // create decision voters
 
-        groovyAwareAclVoter(GroovyAwareAclVoter)
+        beans.bean('groovyAwareAclVoter', GroovyAwareAclVoter)
 
         def aclAccessDecisionManagerDecisionVoters = [
                 ref('roleVoter'),
@@ -271,86 +284,87 @@ class SpringSecurityAclGrailsPlugin extends Plugin {
                 ref('groovyAwareAclVoter')]
 
         voterConfig.each { beanName, voterData ->
-            "$beanName"(AclEntryVoter, ref('aclService'), voterData.configAttribute, voterData.permissions) {
-                processDomainObjectClass = voterData.domainObjectClass
-                internalMethod = voterData.internalMethod
-                objectIdentityRetrievalStrategy = ref('objectIdentityRetrievalStrategy')
-                sidRetrievalStrategy = ref('sidRetrievalStrategy')
-            }
-            aclAccessDecisionManagerDecisionVoters << ref(beanName)
+            beans.bean(beanName as String, AclEntryVoter)
+                    .constructorArg(ref('aclService'))
+                    .constructorArg(voterData.configAttribute)
+                    .constructorArg(voterData.permissions)
+                    .property('processDomainObjectClass', voterData.domainObjectClass)
+                    .property('internalMethod', voterData.internalMethod)
+                    .property('objectIdentityRetrievalStrategy', ref('objectIdentityRetrievalStrategy'))
+                    .property('sidRetrievalStrategy', ref('sidRetrievalStrategy'))
+            aclAccessDecisionManagerDecisionVoters << ref(beanName as String)
             debug "created AclEntryVoter $beanName for domain class $voterData.domainObjectClass.name with configAttribute $voterData.configAttribute and permissions $voterData.permissions"
         }
 
-        aclAccessDecisionManager(AffirmativeBased, aclAccessDecisionManagerDecisionVoters) {
-            allowIfAllAbstainDecisions = false
-        }
+        beans.bean('aclAccessDecisionManager', AffirmativeBased)
+                .constructorArg(aclAccessDecisionManagerDecisionVoters)
+                .property('allowIfAllAbstainDecisions', false)
 
         // processes AFTER_ACL_COLLECTION_READ configuration settings;
         // filters out records you don't have access to
-        afterAclCollectionRead(AclEntryAfterInvocationCollectionFilteringProvider, ref('aclService'),
-                [BasePermission.READ]) {
-            objectIdentityRetrievalStrategy = ref('objectIdentityRetrievalStrategy')
-            sidRetrievalStrategy = ref('sidRetrievalStrategy')
-        }
+        beans.bean('afterAclCollectionRead', AclEntryAfterInvocationCollectionFilteringProvider)
+                .constructorArg(ref('aclService'))
+                .constructorArg([BasePermission.READ])
+                .property('objectIdentityRetrievalStrategy', ref('objectIdentityRetrievalStrategy'))
+                .property('sidRetrievalStrategy', ref('sidRetrievalStrategy'))
 
         // processes AFTER_ACL_READ configuration settings;
         // determines access to single instances returned
-        afterAclRead(AclEntryAfterInvocationProvider, ref('aclService'),
-                [BasePermission.READ]) {
-            objectIdentityRetrievalStrategy = ref('objectIdentityRetrievalStrategy')
-            sidRetrievalStrategy = ref('sidRetrievalStrategy')
-        }
+        beans.bean('afterAclRead', AclEntryAfterInvocationProvider)
+                .constructorArg(ref('aclService'))
+                .constructorArg([BasePermission.READ])
+                .property('objectIdentityRetrievalStrategy', ref('objectIdentityRetrievalStrategy'))
+                .property('sidRetrievalStrategy', ref('sidRetrievalStrategy'))
 
-        preInvocationAdvice(ExpressionBasedPreInvocationAdvice) {
-            expressionHandler = ref('expressionHandler')
-        }
+        beans.bean('preInvocationAdvice', ExpressionBasedPreInvocationAdvice)
+                .property('expressionHandler', ref('expressionHandler'))
 
-        preInvocationVoter(PreInvocationAuthorizationAdviceVoter, ref('preInvocationAdvice'))
+        beans.bean('preInvocationVoter', PreInvocationAuthorizationAdviceVoter)
+                .constructorArg(ref('preInvocationAdvice'))
 
-        postInvocationAdvice(ExpressionBasedPostInvocationAdvice, ref('expressionHandler'))
+        beans.bean('postInvocationAdvice', ExpressionBasedPostInvocationAdvice)
+                .constructorArg(ref('expressionHandler'))
 
-        annotationInvocationFactory(ExpressionBasedAnnotationAttributeFactory, ref('expressionHandler'))
+        beans.bean('annotationInvocationFactory', ExpressionBasedAnnotationAttributeFactory)
+                .constructorArg(ref('expressionHandler'))
 
         Map<String, List<String>> classConfigNameMap = [:]
         Map<String, Map<String, List<String>>> methodConfigNameMap = [:]
         findConfigNames classConfigNameMap, methodConfigNameMap
 
-        serviceStaticMethodSecurityMetadataSource(ServiceStaticMethodSecurityMetadataSource) {
-            classConfigNames = classConfigNameMap
-            methodConfigNames = methodConfigNameMap
-        }
+        beans.bean('serviceStaticMethodSecurityMetadataSource', ServiceStaticMethodSecurityMetadataSource)
+                .property('classConfigNames', classConfigNameMap)
+                .property('methodConfigNames', methodConfigNameMap)
 
-        prePostAnnotationSecurityMetadataSource(PrePostAnnotationSecurityMetadataSource, ref('annotationInvocationFactory'))
-        grailsSecuredAnnotationSecurityMetadataSource(GrailsSecuredAnnotationSecurityMetadataSource) {
-            serviceClassNames = grailsApplication.serviceClasses*.clazz.name
-        }
-        springSecuredAnnotationSecurityMetadataSource(SpringSecuredAnnotationSecurityMetadataSource)
+        beans.bean('prePostAnnotationSecurityMetadataSource', PrePostAnnotationSecurityMetadataSource)
+                .constructorArg(ref('annotationInvocationFactory'))
+        beans.bean('grailsSecuredAnnotationSecurityMetadataSource', GrailsSecuredAnnotationSecurityMetadataSource)
+                .property('serviceClassNames', grailsApplication.serviceClasses*.clazz.name)
+        beans.bean('springSecuredAnnotationSecurityMetadataSource', SpringSecuredAnnotationSecurityMetadataSource)
 
         def metadataSources = [
                 ref('prePostAnnotationSecurityMetadataSource'),
                 ref('springSecuredAnnotationSecurityMetadataSource'),
                 ref('grailsSecuredAnnotationSecurityMetadataSource'),
                 ref('serviceStaticMethodSecurityMetadataSource')]
-        aclSecurityMetadataSource(ProxyAwareDelegatingMethodSecurityMetadataSource) {
-            methodSecurityMetadataSources = metadataSources
-        }
+        beans.bean('aclSecurityMetadataSource', ProxyAwareDelegatingMethodSecurityMetadataSource)
+                .property('methodSecurityMetadataSources', metadataSources)
 
-        aclPostInvocationProvider(PostInvocationAdviceProvider, ref('postInvocationAdvice'))
-        aclAfterInvocationManager(AfterInvocationProviderManager) {
-            providers = [
-                    ref('aclPostInvocationProvider'),
-                    ref('afterAclRead'),
-                    ref('afterAclCollectionRead')]
-        }
+        beans.bean('aclPostInvocationProvider', PostInvocationAdviceProvider)
+                .constructorArg(ref('postInvocationAdvice'))
+        beans.bean('aclAfterInvocationManager', AfterInvocationProviderManager)
+                .property('providers', [
+                        ref('aclPostInvocationProvider'),
+                        ref('afterAclRead'),
+                        ref('afterAclCollectionRead')])
 
-        methodSecurityInterceptor(MethodSecurityInterceptor) {
-            accessDecisionManager = ref('aclAccessDecisionManager')
-            authenticationManager = ref('authenticationManager')
-            afterInvocationManager = ref('aclAfterInvocationManager')
-            securityMetadataSource = ref('aclSecurityMetadataSource')
-            runAsManager = ref('runAsManager')
-            validateConfigAttributes = false
-        }
+        beans.bean('methodSecurityInterceptor', MethodSecurityInterceptor)
+                .property('accessDecisionManager', ref('aclAccessDecisionManager'))
+                .property('authenticationManager', ref('authenticationManager'))
+                .property('afterInvocationManager', ref('aclAfterInvocationManager'))
+                .property('securityMetadataSource', ref('aclSecurityMetadataSource'))
+                .property('runAsManager', ref('runAsManager'))
+                .property('validateConfigAttributes', false)
 
     }
 

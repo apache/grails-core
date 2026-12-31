@@ -18,6 +18,9 @@
  */
 package grails.plugin.springsecurity.ldap
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
+import org.springframework.core.env.Environment
 import org.springframework.security.core.authority.mapping.NullAuthoritiesMapper
 import org.springframework.security.ldap.DefaultLdapUsernameToDnMapper
 import org.springframework.security.ldap.DefaultSpringSecurityContextSource
@@ -30,6 +33,7 @@ import org.springframework.security.ldap.userdetails.InetOrgPersonContextMapper
 import org.springframework.security.ldap.userdetails.LdapUserDetailsMapper
 import org.springframework.security.ldap.userdetails.PersonContextMapper
 
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.ldap.core.GrailsLdapRoleMapper
 import grails.plugin.springsecurity.ldap.core.GrailsSimpleDirContextAuthenticationStrategy
@@ -39,6 +43,8 @@ import grails.plugin.springsecurity.ldap.userdetails.GrailsLdapAuthoritiesPopula
 import grails.plugin.springsecurity.ldap.userdetails.GrailsLdapUserDetailsManager
 import grails.plugin.springsecurity.userdetails.GormUserDetailsService
 import grails.plugins.Plugin
+
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
 @SuppressWarnings('GroovyUnusedDeclaration')
 class SpringSecurityLdapGrailsPlugin extends Plugin {
@@ -55,196 +61,209 @@ class SpringSecurityLdapGrailsPlugin extends Plugin {
     def issueManagement = [url: 'https://github.com/apache/grails-core/issues']
     def scm = [url: 'https://github.com/apache/grails-core']
 
-    Closure doWithSpring() {
-        { ->
+    private static final String PLUGIN_NAME = 'springSecurityLdap'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityLdapBeanDefinitionsPostProcessor'
 
-            def conf = SpringSecurityUtils.securityConfig
-            if (!conf || !conf.active) {
-                return
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
+
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
+
+        def conf = SpringSecurityUtils.securityConfig
+        if (!conf || !conf.active) {
+            return null
+        }
+
+        SpringSecurityUtils.loadSecondaryConfig 'DefaultLdapSecurityConfig'
+        // have to get again after overlaying DefaultLdapSecurityConfig
+        conf = SpringSecurityUtils.securityConfig
+
+        if (!conf.ldap.active) {
+            return null
+        }
+
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+
+        if (printStatusMessages) {
+            println '\nConfiguring Spring Security LDAP ...'
+        }
+
+        SpringSecurityUtils.registerProvider 'ldapAuthProvider'
+
+        Class<?> contextFactoryClass = classForName(conf.ldap.context.contextFactoryClassName)
+        // com.sun.jndi.ldap.LdapCtxFactory
+        Class<?> dirObjectFactoryClass = classForName(conf.ldap.context.dirObjectFactoryClassName)
+        // org.springframework.ldap.core.support.DefaultDirObjectFactory
+
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
+
+        beans.bean('authenticationStrategy', GrailsSimpleDirContextAuthenticationStrategy)
+                .property('userDn', conf.ldap.context.managerDn) // 'cn=admin,dc=example,dc=com'
+
+        beans.bean('contextSource', DefaultSpringSecurityContextSource)
+                .constructorArg(conf.ldap.context.server) // 'ldap://localhost:389'
+                .property('authenticationSource', ref('ldapAuthenticationSource'))
+                .property('authenticationStrategy', ref('authenticationStrategy'))
+                .property('userDn', conf.ldap.context.managerDn) // 'cn=admin,dc=example,dc=com'
+                .property('password', conf.ldap.context.managerPassword) // 'secret'
+                .property('contextFactory', contextFactoryClass)
+                .property('dirObjectFactory', dirObjectFactoryClass)
+                .property('baseEnvironmentProperties', conf.ldap.context.baseEnvironmentProperties) // none
+                .property('cacheEnvironmentProperties', conf.ldap.context.cacheEnvironmentProperties) // true
+                .property('anonymousReadOnly', conf.ldap.context.anonymousReadOnly) // false
+                .property('referral', conf.ldap.context.referral) // null
+
+        beans.bean('ldapAuthenticationSource', SimpleAuthenticationSource)
+                .property('principal', conf.ldap.context.managerDn) // 'cn=admin,dc=example,dc=com'
+                .property('credentials', conf.ldap.context.managerPassword) // 'secret'
+
+        String[] searchAttributesToReturn = toStringArray(conf.ldap.search.attributesToReturn) // null - all
+        beans.bean('ldapUserSearch', FilterBasedLdapUserSearch)
+                .constructorArg(conf.ldap.search.base)
+                .constructorArg(conf.ldap.search.filter)
+                .constructorArg(ref('contextSource'))
+                .property('searchSubtree', conf.ldap.search.searchSubtree) // true
+                .property('derefLinkFlag', conf.ldap.search.derefLink) // false
+                .property('searchTimeLimit', conf.ldap.search.timeLimit) // 0 (unlimited)
+                .property('returningAttributes', searchAttributesToReturn)
+
+        String[] attributesToReturn = toStringArray(conf.ldap.authenticator.attributesToReturn) // null - all
+        String[] dnPatterns = toStringArray(conf.ldap.authenticator.dnPatterns) // null
+        if (conf.ldap.authenticator.useBind) {
+            def ldapAuthenticator = beans.bean('ldapAuthenticator', BindAuthenticator)
+                    .constructorArg(ref('contextSource'))
+                    .property('userSearch', ref('ldapUserSearch'))
+            if (attributesToReturn != null) {
+                ldapAuthenticator.property('userAttributes', attributesToReturn)
             }
-
-            SpringSecurityUtils.loadSecondaryConfig 'DefaultLdapSecurityConfig'
-            // have to get again after overlaying DefaultLdapSecurityConfig
-            conf = SpringSecurityUtils.securityConfig
-
-            if (!conf.ldap.active) {
-                return
+            if (dnPatterns) {
+                ldapAuthenticator.property('userDnPatterns', dnPatterns)
             }
-
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
-
-            if (printStatusMessages) {
-                println '\nConfiguring Spring Security LDAP ...'
+        } else {
+            def ldapAuthenticator = beans.bean('ldapAuthenticator', PasswordComparisonAuthenticator)
+                    .constructorArg(ref('contextSource'))
+                    .property('userSearch', ref('ldapUserSearch'))
+            if (attributesToReturn != null) {
+                ldapAuthenticator.property('userAttributes', attributesToReturn)
             }
-
-            SpringSecurityUtils.registerProvider 'ldapAuthProvider'
-
-            Class<?> contextFactoryClass = classForName(conf.ldap.context.contextFactoryClassName)
-            // com.sun.jndi.ldap.LdapCtxFactory
-            Class<?> dirObjectFactoryClass = classForName(conf.ldap.context.dirObjectFactoryClassName)
-            // org.springframework.ldap.core.support.DefaultDirObjectFactory
-
-            authenticationStrategy(GrailsSimpleDirContextAuthenticationStrategy) {
-                userDn = conf.ldap.context.managerDn // 'cn=admin,dc=example,dc=com'
+            if (dnPatterns) {
+                ldapAuthenticator.property('userDnPatterns', dnPatterns)
             }
+            ldapAuthenticator
+                    .property('passwordAttributeName', conf.ldap.authenticator.passwordAttributeName)
+                    .property('passwordEncoder', ref('passwordEncoder'))
+        }
 
-            contextSource(DefaultSpringSecurityContextSource, conf.ldap.context.server) { // 'ldap://localhost:389'
-                authenticationSource = ref('ldapAuthenticationSource')
-                authenticationStrategy = ref('authenticationStrategy')
-                userDn = conf.ldap.context.managerDn // 'cn=admin,dc=example,dc=com'
-                password = conf.ldap.context.managerPassword // 'secret'
-                contextFactory = contextFactoryClass
-                dirObjectFactory = dirObjectFactoryClass
-                baseEnvironmentProperties = conf.ldap.context.baseEnvironmentProperties // none
-                cacheEnvironmentProperties = conf.ldap.context.cacheEnvironmentProperties // true
-                anonymousReadOnly = conf.ldap.context.anonymousReadOnly // false
-                referral = conf.ldap.context.referral // null
-            }
-
-            ldapAuthenticationSource(SimpleAuthenticationSource) {
-                principal = conf.ldap.context.managerDn // 'cn=admin,dc=example,dc=com'
-                credentials = conf.ldap.context.managerPassword // 'secret'
-            }
-
-            String[] searchAttributesToReturn = toStringArray(conf.ldap.search.attributesToReturn) // null - all
-            ldapUserSearch(FilterBasedLdapUserSearch, conf.ldap.search.base, conf.ldap.search.filter, contextSource) {
-                searchSubtree = conf.ldap.search.searchSubtree // true
-                derefLinkFlag = conf.ldap.search.derefLink // false
-                searchTimeLimit = conf.ldap.search.timeLimit // 0 (unlimited)
-                returningAttributes = searchAttributesToReturn
-            }
-
-            String[] attributesToReturn = toStringArray(conf.ldap.authenticator.attributesToReturn) // null - all
-            String[] dnPatterns = toStringArray(conf.ldap.authenticator.dnPatterns) // null
-            if (conf.ldap.authenticator.useBind) {
-                ldapAuthenticator(BindAuthenticator, contextSource) {
-                    userSearch = ldapUserSearch
-                    if (attributesToReturn != null) {
-                        userAttributes = attributesToReturn
-                    }
-                    if (dnPatterns) {
-                        userDnPatterns = dnPatterns
-                    }
-                }
-            } else {
-                ldapAuthenticator(PasswordComparisonAuthenticator, contextSource) {
-                    userSearch = ldapUserSearch
-                    if (attributesToReturn != null) {
-                        userAttributes = attributesToReturn
-                    }
-                    if (dnPatterns) {
-                        userDnPatterns = dnPatterns
-                    }
-                    passwordAttributeName = conf.ldap.authenticator.passwordAttributeName
-                    passwordEncoder = ref('passwordEncoder')
-                }
-            }
-
-            if (conf.ldap.mapper.userDetailsClass == 'person') {
-                ldapUserDetailsMapper(PersonContextMapper)
-            } else if (conf.ldap.mapper.userDetailsClass == 'inetOrgPerson') {
-                ldapUserDetailsMapper(InetOrgPersonContextMapper)
-            } else {
-                ldapUserDetailsMapper(LdapUserDetailsMapper) {
-                    convertToUpperCase = conf.ldap.mapper.convertToUpperCase // true
-                    passwordAttributeName = conf.ldap.mapper.passwordAttributeName // 'userPassword'
-                    rolePrefix = conf.ldap.authorities.prefix // 'ROLE_'
-                    if (conf.ldap.mapper.roleAttributes) {
-                        roleAttributes = conf.ldap.mapper.roleAttributes
-                    }
-                }
-            }
-
-            if (conf.ldap.authorities.retrieveGroupRoles) {
-                ldapAuthoritiesPopulator(GrailsLdapAuthoritiesPopulator, contextSource, conf.ldap.authorities.groupSearchBase) {
-                    groupRoleAttribute = conf.ldap.authorities.groupRoleAttribute // 'cn'
-                    groupSearchFilter = conf.ldap.authorities.groupSearchFilter // 'uniquemember={0}'
-                    searchSubtree = conf.ldap.authorities.searchSubtree // true
-                    if (conf.ldap.authorities.defaultRole) {
-                        defaultRole = conf.ldap.authorities.defaultRole
-                    }
-                    ignorePartialResultException = conf.ldap.authorities.ignorePartialResultException // false
-                    if (conf.ldap.useRememberMe && conf.ldap.authorities.retrieveDatabaseRoles) { // false
-                        userDetailsService = ref('ldapRememberMeUserDetailsService')
-                    } else {
-                        userDetailsService = ref('userDetailsService')
-                    }
-                    retrieveDatabaseRoles = conf.ldap.authorities.retrieveDatabaseRoles // false
-                    // Use to cleanup LDAP (Active Directory) Group names
-                    // Spaces are automatically converted to underscores
-                    rolePrefix = conf.ldap.authorities.prefix // 'ROLE_'
-                    roleStripPrefix = conf.ldap.authorities.clean.prefix // null
-                    roleStripSuffix = conf.ldap.authorities.clean.suffix // null
-                    roleConvertDashes = conf.ldap.authorities.clean.dashes // false
-                    roleToUpperCase = conf.ldap.authorities.clean.uppercase // false
-                }
-            } else if (conf.ldap.authorities.retrieveDatabaseRoles) {
-                ldapAuthoritiesPopulator(DatabaseOnlyLdapAuthoritiesPopulator) {
-                    if (conf.ldap.authorities.defaultRole) {
-                        defaultRole = conf.ldap.authorities.defaultRole
-                    }
-                    if (conf.ldap.useRememberMe) {
-                        userDetailsService = ref('ldapRememberMeUserDetailsService')
-                    } else {
-                        userDetailsService = ref('userDetailsService')
-                    }
-                }
-            } else {
-                ldapAuthoritiesPopulator(NullLdapAuthoritiesPopulator)
-            }
-
-            ldapAuthoritiesMapper(NullAuthoritiesMapper)
-
-            ldapAuthProvider(LdapAuthenticationProvider, ldapAuthenticator, ldapAuthoritiesPopulator) {
-                userDetailsContextMapper = ref('ldapUserDetailsMapper')
-                hideUserNotFoundExceptions = conf.ldap.auth.hideUserNotFoundExceptions // true
-                useAuthenticationRequestCredentials = conf.ldap.auth.useAuthPassword // true
-                authoritiesMapper = ref('ldapAuthoritiesMapper')
-            }
-
-            if (conf.ldap.useRememberMe) {
-                if (!conf.rememberMe.persistent) {
-                    println '\n\nERROR: LDAP remember-me requires persistent remember-me; run the s2-create-persistent-token script to configure this\n\n'
-                    System.exit 1
-                }
-
-                // needed just for database role lookups
-                if (conf.ldap.authorities.retrieveGroupRoles) {
-                    ldapRememberMeUserDetailsService(GormUserDetailsService) {
-                        grailsApplication = grailsApplication
-                    }
-                }
-
-                String[] detailsAttributesToRetrieve = toStringArray(conf.ldap.rememberMe.detailsManager.attributesToRetrieve)
-                // null - all
-                userDetailsService(GrailsLdapUserDetailsManager, ref('contextSource')) {
-                    usernameMapper = ref('ldapUsernameMapper')
-                    userDetailsMapper = ref('ldapUserDetailsMapper')
-                    roleMapper = ref('ldapRoleMapper')
-                    passwordAttributeName = conf.ldap.rememberMe.detailsManager.passwordAttributeName // 'userPassword'
-                    groupSearchBase = conf.ldap.rememberMe.detailsManager.groupSearchBase // 'cn=groups'
-                    groupRoleAttributeName = conf.ldap.rememberMe.detailsManager.groupRoleAttributeName // 'cn'
-                    groupMemberAttributeName = conf.ldap.rememberMe.detailsManager.groupMemberAttributeName
-                    // 'uniquemember'
-                    if (detailsAttributesToRetrieve != null) {
-                        attributesToRetrieve = detailsAttributesToRetrieve
-                    }
-                }
-
-                ldapRoleMapper(GrailsLdapRoleMapper) {
-                    rolePrefix = conf.ldap.authorities.prefix // 'ROLE_'
-                    groupRoleAttributeName = conf.ldap.rememberMe.detailsManager.groupRoleAttributeName // 'cn'
-                }
-
-                ldapUsernameMapper(DefaultLdapUsernameToDnMapper,
-                        conf.ldap.rememberMe.usernameMapper.userDnBase,
-                        conf.ldap.rememberMe.usernameMapper.usernameAttribute)
-            }
-
-            if (printStatusMessages) {
-                println '... finished configuring Spring Security LDAP\n'
+        if (conf.ldap.mapper.userDetailsClass == 'person') {
+            beans.bean('ldapUserDetailsMapper', PersonContextMapper)
+        } else if (conf.ldap.mapper.userDetailsClass == 'inetOrgPerson') {
+            beans.bean('ldapUserDetailsMapper', InetOrgPersonContextMapper)
+        } else {
+            def ldapUserDetailsMapper = beans.bean('ldapUserDetailsMapper', LdapUserDetailsMapper)
+                    .property('convertToUpperCase', conf.ldap.mapper.convertToUpperCase) // true
+                    .property('passwordAttributeName', conf.ldap.mapper.passwordAttributeName) // 'userPassword'
+                    .property('rolePrefix', conf.ldap.authorities.prefix) // 'ROLE_'
+            if (conf.ldap.mapper.roleAttributes) {
+                ldapUserDetailsMapper.property('roleAttributes', conf.ldap.mapper.roleAttributes)
             }
         }
+
+        if (conf.ldap.authorities.retrieveGroupRoles) {
+            def ldapAuthoritiesPopulator = beans.bean('ldapAuthoritiesPopulator', GrailsLdapAuthoritiesPopulator)
+                    .constructorArg(ref('contextSource'))
+                    .constructorArg(conf.ldap.authorities.groupSearchBase)
+                    .property('groupRoleAttribute', conf.ldap.authorities.groupRoleAttribute) // 'cn'
+                    .property('groupSearchFilter', conf.ldap.authorities.groupSearchFilter) // 'uniquemember={0}'
+                    .property('searchSubtree', conf.ldap.authorities.searchSubtree) // true
+            if (conf.ldap.authorities.defaultRole) {
+                ldapAuthoritiesPopulator.property('defaultRole', conf.ldap.authorities.defaultRole)
+            }
+            ldapAuthoritiesPopulator.property('ignorePartialResultException', conf.ldap.authorities.ignorePartialResultException) // false
+            if (conf.ldap.useRememberMe && conf.ldap.authorities.retrieveDatabaseRoles) { // false
+                ldapAuthoritiesPopulator.property('userDetailsService', ref('ldapRememberMeUserDetailsService'))
+            } else {
+                ldapAuthoritiesPopulator.property('userDetailsService', ref('userDetailsService'))
+            }
+            ldapAuthoritiesPopulator
+                    .property('retrieveDatabaseRoles', conf.ldap.authorities.retrieveDatabaseRoles) // false
+                    // Use to cleanup LDAP (Active Directory) Group names
+                    // Spaces are automatically converted to underscores
+                    .property('rolePrefix', conf.ldap.authorities.prefix) // 'ROLE_'
+                    .property('roleStripPrefix', conf.ldap.authorities.clean.prefix) // null
+                    .property('roleStripSuffix', conf.ldap.authorities.clean.suffix) // null
+                    .property('roleConvertDashes', conf.ldap.authorities.clean.dashes) // false
+                    .property('roleToUpperCase', conf.ldap.authorities.clean.uppercase) // false
+        } else if (conf.ldap.authorities.retrieveDatabaseRoles) {
+            def ldapAuthoritiesPopulator = beans.bean('ldapAuthoritiesPopulator', DatabaseOnlyLdapAuthoritiesPopulator)
+            if (conf.ldap.authorities.defaultRole) {
+                ldapAuthoritiesPopulator.property('defaultRole', conf.ldap.authorities.defaultRole)
+            }
+            if (conf.ldap.useRememberMe) {
+                ldapAuthoritiesPopulator.property('userDetailsService', ref('ldapRememberMeUserDetailsService'))
+            } else {
+                ldapAuthoritiesPopulator.property('userDetailsService', ref('userDetailsService'))
+            }
+        } else {
+            beans.bean('ldapAuthoritiesPopulator', NullLdapAuthoritiesPopulator)
+        }
+
+        beans.bean('ldapAuthoritiesMapper', NullAuthoritiesMapper)
+
+        beans.bean('ldapAuthProvider', LdapAuthenticationProvider)
+                .constructorArg(ref('ldapAuthenticator'))
+                .constructorArg(ref('ldapAuthoritiesPopulator'))
+                .property('userDetailsContextMapper', ref('ldapUserDetailsMapper'))
+                .property('hideUserNotFoundExceptions', conf.ldap.auth.hideUserNotFoundExceptions) // true
+                .property('useAuthenticationRequestCredentials', conf.ldap.auth.useAuthPassword) // true
+                .property('authoritiesMapper', ref('ldapAuthoritiesMapper'))
+
+        if (conf.ldap.useRememberMe) {
+            if (!conf.rememberMe.persistent) {
+                println '\n\nERROR: LDAP remember-me requires persistent remember-me; run the s2-create-persistent-token script to configure this\n\n'
+                System.exit 1
+            }
+
+            // needed just for database role lookups
+            if (conf.ldap.authorities.retrieveGroupRoles) {
+                beans.bean('ldapRememberMeUserDetailsService', GormUserDetailsService)
+                        .property('grailsApplication', grailsApplication)
+            }
+
+            String[] detailsAttributesToRetrieve = toStringArray(conf.ldap.rememberMe.detailsManager.attributesToRetrieve)
+            // null - all
+            def userDetailsService = beans.bean('userDetailsService', GrailsLdapUserDetailsManager)
+                    .constructorArg(ref('contextSource'))
+                    .property('usernameMapper', ref('ldapUsernameMapper'))
+                    .property('userDetailsMapper', ref('ldapUserDetailsMapper'))
+                    .property('roleMapper', ref('ldapRoleMapper'))
+                    .property('passwordAttributeName', conf.ldap.rememberMe.detailsManager.passwordAttributeName) // 'userPassword'
+                    .property('groupSearchBase', conf.ldap.rememberMe.detailsManager.groupSearchBase) // 'cn=groups'
+                    .property('groupRoleAttributeName', conf.ldap.rememberMe.detailsManager.groupRoleAttributeName) // 'cn'
+                    .property('groupMemberAttributeName', conf.ldap.rememberMe.detailsManager.groupMemberAttributeName)
+            // 'uniquemember'
+            if (detailsAttributesToRetrieve != null) {
+                userDetailsService.property('attributesToRetrieve', detailsAttributesToRetrieve)
+            }
+
+            beans.bean('ldapRoleMapper', GrailsLdapRoleMapper)
+                    .property('rolePrefix', conf.ldap.authorities.prefix) // 'ROLE_'
+                    .property('groupRoleAttributeName', conf.ldap.rememberMe.detailsManager.groupRoleAttributeName) // 'cn'
+
+            beans.bean('ldapUsernameMapper', DefaultLdapUsernameToDnMapper)
+                    .constructorArg(conf.ldap.rememberMe.usernameMapper.userDnBase)
+                    .constructorArg(conf.ldap.rememberMe.usernameMapper.usernameAttribute)
+        }
+
+        if (printStatusMessages) {
+            println '... finished configuring Spring Security LDAP\n'
+        }
+
+        beans
     }
 
     private String[] toStringArray(value) {

@@ -63,16 +63,20 @@ import grails.plugin.springsecurity.web.filter.GrailsRememberMeAuthenticationFil
 import grails.plugin.springsecurity.web.filter.IpAddressFilter
 import grails.plugin.springsecurity.web.filter.StartupGateFilter
 import grails.plugins.Plugin
+import grails.spring.BeanBuilder
 import groovy.util.logging.Slf4j
 import org.grails.web.config.http.GrailsFilters
 import org.grails.web.mime.HttpServletResponseExtension
 import org.springframework.beans.SimpleTypeConverter
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
 import org.springframework.cache.jcache.JCacheCacheManager
 import org.springframework.core.Ordered
+import org.springframework.core.env.Environment
 import org.springframework.expression.spel.standard.SpelExpressionParser
 import org.springframework.security.authentication.event.LoggerListener
 import org.springframework.security.access.expression.DenyAllPermissionEvaluator
@@ -144,6 +148,9 @@ import org.springframework.security.web.session.HttpSessionEventPublisher
 
 import jakarta.servlet.DispatcherType
 
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.innerBean
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
+
 /**
  * @author Burt Beckwith
  */
@@ -152,6 +159,8 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 
     public static final String ENCODING_ID_BCRYPT = 'bcrypt'
     private static final String LOGIN_FORM_ENTRY_POINT_BEAN = 'loginFormAuthenticationEntryPoint'
+    private static final String PLUGIN_NAME = 'springSecurityCore'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityCoreBeanDefinitionsPostProcessor'
     public static final String ENCODING_ID_LDAP = 'ldap'
     public static final String ENCODING_ID_MD4 = 'MD4'
     public static final String ENCODING_ID_MD5 = 'MD5'
@@ -177,504 +186,493 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
     def profiles = ['web']
 
     private beanTypeResolver
+    private boolean securityUtilsInitialized
 
-    Closure doWithSpring() {
-        { ->
-            ReflectionUtils.application = SpringSecurityUtils.application = grailsApplication
+    /**
+     * Defines no beans. The plugins that extend this one, and applications, read the security
+     * configuration and register their filters, providers, voters and handlers through
+     * {@link SpringSecurityUtils} from their own {@code doWithSpring} hooks, which all run before any
+     * {@link #beanRegistrar() bean registrar}, so it is set up for this application here, ahead of them.
+     */
+    @Override
+    void doWithSpring(BeanBuilder beans) {
+        initializeSecurityUtils()
+    }
 
-            SpringSecurityUtils.resetSecurityConfig()
-            ConfigObject conf = SpringSecurityUtils.securityConfig
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
-            if (!conf || !conf.active) {
-                if (printStatusMessages) {
-                    String message = '\n\nSpring Security is disabled, not loading\n\n'
-                    log.info message
-                    println message
-                }
-                return
-            }
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
 
-            log.trace 'doWithSpring'
+    private void initializeSecurityUtils() {
+        ReflectionUtils.application = SpringSecurityUtils.application = grailsApplication
+        SpringSecurityUtils.resetSecurityConfig()
+        securityUtilsInitialized = true
+    }
 
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
+        if (!securityUtilsInitialized) {
+            initializeSecurityUtils()
+        }
+
+        ConfigObject conf = SpringSecurityUtils.securityConfig
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+        if (!conf || !conf.active) {
             if (printStatusMessages) {
-                String message = '\nConfiguring Spring Security Core ...'
+                String message = '\n\nSpring Security is disabled, not loading\n\n'
                 log.info message
                 println message
             }
+            return null
+        }
 
-            if (log.traceEnabled) {
-                def sb = new StringBuilder('Spring Security configuration:\n')
-                def flatConf = conf.flatten()
-                for (key in flatConf.keySet().sort()) {
-                    def value = flatConf[key]
-                    sb << '\t' << key << ': '
-                    if (value instanceof Closure) {
-                        sb << '(closure)'
-                    }
-                    else {
-                        try {
-                            sb << value.toString() // eagerly convert to string to catch individual exceptions
-                        }
-                        catch (e) {
-                            sb << '(an error occurred: ' << e.message << ')'
-                        }
-                    }
-                    sb << '\n'
+        log.trace 'beanRegistrar'
+
+        if (printStatusMessages) {
+            String message = '\nConfiguring Spring Security Core ...'
+            log.info message
+            println message
+        }
+
+        if (log.traceEnabled) {
+            def sb = new StringBuilder('Spring Security configuration:\n')
+            def flatConf = conf.flatten()
+            for (key in flatConf.keySet().sort()) {
+                def value = flatConf[key]
+                sb << '\t' << key << ': '
+                if (value instanceof Closure) {
+                    sb << '(closure)'
                 }
-                log.trace sb.toString()
+                else {
+                    try {
+                        sb << value.toString() // eagerly convert to string to catch individual exceptions
+                    }
+                    catch (e) {
+                        sb << '(an error occurred: ' << e.message << ')'
+                    }
+                }
+                sb << '\n'
             }
+            log.trace sb.toString()
+        }
 
-            def strategyName = conf.sch.strategyName
-            if (strategyName instanceof CharSequence) {
-                SCH.strategyName = strategyName.toString()
-            }
-            log.trace 'Using SecurityContextHolder strategy {}', SCH.strategyName
+        def strategyName = conf.sch.strategyName
+        if (strategyName instanceof CharSequence) {
+            SCH.strategyName = strategyName.toString()
+        }
+        log.trace 'Using SecurityContextHolder strategy {}', SCH.strategyName
 
-            Class beanTypeResolverClass = conf.beanTypeResolverClass ?: BeanTypeResolver
-            beanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
+        Class beanTypeResolverClass = conf.beanTypeResolverClass ?: BeanTypeResolver
+        beanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
 
-            springSecurityBeanFactoryPostProcessor(classFor('springSecurityBeanFactoryPostProcessor', SpringSecurityBeanFactoryPostProcessor))
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.CORE_ORDER)
 
-            if (conf.rejectRequestsDuringStartup) {
-                // the embedded server accepts requests before doWithApplicationContext builds the security
-                // filter chains, so reject all requests until the application has started instead of serving them unsecured
-                springSecurityStartupGateFilter(classFor('springSecurityStartupGateFilter', StartupGateFilter))
+        beans.bean('springSecurityBeanFactoryPostProcessor', classFor('springSecurityBeanFactoryPostProcessor', SpringSecurityBeanFactoryPostProcessor))
 
-                springSecurityStartupGateRegistrationBean(classFor('springSecurityStartupGateRegistrationBean', FilterRegistrationBean)) {
-                    filter = ref('springSecurityStartupGateFilter')
-                    urlPatterns = ['/*']
-                    dispatcherTypes = EnumSet.of(DispatcherType.ERROR, DispatcherType.REQUEST)
+        if (conf.rejectRequestsDuringStartup) {
+            // the embedded server accepts requests before doWithApplicationContext builds the security
+            // filter chains, so reject all requests until the application has started instead of serving them unsecured
+            beans.bean('springSecurityStartupGateFilter', classFor('springSecurityStartupGateFilter', StartupGateFilter))
+
+            beans.bean('springSecurityStartupGateRegistrationBean', classFor('springSecurityStartupGateRegistrationBean', FilterRegistrationBean))
+                    .property('filter', ref('springSecurityStartupGateFilter'))
+                    .property('urlPatterns', ['/*'])
+                    .property('dispatcherTypes', EnumSet.of(DispatcherType.ERROR, DispatcherType.REQUEST))
                     // leave the highest precedence to filters that answer requests themselves while
                     // the application starts, such as a startup progress page
-                    order = Ordered.HIGHEST_PRECEDENCE + 1
-                }
-            }
+                    .property('order', Ordered.HIGHEST_PRECEDENCE + 1)
+        }
 
-            // configure the filter and optionally the listener
-            springSecurityFilterChainRegistrationBean(classFor('springSecurityFilterChainRegistrationBean', FilterRegistrationBean)) {
-                filter = ref('springSecurityFilterChain')
-                urlPatterns = ['/*']
-                dispatcherTypes = EnumSet.of(DispatcherType.ERROR, DispatcherType.REQUEST)
-                order = GrailsFilters.SPRING_SECURITY_FILTER_CHAIN.order
-            }
+        // configure the filter and optionally the listener
+        beans.bean('springSecurityFilterChainRegistrationBean', classFor('springSecurityFilterChainRegistrationBean', FilterRegistrationBean))
+                .property('filter', ref('springSecurityFilterChain'))
+                .property('urlPatterns', ['/*'])
+                .property('dispatcherTypes', EnumSet.of(DispatcherType.ERROR, DispatcherType.REQUEST))
+                .property('order', GrailsFilters.SPRING_SECURITY_FILTER_CHAIN.order)
 
-            if (conf.useHttpSessionEventPublisher) {
-                log.trace 'Configuring HttpSessionEventPublisher'
-                httpSessionEventPublisher(classFor('httpSessionEventPublisher', ServletListenerRegistrationBean)) {
-                    listener = { HttpSessionEventPublisher publisher -> }
-                }
-            }
+        if (conf.useHttpSessionEventPublisher) {
+            log.trace 'Configuring HttpSessionEventPublisher'
+            beans.bean('httpSessionEventPublisher', classFor('httpSessionEventPublisher', ServletListenerRegistrationBean))
+                    .property('listener', innerBean(HttpSessionEventPublisher))
+        }
 
-            createRefList.delegate = delegate
+        /** springSecurityFilterChain */
+        configureFilterChain beans, conf
 
-            /** springSecurityFilterChain */
-            configureFilterChain.delegate = delegate
-            configureFilterChain conf
+        // securityRequestHolderFilter
+        beans.bean('securityRequestHolderFilter', classFor('securityRequestHolderFilter', SecurityRequestHolderFilter))
+                .property('useHeaderCheckChannelSecurity', conf.secureChannel.useHeaderCheckChannelSecurity)
+                .property('secureHeaderName', conf.secureChannel.secureHeaderName) // 'X-Forwarded-Proto'
+                .property('secureHeaderValue', conf.secureChannel.secureHeaderValue) // 'http'
+                .property('insecureHeaderName', conf.secureChannel.insecureHeaderName) // 'X-Forwarded-Proto'
+                .property('insecureHeaderValue', conf.secureChannel.insecureHeaderValue) // 'https'
+                .property('portMapper', ref('portMapper'))
+                .property('portResolver', ref('portResolver'))
 
-            // securityRequestHolderFilter
-            securityRequestHolderFilter(classFor('securityRequestHolderFilter', SecurityRequestHolderFilter)) {
-                useHeaderCheckChannelSecurity = conf.secureChannel.useHeaderCheckChannelSecurity
-                secureHeaderName = conf.secureChannel.secureHeaderName // 'X-Forwarded-Proto'
-                secureHeaderValue = conf.secureChannel.secureHeaderValue // 'http'
-                insecureHeaderName = conf.secureChannel.insecureHeaderName // 'X-Forwarded-Proto'
-                insecureHeaderValue = conf.secureChannel.insecureHeaderValue // 'https'
-                portMapper = ref('portMapper')
-                portResolver = ref('portResolver')
-            }
+        // logout
+        configureLogout beans, conf
 
-            // logout
-            configureLogout.delegate = delegate
-            configureLogout conf
+        /** securityContextRepository */
+        beans.bean('securityContextRepository', classFor('securityContextRepository', HttpSessionSecurityContextRepository))
+                .property('allowSessionCreation', conf.scr.allowSessionCreation) // true
+                .property('disableUrlRewriting', conf.scr.disableUrlRewriting) // true
+                .property('springSecurityContextKey', conf.scr.springSecurityContextKey) // SPRING_SECURITY_CONTEXT
+                .property('trustResolver', ref('authenticationTrustResolver'))
 
-            /** securityContextRepository */
-            securityContextRepository(classFor('securityContextRepository', HttpSessionSecurityContextRepository)) {
-                allowSessionCreation = conf.scr.allowSessionCreation // true
-                disableUrlRewriting = conf.scr.disableUrlRewriting // true
-                springSecurityContextKey = conf.scr.springSecurityContextKey // SPRING_SECURITY_CONTEXT
-                trustResolver = ref('authenticationTrustResolver')
-            }
+        /** securityContextPersistenceFilter */
+        beans.bean('securityContextPersistenceFilter', classFor('securityContextPersistenceFilter', SecurityContextPersistenceFilter))
+                .constructorArg(ref('securityContextRepository'))
+                .property('forceEagerSessionCreation', conf.scpf.forceEagerSessionCreation) // false
 
-            /** securityContextPersistenceFilter */
-            securityContextPersistenceFilter(classFor('securityContextPersistenceFilter', SecurityContextPersistenceFilter), ref('securityContextRepository')) {
-                forceEagerSessionCreation = conf.scpf.forceEagerSessionCreation // false
-            }
+        /** authenticationProcessingFilter */
+        configureAuthenticationProcessingFilter beans, conf
 
-            /** authenticationProcessingFilter */
-            configureAuthenticationProcessingFilter.delegate = delegate
-            configureAuthenticationProcessingFilter conf
+        /** securityContextHolderAwareRequestFilter */
+        beans.bean('securityContextHolderAwareRequestFilter', classFor('securityContextHolderAwareRequestFilter', SecurityContextHolderAwareRequestFilter))
+                .property('authenticationEntryPoint', ref('authenticationEntryPoint'))
+                .property('authenticationManager', ref('authenticationManager'))
+                .property('logoutHandlers', ref('logoutHandlers'))
+                .property('trustResolver', ref('authenticationTrustResolver'))
 
-            /** securityContextHolderAwareRequestFilter */
-            securityContextHolderAwareRequestFilter(classFor('securityContextHolderAwareRequestFilter', SecurityContextHolderAwareRequestFilter)) {
-                authenticationEntryPoint = ref('authenticationEntryPoint')
-                authenticationManager = ref('authenticationManager')
-                logoutHandlers = ref('logoutHandlers')
-                trustResolver = ref('authenticationTrustResolver')
-            }
+        /** rememberMeAuthenticationFilter */
+        beans.bean('rememberMeAuthenticationFilter', classFor('rememberMeAuthenticationFilter', GrailsRememberMeAuthenticationFilter))
+                .constructorArg(ref('authenticationManager'))
+                .constructorArg(ref('rememberMeServices'))
+                .constructorArg(ref('requestCache'))
+                .property('authenticationSuccessHandler', ref('authenticationSuccessHandler'))
+                .property('createSessionOnSuccess', conf.rememberMe.createSessionOnSuccess) // true
 
-            /** rememberMeAuthenticationFilter */
-            rememberMeAuthenticationFilter(classFor('rememberMeAuthenticationFilter', GrailsRememberMeAuthenticationFilter),
-                    ref('authenticationManager'), ref('rememberMeServices'), ref('requestCache')) {
-                authenticationSuccessHandler = ref('authenticationSuccessHandler')
-                createSessionOnSuccess = conf.rememberMe.createSessionOnSuccess // true
-            }
+        beans.bean('userDetailsChecker', classFor('userDetailsChecker', AccountStatusUserDetailsChecker))
 
-            userDetailsChecker(classFor('userDetailsChecker', AccountStatusUserDetailsChecker))
+        beans.bean('authoritiesMapper', classFor('authoritiesMapper', RoleHierarchyAuthoritiesMapper))
+                .constructorArg(ref('roleHierarchy'))
 
-            authoritiesMapper(classFor('authoritiesMapper', RoleHierarchyAuthoritiesMapper), ref('roleHierarchy'))
+        /** rememberMeServices */
+        if (conf.rememberMe.persistent) {
+            log.trace 'Configuring persistent remember-me'
+            def rememberMeServices = beans.bean('rememberMeServices', classFor('rememberMeServices', PersistentTokenBasedRememberMeServices))
+                    .constructorArg(conf.rememberMe.key)
+                    .constructorArg(ref('userDetailsService'))
+                    .constructorArg(ref('tokenRepository'))
+            configureRememberMeServices rememberMeServices, conf
+            rememberMeServices
+                    .property('seriesLength', conf.rememberMe.persistentToken.seriesLength) // 16
+                    .property('tokenLength', conf.rememberMe.persistentToken.tokenLength) // 16
 
-            /** rememberMeServices */
-            if (conf.rememberMe.persistent) {
-                log.trace 'Configuring persistent remember-me'
-                rememberMeServices(classFor('rememberMeServices', PersistentTokenBasedRememberMeServices),
-                        conf.rememberMe.key, ref('userDetailsService'), ref('tokenRepository')) {
-                    cookieName = conf.rememberMe.cookieName
-                    if (conf.rememberMe.cookieDomain) {
-                        cookieDomain = conf.rememberMe.cookieDomain
-                    }
-                    alwaysRemember = conf.rememberMe.alwaysRemember
-                    tokenValiditySeconds = conf.rememberMe.tokenValiditySeconds
-                    parameter = conf.rememberMe.parameter
-                    if (conf.rememberMe.useSecureCookie instanceof Boolean) {
-                        useSecureCookie = conf.rememberMe.useSecureCookie // null
-                    }
-                    authenticationDetailsSource = ref('authenticationDetailsSource')
-                    userDetailsChecker = ref('userDetailsChecker')
-                    authoritiesMapper = ref('authoritiesMapper')
+            beans.bean('tokenRepository', classFor('tokenRepository', GormPersistentTokenRepository))
+        }
+        else {
+            log.trace 'Configuring non-persistent remember-me'
+            def rememberMeServices = beans.bean('rememberMeServices', classFor('rememberMeServices', TokenBasedRememberMeServices))
+                    .constructorArg(conf.rememberMe.key)
+                    .constructorArg(ref('userDetailsService'))
+            configureRememberMeServices rememberMeServices, conf
 
-                    seriesLength = conf.rememberMe.persistentToken.seriesLength // 16
-                    tokenLength = conf.rememberMe.persistentToken.tokenLength // 16
-                }
+            // register a lightweight impl so there's a bean in either case
+            beans.bean('tokenRepository', classFor('tokenRepository', InMemoryTokenRepositoryImpl))
+        }
 
-                tokenRepository(classFor('tokenRepository', GormPersistentTokenRepository))
-            }
-            else {
-                log.trace 'Configuring non-persistent remember-me'
-                rememberMeServices(classFor('rememberMeServices', TokenBasedRememberMeServices), conf.rememberMe.key, ref('userDetailsService')) {
-                    cookieName = conf.rememberMe.cookieName
-                    if (conf.rememberMe.cookieDomain) {
-                        cookieDomain = conf.rememberMe.cookieDomain
-                    }
-                    alwaysRemember = conf.rememberMe.alwaysRemember
-                    tokenValiditySeconds = conf.rememberMe.tokenValiditySeconds
-                    parameter = conf.rememberMe.parameter
-                    if (conf.rememberMe.useSecureCookie instanceof Boolean) {
-                        useSecureCookie = conf.rememberMe.useSecureCookie // null
-                    }
-                    authenticationDetailsSource = ref('authenticationDetailsSource')
-                    userDetailsChecker = ref('userDetailsChecker')
-                    authoritiesMapper = ref('authoritiesMapper')
-                }
+        /** anonymousAuthenticationFilter */
+        beans.bean('anonymousAuthenticationFilter', classFor('anonymousAuthenticationFilter', GrailsAnonymousAuthenticationFilter))
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('key', conf.anon.key)
 
-                // register a lightweight impl so there's a bean in either case
-                tokenRepository(classFor('tokenRepository', InMemoryTokenRepositoryImpl))
-            }
+        beans.bean('throwableAnalyzer', classFor('throwableAnalyzer', DefaultThrowableAnalyzer))
 
-            /** anonymousAuthenticationFilter */
-            anonymousAuthenticationFilter(classFor('anonymousAuthenticationFilter', GrailsAnonymousAuthenticationFilter)) {
-                authenticationDetailsSource = ref('authenticationDetailsSource')
-                key = conf.anon.key
-            }
+        /** exceptionTranslationFilter */
+        beans.bean('exceptionTranslationFilter', classFor('exceptionTranslationFilter', UpdateRequestContextHolderExceptionTranslationFilter))
+                .constructorArg(ref('authenticationEntryPoint'))
+                .constructorArg(ref('requestCache'))
+                .property('accessDeniedHandler', ref('accessDeniedHandler'))
+                .property('authenticationTrustResolver', ref('authenticationTrustResolver'))
+                .property('throwableAnalyzer', ref('throwableAnalyzer'))
+        beans.bean('accessDeniedHandler', classFor('accessDeniedHandler', AjaxAwareAccessDeniedHandler))
+                .property('errorPage', conf.adh.errorPage == 'null' ? null : conf.adh.errorPage) // '/login/denied' or 403
+                .property('ajaxErrorPage', conf.adh.ajaxErrorPage)
+                .property('useForward', conf.adh.useForward)
+                .property('portResolver', ref('portResolver'))
+                .property('authenticationTrustResolver', ref('authenticationTrustResolver'))
+                .property('requestCache', ref('requestCache'))
 
-            throwableAnalyzer(classFor('throwableAnalyzer', DefaultThrowableAnalyzer))
+        /** authenticationTrustResolver */
+        beans.bean('authenticationTrustResolver', classFor('authenticationTrustResolver', AuthenticationTrustResolverImpl))
+                .property('anonymousClass', conf.atr.anonymousClass)
+                .property('rememberMeClass', conf.atr.rememberMeClass)
 
-            /** exceptionTranslationFilter */
-            exceptionTranslationFilter(classFor('exceptionTranslationFilter', UpdateRequestContextHolderExceptionTranslationFilter),
-                    ref('authenticationEntryPoint'), ref('requestCache')) {
-                accessDeniedHandler = ref('accessDeniedHandler')
-                authenticationTrustResolver = ref('authenticationTrustResolver')
-                throwableAnalyzer = ref('throwableAnalyzer')
-            }
-            accessDeniedHandler(classFor('accessDeniedHandler', AjaxAwareAccessDeniedHandler)) {
-                errorPage = conf.adh.errorPage == 'null' ? null : conf.adh.errorPage // '/login/denied' or 403
-                ajaxErrorPage = conf.adh.ajaxErrorPage
-                useForward = conf.adh.useForward
-                portResolver = ref('portResolver')
-                authenticationTrustResolver = ref('authenticationTrustResolver')
-                requestCache = ref('requestCache')
-            }
+        // 'authenticationEntryPoint', the login form unless X.509 decides it
+        boolean x509ContinuesFilterChain = conf.useX509 ? x509ContinuesFilterChain(conf) : true
+        if (conf.useX509) {
+            configureX509EntryPoint beans, x509ContinuesFilterChain
+        }
+        else {
+            configureLoginFormEntryPoint beans, 'authenticationEntryPoint', conf
+        }
 
-            /** authenticationTrustResolver */
-            authenticationTrustResolver(classFor('authenticationTrustResolver', AuthenticationTrustResolverImpl)) {
-                anonymousClass = conf.atr.anonymousClass
-                rememberMeClass = conf.atr.rememberMeClass
-            }
+        /** filterInvocationInterceptor */
 
-            // default 'authenticationEntryPoint'
-            configureLoginFormEntryPoint.delegate = delegate
-            configureLoginFormEntryPoint 'authenticationEntryPoint', conf
+        // TODO doc new
+        if (conf.afterInvocationManagerProviderNames) {
+            log.trace 'Configuring AfterInvocationProviderManager'
+            beans.bean('nullAfterInvocationProvider', NullAfterInvocationProvider)
+            beans.bean('afterInvocationManager', classFor('afterInvocationManager', AfterInvocationProviderManager))
+                    .property('providers', [ref('nullAfterInvocationProvider')]) // will be replaced in doWithApplicationContext
+        }
+        else {
+            // register a lightweight impl so there's a bean in either case
+            beans.bean('afterInvocationManager', classFor('afterInvocationManager', NullAfterInvocationManager))
+        }
 
-            /** filterInvocationInterceptor */
+        beans.bean('filterInvocationInterceptor', classFor('filterInvocationInterceptor', FilterSecurityInterceptor))
+                .property('authenticationManager', ref('authenticationManager'))
+                .property('accessDecisionManager', ref('accessDecisionManager'))
+                .property('securityMetadataSource', ref('objectDefinitionSource'))
+                .property('runAsManager', ref('runAsManager'))
+                .property('afterInvocationManager', ref('afterInvocationManager'))
+                .property('alwaysReauthenticate', conf.fii.alwaysReauthenticate) // false
+                .property('rejectPublicInvocations', conf.fii.rejectPublicInvocations) // true
+                .property('validateConfigAttributes', conf.fii.validateConfigAttributes) // true
+                .property('publishAuthorizationSuccess', conf.fii.publishAuthorizationSuccess) // false
+                .property('observeOncePerRequest', conf.fii.observeOncePerRequest) // true
 
-            // TODO doc new
-            if (conf.afterInvocationManagerProviderNames) {
-                log.trace 'Configuring AfterInvocationProviderManager'
-                nullAfterInvocationProvider(NullAfterInvocationProvider)
-                afterInvocationManager(classFor('afterInvocationManager', AfterInvocationProviderManager)) {
-                    providers = [ref('nullAfterInvocationProvider')] // will be replaced in doWithApplicationContext
-                }
-            }
-            else {
-                // register a lightweight impl so there's a bean in either case
-                afterInvocationManager(classFor('afterInvocationManager', NullAfterInvocationManager))
-            }
+        String securityConfigType = SpringSecurityUtils.securityConfigType
+        log.trace "Using security config type '{}'", securityConfigType
+        if (securityConfigType != 'Annotation' &&
+                securityConfigType != 'Requestmap' &&
+                securityConfigType != 'InterceptUrlMap') {
 
-            filterInvocationInterceptor(classFor('filterInvocationInterceptor', FilterSecurityInterceptor)) {
-                authenticationManager = ref('authenticationManager')
-                accessDecisionManager = ref('accessDecisionManager')
-                securityMetadataSource = ref('objectDefinitionSource')
-                runAsManager = ref('runAsManager')
-                afterInvocationManager = ref('afterInvocationManager')
-                alwaysReauthenticate = conf.fii.alwaysReauthenticate // false
-                rejectPublicInvocations = conf.fii.rejectPublicInvocations // true
-                validateConfigAttributes = conf.fii.validateConfigAttributes // true
-                publishAuthorizationSuccess = conf.fii.publishAuthorizationSuccess // false
-                observeOncePerRequest = conf.fii.observeOncePerRequest // true
-            }
-
-            String securityConfigType = SpringSecurityUtils.securityConfigType
-            log.trace "Using security config type '{}'", securityConfigType
-            if (securityConfigType != 'Annotation' &&
-                    securityConfigType != 'Requestmap' &&
-                    securityConfigType != 'InterceptUrlMap') {
-
-                String message = """
+            String message = """
     ERROR: the 'securityConfigType' property must be one of
     'Annotation', 'Requestmap', or 'InterceptUrlMap' or left unspecified
     to default to 'Annotation'; setting value to 'Annotation'
     """
-                println message
-                log.warn message
+            println message
+            log.warn message
 
-                securityConfigType = 'Annotation'
-            }
+            securityConfigType = 'Annotation'
+        }
 
-            httpServletResponseExtension(classFor('httpServletResponseExtension', HttpServletResponseExtension)) // used to be responseMimeTypesApi
+        beans.bean('httpServletResponseExtension', classFor('httpServletResponseExtension', HttpServletResponseExtension)) // used to be responseMimeTypesApi
 
-            if (securityConfigType == 'Annotation') {
-                objectDefinitionSource(classFor('objectDefinitionSource', AnnotationFilterInvocationDefinition)) {
-                    application = ref('grailsApplication')
-                    grailsUrlConverter = ref('grailsUrlConverter')
-                    httpServletResponseExtension = ref('httpServletResponseExtension')
-                    if (conf.rejectIfNoRule instanceof Boolean) {
-                        rejectIfNoRule = conf.rejectIfNoRule
-                    }
-                }
-            }
-            else if (securityConfigType == 'Requestmap') {
-                objectDefinitionSource(classFor('objectDefinitionSource', RequestmapFilterInvocationDefinition)) {
-                    if (conf.rejectIfNoRule instanceof Boolean) {
-                        rejectIfNoRule = conf.rejectIfNoRule
-                    }
-                }
-            }
-            else if (securityConfigType == 'InterceptUrlMap') {
-                objectDefinitionSource(classFor('objectDefinitionSource', InterceptUrlMapFilterInvocationDefinition)) {
-                    if (conf.rejectIfNoRule instanceof Boolean) {
-                        rejectIfNoRule = conf.rejectIfNoRule
-                    }
-                }
-            }
-
-            webInvocationPrivilegeEvaluator(classFor('webInvocationPrivilegeEvaluator', GrailsWebInvocationPrivilegeEvaluator), ref('filterInvocationInterceptor'))
-
-            // voters
-            configureVoters.delegate = delegate
-            configureVoters conf
-
-            /** anonymousAuthenticationProvider */
-            anonymousAuthenticationProvider(classFor('anonymousAuthenticationProvider', GrailsAnonymousAuthenticationProvider))
-
-            /** rememberMeAuthenticationProvider */
-            rememberMeAuthenticationProvider(classFor('rememberMeAuthenticationProvider', RememberMeAuthenticationProvider), conf.rememberMe.key)
-
-            // authenticationManager
-            configureAuthenticationManager.delegate = delegate
-            configureAuthenticationManager conf
-
-            /** daoAuthenticationProvider */
-            preAuthenticationChecks(classFor('preAuthenticationChecks', DefaultPreAuthenticationChecks))
-            postAuthenticationChecks(classFor('postAuthenticationChecks', DefaultPostAuthenticationChecks))
-
-            if (conf.useDigestAuth && !conf.digest.useCleartextPasswords) {
-                // what is stored is the hash a browser computes, which no PasswordEncoder can make since it is not given
-                // the username, so the application makes it
-                conf.digest.passwordAlreadyEncoded = true
-            }
-
-            // with Digest authentication what is stored is what the filter needs, which passwordEncoder cannot compare
-            // with a password, so the provider compares it itself and passwordEncoder stays as configured
-            Class daoAuthenticationProviderClass = classFor('daoAuthenticationProvider',
-                    conf.useDigestAuth ? DigestDaoAuthenticationProvider : DaoAuthenticationProvider)
-            boolean digestProvider = DigestDaoAuthenticationProvider.isAssignableFrom(daoAuthenticationProviderClass)
-            daoAuthenticationProvider(daoAuthenticationProviderClass, ref('userDetailsService')) {
-                if (digestProvider) {
-                    realmName = conf.digest.realmName // 'Grails Realm'
-                    passwordAlreadyEncoded = conf.digest.passwordAlreadyEncoded
-                }
-                else {
-                    passwordEncoder = ref('passwordEncoder')
-                }
-                userCache = ref('userCache')
-                preAuthenticationChecks = ref('preAuthenticationChecks')
-                postAuthenticationChecks = ref('postAuthenticationChecks')
-                authoritiesMapper = ref('authoritiesMapper')
-                hideUserNotFoundExceptions = conf.dao.hideUserNotFoundExceptions // true
-            }
-
-            /** passwordEncoder */
-            String algorithm = conf.password.algorithm
-
-            log.trace 'Using {} algorithm', algorithm
-            passwordEncoders(SpringSecurityCoreGrailsPlugin, conf.password.encodeHashAsBase64,
-                    conf.password.hash.iterations, conf.password.bcrypt.logrounds) { bean ->
-                bean.factoryMethod = 'passwordEncoders'
-            }
-            Class passwordEncoderClass = classFor('passwordEncoder', DelegatingPasswordEncoder)
-            boolean defaultEncoder = passwordEncoderClass == DelegatingPasswordEncoder
-            passwordEncoder(defaultEncoder ? SpringSecurityCoreGrailsPlugin : passwordEncoderClass, algorithm, ref('passwordEncoders')) { bean ->
-                if (defaultEncoder) {
-                    bean.factoryMethod = 'delegatingPasswordEncoder'
-                }
-            }
-
-            /** userDetailsService */
-            userDetailsService(classFor('userDetailsService', GormUserDetailsService)) {
-                grailsApplication = ref('grailsApplication')
-            }
-
-            /** authenticationUserDetailsService */
-            authenticationUserDetailsService(classFor('authenticationUserDetailsService', UserDetailsByNameServiceWrapper), ref('userDetailsService'))
-
-            // port mappings for channel security, etc.
-            portMapper(classFor('portMapper', PortMapperImpl)) {
-                portMappings = [(conf.portMapper.httpPort.toString()): conf.portMapper.httpsPort.toString()] // 8080, 8443
-
-            }
-            portResolver(classFor('portResolver', PortResolverImpl)) {
-                portMapper = ref('portMapper')
-            }
-
-            // SecurityEventListener
-            if (conf.useSecurityEventListener) {
-                log.trace 'Configuring SecurityEventListener'
-                securityEventListener(classFor('authenticationEventPublisher', SecurityEventListener))
-
-                authenticationEventPublisher(classFor('authenticationEventPublisher', DefaultAuthenticationEventPublisher)) {
-                    additionalExceptionMappings =
-                            ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties)
-                }
-            }
-            else {
-                authenticationEventPublisher(classFor('authenticationEventPublisher', NullAuthenticationEventPublisher))
-            }
-
-            // Basic Auth
-            if (conf.useBasicAuth) {
-                log.trace 'Configuring Basic auth'
-                configureBasicAuth.delegate = delegate
-                configureBasicAuth conf
-            }
-
-            // Digest Auth
-            if (conf.useDigestAuth) {
-                log.trace 'Configuring Digest auth'
-                configureDigestAuth.delegate = delegate
-                configureDigestAuth conf
-            }
-
-            // Switch User
-            if (conf.useSwitchUserFilter) {
-
-                log.trace 'Configuring SwitchUserFilter'
-
-                // TODO doc new
-                switchUserAuthorityChanger(classFor('switchUserAuthorityChanger', NullSwitchUserAuthorityChanger))
-
-                switchUserProcessingFilter(classFor('switchUserProcessingFilter', SwitchUserFilter)) {
-                    userDetailsService = ref('userDetailsService')
-                    userDetailsChecker = ref('userDetailsChecker')
-                    authenticationDetailsSource = ref('authenticationDetailsSource')
-                    switchUserAuthorityChanger = ref('switchUserAuthorityChanger')
-                    switchUserUrl = conf.switchUser.switchUserUrl // '/login/impersonate'
-                    exitUserUrl = conf.switchUser.exitUserUrl // '/logout/impersonate'
-                    usernameParameter = conf.switchUser.usernameParameter // 'username'
-                    if (conf.switchUser.targetUrl) {
-                        targetUrl = conf.switchUser.targetUrl
-                    }
-                    else {
-                        successHandler = ref('authenticationSuccessHandler')
-                    }
-                    if (conf.switchUser.switchFailureUrl) {
-                        switchFailureUrl = conf.switchUser.switchFailureUrl
-                    }
-                    else {
-                        failureHandler = ref('authenticationFailureHandler')
-                    }
-                    if (conf.switchUser.switchUserMatcher) {
-                        switchUserMatcher = conf.switchUser.switchUserMatcher
-                    }
-                    if (conf.switchUser.exitUserMatcher) {
-                        exitUserMatcher = conf.switchUser.exitUserMatcher
-                    }
-                }
-            }
-
-            // per-method run-as, defined here so it can be overridden
-            runAsManager(classFor('runAsManager', NullRunAsManager))
-
-            // X.509
-            if (conf.useX509) {
-                log.trace 'Configuring X.509'
-                configureX509.delegate = delegate
-                configureX509 conf
-            }
-
-            // channel (http/https) security
-            if (conf.secureChannel.definition) {
-                log.trace 'Configuring channel security'
-                configureChannelProcessingFilter.delegate = delegate
-                configureChannelProcessingFilter conf
-            }
-
-            // IP filter
-            if (conf.ipRestrictions) {
-                log.trace 'Configuring IP restrictions'
-                configureIpFilter.delegate = delegate
-                configureIpFilter conf
-            }
-
-            // user details cache
-            if (conf.cacheUsers) {
-                log.trace 'Configuring user cache'
-                userCache(classFor('userCache', SpringUserCacheFactoryBean)) {
-                    cacheManager = ref('cacheManager')
-                    cacheName = 'userCache'
-                }
-                cacheManager(classFor('cacheManager', JCacheCacheManager))
-            }
-            else {
-                userCache(classFor('userCache', NullUserCache))
-            }
-
-            /** loggerListener */
-            if (conf.registerLoggerListener) {
-                log.trace 'Register LoggerListener'
-                loggerListener(classFor('loggerListener', LoggerListener))
-            }
-
-            if (conf.debug.useFilter) {
-                log.trace 'Register DebugFilter'
-                securityDebugFilter(classFor('securityDebugFilter', DebugFilter), ref('springSecurityFilterChain'))
-            }
-
-            permissionEvaluator(classFor('permissionEvaluator', DenyAllPermissionEvaluator))
-
-            if (printStatusMessages) {
-                String message = '... finished configuring Spring Security Core\n'
-                log.info message
-                println message
+        if (securityConfigType == 'Annotation') {
+            def objectDefinitionSource = beans.bean('objectDefinitionSource', classFor('objectDefinitionSource', AnnotationFilterInvocationDefinition))
+                    .property('application', ref('grailsApplication'))
+                    .property('grailsUrlConverter', ref('grailsUrlConverter'))
+                    .property('httpServletResponseExtension', ref('httpServletResponseExtension'))
+            if (conf.rejectIfNoRule instanceof Boolean) {
+                objectDefinitionSource.property('rejectIfNoRule', conf.rejectIfNoRule)
             }
         }
+        else if (securityConfigType == 'Requestmap') {
+            def objectDefinitionSource = beans.bean('objectDefinitionSource', classFor('objectDefinitionSource', RequestmapFilterInvocationDefinition))
+            if (conf.rejectIfNoRule instanceof Boolean) {
+                objectDefinitionSource.property('rejectIfNoRule', conf.rejectIfNoRule)
+            }
+        }
+        else if (securityConfigType == 'InterceptUrlMap') {
+            def objectDefinitionSource = beans.bean('objectDefinitionSource', classFor('objectDefinitionSource', InterceptUrlMapFilterInvocationDefinition))
+            if (conf.rejectIfNoRule instanceof Boolean) {
+                objectDefinitionSource.property('rejectIfNoRule', conf.rejectIfNoRule)
+            }
+        }
+
+        beans.bean('webInvocationPrivilegeEvaluator', classFor('webInvocationPrivilegeEvaluator', GrailsWebInvocationPrivilegeEvaluator))
+                .constructorArg(ref('filterInvocationInterceptor'))
+
+        // voters
+        configureVoters beans, conf
+
+        /** anonymousAuthenticationProvider */
+        beans.bean('anonymousAuthenticationProvider', classFor('anonymousAuthenticationProvider', GrailsAnonymousAuthenticationProvider))
+
+        /** rememberMeAuthenticationProvider */
+        beans.bean('rememberMeAuthenticationProvider', classFor('rememberMeAuthenticationProvider', RememberMeAuthenticationProvider))
+                .constructorArg(conf.rememberMe.key)
+
+        // authenticationManager
+        configureAuthenticationManager beans, conf
+
+        /** daoAuthenticationProvider */
+        beans.bean('preAuthenticationChecks', classFor('preAuthenticationChecks', DefaultPreAuthenticationChecks))
+        beans.bean('postAuthenticationChecks', classFor('postAuthenticationChecks', DefaultPostAuthenticationChecks))
+
+        if (conf.useDigestAuth && !conf.digest.useCleartextPasswords) {
+            // what is stored is the hash a browser computes, which no PasswordEncoder can make since it is not given
+            // the username, so the application makes it
+            conf.digest.passwordAlreadyEncoded = true
+        }
+
+        // with Digest authentication what is stored is what the filter needs, which passwordEncoder cannot compare
+        // with a password, so the provider compares it itself and passwordEncoder stays as configured
+        Class daoAuthenticationProviderClass = classFor('daoAuthenticationProvider',
+                conf.useDigestAuth ? DigestDaoAuthenticationProvider : DaoAuthenticationProvider)
+        boolean digestProvider = DigestDaoAuthenticationProvider.isAssignableFrom(daoAuthenticationProviderClass)
+        def daoAuthenticationProvider = beans.bean('daoAuthenticationProvider', daoAuthenticationProviderClass)
+                .constructorArg(ref('userDetailsService'))
+        if (digestProvider) {
+            daoAuthenticationProvider
+                    .property('realmName', conf.digest.realmName) // 'Grails Realm'
+                    .property('passwordAlreadyEncoded', conf.digest.passwordAlreadyEncoded)
+        }
+        else {
+            daoAuthenticationProvider.property('passwordEncoder', ref('passwordEncoder'))
+        }
+        daoAuthenticationProvider
+                .property('userCache', ref('userCache'))
+                .property('preAuthenticationChecks', ref('preAuthenticationChecks'))
+                .property('postAuthenticationChecks', ref('postAuthenticationChecks'))
+                .property('authoritiesMapper', ref('authoritiesMapper'))
+                .property('hideUserNotFoundExceptions', conf.dao.hideUserNotFoundExceptions) // true
+
+        /** passwordEncoder */
+        String algorithm = conf.password.algorithm
+
+        log.trace 'Using {} algorithm', algorithm
+        beans.bean('passwordEncoders', SpringSecurityCoreGrailsPlugin)
+                .constructorArg(conf.password.encodeHashAsBase64)
+                .constructorArg(conf.password.hash.iterations)
+                .constructorArg(conf.password.bcrypt.logrounds)
+                .factoryMethod('passwordEncoders')
+        Class passwordEncoderClass = classFor('passwordEncoder', DelegatingPasswordEncoder)
+        boolean defaultEncoder = passwordEncoderClass == DelegatingPasswordEncoder
+        def passwordEncoder = beans.bean('passwordEncoder', defaultEncoder ? SpringSecurityCoreGrailsPlugin : passwordEncoderClass)
+                .constructorArg(algorithm)
+                .constructorArg(ref('passwordEncoders'))
+        if (defaultEncoder) {
+            passwordEncoder.factoryMethod('delegatingPasswordEncoder')
+        }
+
+        /** userDetailsService */
+        beans.bean('userDetailsService', classFor('userDetailsService', GormUserDetailsService))
+                .property('grailsApplication', ref('grailsApplication'))
+
+        /** authenticationUserDetailsService */
+        beans.bean('authenticationUserDetailsService', classFor('authenticationUserDetailsService', UserDetailsByNameServiceWrapper))
+                .constructorArg(ref('userDetailsService'))
+
+        // port mappings for channel security, etc.
+        beans.bean('portMapper', classFor('portMapper', PortMapperImpl))
+                .property('portMappings', [(conf.portMapper.httpPort.toString()): conf.portMapper.httpsPort.toString()]) // 8080, 8443
+        beans.bean('portResolver', classFor('portResolver', PortResolverImpl))
+                .property('portMapper', ref('portMapper'))
+
+        // SecurityEventListener
+        if (conf.useSecurityEventListener) {
+            log.trace 'Configuring SecurityEventListener'
+            beans.bean('securityEventListener', classFor('authenticationEventPublisher', SecurityEventListener))
+
+            beans.bean('authenticationEventPublisher', classFor('authenticationEventPublisher', DefaultAuthenticationEventPublisher))
+                    .property('additionalExceptionMappings',
+                            ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties))
+        }
+        else {
+            beans.bean('authenticationEventPublisher', classFor('authenticationEventPublisher', NullAuthenticationEventPublisher))
+        }
+
+        // Basic Auth
+        if (conf.useBasicAuth) {
+            log.trace 'Configuring Basic auth'
+            configureBasicAuth beans, conf
+        }
+
+        // Digest Auth
+        if (conf.useDigestAuth) {
+            log.trace 'Configuring Digest auth'
+            configureDigestAuth beans, conf
+        }
+
+        // Switch User
+        if (conf.useSwitchUserFilter) {
+
+            log.trace 'Configuring SwitchUserFilter'
+
+            // TODO doc new
+            beans.bean('switchUserAuthorityChanger', classFor('switchUserAuthorityChanger', NullSwitchUserAuthorityChanger))
+
+            def switchUserProcessingFilter = beans.bean('switchUserProcessingFilter', classFor('switchUserProcessingFilter', SwitchUserFilter))
+                    .property('userDetailsService', ref('userDetailsService'))
+                    .property('userDetailsChecker', ref('userDetailsChecker'))
+                    .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                    .property('switchUserAuthorityChanger', ref('switchUserAuthorityChanger'))
+                    .property('switchUserUrl', conf.switchUser.switchUserUrl) // '/login/impersonate'
+                    .property('exitUserUrl', conf.switchUser.exitUserUrl) // '/logout/impersonate'
+                    .property('usernameParameter', conf.switchUser.usernameParameter) // 'username'
+            if (conf.switchUser.targetUrl) {
+                switchUserProcessingFilter.property('targetUrl', conf.switchUser.targetUrl)
+            }
+            else {
+                switchUserProcessingFilter.property('successHandler', ref('authenticationSuccessHandler'))
+            }
+            if (conf.switchUser.switchFailureUrl) {
+                switchUserProcessingFilter.property('switchFailureUrl', conf.switchUser.switchFailureUrl)
+            }
+            else {
+                switchUserProcessingFilter.property('failureHandler', ref('authenticationFailureHandler'))
+            }
+            if (conf.switchUser.switchUserMatcher) {
+                switchUserProcessingFilter.property('switchUserMatcher', conf.switchUser.switchUserMatcher)
+            }
+            if (conf.switchUser.exitUserMatcher) {
+                switchUserProcessingFilter.property('exitUserMatcher', conf.switchUser.exitUserMatcher)
+            }
+        }
+
+        // per-method run-as, defined here so it can be overridden
+        beans.bean('runAsManager', classFor('runAsManager', NullRunAsManager))
+
+        // X.509
+        if (conf.useX509) {
+            log.trace 'Configuring X.509'
+            configureX509 beans, conf, x509ContinuesFilterChain
+        }
+
+        // channel (http/https) security
+        if (conf.secureChannel.definition) {
+            log.trace 'Configuring channel security'
+            configureChannelProcessingFilter beans, conf
+        }
+
+        // IP filter
+        if (conf.ipRestrictions) {
+            log.trace 'Configuring IP restrictions'
+            configureIpFilter beans, conf
+        }
+
+        // user details cache
+        if (conf.cacheUsers) {
+            log.trace 'Configuring user cache'
+            beans.bean('userCache', classFor('userCache', SpringUserCacheFactoryBean))
+                    .property('cacheManager', ref('cacheManager'))
+                    .property('cacheName', 'userCache')
+            beans.bean('cacheManager', classFor('cacheManager', JCacheCacheManager))
+        }
+        else {
+            beans.bean('userCache', classFor('userCache', NullUserCache))
+        }
+
+        /** loggerListener */
+        if (conf.registerLoggerListener) {
+            log.trace 'Register LoggerListener'
+            beans.bean('loggerListener', classFor('loggerListener', LoggerListener))
+        }
+
+        if (conf.debug.useFilter) {
+            log.trace 'Register DebugFilter'
+            beans.bean('securityDebugFilter', classFor('securityDebugFilter', DebugFilter))
+                    .constructorArg(ref('springSecurityFilterChain'))
+        }
+
+        beans.bean('permissionEvaluator', classFor('permissionEvaluator', DenyAllPermissionEvaluator))
+
+        if (printStatusMessages) {
+            String message = '... finished configuring Spring Security Core\n'
+            log.info message
+            println message
+        }
+
+        beans
     }
 
     void doWithApplicationContext() {
@@ -813,7 +811,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
                 grailsApplication.domainClasses
     }
 
-    private createRefList = { names -> names.collect { name -> ref(name) } }
+    private static List createRefList(names) { names.collect { name -> ref(name) } }
 
     private createBeanList(names) { names.collect { name -> applicationContext.getBean(name) } }
 
@@ -868,120 +866,131 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         }
     }
 
-    private configureLogout = { conf ->
-
-        securityContextLogoutHandler(classFor('securityContextLogoutHandler', SecurityContextLogoutHandler)) {
-            clearAuthentication = conf.logout.clearAuthentication // true
-            invalidateHttpSession = conf.logout.invalidateHttpSession // true
+    private void configureRememberMeServices(SpringSecurityBeanDefinitionsPostProcessor.Bean rememberMeServices, conf) {
+        rememberMeServices.property('cookieName', conf.rememberMe.cookieName)
+        if (conf.rememberMe.cookieDomain) {
+            rememberMeServices.property('cookieDomain', conf.rememberMe.cookieDomain)
         }
+        rememberMeServices
+                .property('alwaysRemember', conf.rememberMe.alwaysRemember)
+                .property('tokenValiditySeconds', conf.rememberMe.tokenValiditySeconds)
+                .property('parameter', conf.rememberMe.parameter)
+        if (conf.rememberMe.useSecureCookie instanceof Boolean) {
+            rememberMeServices.property('useSecureCookie', conf.rememberMe.useSecureCookie) // null
+        }
+        rememberMeServices
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('userDetailsChecker', ref('userDetailsChecker'))
+                .property('authoritiesMapper', ref('authoritiesMapper'))
+    }
+
+    private void configureLogout(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
+
+        beans.bean('securityContextLogoutHandler', classFor('securityContextLogoutHandler', SecurityContextLogoutHandler))
+                .property('clearAuthentication', conf.logout.clearAuthentication) // true
+                .property('invalidateHttpSession', conf.logout.invalidateHttpSession) // true
 
         // create an initially empty list here, will be populated in doWithApplicationContext
-        logoutHandlers(classFor('logoutHandlers', ArrayList))
+        beans.bean('logoutHandlers', classFor('logoutHandlers', ArrayList))
 
-        logoutSuccessHandler(classFor('logoutSuccessHandler', SimpleUrlLogoutSuccessHandler)) {
-            redirectStrategy = ref('redirectStrategy')
-            defaultTargetUrl = conf.logout.afterLogoutUrl // '/'
-            alwaysUseDefaultTargetUrl = conf.logout.alwaysUseDefaultTargetUrl // false
-            targetUrlParameter = conf.logout.targetUrlParameter // null
-            useReferer = conf.logout.redirectToReferer // false
-        }
+        beans.bean('logoutSuccessHandler', classFor('logoutSuccessHandler', SimpleUrlLogoutSuccessHandler))
+                .property('redirectStrategy', ref('redirectStrategy'))
+                .property('defaultTargetUrl', conf.logout.afterLogoutUrl) // '/'
+                .property('alwaysUseDefaultTargetUrl', conf.logout.alwaysUseDefaultTargetUrl) // false
+                .property('targetUrlParameter', conf.logout.targetUrlParameter) // null
+                .property('useReferer', conf.logout.redirectToReferer) // false
 
         /** logoutFilter */
-        logoutFilter(classFor('logoutFilter', MutableLogoutFilter), ref('logoutSuccessHandler')) {
-            filterProcessesUrl = conf.logout.filterProcessesUrl // '/logoff'
-            handlers = ref('logoutHandlers')
-        }
+        beans.bean('logoutFilter', classFor('logoutFilter', MutableLogoutFilter))
+                .constructorArg(ref('logoutSuccessHandler'))
+                .property('filterProcessesUrl', conf.logout.filterProcessesUrl) // '/logoff'
+                .property('handlers', ref('logoutHandlers'))
     }
 
-    private configureBasicAuth = { conf ->
+    private void configureBasicAuth(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
-        basicAuthenticationEntryPoint(classFor('basicAuthenticationEntryPoint', BasicAuthenticationEntryPoint)) {
-            realmName = conf.basic.realmName // 'Grails Realm'
-        }
+        beans.bean('basicAuthenticationEntryPoint', classFor('basicAuthenticationEntryPoint', BasicAuthenticationEntryPoint))
+                .property('realmName', conf.basic.realmName) // 'Grails Realm'
 
-        basicAuthenticationFilter(classFor('basicAuthenticationFilter', BasicAuthenticationFilter),
-                ref('authenticationManager'), ref('basicAuthenticationEntryPoint')) {
-            authenticationDetailsSource = ref('authenticationDetailsSource')
-            rememberMeServices = ref('rememberMeServices')
-            credentialsCharset = conf.basic.credentialsCharset // 'UTF-8'
-        }
+        beans.bean('basicAuthenticationFilter', classFor('basicAuthenticationFilter', BasicAuthenticationFilter))
+                .constructorArg(ref('authenticationManager'))
+                .constructorArg(ref('basicAuthenticationEntryPoint'))
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('rememberMeServices', ref('rememberMeServices'))
+                .property('credentialsCharset', conf.basic.credentialsCharset) // 'UTF-8'
 
-        basicAccessDeniedHandler(classFor('basicAccessDeniedHandler', AccessDeniedHandlerImpl))
+        beans.bean('basicAccessDeniedHandler', classFor('basicAccessDeniedHandler', AccessDeniedHandlerImpl))
 
-        basicRequestCache(classFor('basicRequestCache', NullRequestCache))
+        beans.bean('basicRequestCache', classFor('basicRequestCache', NullRequestCache))
 
-        basicExceptionTranslationFilter(classFor('basicExceptionTranslationFilter', UpdateRequestContextHolderExceptionTranslationFilter),
-                ref('basicAuthenticationEntryPoint'), ref('basicRequestCache')) {
-            accessDeniedHandler = ref('basicAccessDeniedHandler')
-            authenticationTrustResolver = ref('authenticationTrustResolver')
-            throwableAnalyzer = ref('throwableAnalyzer')
-        }
+        beans.bean('basicExceptionTranslationFilter', classFor('basicExceptionTranslationFilter', UpdateRequestContextHolderExceptionTranslationFilter))
+                .constructorArg(ref('basicAuthenticationEntryPoint'))
+                .constructorArg(ref('basicRequestCache'))
+                .property('accessDeniedHandler', ref('basicAccessDeniedHandler'))
+                .property('authenticationTrustResolver', ref('authenticationTrustResolver'))
+                .property('throwableAnalyzer', ref('throwableAnalyzer'))
     }
 
-    private configureDigestAuth = { conf ->
+    private void configureDigestAuth(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
-        digestAuthenticationEntryPoint(classFor('digestAuthenticationEntryPoint', DigestAuthenticationEntryPoint)) {
-            realmName = conf.digest.realmName // 'Grails Realm'
-            key = conf.digest.key // 'changeme'
-            nonceValiditySeconds = conf.digest.nonceValiditySeconds // 300
-        }
+        beans.bean('digestAuthenticationEntryPoint', classFor('digestAuthenticationEntryPoint', DigestAuthenticationEntryPoint))
+                .property('realmName', conf.digest.realmName) // 'Grails Realm'
+                .property('key', conf.digest.key) // 'changeme'
+                .property('nonceValiditySeconds', conf.digest.nonceValiditySeconds) // 300
 
-        digestAuthenticationFilter(classFor('digestAuthenticationFilter', DigestAuthenticationFilter)) {
-            authenticationDetailsSource = ref('authenticationDetailsSource')
-            authenticationEntryPoint = ref('digestAuthenticationEntryPoint')
-            userCache = ref('userCache')
-            userDetailsService = ref('userDetailsService')
-            passwordAlreadyEncoded = conf.digest.passwordAlreadyEncoded // false
-            createAuthenticatedToken = conf.digest.createAuthenticatedToken // false
-        }
+        beans.bean('digestAuthenticationFilter', classFor('digestAuthenticationFilter', DigestAuthenticationFilter))
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('authenticationEntryPoint', ref('digestAuthenticationEntryPoint'))
+                .property('userCache', ref('userCache'))
+                .property('userDetailsService', ref('userDetailsService'))
+                .property('passwordAlreadyEncoded', conf.digest.passwordAlreadyEncoded) // false
+                .property('createAuthenticatedToken', conf.digest.createAuthenticatedToken) // false
 
-        digestAccessDeniedHandler(classFor('digestAccessDeniedHandler', AccessDeniedHandlerImpl))
+        beans.bean('digestAccessDeniedHandler', classFor('digestAccessDeniedHandler', AccessDeniedHandlerImpl))
 
-        digestExceptionTranslationFilter(classFor('digestExceptionTranslationFilter', UpdateRequestContextHolderExceptionTranslationFilter),
-                ref('digestAuthenticationEntryPoint'), ref('requestCache')) {
-            accessDeniedHandler = ref('digestAccessDeniedHandler')
-            authenticationTrustResolver = ref('authenticationTrustResolver')
-            throwableAnalyzer = ref('throwableAnalyzer')
-        }
+        beans.bean('digestExceptionTranslationFilter', classFor('digestExceptionTranslationFilter', UpdateRequestContextHolderExceptionTranslationFilter))
+                .constructorArg(ref('digestAuthenticationEntryPoint'))
+                .constructorArg(ref('requestCache'))
+                .property('accessDeniedHandler', ref('digestAccessDeniedHandler'))
+                .property('authenticationTrustResolver', ref('authenticationTrustResolver'))
+                .property('throwableAnalyzer', ref('throwableAnalyzer'))
     }
 
-    private configureVoters = { conf ->
+    private void configureVoters(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
         // the hierarchy string is set in doWithApplicationContext to support building
         // from the database using GORM if roleHierarchyEntryClassName is set
-        roleHierarchy(classFor('roleHierarchy', MutableRoleHierarchy))
+        beans.bean('roleHierarchy', classFor('roleHierarchy', MutableRoleHierarchy))
 
-        roleVoter(classFor('roleVoter', RoleHierarchyVoter), ref('roleHierarchy'))
+        beans.bean('roleVoter', classFor('roleVoter', RoleHierarchyVoter))
+                .constructorArg(ref('roleHierarchy'))
 
-        authenticatedVoter(classFor('authenticatedVoter', AuthenticatedVoter)) {
-            authenticationTrustResolver = ref('authenticationTrustResolver')
-        }
+        beans.bean('authenticatedVoter', classFor('authenticatedVoter', AuthenticatedVoter))
+                .property('authenticationTrustResolver', ref('authenticationTrustResolver'))
 
-        voterExpressionParser(classFor('voterExpressionParser', SpelExpressionParser))
+        beans.bean('voterExpressionParser', classFor('voterExpressionParser', SpelExpressionParser))
 
-        webExpressionHandler(classFor('webExpressionHandler', DefaultWebSecurityExpressionHandler)) {
-            expressionParser = ref('voterExpressionParser')
-            permissionEvaluator = ref('permissionEvaluator')
-            roleHierarchy = ref('roleHierarchy')
-            trustResolver = ref('authenticationTrustResolver')
-        }
+        beans.bean('webExpressionHandler', classFor('webExpressionHandler', DefaultWebSecurityExpressionHandler))
+                .property('expressionParser', ref('voterExpressionParser'))
+                .property('permissionEvaluator', ref('permissionEvaluator'))
+                .property('roleHierarchy', ref('roleHierarchy'))
+                .property('trustResolver', ref('authenticationTrustResolver'))
 
-        webExpressionVoter(classFor('webExpressionVoter', WebExpressionVoter)) {
-            expressionHandler = ref('webExpressionHandler')
-        }
+        beans.bean('webExpressionVoter', classFor('webExpressionVoter', WebExpressionVoter))
+                .property('expressionHandler', ref('webExpressionHandler'))
 
-        closureVoter(classFor('closureVoter', ClosureVoter))
+        beans.bean('closureVoter', classFor('closureVoter', ClosureVoter))
 
         // create the default list here, will be replaced in doWithApplicationContext
         def voters = createRefList(SpringSecurityUtils.voterNames)
 
         /** accessDecisionManager */
-        accessDecisionManager(classFor('accessDecisionManager', AuthenticatedVetoableDecisionManager), voters) {
-            allowIfAllAbstainDecisions = false
-        }
+        beans.bean('accessDecisionManager', classFor('accessDecisionManager', AuthenticatedVetoableDecisionManager))
+                .constructorArg(voters)
+                .property('allowIfAllAbstainDecisions', false)
     }
 
-    private configureAuthenticationManager = { conf ->
+    private void configureAuthenticationManager(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
         // create the default list here, will be replaced in doWithApplicationContext
         def providerRefs = createRefList(SpringSecurityUtils.providerNames)
@@ -989,78 +998,73 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         /** authenticationManager */
         Class authenticationManagerClass = classFor('authenticationManager', ProviderManager)
         boolean defaultManager = authenticationManagerClass == ProviderManager
-        authenticationManager(defaultManager ? SpringSecurityCoreGrailsPlugin : authenticationManagerClass, providerRefs) { bean ->
-            if (defaultManager) {
-                bean.factoryMethod = 'providerManager'
-            }
-            authenticationEventPublisher = ref('authenticationEventPublisher')
-            eraseCredentialsAfterAuthentication = conf.providerManager.eraseCredentialsAfterAuthentication // true
+        def authenticationManager = beans.bean('authenticationManager', defaultManager ? SpringSecurityCoreGrailsPlugin : authenticationManagerClass)
+                .constructorArg(providerRefs)
+        if (defaultManager) {
+            authenticationManager.factoryMethod('providerManager')
         }
+        authenticationManager
+                .property('authenticationEventPublisher', ref('authenticationEventPublisher'))
+                .property('eraseCredentialsAfterAuthentication', conf.providerManager.eraseCredentialsAfterAuthentication) // true
     }
 
-    private configureFilterChain = { conf ->
+    private void configureFilterChain(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
-        filterChainValidator(classFor('filterChainValidator', NullFilterChainValidator))
+        beans.bean('filterChainValidator', classFor('filterChainValidator', NullFilterChainValidator))
 
-        httpFirewall(classFor('httpFirewall', DefaultHttpFirewall))
+        beans.bean('httpFirewall', classFor('httpFirewall', DefaultHttpFirewall))
 
-        securityFilterChains(classFor('securityFilterChains', ArrayList))
+        beans.bean('securityFilterChains', classFor('securityFilterChains', ArrayList))
 
         Class filterChainProxyClass = classFor('springSecurityFilterChainProxy', FilterChainProxy)
         boolean defaultProxy = filterChainProxyClass == FilterChainProxy
-        springSecurityFilterChainProxy(defaultProxy ? SpringSecurityCoreGrailsPlugin : filterChainProxyClass, ref('securityFilterChains')) { bean ->
-            if (defaultProxy) {
-                bean.factoryMethod = 'filterChainProxy'
-            }
-            filterChainValidator = ref('filterChainValidator')
-            firewall = ref('httpFirewall')
+        def springSecurityFilterChainProxy = beans.bean('springSecurityFilterChainProxy', defaultProxy ? SpringSecurityCoreGrailsPlugin : filterChainProxyClass)
+                .constructorArg(ref('securityFilterChains'))
+        if (defaultProxy) {
+            springSecurityFilterChainProxy.factoryMethod('filterChainProxy')
         }
+        springSecurityFilterChainProxy
+                .property('filterChainValidator', ref('filterChainValidator'))
+                .property('firewall', ref('httpFirewall'))
 
-        springConfig.addAlias 'springSecurityFilterChain', 'springSecurityFilterChainProxy'
+        beans.alias 'springSecurityFilterChain', 'springSecurityFilterChainProxy'
     }
 
-    private configureChannelProcessingFilter = { conf ->
+    private void configureChannelProcessingFilter(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
-        retryWithHttpEntryPoint(classFor('retryWithHttpEntryPoint', RetryWithHttpEntryPoint)) {
-            portMapper = ref('portMapper')
-            portResolver = ref('portResolver')
-            redirectStrategy = ref('redirectStrategy')
-        }
+        beans.bean('retryWithHttpEntryPoint', classFor('retryWithHttpEntryPoint', RetryWithHttpEntryPoint))
+                .property('portMapper', ref('portMapper'))
+                .property('portResolver', ref('portResolver'))
+                .property('redirectStrategy', ref('redirectStrategy'))
 
-        retryWithHttpsEntryPoint(classFor('retryWithHttpsEntryPoint', RetryWithHttpsEntryPoint)) {
-            portMapper = ref('portMapper')
-            portResolver = ref('portResolver')
-            redirectStrategy = ref('redirectStrategy')
-        }
+        beans.bean('retryWithHttpsEntryPoint', classFor('retryWithHttpsEntryPoint', RetryWithHttpsEntryPoint))
+                .property('portMapper', ref('portMapper'))
+                .property('portResolver', ref('portResolver'))
+                .property('redirectStrategy', ref('redirectStrategy'))
 
-        secureChannelProcessor(classFor('secureChannelProcessor', SecureChannelProcessor)) {
-            entryPoint = ref('retryWithHttpsEntryPoint')
-            secureKeyword = conf.secureChannel.secureConfigAttributeKeyword // 'REQUIRES_SECURE_CHANNEL'
-        }
+        beans.bean('secureChannelProcessor', classFor('secureChannelProcessor', SecureChannelProcessor))
+                .property('entryPoint', ref('retryWithHttpsEntryPoint'))
+                .property('secureKeyword', conf.secureChannel.secureConfigAttributeKeyword) // 'REQUIRES_SECURE_CHANNEL'
 
-        insecureChannelProcessor(classFor('insecureChannelProcessor', InsecureChannelProcessor)) {
-            entryPoint = ref('retryWithHttpEntryPoint')
-            insecureKeyword = conf.secureChannel.insecureConfigAttributeKeyword // 'REQUIRES_INSECURE_CHANNEL'
-        }
+        beans.bean('insecureChannelProcessor', classFor('insecureChannelProcessor', InsecureChannelProcessor))
+                .property('entryPoint', ref('retryWithHttpEntryPoint'))
+                .property('insecureKeyword', conf.secureChannel.insecureConfigAttributeKeyword) // 'REQUIRES_INSECURE_CHANNEL'
 
-        channelDecisionManager(classFor('channelDecisionManager', ChannelDecisionManagerImpl)) {
-            channelProcessors = [ref('insecureChannelProcessor'), ref('secureChannelProcessor')]
-        }
+        beans.bean('channelDecisionManager', classFor('channelDecisionManager', ChannelDecisionManagerImpl))
+                .property('channelProcessors', [ref('insecureChannelProcessor'), ref('secureChannelProcessor')])
 
         if (conf.secureChannel.definition instanceof Map) {
             throw new IllegalArgumentException('secureChannel.definition defined as a Map is not supported; must be specified as a ' +
                     "List of Maps as described in section 'Channel Security' of the reference documentation")
         }
-        channelFilterInvocationSecurityMetadataSource(classFor('channelFilterInvocationSecurityMetadataSource', ChannelFilterInvocationSecurityMetadataSourceFactoryBean)) {
-            definition = conf.secureChannel.definition
-        }
-        channelProcessingFilter(classFor('channelProcessingFilter', ChannelProcessingFilter)) {
-            channelDecisionManager = ref('channelDecisionManager')
-            securityMetadataSource = ref('channelFilterInvocationSecurityMetadataSource')
-        }
+        beans.bean('channelFilterInvocationSecurityMetadataSource', classFor('channelFilterInvocationSecurityMetadataSource', ChannelFilterInvocationSecurityMetadataSourceFactoryBean))
+                .property('definition', conf.secureChannel.definition)
+        beans.bean('channelProcessingFilter', classFor('channelProcessingFilter', ChannelProcessingFilter))
+                .property('channelDecisionManager', ref('channelDecisionManager'))
+                .property('securityMetadataSource', ref('channelFilterInvocationSecurityMetadataSource'))
     }
 
-    private configureIpFilter = { conf ->
+    private void configureIpFilter(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
         if (conf.ipRestrictions instanceof Map) {
             throw new IllegalArgumentException('ipRestrictions defined as a Map is not supported; must be specified as a ' +
@@ -1071,23 +1075,21 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
             return
         }
 
-        ipAddressFilter(classFor('ipAddressFilter', IpAddressFilter)) {
-            ipRestrictions = conf.ipRestrictions
-        }
+        beans.bean('ipAddressFilter', classFor('ipAddressFilter', IpAddressFilter))
+                .property('ipRestrictions', conf.ipRestrictions)
     }
 
-    private configureAuthenticationProcessingFilter = { conf ->
+    private void configureAuthenticationProcessingFilter(SpringSecurityBeanDefinitionsPostProcessor beans, conf) {
 
         // TODO create plugin version that overrides extractAttributes
         if (conf.useSessionFixationPrevention) {
             log.trace 'Configuring session fixation prevention'
-            sessionAuthenticationStrategy(classFor('sessionAuthenticationStrategy', SessionFixationProtectionStrategy)) {
-                migrateSessionAttributes = conf.sessionFixationPrevention.migrate // true
-                alwaysCreateSession = conf.sessionFixationPrevention.alwaysCreateSession // false
-            }
+            beans.bean('sessionAuthenticationStrategy', classFor('sessionAuthenticationStrategy', SessionFixationProtectionStrategy))
+                    .property('migrateSessionAttributes', conf.sessionFixationPrevention.migrate) // true
+                    .property('alwaysCreateSession', conf.sessionFixationPrevention.alwaysCreateSession) // false
         }
         else {
-            sessionAuthenticationStrategy(classFor('sessionAuthenticationStrategy', NullAuthenticatedSessionStrategy))
+            beans.bean('sessionAuthenticationStrategy', classFor('sessionAuthenticationStrategy', NullAuthenticatedSessionStrategy))
         }
 
         if (conf.failureHandler.exceptionMappings instanceof Map) {
@@ -1101,140 +1103,137 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
 ]
 ''')
         }
-        authenticationFailureHandler(classFor('authenticationFailureHandler', AjaxAwareAuthenticationFailureHandler)) {
-            redirectStrategy = ref('redirectStrategy')
-            defaultFailureUrl = conf.failureHandler.defaultFailureUrl //'/login/authfail?login_error=1'
-            useForward = conf.failureHandler.useForward // false
-            ajaxAuthenticationFailureUrl = conf.failureHandler.ajaxAuthFailUrl // '/login/authfail?ajax=true'
-            exceptionMappingsList = conf.failureHandler.exceptionMappings // []
-            allowSessionCreation = conf.failureHandler.allowSessionCreation // true
-        }
+        beans.bean('authenticationFailureHandler', classFor('authenticationFailureHandler', AjaxAwareAuthenticationFailureHandler))
+                .property('redirectStrategy', ref('redirectStrategy'))
+                .property('defaultFailureUrl', conf.failureHandler.defaultFailureUrl) //'/login/authfail?login_error=1'
+                .property('useForward', conf.failureHandler.useForward) // false
+                .property('ajaxAuthenticationFailureUrl', conf.failureHandler.ajaxAuthFailUrl) // '/login/authfail?ajax=true'
+                .property('exceptionMappingsList', conf.failureHandler.exceptionMappings) // []
+                .property('allowSessionCreation', conf.failureHandler.allowSessionCreation) // true
 
-        filterProcessUrlRequestMatcher(classFor('filterProcessUrlRequestMatcher', FilterProcessUrlRequestMatcher), conf.apf.filterProcessesUrl) // '/login/authenticate'
+        beans.bean('filterProcessUrlRequestMatcher', classFor('filterProcessUrlRequestMatcher', FilterProcessUrlRequestMatcher))
+                .constructorArg(conf.apf.filterProcessesUrl) // '/login/authenticate'
 
-        authenticationProcessingFilter(classFor('authenticationProcessingFilter', GrailsUsernamePasswordAuthenticationFilter)) {
-            authenticationManager = ref('authenticationManager')
-            sessionAuthenticationStrategy = ref('sessionAuthenticationStrategy')
-            authenticationSuccessHandler = ref('authenticationSuccessHandler')
-            authenticationFailureHandler = ref('authenticationFailureHandler')
-            rememberMeServices = ref('rememberMeServices')
-            authenticationDetailsSource = ref('authenticationDetailsSource')
-            requiresAuthenticationRequestMatcher = ref('filterProcessUrlRequestMatcher')
-            usernameParameter = conf.apf.usernameParameter // username
-            passwordParameter = conf.apf.passwordParameter // password
-            continueChainBeforeSuccessfulAuthentication = conf.apf.continueChainBeforeSuccessfulAuthentication // false
-            allowSessionCreation = conf.apf.allowSessionCreation // true
-            postOnly = conf.apf.postOnly // true
-            storeLastUsername = conf.apf.storeLastUsername // false
-        }
+        beans.bean('authenticationProcessingFilter', classFor('authenticationProcessingFilter', GrailsUsernamePasswordAuthenticationFilter))
+                .property('authenticationManager', ref('authenticationManager'))
+                .property('sessionAuthenticationStrategy', ref('sessionAuthenticationStrategy'))
+                .property('authenticationSuccessHandler', ref('authenticationSuccessHandler'))
+                .property('authenticationFailureHandler', ref('authenticationFailureHandler'))
+                .property('rememberMeServices', ref('rememberMeServices'))
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('requiresAuthenticationRequestMatcher', ref('filterProcessUrlRequestMatcher'))
+                .property('usernameParameter', conf.apf.usernameParameter) // username
+                .property('passwordParameter', conf.apf.passwordParameter) // password
+                .property('continueChainBeforeSuccessfulAuthentication', conf.apf.continueChainBeforeSuccessfulAuthentication) // false
+                .property('allowSessionCreation', conf.apf.allowSessionCreation) // true
+                .property('postOnly', conf.apf.postOnly) // true
+                .property('storeLastUsername', conf.apf.storeLastUsername) // false
 
-        authenticationDetailsSource(classFor('authenticationDetailsSource', WebAuthenticationDetailsSource))
+        beans.bean('authenticationDetailsSource', classFor('authenticationDetailsSource', WebAuthenticationDetailsSource))
 
         Class requestMatcherClass = classFor('requestMatcher', SavedRequestMatcher)
-        requestMatcher(requestMatcherClass) {
-            // a class the application configures in its place need not have this property
-            if (SavedRequestMatcher.isAssignableFrom(requestMatcherClass)) {
-                ignoredPatterns = conf.requestCache.ignoredPatterns ?: []
-            }
+        def requestMatcher = beans.bean('requestMatcher', requestMatcherClass)
+        // a class the application configures in its place need not have this property
+        if (SavedRequestMatcher.isAssignableFrom(requestMatcherClass)) {
+            requestMatcher.property('ignoredPatterns', conf.requestCache.ignoredPatterns ?: [])
         }
 
-        requestCache(classFor('requestCache', HttpSessionRequestCache)) {
-            createSessionAllowed = conf.requestCache.createSession // true
-            requestMatcher = ref('requestMatcher')
-        }
+        beans.bean('requestCache', classFor('requestCache', HttpSessionRequestCache))
+                .property('createSessionAllowed', conf.requestCache.createSession) // true
+                .property('requestMatcher', ref('requestMatcher'))
 
-        authenticationSuccessHandler(classFor('authenticationSuccessHandler', AjaxAwareAuthenticationSuccessHandler)) {
-            requestCache = ref('requestCache')
-            defaultTargetUrl = conf.successHandler.defaultTargetUrl // '/'
-            alwaysUseDefaultTargetUrl = conf.successHandler.alwaysUseDefault // false
-            targetUrlParameter = conf.successHandler.targetUrlParameter // 'spring-security-redirect'
-            ajaxSuccessUrl = conf.successHandler.ajaxSuccessUrl // '/login/ajaxSuccess'
-            useReferer = conf.successHandler.useReferer // false
-            redirectStrategy = ref('redirectStrategy')
-        }
+        beans.bean('authenticationSuccessHandler', classFor('authenticationSuccessHandler', AjaxAwareAuthenticationSuccessHandler))
+                .property('requestCache', ref('requestCache'))
+                .property('defaultTargetUrl', conf.successHandler.defaultTargetUrl) // '/'
+                .property('alwaysUseDefaultTargetUrl', conf.successHandler.alwaysUseDefault) // false
+                .property('targetUrlParameter', conf.successHandler.targetUrlParameter) // 'spring-security-redirect'
+                .property('ajaxSuccessUrl', conf.successHandler.ajaxSuccessUrl) // '/login/ajaxSuccess'
+                .property('useReferer', conf.successHandler.useReferer) // false
+                .property('redirectStrategy', ref('redirectStrategy'))
 
-        redirectStrategy(classFor('redirectStrategy', GrailsRedirectStrategy)) {
-            useHeaderCheckChannelSecurity = conf.secureChannel.useHeaderCheckChannelSecurity // false
-            portResolver = ref('portResolver')
-        }
+        beans.bean('redirectStrategy', classFor('redirectStrategy', GrailsRedirectStrategy))
+                .property('useHeaderCheckChannelSecurity', conf.secureChannel.useHeaderCheckChannelSecurity) // false
+                .property('portResolver', ref('portResolver'))
     }
 
-    private configureX509 = { conf ->
-
-        x509AuthenticationFailureHandler(NullAuthenticationFailureHandler)
-        x509AuthenticationSuccessHandler(NullAuthenticationSuccessHandler)
-
-        // a value from application.properties or the command line is a string, and the filter has always been given it for
-        // Spring to convert to its primitive boolean property (true, on, yes and 1, with any letter case and surrounding space,
-        // are true; false, off, no and 0 are false, and anything else, a blank value included, is "Invalid boolean value"), so the
-        // entry point is decided by the same conversion to the primitive, not by Groovy truth or Boolean.parseBoolean
+    /**
+     * A value from application.properties or the command line is a string, and the filter has always been given it for
+     * Spring to convert to its primitive boolean property (true, on, yes and 1, with any letter case and surrounding space,
+     * are true; false, off, no and 0 are false, and anything else, a blank value included, is "Invalid boolean value"), so the
+     * entry point is decided by the same conversion to the primitive, not by Groovy truth or Boolean.parseBoolean.
+     */
+    private static boolean x509ContinuesFilterChain(conf) {
         Object configuredContinue = conf.x509.continueFilterChainOnUnsuccessfulAuthentication
-        boolean continueFilterChain = configuredContinue == null ? true : (boolean) new SimpleTypeConverter().convertIfNecessary(configuredContinue, Boolean.TYPE)
+        configuredContinue == null ? true : (boolean) new SimpleTypeConverter().convertIfNecessary(configuredContinue, Boolean.TYPE)
+    }
 
-        x509ProcessingFilter(classFor('x509ProcessingFilter', X509AuthenticationFilter)) {
-            authenticationDetailsSource = ref('authenticationDetailsSource')
-            authenticationFailureHandler = ref('x509AuthenticationFailureHandler')
-            authenticationManager = ref('authenticationManager')
-            authenticationSuccessHandler = ref('x509AuthenticationSuccessHandler')
-            principalExtractor = ref('x509PrincipalExtractor')
-            checkForPrincipalChanges = conf.x509.checkForPrincipalChanges // false
-            continueFilterChainOnUnsuccessfulAuthentication = continueFilterChain // true
-            invalidateSessionOnPrincipalChange = conf.x509.invalidateSessionOnPrincipalChange // true
-        }
-
-        if (conf.x509.subjectDnClosure) {
-            x509PrincipalExtractor(classFor('x509PrincipalExtractor', ClosureX509PrincipalExtractor))
-        }
-        else {
-            x509PrincipalExtractor(classFor('x509PrincipalExtractor', SubjectDnX509PrincipalExtractor)) {
-                subjectDnRegex = conf.x509.subjectDnRegex // 'CN=(.*?)(?:,|$)'
-            }
-        }
-
-        x509AuthenticationProvider(classFor('x509AuthenticationProvider', PreAuthenticatedAuthenticationProvider)) {
-            preAuthenticatedUserDetailsService = ref('authenticationUserDetailsService')
-            userDetailsChecker = ref('userDetailsChecker')
-            throwExceptionWhenTokenRejected = conf.x509.throwExceptionWhenTokenRejected // false
-        }
-
-        // the flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
-        // default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
-        // remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
-        // the flag says, as Spring consults it only when a certificate was presented and rejected
+    /**
+     * The flag only decides which entry point answers an unauthenticated request: with false it is a bare 403, otherwise the
+     * default entry point stays, which sends the request to the login form (or the Ajax equivalent). The form login,
+     * remember-me and basic filters stay in the chain, and a request without a certificate passes the X.509 filter whatever
+     * the flag says, as Spring consults it only when a certificate was presented and rejected.
+     */
+    private void configureX509EntryPoint(SpringSecurityBeanDefinitionsPostProcessor beans, boolean continueFilterChain) {
         if (continueFilterChain) {
             // the login form entry point is defined as the default one is, under its own name, and Spring creates it when the entry
             // point is first needed. If it cannot be created (a class of the application that does not take the login URL, a setter
             // or the initialization that throws) the entry point is the class that is configured, or Http403ForbiddenEntryPoint,
             // built without a constructor argument as it always was with X.509, so that an application that started with X.509
             // still starts
-            String loginFormBean = LOGIN_FORM_ENTRY_POINT_BEAN
-            Class fallback = classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint)
-            configureLoginFormEntryPoint.delegate = delegate
-            configureLoginFormEntryPoint loginFormBean, conf
-            authenticationEntryPoint(LoginFormOrFallbackEntryPointFactoryBean) {
-                loginFormBeanName = loginFormBean
-                fallbackType = fallback
-            }
-        } else {
-            authenticationEntryPoint(classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
+            beans.bean('authenticationEntryPoint', LoginFormOrFallbackEntryPointFactoryBean)
+                    .property('loginFormBeanName', LOGIN_FORM_ENTRY_POINT_BEAN)
+                    .property('fallbackType', classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
+        }
+        else {
+            beans.bean('authenticationEntryPoint', classFor('authenticationEntryPoint', Http403ForbiddenEntryPoint))
         }
     }
 
-    private configureLoginFormEntryPoint = { String beanName, conf ->
+    private void configureX509(SpringSecurityBeanDefinitionsPostProcessor beans, conf, boolean continueFilterChain) {
+
+        beans.bean('x509AuthenticationFailureHandler', NullAuthenticationFailureHandler)
+        beans.bean('x509AuthenticationSuccessHandler', NullAuthenticationSuccessHandler)
+
+        beans.bean('x509ProcessingFilter', classFor('x509ProcessingFilter', X509AuthenticationFilter))
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('authenticationFailureHandler', ref('x509AuthenticationFailureHandler'))
+                .property('authenticationManager', ref('authenticationManager'))
+                .property('authenticationSuccessHandler', ref('x509AuthenticationSuccessHandler'))
+                .property('principalExtractor', ref('x509PrincipalExtractor'))
+                .property('checkForPrincipalChanges', conf.x509.checkForPrincipalChanges) // false
+                .property('continueFilterChainOnUnsuccessfulAuthentication', continueFilterChain) // true
+                .property('invalidateSessionOnPrincipalChange', conf.x509.invalidateSessionOnPrincipalChange) // true
+
+        if (conf.x509.subjectDnClosure) {
+            beans.bean('x509PrincipalExtractor', classFor('x509PrincipalExtractor', ClosureX509PrincipalExtractor))
+        }
+        else {
+            beans.bean('x509PrincipalExtractor', classFor('x509PrincipalExtractor', SubjectDnX509PrincipalExtractor))
+                    .property('subjectDnRegex', conf.x509.subjectDnRegex) // 'CN=(.*?)(?:,|$)'
+        }
+
+        beans.bean('x509AuthenticationProvider', classFor('x509AuthenticationProvider', PreAuthenticatedAuthenticationProvider))
+                .property('preAuthenticatedUserDetailsService', ref('authenticationUserDetailsService'))
+                .property('userDetailsChecker', ref('userDetailsChecker'))
+                .property('throwExceptionWhenTokenRejected', conf.x509.throwExceptionWhenTokenRejected) // false
+
+        if (continueFilterChain) {
+            configureLoginFormEntryPoint beans, LOGIN_FORM_ENTRY_POINT_BEAN, conf
+        }
+    }
+
+    private void configureLoginFormEntryPoint(SpringSecurityBeanDefinitionsPostProcessor beans, String beanName, conf) {
         Class entryPointType = classFor('authenticationEntryPoint', AjaxAwareAuthenticationEntryPoint)
-        boolean lazyLoginForm = beanName == LOGIN_FORM_ENTRY_POINT_BEAN
-        "$beanName"(entryPointType, conf.auth.loginFormUrl) { bean ->
-            // '/login/auth'
-            ajaxLoginFormUrl = conf.auth.ajaxLoginFormUrl // '/login/authAjax'
-            forceHttps = conf.auth.forceHttps // false
-            useForward = conf.auth.useForward // false
-            portMapper = ref('portMapper')
-            redirectStrategy = ref('redirectStrategy')
-            if (lazyLoginForm) {
-                // created when the entry point asks for it, and never chosen by type next to it
-                bean.lazyInit = true
-                bean.autowireCandidate = false
-            }
+        def entryPoint = beans.bean(beanName, entryPointType)
+                .constructorArg(conf.auth.loginFormUrl) // '/login/auth'
+                .property('ajaxLoginFormUrl', conf.auth.ajaxLoginFormUrl) // '/login/authAjax'
+                .property('forceHttps', conf.auth.forceHttps) // false
+                .property('useForward', conf.auth.useForward) // false
+                .property('portMapper', ref('portMapper'))
+                .property('redirectStrategy', ref('redirectStrategy'))
+        if (beanName == LOGIN_FORM_ENTRY_POINT_BEAN) {
+            // created when the entry point asks for it, and never chosen by type next to it
+            entryPoint.lazy().notAutowireCandidate()
         }
     }
 
