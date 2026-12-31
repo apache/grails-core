@@ -101,17 +101,29 @@ such as an `ErrorResponseException`, is answered as Spring MVC answers one a han
 whose `problemDetail.type.*`, `problemDetail.title.*` and `problemDetail.*` message codes are resolved with the
 application's messages, as Spring MVC's `ResponseEntityExceptionHandler` resolves them, and with its status and headers.
 
-Spring MVC's content negotiation selects the type, as for a Spring MVC controller, whatever the `grails.mime` settings
-say: from the `Accept` header, unless `spring.mvc.contentnegotiation.*` or the application's `WebMvcConfigurer` beans
-configure it otherwise, so that a `format` parameter decides only where
-`spring.mvc.contentnegotiation.favor-parameter` is `true`. The problem is written as `application/problem+xml` where the
-request asks for a problem in XML, such as with `application/problem+xml` or `application/*+xml`, the action responds in
-XML, and Spring MVC has an XML converter, which needs `jackson-dataformat-xml`, and as `application/problem+json`
-otherwise: also for a client that asks for `application/xml` or `text/xml`, a browser, one that accepts anything, and one
-asking only for HTML or CSV. A request Spring MVC's content negotiation rejects, such as one whose `Accept` header has a
-quality value above 1, as in `application/json;q=2`, is answered as Spring MVC answers it: with the status alone, without
-a body or a `Content-Type`, for a 4xx or 5xx problem, and otherwise with an `HttpMediaTypeNotAcceptableException`, which
-Spring MVC's exception resolver answers with `406 Not Acceptable`.
+Spring MVC's content negotiation selects the type, as for a Spring MVC controller. By default
+(`grails.mime.negotiation.spring: true`), the `format` parameter, URL extensions, and the `grails.mime` `Accept` header
+settings (`grails.mime.use.accept.header` and `pass:[grails.mime.disable.accept.header.*]`) also apply ahead of Spring MVC's
+own strategies (see link:{guidePath}theWebLayer.html#springFormatNegotiation[Resolving Formats with Spring MVC Content Negotiation]):
+a `format` parameter or URL extension decides the type even without
+`spring.mvc.contentnegotiation.favor-parameter: true`, so a `ProblemDetail` with `format=xml` (or a `.xml` extension)
+and `Accept: application/json` is written as `application/problem+xml` where the action responds in XML and Spring MVC
+has an XML converter, which needs `jackson-dataformat-xml`. Where no `format` parameter or URL extension decides (or
+with `format=all`), the `Accept` header, `pass:[spring.mvc.contentnegotiation.*]`, and the application's `WebMvcConfigurer`
+beans decide: the problem is written as `application/problem+xml` where the request asks for a problem in XML, such as
+with `application/problem+xml` or `pass:[application/*+xml]`, the action responds in XML, and Spring MVC has an XML converter,
+and as `application/problem+json` otherwise: also for a client that asks for `application/xml` or `text/xml`, a browser,
+one that accepts anything, and one asking only for HTML or CSV. A request Spring MVC's content negotiation rejects, such
+as one whose `Accept` header has a quality value above 1, as in `application/json;q=2`, or one whose `format` parameter
+or URL extension neither `grails.mime.types` nor Spring MVC's content negotiation manager maps, is answered as Spring
+MVC answers it: with the status alone, without a body or a `Content-Type`, for a 4xx or 5xx problem, and otherwise with
+an `HttpMediaTypeNotAcceptableException`, which Spring MVC's exception resolver answers with `406 Not Acceptable`.
+
+With `grails.mime.negotiation.spring: false`, Spring MVC's content negotiation selects the type as for a Spring MVC
+controller, whatever the `grails.mime` settings say: from the `Accept` header, unless
+`pass:[spring.mvc.contentnegotiation.*]` or the application's `WebMvcConfigurer` beans configure it otherwise, so that a
+`format` parameter decides only where `spring.mvc.contentnegotiation.favor-parameter` is `true` (and a `ProblemDetail`
+with `format=xml` and `Accept: application/json` is written as `application/problem+json`).
 
 A view, whether a GSP, a JSON view or a markup view, renders a problem only when `respond` names it with the `view`
 argument: `respond` then picks the format as for any value, and the view of that format renders the problem with the
