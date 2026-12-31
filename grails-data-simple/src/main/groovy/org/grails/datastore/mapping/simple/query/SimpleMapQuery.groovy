@@ -228,8 +228,8 @@ class SimpleMapQuery extends Query {
         },
         (Query.Equals): { allEntities, Association association, Query.Equals eq, Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                final value = subqueryIfNecessary(eq)
-                function(resolveIfEmbedded(eq.property, it)) == value
+                final value = identifierIfEntity(association, eq.property, subqueryIfNecessary(eq))
+                identifierIfEntity(association, eq.property, function(resolveIfEmbedded(eq.property, it))) == value
             }
         },
         (Query.IsNull): { allEntities, Association association, Query.IsNull eq, Closure function = {it} ->
@@ -239,8 +239,8 @@ class SimpleMapQuery extends Query {
         },
         (Query.NotEquals): { allEntities, Association association, Query.NotEquals eq , Closure function = {it} ->
             queryAssociation(allEntities, association) {
-                final value = subqueryIfNecessary(eq)
-                function(resolveIfEmbedded(eq.property, it)) != value
+                final value = identifierIfEntity(association, eq.property, subqueryIfNecessary(eq))
+                identifierIfEntity(association, eq.property, function(resolveIfEmbedded(eq.property, it))) != value
             }
         },
         (Query.IsNotNull): { allEntities, Association association, Query.IsNotNull eq , Closure function = {it} ->
@@ -325,6 +325,19 @@ class SimpleMapQuery extends Query {
     private static String storedKey(PersistentProperty property) {
         KeyValue mapped = (KeyValue) property.getMapping()?.getMappedForm()
         mapped?.getKey() != null ? mapped.getKey() : property.name
+    }
+
+    /**
+     * The identifier of a value that is an entity or a proxy. Any other value is returned as it is, and so is a value
+     * without an identifier, such as a persistent collection, which the proxy factory takes for a proxy, and every
+     * value of a property that the entity a block is on embeds.
+     */
+    private identifierIfEntity(Association association, String propertyName, value) {
+        if (association.associatedEntity.getPropertyByName(propertyName) instanceof Embedded) {
+            return value
+        }
+        final id = resolveIdIfEntity(value)
+        id == null ? value : id
     }
 
     protected queryAssociationList(allEntities, Association association, Closure callable) {

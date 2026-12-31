@@ -1,0 +1,220 @@
+/*
+ *  Licensed to the Apache Software Foundation (ASF) under one
+ *  or more contributor license agreements.  See the NOTICE file
+ *  distributed with this work for additional information
+ *  regarding copyright ownership.  The ASF licenses this file
+ *  to you under the Apache License, Version 2.0 (the
+ *  "License"); you may not use this file except in compliance
+ *  with the License.  You may obtain a copy of the License at
+ *
+ *    https://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing,
+ *  software distributed under the License is distributed on an
+ *  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ *  KIND, either express or implied.  See the License for the
+ *  specific language governing permissions and limitations
+ *  under the License.
+ */
+
+package org.grails.datastore.gorm
+
+import grails.gorm.DetachedCriteria
+import grails.persistence.Entity
+import groovy.transform.EqualsAndHashCode
+import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.grails.datastore.mapping.proxy.EntityProxy
+import spock.lang.Issue
+
+/**
+ * Inside a criteria block on an association, eq and ne on another entity compare identifiers, on the in-memory store.
+ */
+@Issue('https://github.com/apache/grails-core/issues/17633')
+class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
+
+    @Override
+    void setupSpec() {
+        manager.domainClasses.addAll([EntityValueBlockTown, EntityValueBlockAddress, EntityValueBlockHolder, EntityValueBlockAnnexHolder, EntityValueBlockOwner])
+    }
+
+    /** The identifiers differ between the levels: the holder in town A is the third holder, town A the second town. */
+    private void seed() {
+        EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)
+        EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
+        new EntityValueBlockHolder(name: 'unreferenced', town: a).save(failOnError: true)
+        EntityValueBlockHolder inB = new EntityValueBlockHolder(name: 'inB', town: b, address: new EntityValueBlockAddress(street: 'b street')).save(failOnError: true)
+        EntityValueBlockHolder inA = new EntityValueBlockHolder(name: 'inA', town: a, address: new EntityValueBlockAddress(street: 'a street')).save(failOnError: true)
+        new EntityValueBlockOwner(label: 'other', holder: inB, keyedHolder: inB).addToHolders(inB).save(failOnError: true)
+        new EntityValueBlockOwner(label: 'linked', holder: inA, keyedHolder: inA).addToHolders(inA).save(flush: true, failOnError: true)
+    }
+
+    void "eq and ne on an entity or its identifier in a block on #association compare identifiers"() {
+        given:
+        seed()
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { "$association" { eq('town', townA) } }*.label == ['linked']
+        EntityValueBlockOwner.createCriteria().list { "$association" { ne('town', townA) } }*.label == ['other']
+        EntityValueBlockOwner.createCriteria().list { "$association" { eq('town', townA.id) } }*.label == ['linked']
+        EntityValueBlockOwner.createCriteria().list { "$association" { ne('town', townA.id) } }*.label == ['other']
+
+        where:
+        association << ['holder', 'keyedHolder']
+    }
+
+    void "#criterion on a proxy in a block leaves the towns of the retrieved holders uninitialized"() {
+        given: 'a cleared session, so every town is read as a proxy'
+        seed()
+        Serializable id = EntityValueBlockTown.findByName('A').id
+        manager.session.clear()
+
+        when:
+        List<String> labels = EntityValueBlockOwner.createCriteria().list { holder { "$criterion"('town', EntityValueBlockTown.proxy(id)) } }*.label
+
+        then:
+        labels == expected
+        EntityValueBlockHolder.list()*.town.every { it instanceof EntityProxy && !it.isInitialized() }
+
+        where:
+        criterion || expected
+        'eq'      || ['linked']
+        'ne'      || ['other']
+    }
+
+    void "eq and ne on a null value in a block keep their results, and ne on an entity returns an owner whose holder has no town"() {
+        given:
+        seed()
+        new EntityValueBlockOwner(label: 'townless', holder: new EntityValueBlockHolder(name: 'nowhere').save(failOnError: true)).save(flush: true, failOnError: true)
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { holder { eq('town', null) } }*.label == ['townless']
+        EntityValueBlockOwner.createCriteria().list { holder { ne('town', null) } }*.label.sort() == ['linked', 'other']
+        EntityValueBlockOwner.createCriteria().list { holder { eq('formerTowns', null) } }*.label == []
+        EntityValueBlockOwner.createCriteria().list { holder { ne('formerTowns', null) } }*.label.sort() == ['linked', 'other', 'townless']
+        EntityValueBlockOwner.createCriteria().list { holder { ne('town', townA) } }*.label.sort() == ['other', 'townless']
+    }
+
+    void "eq and ne on an entity in a block hold for a count, a single result, detached criteria and a where query"() {
+        given:
+        seed()
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+        def criteria = new DetachedCriteria(EntityValueBlockOwner).build {
+            holder {
+                ne('town', townA)
+            }
+        }
+        def whereEq = EntityValueBlockOwner.where { holder.town == townA }
+        def whereNe = EntityValueBlockOwner.where { holder.town != townA }
+
+        expect:
+        EntityValueBlockOwner.createCriteria().count { holder { eq('town', townA) } } == 1
+        EntityValueBlockOwner.createCriteria().get { holder { eq('town', townA) } }.label == 'linked'
+        criteria.list()*.label == ['other']
+        criteria.count() == 1
+        criteria.find().label == 'other'
+        whereEq.list()*.label == ['linked']
+        whereNe.list()*.label == ['other']
+    }
+
+    void "eq and ne on an entity in a block on a to-many association compare identifiers"() {
+        given:
+        seed()
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA) } }*.label == ['linked']
+        EntityValueBlockOwner.createCriteria().list { holders { ne('town', townA) } }*.label == ['other']
+    }
+
+    void "eq and ne in a block hold when a subquery returns the entity"() {
+        given:
+        seed()
+        manager.session.clear()
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { holder { eq('town', new DetachedCriteria(EntityValueBlockTown).eq('name', 'A')) } }*.label == ['linked']
+        EntityValueBlockOwner.createCriteria().list { holder { ne('town', new DetachedCriteria(EntityValueBlockTown).eq('name', 'A')) } }*.label == ['other']
+    }
+
+    void "eq and ne on an embedded object in a block compare the objects, not identifiers"() {
+        given: 'an address with an identifier set, which a comparison of identifiers would reduce to it'
+        seed()
+        manager.session.clear()
+        EntityValueBlockAddress address = new EntityValueBlockAddress(street: 'a street', id: 1L)
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { holder { eq('address', address) } }*.label == ['linked']
+        EntityValueBlockOwner.createCriteria().list { holder { ne('address', address) } }*.label == ['other']
+    }
+
+    void "eq and ne on an entity in a block compare identifiers for a property of a subclass of the associated entity"() {
+        given: 'owners whose holders are all of the subclass'
+        EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)
+        EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
+        new EntityValueBlockAnnexHolder(name: 'unreferenced', annex: a).save(failOnError: true)
+        new EntityValueBlockOwner(label: 'other', holder: new EntityValueBlockAnnexHolder(name: 'inB', annex: b).save(failOnError: true)).save(failOnError: true)
+        new EntityValueBlockOwner(label: 'linked', holder: new EntityValueBlockAnnexHolder(name: 'inA', annex: a).save(failOnError: true)).save(flush: true, failOnError: true)
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect:
+        new DetachedCriteria(EntityValueBlockOwner).build { holder { eq('annex', townA) } }.list()*.label == ['linked']
+        new DetachedCriteria(EntityValueBlockOwner).build { holder { ne('annex', townA) } }.list()*.label == ['other']
+    }
+}
+
+@Entity
+class EntityValueBlockTown {
+    String name
+}
+
+@Entity
+@EqualsAndHashCode(includes = 'street')
+class EntityValueBlockAddress {
+    String street
+}
+
+@Entity
+class EntityValueBlockHolder {
+    String name
+    EntityValueBlockTown town
+    EntityValueBlockAddress address
+    Set formerTowns
+
+    static embedded = ['address']
+    static hasMany = [formerTowns: EntityValueBlockTown]
+
+    static constraints = {
+        town nullable: true
+        address nullable: true
+    }
+}
+
+@Entity
+class EntityValueBlockAnnexHolder extends EntityValueBlockHolder {
+    EntityValueBlockTown annex
+}
+
+@Entity
+class EntityValueBlockOwner {
+    String label
+    EntityValueBlockHolder holder
+    EntityValueBlockHolder keyedHolder
+    Set holders
+
+    static hasMany = [holders: EntityValueBlockHolder]
+
+    static constraints = {
+        keyedHolder nullable: true
+    }
+
+    static mapping = {
+        keyedHolder key: 'stored_holder'
+    }
+}
