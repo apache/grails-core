@@ -1047,6 +1047,14 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A sort direction that is not asc or desc is refused
+
+A sort direction is `asc` or `desc`, in any case. GORM sorted ascending for anything else; with Hibernate 5, and for `list`, `findWhere`, `findAllWhere`, finders, where queries, detached criteria and criteria builders on other datastores, it now throws `IllegalArgumentException`. `createCriteria` `order(property, 'DESC')` now sorts descending instead of ascending. A `sort` set in a domain class's `mapping` block is read as before.
+A missing, `null` or empty direction is still ascending.
+
+- Search controllers and services for query calls that receive request parameters, such as `list(params)`, or an `order` value that comes from a variable. Check the value against `asc` and `desc` before the query.
+- Search for `order(` and `sort(` calls and `sort:` maps with a misspelled or differently cased direction.
+
 ## GORM for Hibernate 5: formula properties of joined and union subclasses, and enum properties with a formula
 
 A formula property of a joined or union subclass was mapped to a column of its table and read from it, so it was `null` unless something had stored a value. An enum property with a formula was mapped to a column in every class. As of 7.0.19 both are read from the formula and have no column.
@@ -1083,6 +1091,12 @@ GORM for Hibernate 5 only. No setting restores the old result.
   - An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
   - An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
   - When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
+## Hibernate 5: discriminator tenant identifiers must map to one column
+
+Before 7.0.19, an application using `DISCRIMINATOR` multi-tenancy could start and save instances even if a tenant identifier mapped to multiple columns (for example, through a custom Hibernate `UserType`). Tenant-scoped queries for those instances failed with an SQL error, but reads and updates inside `Tenants.withoutId` worked.
+
+In 7.0.19, the datastore rejects the mapping at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column with the default column name for the property (for example, `firm_id` for `firmId`).
 
 ## In-memory datastore: a block on an association that is mapped under another key
 

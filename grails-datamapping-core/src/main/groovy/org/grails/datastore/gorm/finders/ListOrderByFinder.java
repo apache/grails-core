@@ -75,7 +75,7 @@ public class ListOrderByFinder extends AbstractFinder {
                 if (arguments.length > 0 && (arguments[0] instanceof Map)) {
                     final Map args = new LinkedHashMap((Map) arguments[0]);
                     final Object order = args.remove(DynamicFinder.ARGUMENT_ORDER);
-                    if (order != null && "desc".equalsIgnoreCase(order.toString())) {
+                    if (DynamicFinder.ORDER_DESC.equals(DynamicFinder.sortDirection(propertyName, order))) {
                         ascending = false;
                     }
                     DynamicFinder.populateArgumentsForCriteria(clazz, q, args);

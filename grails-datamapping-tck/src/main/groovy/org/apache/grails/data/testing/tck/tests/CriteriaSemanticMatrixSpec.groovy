@@ -39,9 +39,9 @@ import spock.lang.IgnoreIf
  * through a detached criteria. A detached criteria of Hibernate 5 throws for an association block inside a group, so the
  * block is run there as a single condition only.
  *
- * Every owner has a name and an age, so that no condition is on a value that is null where the owner has the property:
- * the one value that is missing is the address of two owners. A null value of a property that is there is where
- * MongoDB and the join-based stores differ for {@code ne}, and it is a question of its own.
+ * Every owner has a name. Dora has no age and two owners have no address, so there are conditions on a value that is null
+ * and on one that is absent. The stores differ there, for {@code ne} for example, and the profile of a store says how it
+ * answers.
  */
 @IgnoreIf({ detectStore() == null })
 class CriteriaSemanticMatrixSpec extends GrailsDataTckSpec {

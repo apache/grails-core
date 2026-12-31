@@ -75,6 +75,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.config.GormProperties;
@@ -157,7 +158,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         if (offset > -1) {
             c.setFirstResult(offset);
         }
-        String orderParam = (String) argMap.get(ARGUMENT_ORDER);
+        Object orderParam = argMap.get(ARGUMENT_ORDER);
         Object fetchObj = argMap.get(ARGUMENT_FETCH);
         if (fetchObj instanceof Map) {
             Map fetch = (Map) fetchObj;
@@ -195,12 +196,12 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
                 for (Object sort : sortMap.keySet()) {
-                    final String order = ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? ORDER_DESC : ORDER_ASC;
+                    final String order = DynamicFinder.sortDirection(sort, sortMap.get(sort));
                     addOrderPossiblyNested(datastore, c, targetClass, (String) sort, order, ignoreCase);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = ORDER_DESC.equalsIgnoreCase(orderParam) ? ORDER_DESC : ORDER_ASC;
+                final String order = DynamicFinder.sortDirection(sort, orderParam);
                 addOrderPossiblyNested(datastore, c, targetClass, sort, order, ignoreCase);
             }
         }

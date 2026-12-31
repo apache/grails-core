@@ -1562,6 +1562,11 @@ public class GrailsDomainBinder implements MetadataContributor {
             TenantId tenantId = entity.getTenantId();
 
             if (tenantId != null) {
+                Property tenantProperty = getProperty(persistentClass, tenantId.getName());
+                if (tenantProperty.getColumnSpan() > 1) {
+                    throw new MappingException("Discriminator tenant identifier [" + entity.getName() + "." + tenantId.getName() +
+                            "] must map to a single column, but maps to " + tenantProperty.getColumnSpan());
+                }
                 String filterCondition = getMultiTenantFilterCondition(sessionFactoryBeanName, entity);
 
                 persistentClass.addFilter(
@@ -1575,7 +1580,7 @@ public class GrailsDomainBinder implements MetadataContributor {
                 mappings.addFilterDefinition(new FilterDefinition(
                         GormProperties.TENANT_IDENTITY,
                         filterCondition,
-                        Collections.singletonMap(GormProperties.TENANT_IDENTITY, getProperty(persistentClass, tenantId.getName()).getType())
+                        Collections.singletonMap(GormProperties.TENANT_IDENTITY, tenantProperty.getType())
                 ));
             }
         }
