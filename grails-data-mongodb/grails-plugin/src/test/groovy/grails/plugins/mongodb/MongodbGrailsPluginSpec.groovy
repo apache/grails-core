@@ -109,6 +109,28 @@ class MongodbGrailsPluginSpec extends Specification {
         applicationContext.getAliases('mongoTransactionManager').contains('transactionManager')
     }
 
+    void "a transactionManager alias another datastore registered first is kept, with overriding #overridingState"() {
+        given: 'GORM for Neo4j, without GORM for Hibernate, registered first and aliased its transaction manager'
+        applicationContext.allowBeanDefinitionOverriding = overriding
+        withPlugins()
+        applicationContext.registerBeanDefinition('neo4jTransactionManager', new RootBeanDefinition(Object))
+        applicationContext.registerAlias('neo4jTransactionManager', 'transactionManager')
+
+        when:
+        register()
+
+        then: 'the alias still names the first datastore\'s transaction manager'
+        applicationContext.getAliases('neo4jTransactionManager') as List == ['transactionManager']
+        applicationContext.getAliases('mongoTransactionManager').length == 0
+
+        and: 'the MongoDB transaction manager is registered all the same'
+        applicationContext.getBeanDefinition('mongoTransactionManager').factoryBeanName == 'mongoDatastore'
+
+        where:
+        overriding << [true, false]
+        overridingState = overriding ? 'allowed' : 'not allowed'
+    }
+
     void "beanRegistrar aliases the mongo mapping context as the default grailsDomainClassMappingContext bean"() {
         given: 'no GORM for Hibernate, so MongoDB is the primary datastore'
         withPlugins()

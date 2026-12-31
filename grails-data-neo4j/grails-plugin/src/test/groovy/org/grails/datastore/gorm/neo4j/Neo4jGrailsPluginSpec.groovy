@@ -128,6 +128,28 @@ class Neo4jGrailsPluginSpec extends Specification {
         beanName << ['neo4jDatastore', 'neo4jTransactionManager', 'grailsDatastoreEventPublisher', 'grailsDomainClassMappingContext']
     }
 
+    void "a transactionManager alias another datastore registered first is kept, with overriding #overridingState"() {
+        given: 'GORM for MongoDB, without GORM for Hibernate, registered first and aliased its transaction manager'
+        applicationContext.allowBeanDefinitionOverriding = overriding
+        withPlugins()
+        applicationContext.registerBeanDefinition('mongoTransactionManager', new RootBeanDefinition(Object))
+        applicationContext.registerAlias('mongoTransactionManager', 'transactionManager')
+
+        when:
+        register()
+
+        then: 'the alias still names the first datastore\'s transaction manager'
+        applicationContext.getAliases('mongoTransactionManager') as List == ['transactionManager']
+        applicationContext.getAliases('neo4jTransactionManager').length == 0
+
+        and: 'the Neo4j transaction manager is registered all the same'
+        applicationContext.getBeanDefinition('neo4jTransactionManager').factoryBeanName == 'neo4jDatastore'
+
+        where:
+        overriding << [true, false]
+        overridingState = overriding ? 'allowed' : 'not allowed'
+    }
+
     void "the beans the plugin registers start an embedded Neo4j datastore"() {
         given: 'an application with a domain class and an embedded database'
         def application = new DefaultGrailsApplication([Neo4jPluginSpecBook] as Class[], getClass().classLoader)
