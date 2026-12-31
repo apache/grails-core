@@ -30,6 +30,8 @@ import jakarta.validation.ConstraintValidatorContext
 import jakarta.validation.Payload
 import jakarta.validation.Validation
 import jakarta.validation.ValidatorFactory
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import spock.lang.Specification
 
 import org.springframework.beans.factory.annotation.Autowired
@@ -44,7 +46,7 @@ import grails.gorm.validation.ConstrainedEntity
 class BeanValidationSpec extends Specification implements DataTest {
 
     Class[] getDomainClassesToMock() {
-        [BeanValidationRecord, BeanValidationParent, BeanValidationChild, BeanValidationGroupedRecord, BeanValidationShelf, BeanValidationShelfBook, BeanValidationInjectedRecord, BeanValidationRange]
+        [BeanValidationRecord, BeanValidationParent, BeanValidationChild, BeanValidationGroupedRecord, BeanValidationShelf, BeanValidationShelfBook, BeanValidationInjectedRecord, BeanValidationRange, BeanValidationStock]
     }
 
     Closure doWithSpring() {
@@ -109,6 +111,45 @@ class BeanValidationSpec extends Specification implements DataTest {
         range.validate()
         !range.hasErrors()
         range.save()
+    }
+
+    void 'a domain class with a bound annotation next to a range of another numeric type is mocked, validated and saved'() {
+        given:
+        def entity = datastore.mappingContext.getPersistentEntity(BeanValidationStock.name)
+        def constraints = ((ConstrainedEntity) datastore.mappingContext.getEntityValidator(entity)).constrainedProperties
+        def stock = new BeanValidationStock(quantity: 0L, capacity: 10L)
+
+        expect: 'the annotations report what the range of the block admits'
+        !stock.validate()
+        stock.errors.errorCount == 2
+        stock.errors.getFieldError('quantity').code == 'Min'
+        stock.errors.getFieldError('capacity').code == 'Max'
+        stock.save() == null
+
+        when: 'the range of the block is violated'
+        stock.quantity = 11L
+        stock.capacity = 5L
+
+        then:
+        !stock.validate()
+        stock.errors.errorCount == 1
+        stock.errors.getFieldError('quantity').code == 'range.toobig'
+
+        when:
+        stock.quantity = 5L
+
+        then:
+        stock.validate()
+        stock.save(flush: true)
+        BeanValidationStock.count() == 1
+
+        and: 'the constraints describe the tighter bounds, in the type of the property'
+        constraints.quantity.min == 1L
+        constraints.quantity.min instanceof Long
+        constraints.quantity.max == 10L
+        constraints.capacity.min == 0L
+        constraints.capacity.max == 9L
+        constraints.capacity.max instanceof Long
     }
 
     void 'the annotations and the constraints block are validated, each violation once'() {
@@ -184,6 +225,21 @@ class BeanValidationSpec extends Specification implements DataTest {
         shelf.errors.errorCount == 1
         shelf.errors.getFieldError('book.title').code == 'NotBlank'
         shelf.save() == null
+    }
+}
+
+@Entity
+class BeanValidationStock {
+
+    @Min(1L)
+    Long quantity
+
+    @Max(9L)
+    Long capacity
+
+    static constraints = {
+        quantity range: 0..10
+        capacity range: 0..10
     }
 }
 

@@ -448,6 +448,87 @@ class JakartaConstraintsTranslatorSpec extends Specification {
         'big'    | BigInteger
     }
 
+    /**
+     * A {@code range} of the block is not checked against the type of the property, so {@code range: 0..10} constrains a
+     * {@code Long} with {@code Integer} endpoints, while a bound is described in the type of the property:
+     *
+     * <pre>
+     * property                                    | block                 | min  | max
+     * &#64;Min(1) Long                                | range: 0..10          | 1L   | 10L
+     * &#64;Max(9) Long                                | range: 0..10          | 0L   | 9L
+     * &#64;Min(1) &#64;Max(9) Long                        | range: 0..10          | 1L   | 9L
+     * &#64;Min(-5) &#64;Max(50) Long                      | range: 0..10          | 0L   | 10L
+     * &#64;Min(1) &#64;Max(9) long                        | range: 0..10          | 1L   | 9L
+     * &#64;Min(1) &#64;Max(9) Integer                     | range: 0..10          | 1    | 9
+     * &#64;Min(1) &#64;Max(9) Long                        | range: 0L..10L        | 1L   | 9L
+     * &#64;Min(1) &#64;Max(9) Long                        | min: 0L               | 1L   | 9L
+     * &#64;Min(1) &#64;Max(9) Long                        | min: 2L, range: 0..10 | 2L   | 9L
+     * &#64;DecimalMin('1.5') &#64;DecimalMax('9.5') BigDecimal | range: 0..10     | 1.5  | 9.5
+     * &#64;DecimalMin('1.5') &#64;DecimalMax('9.5') BigDecimal | range: 2..9      | 2    | 9
+     * &#64;Min(1) &#64;Max(9) Double                      | range: 0..10          | 1.0d | 9.0d
+     * &#64;Positive Long                              | range: 0..10          | 1L   | 10L
+     * &#64;Range(min = 2, max = 8) Long               | range: 0..10          | 2L   | 8L
+     * &#64;Min(1) &#64;Max(9) Byte                        | range: 0..10          | 1    | 9
+     * &#64;Min(1) &#64;Max(9) Byte                        | range: 0..1000        | 0    | 1000, the bounds left out
+     * &#64;Min(1) &#64;Max(9) Long                        | range: 0.5..9.5       | 0.5  | 9.5, the bounds left out
+     * &#64;Min(1) &#64;Max(9) Long                        | range: 'a'..'z'       | 'a'  | 'z', the bounds left out
+     * &#64;Min(1) &#64;Max(9) Short                       | range: 0..10          | 0    | 10, the bounds left out
+     * &#64;Min(1) &#64;Max(9) Float                       | range: 0..10          | 0    | 10, the bounds left out
+     * &#64;Min(1) &#64;Max(9) Double                      | range: 0d..infinity   | 1.0d | 9.0d
+     * </pre>
+     *
+     * The bounds are left out where the endpoints of the range cannot be converted to the type of the property: a
+     * Groovy range widens {@code Short} endpoints to {@code Integer} and {@code Float} ones to {@code Double}.
+     */
+    @Unroll
+    void "a bound of #property next to #block of the block is described as min #min and max #max, in the type of the property"() {
+        given:
+        DefaultConstrainedProperty original = constrained(RangedProduct, property, RangedProduct.getDeclaredField(property).type, block)
+        groovy.lang.Range range = original.range
+
+        when:
+        ConstrainedProperty merged = translatorFor(RangedProduct).translate([(property): original], registry)[property]
+
+        then: "the bounds can be read, each of them the tighter of the annotation and the block"
+        merged.min == min
+        merged.min.getClass() == min.getClass()
+        merged.max == max
+        merged.max.getClass() == max.getClass()
+
+        and: "the range of the block is still described, between the same numbers"
+        (merged.range == null) == (range == null)
+        range == null || (merged.range.from == range.from && merged.range.to == range.to)
+
+        and: "the constraints the block validates with are untouched"
+        original.range.is(range)
+        original.hasAppliedConstraint(ConstrainedProperty.MAX_CONSTRAINT) == block.containsKey('max')
+        original.hasAppliedConstraint(ConstrainedProperty.MIN_CONSTRAINT) == block.containsKey('min')
+
+        where:
+        property     | block                   || min      | max
+        'raised'     | [range: 0..10]          || 1L       | 10L
+        'lowered'    | [range: 0..10]          || 0L       | 9L
+        'narrowed'   | [range: 0..10]          || 1L       | 9L
+        'wider'      | [range: 0..10]          || 0L       | 10L
+        'primitive'  | [range: 0..10]          || 1L       | 9L
+        'whole'      | [range: 0..10]          || 1        | 9
+        'narrowed'   | [range: 0L..10L]        || 1L       | 9L
+        'narrowed'   | [min: 0L]               || 1L       | 9L
+        'narrowed'   | [min: 2L, range: 0..10] || 2L       | 9L
+        'decimal'    | [range: 0..10]          || 1.5G     | 9.5G
+        'decimal'    | [range: 2..9]           || 2.0G     | 9.0G
+        'ratio'      | [range: 0..10]          || 1.0d     | 9.0d
+        'positive'   | [range: 0..10]          || 1L       | 10L
+        'ranged'     | [range: 0..10]          || 2L       | 8L
+        'tiny'       | [range: 0..10]          || (byte) 1 | (byte) 9
+        'tiny'       | [range: 0..1000]        || 0        | 1000
+        'fractional' | [range: 0.5G..9.5G]     || 0.5G     | 9.5G
+        'fractional' | [range: 'a'..'z']       || 'a'      | 'z'
+        'small'      | [range: 0..10]          || 0        | 10
+        'factor'     | [range: 0..10]          || 0        | 10
+        'ratio'      | [range: 0d..Double.POSITIVE_INFINITY] || 1.0d | 9.0d
+    }
+
     void "a bound that does not fit in the type of the property, or of a property that is not a number, is left out"() {
         given:
         Map<String, ConstrainedProperty> merged = translatorFor(BoundedProduct).translate([:], registry)
@@ -504,7 +585,11 @@ class JakartaConstraintsTranslatorSpec extends Specification {
     }
 
     private DefaultConstrainedProperty constrained(String name, Class type, Map<String, Object> constraints) {
-        DefaultConstrainedProperty constrained = new DefaultConstrainedProperty(TranslatedProduct, name, type, registry)
+        constrained(TranslatedProduct, name, type, constraints)
+    }
+
+    private DefaultConstrainedProperty constrained(Class owner, String name, Class type, Map<String, Object> constraints) {
+        DefaultConstrainedProperty constrained = new DefaultConstrainedProperty(owner, name, type, registry)
         constraints.each { String constraintName, Object value -> constrained.applyConstraint(constraintName, value) }
         return constrained
     }
@@ -640,6 +725,24 @@ class BoundedProduct {
     @Min(1L) @Max(5L) BigInteger big
     @Min(1L) @Max(1000L) Byte overflowing
     @Min(1L) String numeric
+}
+
+@SuppressWarnings('unused')
+class RangedProduct {
+    @Min(1L) Long raised
+    @Max(9L) Long lowered
+    @Min(1L) @Max(9L) Long narrowed
+    @Min(-5L) @Max(50L) Long wider
+    @Min(1L) @Max(9L) long primitive
+    @Min(1L) @Max(9L) Integer whole
+    @DecimalMin('1.5') @DecimalMax('9.5') BigDecimal decimal
+    @Min(1L) @Max(9L) Double ratio
+    @Positive Long positive
+    @Range(min = 2L, max = 8L) Long ranged
+    @Min(1L) @Max(9L) Byte tiny
+    @Min(1L) @Max(9L) Long fractional
+    @Min(1L) @Max(9L) Short small
+    @Min(1L) @Max(9L) Float factor
 }
 
 @SuppressWarnings('unused')

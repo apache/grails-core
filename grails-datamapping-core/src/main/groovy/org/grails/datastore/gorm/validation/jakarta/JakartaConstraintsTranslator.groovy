@@ -787,16 +787,53 @@ class JakartaConstraintsTranslator {
 
     private void tightenMin(DefaultConstrainedProperty constrained, Number min) {
         Comparable value = convertNumber(min, constrained.propertyType)
-        if (value != null && (constrained.min == null || value.compareTo(constrained.min) > 0)) {
+        if (value != null && convertRange(constrained) && (constrained.min == null || value.compareTo(constrained.min) > 0)) {
             applyIfSupported(constrained, ConstrainedProperty.MIN_CONSTRAINT, value)
         }
     }
 
     private void tightenMax(DefaultConstrainedProperty constrained, Number max) {
         Comparable value = convertNumber(max, constrained.propertyType)
-        if (value != null && (constrained.max == null || value.compareTo(constrained.max) < 0)) {
+        if (value != null && convertRange(constrained) && (constrained.max == null || value.compareTo(constrained.max) < 0)) {
             applyIfSupported(constrained, ConstrainedProperty.MAX_CONSTRAINT, value)
         }
+    }
+
+    /**
+     * Converts the endpoints of the {@code range} constraint to the property's own type, the type of a {@code min} or
+     * {@code max} bound, so that a bound can be compared with the range and read next to it. GORM does not check the
+     * endpoints against the type of the property: {@code range: 0..10} constrains a {@code Long} property with
+     * {@code Integer} endpoints, which a {@code Long} cannot be compared with.
+     *
+     * @param constrained The description of the property, a copy of the constraints the GORM validator validates with
+     * @return Whether a bound can be described: false when the range has an endpoint that is not a number or that
+     * does not fit in the type of the property, or when a range cannot hold the type, as Groovy widens the
+     * {@code Short} and {@code Float} endpoints of a range
+     */
+    private boolean convertRange(DefaultConstrainedProperty constrained) {
+        Range range = constrained.range
+        if (range == null) {
+            return true
+        }
+        Class<?> type = boxed(constrained.propertyType)
+        Comparable from = range.from
+        Comparable to = range.to
+        if (type.isInstance(from) && type.isInstance(to)) {
+            return true
+        }
+        if (!(from instanceof Number) || !(to instanceof Number)) {
+            return false
+        }
+        Comparable convertedFrom = convertNumber((Number) from, type)
+        Comparable convertedTo = convertNumber((Number) to, type)
+        if (convertedFrom == null || convertedTo == null) {
+            return false
+        }
+        Range converted = new ObjectRange(convertedFrom, convertedTo)
+        if (!type.isInstance(converted.from) || !type.isInstance(converted.to)) {
+            return false
+        }
+        return applyIfSupported(constrained, ConstrainedProperty.RANGE_CONSTRAINT, converted)
     }
 
     private boolean applyIfSupported(DefaultConstrainedProperty constrained, String constraintName, Object value) {
@@ -826,8 +863,8 @@ class JakartaConstraintsTranslator {
      */
     private static Comparable convertNumber(Number value, Class<?> propertyType) {
         Class<?> type = boxed(propertyType)
-        BigDecimal decimal = value instanceof BigDecimal ? (BigDecimal) value : new BigDecimal(value.toString())
         try {
+            BigDecimal decimal = value instanceof BigDecimal ? (BigDecimal) value : new BigDecimal(value.toString())
             if (type == BigDecimal) {
                 return decimal
             }
@@ -853,8 +890,8 @@ class JakartaConstraintsTranslator {
                 return decimal.toBigIntegerExact()
             }
         }
-        catch (ArithmeticException ignored) {
-            // the bound does not fit in the property type
+        catch (ArithmeticException | NumberFormatException ignored) {
+            // the bound does not fit in the property type, or is not a finite number
         }
         return null
     }

@@ -31,6 +31,8 @@ import jakarta.validation.Payload
 import jakarta.validation.Valid
 import jakarta.validation.Validation
 import jakarta.validation.constraints.AssertTrue
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Null
@@ -59,6 +61,7 @@ import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.types.Basic
 import org.grails.datastore.mapping.validation.ValidationErrors
 import spock.lang.Specification
+import spock.lang.Unroll
 
 class JakartaValidatorRegistrySpec extends Specification {
 
@@ -73,7 +76,7 @@ class JakartaValidatorRegistrySpec extends Specification {
                 SequencedChild, SequencedGrandchild, AuditedRecord, AuditedRecordAuditor, ProvidedMember, LinkedAccount, LinkedRegion,
                 LinkedOffice, FeaturedHolder, FeaturedItem, FeaturedAuthor, AnnotatedDocument, AnnotatedReport, AnnotatedFolder,
                 UnannotatedDocument, AnnotatedMemo, UnannotatedFolder, SequencedRecord, TrackedBoard, TrackedTask, ProvidedRoster,
-                ReinstatedMember)
+                ReinstatedMember, RangedStock)
         mappingContext.initialize()
         registry = new JakartaValidatorRegistry(mappingContext, new ConnectionSourceSettings())
         mappingContext.validatorRegistry = registry
@@ -160,6 +163,62 @@ class JakartaValidatorRegistrySpec extends Specification {
         then: "Bean Validation reports it once"
         errors.errorCount == 1
         errors.getFieldError('title').code == 'NotNull'
+    }
+
+    @Unroll
+    void "a stock with #property #value violates #codes, a bound annotation and a range or a min of the block both validated"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(RangedStock.name))
+        RangedStock stock = new RangedStock(raised: 5L, lowered: 5L, whole: 5, typed: 5L, floored: 5L)
+        stock[property] = value
+        Errors errors = new ValidationErrors(stock)
+
+        when:
+        validator.validate(stock, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.getFieldErrors(property)*.code as Set == codes as Set
+
+        where:
+        property  | value || codes
+        'raised'  | 5L    || []
+        'raised'  | 0L    || ['Min']
+        'raised'  | 11L   || ['range.toobig']
+        'raised'  | -1L   || ['range.toosmall', 'Min']
+        'lowered' | 10L   || ['Max']
+        'lowered' | -1L   || ['range.toosmall']
+        'lowered' | 11L   || ['range.toobig', 'Max']
+        'whole'   | 0     || ['Min']
+        'whole'   | 11    || ['range.toobig']
+        'typed'   | 0L    || ['Min']
+        'typed'   | 11L   || ['range.toobig']
+        'floored' | 0L    || ['Min']
+        'floored' | -1L   || ['min.notmet', 'Min']
+    }
+
+    @Unroll
+    void "the constraints of a stock describe #property between #min and #max, the tighter of its bound annotation and of the block"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(RangedStock.name))
+
+        when:
+        ConstrainedProperty constrained = ((ConstrainedEntity) validator).constrainedProperties[property]
+
+        then:
+        constrained.min == min
+        constrained.min.getClass() == min.getClass()
+        constrained.max == max
+        constrained.max?.getClass() == max?.getClass()
+        (constrained.range != null) == ranged
+
+        where:
+        property  || min | max  | ranged
+        'raised'  || 1L  | 10L  | true
+        'lowered' || 0L  | 9L   | true
+        'whole'   || 1   | 10   | true
+        'typed'   || 1L  | 10L  | true
+        'floored' || 1L  | null | false
     }
 
     void "validation cascades to an annotated association, checking its annotations and its constraints block once"() {
@@ -1027,6 +1086,32 @@ class ConstrainedBook {
     static constraints = {
         title nullable: false
         isbn nullable: false, maxSize: 13
+    }
+}
+
+/**
+ * Bound annotations next to a {@code range} or a {@code min} of the block: a range of {@code Integer} endpoints on a
+ * {@code Long} and on an {@code Integer} property, a range of {@code Long} endpoints and a {@code min}.
+ */
+@Entity
+class RangedStock {
+    @Min(1L)
+    Long raised
+    @Max(9L)
+    Long lowered
+    @Min(1L)
+    Integer whole
+    @Min(1L)
+    Long typed
+    @Min(1L)
+    Long floored
+
+    static constraints = {
+        raised range: 0..10
+        lowered range: 0..10
+        whole range: 0..10
+        typed range: 0L..10L
+        floored min: 0L
     }
 }
 

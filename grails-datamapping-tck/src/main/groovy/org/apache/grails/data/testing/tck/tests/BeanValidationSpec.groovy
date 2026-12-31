@@ -62,6 +62,7 @@ import org.apache.grails.data.testing.tck.domains.BeanValidatedSection
 import org.apache.grails.data.testing.tck.domains.BeanValidatedShelf
 import org.apache.grails.data.testing.tck.domains.BeanValidatedShelfBook
 import org.apache.grails.data.testing.tck.domains.BeanValidatedShipment
+import org.apache.grails.data.testing.tck.domains.BeanValidatedStock
 import org.apache.grails.data.testing.tck.domains.BeanValidatedTask
 import org.apache.grails.data.testing.tck.domains.BeanValidatedTeaser
 import org.apache.grails.data.testing.tck.support.BeanValidatedLedgerDetails
@@ -87,7 +88,8 @@ class BeanValidationSpec extends GrailsDataTckSpec {
                 BeanValidatedShelfBook, BeanValidatedBulletin, BeanValidatedManuscript, BeanValidatedChapter, BeanValidatedLedger,
                 BeanValidatedCounterpart, BeanValidatedMember, BeanValidatedAccount, BeanValidatedRegion, BeanValidatedOffice,
                 BeanValidatedHolder, BeanValidatedFeatured, BeanValidatedFeaturedAuthor, BeanValidatedDocument, BeanValidatedReport,
-                BeanValidatedFolder, BeanValidatedBrief, BeanValidatedTask, BeanValidatedRoster, BeanValidatedReturnee)
+                BeanValidatedFolder, BeanValidatedBrief, BeanValidatedTask, BeanValidatedRoster, BeanValidatedReturnee,
+                BeanValidatedStock)
     }
 
     void 'the annotations and the constraints block are validated, each violation once'() {
@@ -688,5 +690,44 @@ class BeanValidationSpec extends GrailsDataTckSpec {
         then: 'the @Null of the group of retired members, which the callback leaves the returnee out of, is not validated'
         roster.validate()
         roster.save(flush: true) != null
+    }
+
+    void 'a bound annotation next to a range of another numeric type in the constraints block is validated and described'() {
+        given:
+        def entity = BeanValidatedStock.gormPersistentEntity
+        def constraints = ((ConstrainedEntity) entity.mappingContext.getEntityValidator(entity)).constrainedProperties
+        def stock = new BeanValidatedStock(quantity: 0L, capacity: 10L)
+
+        expect: 'the annotations report what the range of the block admits'
+        !stock.validate()
+        stock.errors.errorCount == 2
+        stock.errors.getFieldError('quantity').code == 'Min'
+        stock.errors.getFieldError('capacity').code == 'Max'
+        stock.save() == null
+
+        when: 'the range of the block is violated'
+        stock.quantity = 11L
+        stock.capacity = 5L
+
+        then:
+        !stock.validate()
+        stock.errors.errorCount == 1
+        stock.errors.getFieldError('quantity').code == 'range.toobig'
+
+        when:
+        stock.quantity = 5L
+
+        then:
+        stock.validate()
+        stock.save(flush: true) != null
+        BeanValidatedStock.count() == 1
+
+        and: 'the constraints describe the tighter bounds, in the type of the property'
+        constraints.quantity.min == 1L
+        constraints.quantity.min instanceof Long
+        constraints.quantity.max == 10L
+        constraints.capacity.min == 0L
+        constraints.capacity.max == 9L
+        constraints.capacity.max instanceof Long
     }
 }
