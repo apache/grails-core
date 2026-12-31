@@ -411,7 +411,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         if (argMap == null) {
             return;
         }
-        String orderParam = (String) argMap.get(ARGUMENT_ORDER);
+        Object orderParam = argMap.get(ARGUMENT_ORDER);
 
         Object fetchObj = argMap.get(ARGUMENT_FETCH);
         if (fetchObj instanceof Map) {
@@ -443,7 +443,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         if (sortObject != null) {
             if (sortObject instanceof CharSequence) {
                 final String sort = sortObject.toString();
-                final Query.Order order = ORDER_DESC.equalsIgnoreCase(orderParam) ? Query.Order.desc(sort) : Query.Order.asc(sort);
+                final Query.Order order = ORDER_DESC.equals(sortDirection(sort, orderParam)) ? Query.Order.desc(sort) : Query.Order.asc(sort);
                 if (ignoreCase) {
                     order.ignoreCase();
                 }
@@ -454,7 +454,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 for (Object key : sortMap.keySet()) {
                     Object value = sortMap.get(key);
                     String sort = key.toString();
-                    final Query.Order order = ORDER_DESC.equalsIgnoreCase(orderParam) ? Query.Order.desc(sort) : Query.Order.asc(sort);
+                    final Query.Order order = ORDER_DESC.equals(sortDirection(sort, orderParam)) ? Query.Order.desc(sort) : Query.Order.asc(sort);
                     if (ignoreCase) {
                         order.ignoreCase();
                     }
@@ -489,7 +489,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         if (argMap.containsKey(ARGUMENT_OFFSET)) {
             offsetParam = conversionService.convert(argMap.get(ARGUMENT_OFFSET), Integer.class);
         }
-        String orderParam = (String) argMap.get(ARGUMENT_ORDER);
+        Object orderParam = argMap.get(ARGUMENT_ORDER);
 
         Object fetchObj = argMap.get(ARGUMENT_FETCH);
         if (fetchObj instanceof Map) {
@@ -532,7 +532,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         if (sortObject != null) {
             if (sortObject instanceof CharSequence) {
                 final String sort = sortObject.toString();
-                final String order = ORDER_DESC.equalsIgnoreCase(orderParam) ? ORDER_DESC : ORDER_ASC;
+                final String order = sortDirection(sort, orderParam);
                 addSimpleSort(query, sort, order, ignoreCase);
             }
             else if (sortObject instanceof Map) {
@@ -557,9 +557,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         for (Object key : sortMap.keySet()) {
             Object value = sortMap.get(key);
             String sort = key.toString();
-            String order = value != null ? value.toString() : ORDER_ASC;
-
-            addSimpleSort(query, sort, order, ignoreCase);
+            addSimpleSort(query, sort, sortDirection(sort, value), ignoreCase);
         }
     }
 
@@ -725,9 +723,29 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
         methodExpressinPattern = Pattern.compile("\\p{Upper}[\\p{Lower}\\d]+(" + expressionPattern + ")");
     }
 
+    /**
+     * The direction of a sort: {@code asc} or {@code desc}, in any case. A direction that is not given, {@code null}
+     * or an empty text, is ascending.
+     *
+     * @param property The property sorted by
+     * @param direction The requested direction
+     * @return {@link #ORDER_ASC} or {@link #ORDER_DESC}
+     * @throws IllegalArgumentException if the direction is neither
+     */
+    public static String sortDirection(Object property, Object direction) {
+        String text = direction == null ? "" : direction.toString();
+        if (text.isEmpty() || ORDER_ASC.equalsIgnoreCase(text)) {
+            return ORDER_ASC;
+        }
+        if (ORDER_DESC.equalsIgnoreCase(text)) {
+            return ORDER_DESC;
+        }
+        throw new IllegalArgumentException("The direction of the sort on [" + property + "] must be 'asc' or 'desc', not [" + direction + "]");
+    }
+
     private static void addSimpleSort(Query q, String sort, String order, boolean ignoreCase) {
         Query.Order o;
-        if (ORDER_DESC.equalsIgnoreCase(order)) {
+        if (ORDER_DESC.equals(sortDirection(sort, order))) {
             o = Query.Order.desc(sort);
         }
         else {

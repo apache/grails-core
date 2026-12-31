@@ -1649,6 +1649,19 @@ When the application runs in an embedded server, the Spring Security plugin now 
 [[grails-7-0-19]]
 === Grails 7.0.19
 
+==== A sort direction that is not asc or desc is refused
+
+A sort direction is `asc` or `desc`, in any case. With GORM for Hibernate 5, any other direction, such as `list(sort: 'title', order: 'sideways')` or `list(sort: [title: 'sideways'])`, sorted ascending without an error, and some forms failed with a `ClassCastException` for a value that is not a string. These calls now throw an `IllegalArgumentException` that names the property and the direction. The same applies to the other datastores for `list`, `findWhere`, `findAllWhere`, finders, `where` queries, detached criteria and criteria builders.
+
+`createCriteria().list { order('title', 'DESC') }` sorted ascending, because only the lower case `desc` was read. It now sorts descending.
+
+A direction that is missing, `null` or empty is ascending, as before. A controller that passes request parameters to a query, such as `Book.list(params)`, now fails for a request with `order=sideways` when the request also names a `sort`; `listOrderBy*` methods fail without one. A `sort` set in the `mapping` block of a domain class is read as before. To keep the earlier rows, check the value first:
+
+[source,groovy]
+----
+params.order = params.order?.toLowerCase() in ['asc', 'desc'] ? params.order : 'asc'
+----
+
 ==== Saving a detached MongoDB instance with an assigned identifier
 
 With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:

@@ -114,7 +114,7 @@ public class GrailsHibernateQueryUtils {
         if (offset > -1) {
             c.setFirstResult(offset);
         }
-        String orderParam = (String) argMap.get(DynamicFinder.ARGUMENT_ORDER);
+        Object orderParam = argMap.get(DynamicFinder.ARGUMENT_ORDER);
         Object fetchObj = argMap.get(DynamicFinder.ARGUMENT_FETCH);
         Map fetch = fetchObj instanceof Map ? (Map) fetchObj : null;
         if (fetch != null) {
@@ -152,12 +152,12 @@ public class GrailsHibernateQueryUtils {
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
                 for (Object sort : sortMap.keySet()) {
-                    final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
+                    final String order = DynamicFinder.sortDirection(sort, sortMap.get(sort));
                     addOrderPossiblyNested(c, null, entity, (String) sort, order, ignoreCase, fetch);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase(orderParam) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
+                final String order = DynamicFinder.sortDirection(sort, orderParam);
                 addOrderPossiblyNested(c, null, entity, sort, order, ignoreCase, fetch);
             }
         } else if (useDefaultMapping) {
@@ -291,7 +291,7 @@ public class GrailsHibernateQueryUtils {
     private static void addSortArguments(PersistentEntity entity, CriteriaQuery query, Root queryRoot,
                                          CriteriaBuilder criteriaBuilder, Map argMap, boolean useDefaultMapping,
                                          Map<String, JoinType> deferredFetchJoinTypes) {
-        String orderParam = (String) argMap.get(DynamicFinder.ARGUMENT_ORDER);
+        Object orderParam = argMap.get(DynamicFinder.ARGUMENT_ORDER);
         final Object sortObj = argMap.get(DynamicFinder.ARGUMENT_SORT);
         if (sortObj != null) {
             boolean ignoreCase = true;
@@ -302,12 +302,12 @@ public class GrailsHibernateQueryUtils {
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
                 for (Object sort : sortMap.keySet()) {
-                    final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
+                    final String order = DynamicFinder.sortDirection(sort, sortMap.get(sort));
                     addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, (String) sort, order, ignoreCase, deferredFetchJoinTypes);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = DynamicFinder.ORDER_DESC.equalsIgnoreCase(orderParam) ? DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC;
+                final String order = DynamicFinder.sortDirection(sort, orderParam);
                 addOrderPossiblyNested(query, queryRoot, criteriaBuilder, entity, null, sort, order, ignoreCase, deferredFetchJoinTypes);
             }
         } else if (useDefaultMapping) {

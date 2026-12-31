@@ -36,6 +36,7 @@ import org.springframework.util.Assert;
 
 import grails.gorm.CriteriaBuilder;
 import grails.gorm.DetachedCriteria;
+import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.model.MappingContext;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
@@ -1027,7 +1028,7 @@ public abstract class AbstractCriteriaBuilder extends GroovyObjectSupport implem
      */
     public Criteria order(String propertyName, String direction) {
         Query.Order o;
-        if (direction.equals(CriteriaBuilder.ORDER_DESCENDING)) {
+        if (DynamicFinder.ORDER_DESC.equals(DynamicFinder.sortDirection(propertyName, direction))) {
             o = Query.Order.desc(propertyName);
         }
         else {

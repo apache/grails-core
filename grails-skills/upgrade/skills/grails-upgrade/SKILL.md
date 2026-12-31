@@ -1047,6 +1047,14 @@ Grails 7.0.18 manages Log4j 2.25.6, which changes the Java serialized form of `L
 
 # Grails 7.0.19
 
+## A sort direction that is not asc or desc is refused
+
+A sort direction is `asc` or `desc`, in any case. GORM sorted ascending for anything else; with Hibernate 5, and for `list`, `findWhere`, `findAllWhere`, finders, where queries, detached criteria and criteria builders on other datastores, it now throws `IllegalArgumentException`. `createCriteria` `order(property, 'DESC')` now sorts descending instead of ascending. A `sort` set in a domain class's `mapping` block is read as before.
+A missing, `null` or empty direction is still ascending.
+
+- Search controllers and services for query calls that receive request parameters, such as `list(params)`, or an `order` value that comes from a variable. Check the value against `asc` and `desc` before the query.
+- Search for `order(` and `sort(` calls and `sort:` maps with a misspelled or differently cased direction.
+
 ## GORM for Hibernate 5: formula properties of joined and union subclasses, and enum properties with a formula
 
 A formula property of a joined or union subclass was mapped to a column of its table and read from it, so it was `null` unless something had stored a value. An enum property with a formula was mapped to a column in every class. As of 7.0.19 both are read from the formula and have no column.
