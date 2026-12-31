@@ -653,6 +653,161 @@ class ReactorEventBusSpec extends Specification {
             scheduler.dispose()
     }
 
+    void 'the subscribers of an event are called one after another, in the order they subscribed'() {
+        given: 'three subscribers on the default scheduler'
+            def bus = new ReactorEventBus()
+            def calls = new LinkedBlockingQueue<String>()
+            ['first', 'second', 'third'].each { String name ->
+                bus.on('test') { calls.add("$name $it".toString()) }
+            }
+
+        when: 'events are published faster than they are delivered'
+            (1..200).each { bus.notify('test', it) }
+            List<String> order = (1..600).collect { calls.poll(30, TimeUnit.SECONDS) }
+
+        then: 'every event reaches the subscribers in turn before the next event does'
+            order == (1..200).collectMany { ["first $it".toString(), "second $it".toString(), "third $it".toString()] }
+
+        cleanup:
+            bus.close()
+    }
+
+    void 'closure subscribers reply to a request in the order they subscribed'() {
+        given:
+            def bus = new ReactorEventBus()
+            def replies = new LinkedBlockingQueue<String>()
+            ['first', 'second', 'third'].each { String name ->
+                bus.on('test') { "$name $it".toString() }
+            }
+
+        when:
+            (1..50).each { bus.sendAndReceive('test', it) { replies.add(it) } }
+            List<String> received = (1..150).collect { replies.poll(30, TimeUnit.SECONDS) }
+
+        then:
+            received == (1..50).collectMany { ["first $it".toString(), "second $it".toString(), "third $it".toString()] }
+
+        cleanup:
+            bus.close()
+    }
+
+    void 'a subscriber that has not returned holds back the subscribers after it and the next event of the id'() {
+        given: 'a subscriber that waits while it handles the first event, registered before another one'
+            def bus = new ReactorEventBus()
+            def release = new CountDownLatch(1)
+            def entered = new CountDownLatch(1)
+            def calls = new LinkedBlockingQueue<String>()
+            bus.on('test') { value ->
+                if (value == 1) {
+                    entered.countDown()
+                    release.await(60, TimeUnit.SECONDS)
+                }
+                calls.add("first $value".toString())
+            }
+            bus.on('test') { calls.add("second $it".toString()) }
+
+        when: 'two events are published, and the first subscriber is let go once it has the first'
+            bus.notify('test', 1)
+            bus.notify('test', 2)
+            boolean busy = entered.await(30, TimeUnit.SECONDS)
+            release.countDown()
+            List<String> order = (1..4).collect { calls.poll(30, TimeUnit.SECONDS) }
+
+        then: 'nothing was delivered past it while it was busy'
+            busy
+            order == ['first 1', 'second 1', 'first 2', 'second 2']
+
+        cleanup:
+            release.countDown()
+            bus.close()
+    }
+
+    void 'a subscriber that has not returned does not hold back the events of other ids'() {
+        given:
+            def bus = new ReactorEventBus()
+            def release = new CountDownLatch(1)
+            def entered = new CountDownLatch(1)
+            def received = new LinkedBlockingQueue<String>()
+            bus.on('slow') {
+                entered.countDown()
+                release.await(60, TimeUnit.SECONDS)
+                received.add('slow')
+            }
+            bus.on('other') { received.add('other') }
+
+        when: 'an event of another id is published while the subscriber is busy'
+            bus.notify('slow', 1)
+            boolean busy = entered.await(30, TimeUnit.SECONDS)
+            bus.notify('other', 1)
+
+        then: 'it is delivered'
+            busy
+            received.poll(30, TimeUnit.SECONDS) == 'other'
+
+        when:
+            release.countDown()
+
+        then:
+            received.poll(30, TimeUnit.SECONDS) == 'slow'
+
+        cleanup:
+            release.countDown()
+            bus.close()
+    }
+
+    void 'a subscription cancelled while an event waits for the scheduler does not receive it'() {
+        given: 'a scheduler whose only thread is busy, and two subscribers'
+            def scheduler = Schedulers.newSingle('waiting')
+            def release = new CountDownLatch(1)
+            scheduler.schedule { release.await(60, TimeUnit.SECONDS) }
+            def bus = new ReactorEventBus(scheduler)
+            def cancelled = new ConcurrentLinkedQueue()
+            def kept = new LinkedBlockingQueue()
+            Subscription subscription = bus.on('test') { cancelled.add(it) }
+            bus.on('test') { kept.add(it) }
+
+        when: 'an event is published, and the first subscription is cancelled before the event is delivered'
+            bus.notify('test', 1)
+            subscription.cancel()
+            release.countDown()
+
+        then: 'the event reaches only the other subscriber'
+            kept.poll(30, TimeUnit.SECONDS) == 1
+            cancelled.empty
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            scheduler.dispose()
+    }
+
+    void 'a subscriber added while an event waits for the scheduler receives only the events after it'() {
+        given: 'a scheduler whose only thread is busy, and one subscriber'
+            def scheduler = Schedulers.newSingle('waiting')
+            def release = new CountDownLatch(1)
+            scheduler.schedule { release.await(60, TimeUnit.SECONDS) }
+            def bus = new ReactorEventBus(scheduler)
+            def early = new LinkedBlockingQueue()
+            def late = new LinkedBlockingQueue()
+            bus.on('test') { early.add(it) }
+
+        when: 'another subscribes between two events that both wait for the thread'
+            bus.notify('test', 1)
+            bus.on('test') { late.add(it) }
+            bus.notify('test', 2)
+            release.countDown()
+
+        then: 'the first event goes to the subscriber it had when it was published'
+            early.poll(30, TimeUnit.SECONDS) == 1
+            early.poll(30, TimeUnit.SECONDS) == 2
+            late.poll(30, TimeUnit.SECONDS) == 2
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            scheduler.dispose()
+    }
+
     static class TypedListeners {
 
         final List<String> called = []

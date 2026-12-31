@@ -1741,6 +1741,7 @@ A build that still declares one of them fails to resolve it.
 
 The replacements are the RxJava 3 modules, `grails-async-rxjava3` and `grails-events-rxjava3`, or the new Project Reactor modules, `grails-async-reactor` and `grails-events-reactor`.
 The `Promise` and `EventBus` APIs an application uses are the same with each, so an application that only uses the Grails APIs needs no code change.
+The Reactor event bus calls the subscribers of an event one after another, in the order they subscribed, as the default event bus does, where the RxJava event buses call each subscriber independently of the others.
 See <<asyncPromises,Promises>>, <<events,Events>> and <<reactor,Reactor Support>>.
 
 `grails-async-rxjava3` and `grails-async-reactor` carry a `null` value as the RxJava 1 factory and every other promise factory do: `createPromise()` and `createPromise(Class)` give a promise whose `get()` returns `null`, a task that returns `null` resolves to `null`, and a `null` value keeps its place in the list that `onComplete`, `onError` and `waitAll` deliver.

@@ -32,7 +32,6 @@ import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import reactor.core.Disposable
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.publisher.Sinks
 import reactor.core.scheduler.Scheduler
@@ -50,9 +49,12 @@ import org.grails.events.registry.EventSubscriberSubscription
 /**
  * An EventBus implementation that uses Project Reactor
  *
- * <p>Every event id has a sink the events are emitted to, and every subscriber receives them on the scheduler of
- * the bus, in the order they were emitted. A subscriber that is slower than the publishers keeps the events it has
- * not handled yet in a queue without a bound, so no event is dropped. A subscriber that throws stays subscribed.
+ * <p>Every event id has a queue of its own. The events of an id are delivered one at a time, in the order they were
+ * published, on the scheduler of the bus, and each is given to the subscribers it had when it was published, one
+ * after another, in the order they subscribed, as the default event bus calls them. An event waits in the queue of
+ * its id, which has no bound, while a subscriber is busy, so no event is dropped, and the events of other ids are
+ * delivered meanwhile. A subscriber that throws stays subscribed, and the subscribers after it still receive the
+ * event.
  *
  * @since 9.0
  */
@@ -92,6 +94,7 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
     @Override
     synchronized void close() {
         active = false
+        channels.values().each { Channel channel -> channel.delivery.dispose() }
         subscriptions.values().each { Collection<Subscription> group ->
             group.each { Subscription subscription -> subscription.cancel() }
         }
@@ -101,27 +104,79 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
 
     @Override
     synchronized Subjects unsubscribeAll(CharSequence event) {
-        // A subscription is in the registry before its Reactor subscription exists, so keep out of its construction
+        // The registry creates the group of an event on demand, and not atomically: a registration that runs at the
+        // same time could add its subscription to a group that this call then replaces
         return super.unsubscribeAll(event)
     }
 
     @Override
     protected Callable buildNotificationCallable(Event event, Collection<Subscription> eventSubscriptions, Closure reply) {
         return {
-            channels.get(event.id)?.emit(new Notification(event, reply))
+            List<Subscription> subscribers = new ArrayList<Subscription>(eventSubscriptions)
+            channels.get(event.id)?.emit(new Notification(event, reply, subscribers))
         }
     }
 
     @Override
     protected synchronized EventSubscriberSubscription buildSubscriberSubscription(CharSequence eventId, Subscriber subscriber) {
-        String key = eventId.toString()
-        return new ReactorEventSubscriberSubscription(key, subscriptions, subscriber, eventsFor(key))
+        return new EventSubscriberSubscription(open(eventId), subscriptions, subscriber)
     }
 
     @Override
     protected synchronized ClosureSubscription buildClosureSubscription(CharSequence eventId, Closure subscriber) {
+        return new ClosureSubscription(open(eventId), subscriptions, subscriber)
+    }
+
+    /**
+     * Makes sure the event has a channel before a subscription to it is registered.
+     *
+     * @return the id as a String, which the registry and the channels are keyed by, so that an interpolated id and a
+     * plain one name the same event
+     */
+    private String open(CharSequence eventId) {
+        if (!active) {
+            throw new IllegalStateException('Event bus is closed')
+        }
         String key = eventId.toString()
-        return new ReactorClosureSubscription(key, subscriptions, subscriber, eventsFor(key))
+        channels.computeIfAbsent(key) { String id -> channelOf(id) }
+        return key
+    }
+
+    private Channel channelOf(String key) {
+        Channel channel = new Channel()
+        // Retry only the rejected scheduling operation, keeping the queue of the event intact.
+        Retry retry = Retry.backoff(Long.MAX_VALUE, Duration.ofMillis(10))
+                .maxBackoff(Duration.ofSeconds(1))
+                .filter { Throwable error -> error instanceof RejectedExecutionException && !scheduler.disposed }
+                .doBeforeRetry { Retry.RetrySignal attempt ->
+                    if (attempt.totalRetries() == 0L) {
+                        log.warn('The scheduler rejected the delivery of an event [{}]; retrying until it is accepted', key)
+                    }
+                }
+        channel.delivery = channel.sink.asFlux().onBackpressureBuffer().concatMap { Notification signal ->
+            Mono.just(signal).publishOn(scheduler).retryWhen(retry)
+        }.subscribe({ Notification signal ->
+            deliver(signal)
+        } as Consumer<Notification>, { Throwable error ->
+            log.error("Delivery stopped for event [$key]", error)
+        } as Consumer<Throwable>)
+        return channel
+    }
+
+    /**
+     * Calls the subscribers the event had when it was published, one after another, in the order they subscribed.
+     * One that was cancelled since is left out, and one that throws does not keep the event from the others.
+     */
+    private static void deliver(Notification signal) {
+        for (Subscription subscriber : signal.subscribers) {
+            if (!subscriber.cancelled) {
+                try {
+                    subscriber.buildTrigger(signal.event, signal.reply).proceed()
+                } catch (Throwable t) {
+                    log.error("Error occurred triggering event listener for event [$signal.event.id]: ${t.message}", t)
+                }
+            }
+        }
     }
 
     private static class Channel {
@@ -129,18 +184,18 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
         private final Queue<Notification> pending = new ConcurrentLinkedQueue<>()
         private final AtomicInteger publishers = new AtomicInteger()
         private volatile Thread emitter
+        Disposable delivery
 
         /**
          * Emits the signals of concurrent publishers one at a time, as the sink requires, without holding a lock
          * while the subscribers are called: a publisher that arrives while another emits leaves its signal for
-         * that one. A subscriber called on the emitting thread that publishes again emits at once, so that
-         * signal reaches the subscribers of that moment; the subscriber that published receives it once it
-         * returns, since a subscriber is called with one event at a time.
+         * that one. A subscriber called on the emitting thread that publishes again has that event delivered at
+         * once, before the event it is handling reaches the subscribers after it, as the synchronous bus does.
          */
         void emit(Notification signal) {
             Thread current = Thread.currentThread()
             if (emitter.is(current)) {
-                sink.tryEmitNext(signal)
+                deliver(signal)
                 return
             }
             pending.add(signal)
@@ -168,91 +223,16 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
         }
     }
 
-    private Flux<Notification> eventsFor(String key) {
-        if (!active) {
-            throw new IllegalStateException('Event bus is closed')
-        }
-        Channel channel = channels.computeIfAbsent(key) { new Channel() }
-        // Retry only the rejected scheduling operation, keeping this subscriber and its queue intact.
-        Retry retry = Retry.backoff(Long.MAX_VALUE, Duration.ofMillis(10))
-                .maxBackoff(Duration.ofSeconds(1))
-                .filter { Throwable error -> error instanceof RejectedExecutionException && !scheduler.disposed }
-                .doBeforeRetry { Retry.RetrySignal attempt ->
-                    if (attempt.totalRetries() == 0L) {
-                        log.warn('The scheduler rejected the delivery of an event [{}]; retrying until it is accepted', key)
-                    }
-                }
-        channel.sink.asFlux().onBackpressureBuffer().concatMap { Notification signal ->
-            Mono.just(signal).publishOn(scheduler).retryWhen(retry)
-        }
-    }
-
-    private static Disposable deliver(Flux<Notification> events, CharSequence eventId, Subscription listener) {
-        return events.subscribe({ Notification signal ->
-            try {
-                signal.deliverTo(listener)
-            } catch (Throwable t) {
-                log.error("Error occurred triggering event listener for event [$eventId]: ${t.message}", t)
-            }
-        } as Consumer<Notification>, { Throwable error ->
-            log.error("Delivery stopped for event [$eventId]", error)
-        } as Consumer<Throwable>)
-    }
-
     private static class Notification {
 
         final Event event
         final Closure reply
+        final List<Subscription> subscribers
 
-        Notification(Event event, Closure reply) {
+        Notification(Event event, Closure reply, List<Subscription> subscribers) {
             this.event = event
             this.reply = reply
-        }
-
-        void deliverTo(Subscription listener) {
-            listener.buildTrigger(event, reply).proceed()
-        }
-    }
-
-    private static class ReactorClosureSubscription extends ClosureSubscription {
-
-        final Disposable subscription
-
-        ReactorClosureSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Closure subscriber, Flux<Notification> events) {
-            super(eventId, subscriptions, subscriber)
-            this.subscription = deliver(events, eventId, this)
-        }
-
-        @Override
-        Subscription cancel() {
-            subscription.dispose()
-            return super.cancel()
-        }
-
-        @Override
-        boolean isCancelled() {
-            return subscription.disposed
-        }
-    }
-
-    private static class ReactorEventSubscriberSubscription extends EventSubscriberSubscription {
-
-        final Disposable subscription
-
-        ReactorEventSubscriberSubscription(CharSequence eventId, Map<CharSequence, Collection<Subscription>> subscriptions, Subscriber subscriber, Flux<Notification> events) {
-            super(eventId, subscriptions, subscriber)
-            this.subscription = deliver(events, eventId, this)
-        }
-
-        @Override
-        Subscription cancel() {
-            subscription.dispose()
-            return super.cancel()
-        }
-
-        @Override
-        boolean isCancelled() {
-            return subscription.disposed
+            this.subscribers = subscribers
         }
     }
 }
