@@ -68,11 +68,11 @@ tasks.register('asciidoctor', ConvertAsciidocTask) { ConvertAsciidocTask it ->
             'pluginVersion'             : projectVersion,
             'groupId'                   : project.group,
             'artifactId'                : project.name,
-            'migrationPluginExamplesDir': project.layout.projectDirectory.dir('src/docs/asciidoc/databaseMigration').asFile.relativePath(rootProject.findProject(':grails-data-hibernate5-dbmigration').layout.projectDirectory.asFile),
+            'migrationPluginExamplesDir': project.layout.projectDirectory.dir('src/docs/asciidoc/databaseMigration').asFile.relativePath(rootProject.findProject(':grails-test-examples-hibernate5-grails-database-migration').layout.projectDirectory.asFile),
             'migrationPluginGroupId'    : rootProject.findProject(':grails-data-hibernate5-dbmigration').group,
             'migrationPluginArtifactId' : rootProject.findProject(':grails-data-hibernate5-dbmigration').name
     ]
-    it.includedFiles.from(rootProject.findProject(':grails-data-hibernate5-dbmigration').layout.projectDirectory.dir('src/integration-test/resources'))
+    it.includedFiles.from(rootProject.findProject(':grails-test-examples-hibernate5-grails-database-migration').layout.projectDirectory.dir('src/integration-test/resources'))
 }
 
 tasks.withType(Groovydoc).configureEach {
