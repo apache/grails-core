@@ -24,7 +24,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -62,21 +61,6 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
     private String defaultActionName;
     private String namespace;
     protected Map<String, String> actionUriToViewName = new HashMap<>();
-
-    // Many controllers share the same trait interfaces. Only Java default methods can
-    // supply an inherited implementation without a corresponding class method.
-    private static final ClassValue<List<Method>> DEFAULT_ACTIONS = new ClassValue<>() {
-        @Override
-        protected List<Method> computeValue(Class<?> type) {
-            List<Method> methods = new ArrayList<>();
-            for (Method method : type.getMethods()) {
-                if (method.isDefault() && isAction(method)) {
-                    methods.add(method);
-                }
-            }
-            return methods;
-        }
-    };
 
     public DefaultGrailsControllerClass(Class<?> clazz) {
         super(clazz, CONTROLLER);
@@ -137,19 +121,34 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
                 }
             }
             for (Class<?> iface : type.getInterfaces()) {
-                if (iface == GroovyObject.class) {
-                    continue;
-                }
-                for (Method method : DEFAULT_ACTIONS.get(iface)) {
-                    if (method.equals(ClassUtils.getMethodIfAvailable(type, method.getName(), method.getParameterTypes()))) {
-                        methodNames.put(method.getName(), actionHandle(lookup, method));
-                    }
-                }
+                addDefaultMethodActions(methodNames, lookup, type, iface);
             }
         }
 
         if (methodNames.size() == 1 && !isActionMethod(defaultActionName) && !isReadableProperty("scaffold")) {
             defaultActionName = methodNames.keySet().iterator().next();
+        }
+    }
+
+    /**
+     * Adds the actions a class inherits from the default methods of an interface and of the interfaces that one extends.
+     * They are read for every controller, from the interface that declares them, because a class reloading agent can move
+     * an annotation without replacing the interface. Neither a cache kept for the interface nor
+     * {@link Class#getMethods()} of an interface that extends it would notice.
+     */
+    private static void addDefaultMethodActions(Map<String, MethodHandle> methodNames, MethodHandles.Lookup lookup,
+            Class<?> type, Class<?> iface) {
+        if (iface == GroovyObject.class) {
+            return;
+        }
+        for (Method method : iface.getDeclaredMethods()) {
+            if (method.isDefault() && isAction(method) &&
+                    method.equals(ClassUtils.getMethodIfAvailable(type, method.getName(), method.getParameterTypes()))) {
+                methodNames.put(method.getName(), actionHandle(lookup, method));
+            }
+        }
+        for (Class<?> parent : iface.getInterfaces()) {
+            addDefaultMethodActions(methodNames, lookup, type, parent);
         }
     }
 

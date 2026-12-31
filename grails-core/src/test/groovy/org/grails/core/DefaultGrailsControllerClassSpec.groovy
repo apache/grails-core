@@ -18,9 +18,14 @@
  */
 package org.grails.core
 
+import java.lang.instrument.ClassDefinition
+
 import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.web.Action
+import net.bytebuddy.agent.ByteBuddyAgent
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.reflection.ClassInfo
 import spock.lang.Specification
 
@@ -203,6 +208,61 @@ class DefaultGrailsControllerClassSpec extends Specification {
         expect:
         controllerClass.actions == ['save'] as Set
         controllerClass.defaultAction == 'index'
+    }
+
+    void 'the actions of an interface redefined in place are read again when the controller #description'() {
+        given: 'an interface that only declares export as an action'
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def before = reportClasses('export', implemented)
+        def reports = loader.defineClass('Reports', before.Reports)
+        loader.defineClass('ExtendedReports', before.ExtendedReports)
+        def reportController = loader.defineClass('ReportController', before.ReportController)
+
+        expect:
+        assertOnlyAction(reportController, 'export')
+
+        when: 'the annotation moves to print, as a class reloading agent would have it'
+        ByteBuddyAgent.install().redefineClasses(new ClassDefinition(reports, reportClasses('print', implemented).Reports))
+
+        then: 'the controller that was already described has the new action'
+        assertOnlyAction(reportController, 'print')
+
+        and: 'so has a controller that is loaded afterwards'
+        assertOnlyAction(loader.defineClass('FreshReportController', before.FreshReportController), 'print')
+
+        where:
+        description                               | implemented
+        'implements it'                           | 'Reports'
+        'implements an interface that extends it' | 'ExtendedReports'
+    }
+
+    private static void assertOnlyAction(Class<?> controller, String action) {
+        def controllerClass = new DefaultGrailsControllerClass(controller)
+        assert controllerClass.actions == [action] as Set
+        assert controllerClass.defaultAction == action
+        assert controllerClass.invoke(controller.newInstance(), null) == "$action result"
+        assert controllerClass.invoke(controller.newInstance(), action) == "$action result"
+    }
+
+    private static Map<String, byte[]> reportClasses(String action, String implemented) {
+        def unit = new CompilationUnit()
+        unit.addSource('Reports.groovy', """
+            interface Reports {
+                ${action == 'export' ? '@grails.web.Action' : ''}
+                default String export() { 'export result' }
+
+                ${action == 'print' ? '@grails.web.Action' : ''}
+                default String print() { 'print result' }
+            }
+
+            interface ExtendedReports extends Reports {}
+
+            class ReportController implements $implemented {}
+
+            class FreshReportController implements $implemented {}
+        """)
+        unit.compile(Phases.CLASS_GENERATION)
+        unit.classes.collectEntries { [it.name, it.bytes] }
     }
 
     static class VarargsController {
