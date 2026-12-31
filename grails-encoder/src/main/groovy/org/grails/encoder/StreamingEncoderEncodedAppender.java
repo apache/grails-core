@@ -35,6 +35,13 @@ public class StreamingEncoderEncodedAppender extends AbstractEncodedAppender {
         this.target = target;
     }
 
+    /**
+     * @return the appender that receives the encoded output
+     */
+    public EncodedAppender getTarget() {
+        return target;
+    }
+
     @Override
     public void close() throws IOException {
         target.close();

@@ -25,6 +25,24 @@ import spock.lang.Specification
 
 class DefaultEncodingStateRegistrySpec extends Specification {
 
+    void 'an empty registry requires HTML encoding until the same instance is registered'() {
+        given:
+        def registry = new DefaultEncodingStateRegistry()
+        def encoder = new HTMLEncoder()
+        String text = 'already &amp; encoded'
+
+        expect:
+        registry.shouldEncodeWith(encoder, text)
+        registry.getEncodingStateFor(text) == EncodingStateImpl.UNDEFINED_ENCODING_STATE
+
+        when:
+        registry.registerEncodedWith(encoder, text)
+
+        then:
+        !registry.shouldEncodeWith(encoder, text)
+        registry.shouldEncodeWith(encoder, new String(text))
+    }
+
     @Issue("https://github.com/apache/grails-core/issues/11488")
     void "should not have previous encoding state"() {
         given:

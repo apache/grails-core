@@ -30,7 +30,6 @@ import java.util.Set;
 
 import groovy.lang.Binding;
 import groovy.lang.Closure;
-import groovy.lang.GroovyObject;
 import groovy.lang.MissingMethodException;
 import groovy.lang.Script;
 import org.codehaus.groovy.runtime.InvokerHelper;
@@ -54,7 +53,7 @@ import org.grails.taglib.TagBodyClosure;
 import org.grails.taglib.TagLibraryLookup;
 import org.grails.taglib.TagLibraryMetaUtils;
 import org.grails.taglib.TagMethodContext;
-import org.grails.taglib.TagMethodInvoker;
+import org.grails.taglib.TagMethodInvoker.TagDescriptor;
 import org.grails.taglib.TagOutput;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputEncodingStack;
@@ -169,10 +168,7 @@ public abstract class GroovyPage extends Script {
         this.outputContext = outputContext;
         if (outputContext != null) {
             outputContext.setCurrentWriter(out);
-            GrailsApplication grailsApplication = outputContext.getGrailsApplication();
-            if (grailsApplication != null) {
-                rawEncoder = WithCodecHelper.lookupEncoder(grailsApplication, "Raw");
-            }
+            rawEncoder = null;
         }
 
         setVariableDirectly(OUT, out);
@@ -229,6 +225,12 @@ public abstract class GroovyPage extends Script {
     }
 
     public Object raw(Object value) {
+        if (rawEncoder == null && outputContext != null) {
+            GrailsApplication application = outputContext.getGrailsApplication();
+            if (application != null) {
+                rawEncoder = WithCodecHelper.lookupEncoder(application, "Raw");
+            }
+        }
         if (rawEncoder == null) {
             return InvokerHelper.invokeMethod(value, "encodeAsRaw", null);
         }
@@ -429,6 +431,13 @@ public abstract class GroovyPage extends Script {
         return tagLib != null ? tagLib.getTag(name) : null;
     }
 
+    /** Single-attribute call emitted by the GSP compiler. */
+    public final void invokeTag(String tagName, String namespace, int lineNumber, String name, Object value, int bodyClosureIndex) {
+        PageDataMap attributes = new PageDataMap(1);
+        attributes.put(name, value);
+        invokeTag(tagName, namespace, lineNumber, attributes, bodyClosureIndex);
+    }
+
     /**
      * Attempts to invokes a dynamic tag
      *
@@ -464,23 +473,15 @@ public abstract class GroovyPage extends Script {
         }
 
         try {
-            GroovyObject tagLib = getTagLib(tagNamespace, tagName);
-            if (tagLib != null || (gspTagLibraryLookup != null && gspTagLibraryLookup.hasNamespace(tagNamespace))) {
-                if (tagLib != null) {
-                    boolean returnsObject = gspTagLibraryLookup.doesTagReturnObject(tagNamespace, tagName);
-                    Object tagLibClosure = TagMethodInvoker.getClosureTagProperty(tagLib, tagName);
-                    if (tagLibClosure instanceof Closure) {
-                        Map<String, Object> encodeAsForTag = gspTagLibraryLookup.getEncodeAsForTag(tagNamespace, tagName);
-                        invokeTagLibClosure(tagName, tagNamespace, (Closure) tagLibClosure, attrs, body, returnsObject, encodeAsForTag);
-                    } else if (TagMethodInvoker.hasInvokableTagMethod(tagLib, tagName)) {
-                        Map<String, Object> encodeAsForTag = gspTagLibraryLookup.getEncodeAsForTag(tagNamespace, tagName);
-                        invokeTagLibMethod(tagName, tagNamespace, tagLib, attrs, body, returnsObject, encodeAsForTag);
-                    } else {
-                        throw new GrailsTagException("Tag [" + tagName + "] does not exist in tag library [" + tagLib.getClass().getName() + "]", getGroovyPageFileName(), lineNumber);
-                    }
-                } else {
-                    throw new GrailsTagException("Tag [" + tagName + "] does not exist. No tag library found for namespace: " + tagNamespace, getGroovyPageFileName(), lineNumber);
+            TagDescriptor tag = gspTagLibraryLookup == null ? null : gspTagLibraryLookup.lookupTag(tagNamespace, tagName);
+            if (tag != null) {
+                Closure<?> closure = tag.closure();
+                if (closure == null && !tag.hasMethod()) {
+                    throw new GrailsTagException("Tag [" + tagName + "] does not exist in tag library [" + tag.library().getClass().getName() + "]", getGroovyPageFileName(), lineNumber);
                 }
+                invokeTagLib(tagName, tagNamespace, tag, closure, attrs, body);
+            } else if (gspTagLibraryLookup != null && gspTagLibraryLookup.hasNamespace(tagNamespace)) {
+                throw new GrailsTagException("Tag [" + tagName + "] does not exist. No tag library found for namespace: " + tagNamespace, getGroovyPageFileName(), lineNumber);
             } else {
                 staticOut.append('<').append(tagNamespace).append(':').append(tagName);
                 for (Object o : attrs.entrySet()) {
@@ -530,61 +531,38 @@ public abstract class GroovyPage extends Script {
         }
     }
 
-    private void invokeTagLibClosure(String tagName, String tagNamespace, Closure<?> tagLibClosure, Map<?, ?> attrs, Closure<?> body,
-            boolean returnsObject, Map<String, Object> defaultEncodeAs) {
-        Closure<?> tag = (Closure<?>) tagLibClosure.clone();
-
-        if (!(attrs instanceof GroovyPageAttributes)) {
-            attrs = new GroovyPageAttributes(attrs);
+    private void invokeTagLib(String tagName, String namespace, TagDescriptor tag, Closure<?> closure, Map<?, ?> attributes, Closure<?> body) {
+        GroovyPageAttributes attrs = attributes instanceof GroovyPageAttributes existing ? existing : new GroovyPageAttributes(attributes);
+        attrs.setGspTagSyntaxCall(true);
+        Map<String, Object> settings = TagOutput.createCodecSettings(namespace, tagName, attrs, tag.encodeAs());
+        if (settings != null) {
+            outputStack.push(WithCodecHelper.createOutputStackAttributesBuilder(settings, outputContext.getGrailsApplication()).build());
         }
-        ((GroovyPageAttributes) attrs).setGspTagSyntaxCall(true);
-
-        boolean encodeAsPushedToStack = false;
         try {
-            Map<String, Object> codecSettings = TagOutput.createCodecSettings(tagNamespace, tagName, attrs, defaultEncodeAs);
-            if (codecSettings != null) {
-                outputStack.push(WithCodecHelper.createOutputStackAttributesBuilder(codecSettings, outputContext.getGrailsApplication()).build());
-                encodeAsPushedToStack = true;
-            }
-            Object tagresult = null;
-            switch (tag.getParameterTypes().length) {
-                case 1:
-                    tagresult = tag.call(new Object[]{attrs});
-                    outputTagResult(returnsObject, tagresult);
-                    if (body != null && body != TagOutput.EMPTY_BODY_CLOSURE) {
-                        body.call();
+            Closure<?> actualBody = body != null ? body : EMPTY_BODY_CLOSURE;
+            if (closure != null) {
+                Closure<?> invocation = (Closure<?>) closure.clone();
+                switch (invocation.getParameterTypes().length) {
+                    case 1 -> {
+                        outputTagResult(tag.returnsObject(), invocation.call(new Object[] {attrs}));
+                        if (actualBody != EMPTY_BODY_CLOSURE) {
+                            actualBody.call();
+                        }
                     }
-                    break;
-                case 2:
-                    tagresult = tag.call(new Object[]{attrs, (body != null) ? body : TagOutput.EMPTY_BODY_CLOSURE});
-                    outputTagResult(returnsObject, tagresult);
-                    break;
+                    case 2 -> outputTagResult(tag.returnsObject(), invocation.call(new Object[] {attrs, actualBody}));
+                }
+            } else {
+                TagMethodContext.push(attrs, actualBody);
+                try {
+                    outputTagResult(tag.returnsObject(), tag.invokeMethod(attrs, actualBody));
+                } finally {
+                    TagMethodContext.pop();
+                }
             }
         } finally {
-            if (encodeAsPushedToStack) outputStack.pop();
-        }
-    }
-
-    private void invokeTagLibMethod(String tagName, String tagNamespace, GroovyObject tagLib, Map<?, ?> attrs, Closure<?> body,
-            boolean returnsObject, Map<String, Object> defaultEncodeAs) {
-        if (!(attrs instanceof GroovyPageAttributes)) {
-            attrs = new GroovyPageAttributes(attrs);
-        }
-        ((GroovyPageAttributes) attrs).setGspTagSyntaxCall(true);
-        boolean encodeAsPushedToStack = false;
-        try {
-            Map<String, Object> codecSettings = TagOutput.createCodecSettings(tagNamespace, tagName, attrs, defaultEncodeAs);
-            if (codecSettings != null) {
-                outputStack.push(WithCodecHelper.createOutputStackAttributesBuilder(codecSettings, outputContext.getGrailsApplication()).build());
-                encodeAsPushedToStack = true;
+            if (settings != null) {
+                outputStack.pop();
             }
-            Closure<?> actualBody = body != null ? body : TagOutput.EMPTY_BODY_CLOSURE;
-            TagMethodContext.push(attrs, actualBody);
-            Object tagResult = TagMethodInvoker.invokeTagMethod(tagLib, tagName, attrs, actualBody);
-            outputTagResult(returnsObject, tagResult);
-        } finally {
-            TagMethodContext.pop();
-            if (encodeAsPushedToStack) outputStack.pop();
         }
     }
 
@@ -607,10 +585,6 @@ public abstract class GroovyPage extends Script {
 
         throw new GrailsTagException("Error executing tag <" + tagNamespace + ":" + tagName +
                 ">: " + e.getMessage(), e, getGroovyPageFileName(), lineNumber);
-    }
-
-    private GroovyObject getTagLib(String namespace, String tagName) {
-        return TagOutput.lookupCachedTagLib(gspTagLibraryLookup, namespace, tagName);
     }
 
     /**

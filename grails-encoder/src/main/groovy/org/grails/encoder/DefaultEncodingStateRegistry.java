@@ -62,6 +62,9 @@ public final class DefaultEncodingStateRegistry implements EncodingStateRegistry
      * @see EncodingStateRegistry#getEncodingStateFor(java.lang.CharSequence)
      */
     public EncodingState getEncodingStateFor(CharSequence string) {
+        if (encodedCharSequencesForEncoder.isEmpty()) {
+            return EncodingStateImpl.UNDEFINED_ENCODING_STATE;
+        }
         Long key = calculateKey(string);
         Set<Encoder> result = null;
         for (Map.Entry<Encoder, Map<Long, WeakReference<CharSequence>>> entry : encodedCharSequencesForEncoder.entrySet()) {

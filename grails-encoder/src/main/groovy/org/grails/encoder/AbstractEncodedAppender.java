@@ -171,8 +171,8 @@ public abstract class AbstractEncodedAppender implements EncodedAppender {
      * @return true, if should encode
      */
     public boolean shouldEncode(Encoder encoderToApply, EncodingState encodingState) {
-        return ignoreEncodingState || (encoderToApply != null &&
-                (encodingState == null || shouldEncodeWith(encoderToApply, encodingState)));
+        return encoderToApply != null &&
+                (ignoreEncodingState || encodingState == null || shouldEncodeWith(encoderToApply, encodingState));
     }
 
     protected boolean shouldEncodeWith(Encoder encoderToApply, EncodingState encodingState) {

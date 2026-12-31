@@ -21,6 +21,7 @@ package org.grails.plugins.sitemesh3;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.CharBuffer;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -47,7 +48,7 @@ public class Sitemesh3CapturedPage implements Content {
 
     public static final String REQUEST_ATTRIBUTE = Sitemesh3CapturedPage.class.getName();
 
-    private final InMemoryContent delegate = new InMemoryContent();
+    private InMemoryContent delegate;
 
     private StreamCharBuffer headBuffer;
     private StreamCharBuffer bodyBuffer;
@@ -55,8 +56,8 @@ public class Sitemesh3CapturedPage implements Content {
     private StreamCharBuffer pageBuffer;
     private CharSequence renderedContent;
 
-    private final Map<String, StreamCharBuffer> contentBuffers = new LinkedHashMap<>();
-    private final Map<String, String> pageProperties = new HashMap<>();
+    private Map<String, StreamCharBuffer> contentBuffers = Collections.emptyMap();
+    private Map<String, String> pageProperties = Collections.emptyMap();
 
     // Volatile: a captured page can be passed to an async dispatch thread
     // (Grails 7 supports @Async controller returns and Callable-returning
@@ -112,6 +113,9 @@ public class Sitemesh3CapturedPage implements Content {
     }
 
     public void addContentBuffer(String tag, StreamCharBuffer buffer) {
+        if (contentBuffers.isEmpty()) {
+            contentBuffers = new LinkedHashMap<>();
+        }
         contentBuffers.put(tag, buffer);
         markUsed();
     }
@@ -119,6 +123,9 @@ public class Sitemesh3CapturedPage implements Content {
     public void addProperty(String name, String value) {
         if (name == null || value == null) {
             return;
+        }
+        if (pageProperties.isEmpty()) {
+            pageProperties = new HashMap<>();
         }
         pageProperties.put(name, value);
         markUsed();
@@ -153,10 +160,12 @@ public class Sitemesh3CapturedPage implements Content {
 
     @Override
     public ContentChunk getData() {
-        materializeProperties();
+        // The last decorator only needs its rendered output. Build properties on
+        // demand if another decorator in the chain asks for them.
         if (renderedContent != null) {
             return new RawDataChunk(renderedContent, this);
         }
+        materializeProperties();
         return delegate.getData();
     }
 
@@ -168,7 +177,14 @@ public class Sitemesh3CapturedPage implements Content {
 
     @Override
     public CharSequenceBuffer createDataOnlyBuffer() {
-        return delegate.createDataOnlyBuffer();
+        return content().createDataOnlyBuffer();
+    }
+
+    private synchronized InMemoryContent content() {
+        if (delegate == null) {
+            delegate = new InMemoryContent();
+        }
+        return delegate;
     }
 
     private void materializeProperties() {
@@ -183,13 +199,13 @@ public class Sitemesh3CapturedPage implements Content {
             if (propertiesMaterialized) {
                 return;
             }
-            propertiesMaterialized = true;
             doMaterializeProperties();
+            propertiesMaterialized = true;
         }
     }
 
     private void doMaterializeProperties() {
-        ContentProperty root = delegate.getExtractedProperties();
+        ContentProperty root = content().getExtractedProperties();
 
         // pageBuffer is only set for fallback paths where the full rendered
         // output is wrapped; renderedContent is the hot path (handled by

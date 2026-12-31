@@ -90,6 +90,18 @@ class GspCompileStaticSpec extends Specification {
         compileStatic << [true, false]
     }
 
+    def 'single attribute tags read each row independently in both compilation modes'() {
+        given:
+        def template = '<%@ model="List<String> names" compileStatic="' + compileStatic +
+                '"%><g:each var="item" in="${names}"><g:message code="${item}"/></g:each>'
+
+        expect:
+        renderTemplate(template, [names: ['A', 'B']], compileStatic) == 'Hello AHello B'
+
+        where:
+        compileStatic << [true, false]
+    }
+
     def "should support message tag invocation"() {
         given:
         def template = '<%@ compileStatic="true"%>${' + (gDotPrefix ? 'g.' : '') + '''message(code:'World')}'''

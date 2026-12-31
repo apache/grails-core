@@ -38,6 +38,7 @@ import grails.core.gsp.GrailsTagLibClass;
 import grails.core.support.GrailsApplicationAware;
 import org.grails.core.artefact.gsp.TagLibArtefactHandler;
 import org.grails.core.exceptions.GrailsConfigurationException;
+import org.grails.taglib.TagMethodInvoker.TagDescriptor;
 import org.grails.taglib.encoder.WithCodecHelper;
 
 /**
@@ -47,6 +48,7 @@ import org.grails.taglib.encoder.WithCodecHelper;
  * @since 1.1
  */
 public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicationAware, InitializingBean {
+    private final Map<String, Map<String, TagDescriptor>> descriptors = new HashMap<>();
     protected ApplicationContext applicationContext;
     protected GrailsApplication grailsApplication;
     protected Map<String, Map<String, Object>> tagNamespaces = new LinkedHashMap<>();
@@ -138,13 +140,44 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
             defaultEncodeAsForTagLib = Collections.unmodifiableMap(WithCodecHelper.makeSettingsCanonical(taglib.getDefaultEncodeAs()));
         }
 
+        Map<String, TagDescriptor> registered = descriptors.computeIfAbsent(namespace, ignored -> new HashMap<>());
         for (String tagName : taglib.getTagNames()) {
             Object codecInfo = taglib.getEncodeAsForTag(tagName);
             Map<String, Object> codecInfoMap = WithCodecHelper.mergeSettingsAndMakeCanonical(codecInfo, defaultEncodeAsForTagLib);
             if (codecInfoMap != null) {
                 encodeAsForTagNamespace.put(tagName, codecInfoMap);
             }
+            if (tags.get(tagName) instanceof GroovyObject library) {
+                registered.put(tagName, new TagDescriptor(library, tagName, tagsThatReturnObject.contains(tagName), encodeAsForTagNamespace.get(tagName)));
+            } else {
+                registered.remove(tagName);
+            }
         }
+        // the setting applies to the namespace, so it can include tags of the libraries registered earlier
+        for (String tagName : taglib.getTagNamesThatReturnObject()) {
+            registered.computeIfPresent(tagName, (name, tag) -> tag.returnsObject() ? tag :
+                    new TagDescriptor(tag.library(), name, true, tag.encodeAs()));
+        }
+    }
+
+    /** Resolve a GSP call without looking up each piece of dispatch metadata separately. */
+    public TagDescriptor lookupTag(String namespace, String tagName) {
+        Map<String, TagDescriptor> registered = descriptors.get(namespace);
+        TagDescriptor tag = registered == null ? null : registered.get(tagName);
+        if (getClass() == TagLibraryLookup.class) {
+            return tag;
+        }
+        // Custom lookups can register a library lazily or supply a different instance per call.
+        GroovyObject library = lookupTagLibrary(namespace, tagName);
+        if (library == null) {
+            return null;
+        }
+        boolean returnsObject = doesTagReturnObject(namespace, tagName);
+        Map<String, Object> encodeAs = getEncodeAsForTag(namespace, tagName);
+        if (tag != null && tag.library() == library && tag.returnsObject() == returnsObject && tag.encodeAs() == encodeAs) {
+            return tag;
+        }
+        return new TagDescriptor(library, tagName, returnsObject, encodeAs);
     }
 
     protected void putTagLib(Map<String, Object> tags, String name, GrailsTagLibClass taglib) {
@@ -207,6 +240,7 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
      * between test contexts.
      */
     public void clear() {
+        descriptors.clear();
         tagNamespaces.clear();
         namespaceDispatchers.clear();
         tagsThatReturnObjectForNamespace.clear();

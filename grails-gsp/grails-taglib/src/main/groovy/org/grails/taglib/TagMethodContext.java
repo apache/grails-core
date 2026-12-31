@@ -18,42 +18,51 @@
  */
 package org.grails.taglib;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.Map;
 
 import groovy.lang.Closure;
 
 public final class TagMethodContext {
 
-    private static final ThreadLocal<Deque<TagMethodContextEntry>> CONTEXT_STACK = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final int ATTRS = 0;
+    private static final int BODY = 1;
+    private static final int PARENT = 2;
+    private static final Object ROOT = new Object();
+
+    // Reuse the outer frame across sibling calls. Only a cleared JDK array survives
+    // a request, so a pooled thread cannot retain a tag library or its class loader.
+    private static final ThreadLocal<Object[]> CURRENT = ThreadLocal.withInitial(() -> new Object[3]);
 
     private TagMethodContext() {
     }
 
     public static void push(Map<?, ?> attrs, Closure<?> body) {
-        CONTEXT_STACK.get().push(new TagMethodContextEntry(attrs, body));
+        Object[] frame = CURRENT.get();
+        if (frame[PARENT] == null) {
+            frame[ATTRS] = attrs;
+            frame[BODY] = body;
+            frame[PARENT] = ROOT;
+        } else {
+            CURRENT.set(new Object[] {attrs, body, frame});
+        }
     }
 
     public static void pop() {
-        Deque<TagMethodContextEntry> stack = CONTEXT_STACK.get();
-        if (!stack.isEmpty()) {
-            stack.pop();
-        }
-        if (stack.isEmpty()) {
-            CONTEXT_STACK.remove();
+        Object[] frame = CURRENT.get();
+        if (frame[PARENT] instanceof Object[] parent) {
+            CURRENT.set(parent);
+        } else {
+            frame[ATTRS] = null;
+            frame[BODY] = null;
+            frame[PARENT] = null;
         }
     }
 
     public static Map<?, ?> currentAttrs() {
-        Deque<TagMethodContextEntry> stack = CONTEXT_STACK.get();
-        return stack.isEmpty() ? null : stack.peek().attrs();
+        return (Map<?, ?>) CURRENT.get()[ATTRS];
     }
 
     public static Closure<?> currentBody() {
-        Deque<TagMethodContextEntry> stack = CONTEXT_STACK.get();
-        return stack.isEmpty() ? null : stack.peek().body();
+        return (Closure<?>) CURRENT.get()[BODY];
     }
-
-    private record TagMethodContextEntry(Map<?, ?> attrs, Closure<?> body) { }
 }

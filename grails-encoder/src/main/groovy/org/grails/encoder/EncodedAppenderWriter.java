@@ -153,6 +153,13 @@ public class EncodedAppenderWriter extends Writer implements EncodedAppenderWrit
         return encoder;
     }
 
+    /**
+     * @return the registry used for looking up the encoding state of the written CharSequence instances, might be null
+     */
+    public EncodingStateRegistry getEncodingStateRegistry() {
+        return encodingStateRegistry;
+    }
+
     /*
      * (non-Javadoc)
      * @see

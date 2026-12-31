@@ -56,6 +56,10 @@ You can also invoke tags from controllers and tag libraries. Tags within the def
 def imageLocation = createLinkTo(dir:"images", file:"logo.jpg").toString()
 ----
 
+When composing buffered output, pass a tag result directly to the writer to preserve its encoding information.
+If you need a snapshot of a mutable buffer, call `toString()` before appending it.
+Grails 10 can retain a captured buffer as part of the destination when you append it through `Appendable` and the buffer requests this behavior.
+
 Prefix the namespace to avoid naming conflicts:
 
 [source,groovy]
