@@ -18,9 +18,6 @@
  */
 package org.grails.compiler.injection
 
-import java.nio.file.InvalidPathException
-import java.util.regex.Pattern
-
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 import org.codehaus.groovy.control.CompilerConfiguration
@@ -41,148 +38,70 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
 
     private final Properties options
 
-    private ProjectCompilerConfiguration(CompilerConfiguration configuration, Properties options) {
+    /**
+     * @param configuration the configuration to compile with
+     * @param options what the project of the changed class recorded, see {@link #recordedOptions}
+     */
+    ProjectCompilerConfiguration(CompilerConfiguration configuration, Properties options) {
         super(configuration)
         this.options = options
     }
 
     /**
-     * @param configuration the configuration to compile with
-     * @param projectDirectory the directory of the project the changed class belongs to
-     * @param classesDirectory optional compiled-classes directory of the project (for example an exploded
-     * plugin whose {@code layout.buildDirectory} differs from the application's)
-     * @return a copy of the configuration with the opt-ins of the project, or the configuration itself where the
-     * project has none recorded, as one built with an earlier version of Grails
-     */
-    static CompilerConfiguration forProject(CompilerConfiguration configuration, File projectDirectory,
-                                            File classesDirectory = null) {
-        Properties options = recordedOptions(projectDirectory, classesDirectory, configuration?.targetDirectory)
-        options == null ? configuration : new ProjectCompilerConfiguration(configuration, options)
-    }
-
-    /**
-     * @param projectDirectory the directory of a candidate project
-     * @param classesDirectory optional compiled-classes directory of the project
-     * @return {@code true} if the project has recorded its {@code compileStatic} options
-     */
-    static boolean hasRecordedOptions(File projectDirectory, File classesDirectory = null) {
-        recordedOptions(projectDirectory, classesDirectory) != null
-    }
-
-    /**
-     * Returns the compiled classes directory explicitly recorded in a project's
-     * {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE}, or {@code null} when not recorded.
-     */
-    static File findRecordedClassesDirectory(File projectDirectory, File classesDirectory = null) {
-        Properties options = recordedOptions(projectDirectory, classesDirectory)
-        String recorded = options?.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
-        if (!recorded) {
-            return null
-        }
-        try {
-            File dir = new File(recorded)
-            dir.toPath()
-            return dir
-        } catch (InvalidPathException e) {
-            log.warn('Ignoring invalid recorded classes directory [{}] for project [{}]: {}', recorded, projectDirectory, e.message)
-            return null
-        }
-    }
-
-    /**
-     * Whether an opt-in applies to a class compiled with the given configuration: as its project explicitly
-     * recorded it ({@code true} or {@code false}), else as the system property of that name says, matching
-     * normal build compilation when the DSL option is left unset.
+     * Whether an opt-in applies to a class compiled with the given configuration: as its project recorded it, else,
+     * as when the build compiles it, as the system property of that name says.
      */
     static boolean isOptedIn(CompilerConfiguration configuration, String property) {
-        if (configuration instanceof ProjectCompilerConfiguration) {
-            String recorded = ((ProjectCompilerConfiguration) configuration).options.getProperty(property)
-            if (recorded != null) {
-                return Boolean.parseBoolean(recorded)
-            }
-        }
-        Boolean.getBoolean(property)
+        String recorded = configuration instanceof ProjectCompilerConfiguration ?
+                ((ProjectCompilerConfiguration) configuration).options.getProperty(property) : null
+        recorded != null ? Boolean.parseBoolean(recorded) : Boolean.getBoolean(property)
     }
 
-    private static Properties recordedOptions(File projectDirectory, File... hintDirectories) {
-        String configuredFiles = System.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_FILES)
-        if (configuredFiles) {
-            for (String path in configuredFiles.split(Pattern.quote(File.pathSeparator))) {
-                if (!path) {
-                    continue
-                }
-                Properties options = loadIfOwned(new File(path), projectDirectory)
-                if (options != null) {
-                    return options
-                }
-            }
+    /**
+     * What the build of a project recorded in its {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE}.
+     *
+     * @param project the directory of the project
+     * @param classesDirectory the directory the classes of the project were loaded from, or null where that is not
+     * known: the build directory is one of those above it
+     * @return the options, empty for a project that recorded none, as one built with an earlier version of Grails
+     */
+    static Properties recordedOptions(File project, File classesDirectory) {
+        List<File> buildDirectories = []
+        for (File directory = classesDirectory; directory != null; directory = directory.parentFile) {
+            buildDirectories << directory
         }
-        for (File hintDir in hintDirectories) {
-            Properties options = findInAncestors(hintDir, projectDirectory)
+        String targetDirectory = System.getProperty(BuildSettings.PROJECT_TARGET_DIR)
+        if (targetDirectory) {
+            File directory = new File(targetDirectory)
+            buildDirectories << (directory.absolute ? directory : new File(project, targetDirectory))
+        }
+        buildDirectories << new File(project, 'build')
+
+        for (File buildDirectory in buildDirectories) {
+            Properties options = load(new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE), project)
             if (options != null) {
                 return options
             }
         }
-        // The build directory of the application, relative to its project, is commonly that of its plugins as well
-        for (String path in [System.getProperty(BuildSettings.PROJECT_TARGET_DIR), 'build']) {
-            if (!path) {
-                continue
-            }
-            File buildDirectory = new File(path)
-            if (!buildDirectory.absolute) {
-                buildDirectory = new File(projectDirectory, path)
-            }
-            Properties options = loadIfOwned(new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE), projectDirectory)
-            if (options != null) {
-                return options
-            }
-        }
-        null
+        new Properties()
     }
 
-    private static Properties findInAncestors(File startDir, File projectDirectory) {
-        File dir = startDir
-        while (dir != null) {
-            Properties options = loadIfOwned(new File(dir, BuildSettings.COMPILE_STATIC_OPTIONS_FILE), projectDirectory)
-            if (options != null) {
-                return options
-            }
-            dir = dir.parentFile
-        }
-        null
-    }
-
-    private static Properties loadIfOwned(File file, File projectDirectory) {
-        if (file == null || projectDirectory == null) {
-            return null
-        }
-        try {
-            file.toPath()
-        } catch (InvalidPathException e) {
-            log.warn('Ignoring invalid compileStatic options file path [{}]: {}', file, e.message)
-            return null
-        }
+    /**
+     * The options in a file, or null where there is no such file or it is about another project, whose build directory
+     * can be found from this one too.
+     */
+    private static Properties load(File file, File project) {
         if (!file.file) {
             return null
         }
-        Properties options = new Properties()
         try {
+            Properties options = new Properties()
             file.withReader('UTF-8') { Reader reader -> options.load(reader) }
-        } catch (IOException | IllegalArgumentException e) {
-            log.warn('Ignoring unreadable or malformed compileStatic options file [{}]: {}', file, e.message)
-            return null
+            String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
+            return owner && new File(owner).canonicalFile == project.canonicalFile ? options : null
         }
-        // A build directory outside the project can be found from another project too
-        String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
-        if (!owner) {
-            return null
-        }
-        try {
-            File ownerFile = new File(owner)
-            ownerFile.toPath()
-            return ownerFile.canonicalFile == projectDirectory.canonicalFile ? options : null
-        } catch (IOException | InvalidPathException e) {
-            log.warn('Ignoring compileStatic options file [{}] with invalid project directory [{}]: {}', file, owner, e.message)
+        catch (IOException | IllegalArgumentException e) {
+            log.warn('Ignoring the compileStatic options in [{}], which cannot be read: {}', file, e.message)
             return null
         }
     }

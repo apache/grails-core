@@ -20,7 +20,6 @@
 package grails.boot
 
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 import groovy.transform.CompileStatic
@@ -35,6 +34,7 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.io.ResourceLoader
+import org.springframework.core.io.UrlResource
 
 import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor
 import grails.compiler.ast.ClassInjector
@@ -77,14 +77,16 @@ class GrailsApp extends SpringApplication {
      * runs are unaffected.
      */
     private static final String CLI_PID_FILE_PROPERTY = 'grails.cli.pid.file'
-    private static final List<String> PROJECT_SOURCE_ROOTS = ['grails-app', 'src/main/groovy', 'src/main/java'].asImmutable()
+    private static final List<String> SOURCE_DIRECTORIES = ['grails-app', 'src/main/groovy', 'src/main/java'].asImmutable()
 
     private static boolean developmentModeActive = false
     private static DirectoryWatcher directoryWatcher
 
-    private final Set<Path> watchedProjectDirectories = ConcurrentHashMap.newKeySet()
-    private final Map<Path, File> watchedProjectClassesDirectories = new ConcurrentHashMap<>()
-    private final ThreadLocal<Path> activeReloadLocation = new ThreadLocal<>()
+    /**
+     * The exploded plugins whose sources are watched: the directory of the project of each, and the directory its
+     * classes were loaded from.
+     */
+    private final Map<File, File> watchedPlugins = [:]
 
     boolean enableBeanCreationProfiler = false
     ConfigurableEnvironment configuredEnvironment
@@ -292,24 +294,18 @@ class GrailsApp extends SpringApplication {
             File baseDir = new File(location).canonicalFile
             String baseDirPath = baseDir.canonicalPath
             List<File> watchBaseDirectories = [baseDir]
-            watchedProjectDirectories.clear()
-            watchedProjectClassesDirectories.clear()
             for (GrailsPlugin plugin in pluginManager.allPlugins) {
                 if (plugin instanceof BinaryGrailsPlugin) {
                     BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) plugin
                     def pluginDirectory = binaryGrailsPlugin.projectDirectory
                     if (pluginDirectory != null) {
                         watchBaseDirectories << pluginDirectory
-                        File pluginClassesDirectory = binaryGrailsPlugin.classesDirectory
-                        if (pluginClassesDirectory != null) {
-                            watchedProjectClassesDirectories.put(normalizePath(pluginDirectory), pluginClassesDirectory)
-                        }
+                        watchedPlugins[pluginDirectory] = new UrlResource(IOUtils.findRootResource(plugin.pluginClass)).getFile()
                     }
                 }
             }
 
             for (dir in watchBaseDirectories) {
-                registerWatchedProjectDirectory(dir)
                 configureDirectoryWatcher(directoryWatcher, dir.absolutePath)
             }
 
@@ -418,158 +414,50 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
-        Path previousLocation = activeReloadLocation.get()
-        if (location) {
-            activeReloadLocation.set(normalizePath(new File(location)))
+        File project = findProject(changedFile, new File(location).canonicalFile)
+        File loadedFrom = watchedPlugins[project]
+        Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
+        // the classes path is that of the application: a plugin built elsewhere is written to where it was loaded from,
+        // provided its build compiled it there, since the classes of another project can be taken for this one's
+        String recorded = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+        boolean compiledThere = loadedFrom != null && recorded && new File(recorded) == loadedFrom
+        compilerConfig.setTargetDirectory(compiledThere ? loadedFrom : new File(project, BuildSettings.BUILD_CLASSES_PATH))
+        println("File $changedFile changed, recompiling...")
+        if (changedFile.name.endsWith('.java')) {
+            if (JavaCompiler.isAvailable()) {
+                JavaCompiler.recompile(compilerConfig, changedFile)
+            } else {
+                log.error('Cannot recompile [{}], the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).', changedFile.name)
+            }
         } else {
-            activeReloadLocation.remove()
+            compileGroovyFile(new ProjectCompilerConfiguration(compilerConfig, options), changedFile)
         }
-        try {
-            File appDir = findProjectDirectory(changedFile)
-            compilerConfig.setTargetDirectory(resolveClassesDirectory(appDir, location))
-            println("File $changedFile changed, recompiling...")
-            if (changedFile.name.endsWith('.java')) {
-                if (JavaCompiler.isAvailable()) {
-                    JavaCompiler.recompile(compilerConfig, changedFile)
-                } else {
-                    log.error('Cannot recompile [{}], the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).', changedFile.name)
-                }
-            } else {
-                compileGroovyFile(compilerConfig, changedFile)
-            }
-        } finally {
-            if (previousLocation == null) {
-                activeReloadLocation.remove()
-            } else {
-                activeReloadLocation.set(previousLocation)
-            }
-        }
-    }
-
-    private void registerWatchedProjectDirectory(File projectDirectory) {
-        if (projectDirectory != null) {
-            watchedProjectDirectories.add(normalizePath(projectDirectory))
-        }
-    }
-
-    private File resolveClassesDirectory(File projectDirectory, String location) {
-        if (projectDirectory != null) {
-            File watchedClasses = watchedProjectClassesDirectories.get(normalizePath(projectDirectory))
-            if (watchedClasses != null) {
-                return watchedClasses
-            }
-            File recordedClasses = ProjectCompilerConfiguration.findRecordedClassesDirectory(projectDirectory)
-            if (recordedClasses != null) {
-                return recordedClasses
-            }
-        }
-        String baseFileLocation = projectDirectory?.absolutePath ?: location
-        new File(baseFileLocation, BuildSettings.BUILD_CLASSES_PATH)
     }
 
     /**
-     * The directory of the project, the application or an exploded plugin, a source file belongs to, or null.
-     * Prefers known watched project source roots so nested package directories matching source-root names
-     * (such as {@code package demo.src.main.groovy} under {@code grails-app/services}) do not shadow the
-     * owning project, and otherwise walks ancestor directories matching complete {@code grails-app} or
-     * {@code src/main/groovy} segments.
+     * The directory of the project a changed file belongs to. The application and the plugins it loaded from a directory
+     * are known, so the names in the path of the file do not matter for them. The watched directories can also have
+     * sources of another project, as a plugin below {@code plugins} that is loaded from its JAR, which is then found by
+     * the name of the source directory.
      */
-    private File findProjectDirectory(File sourceFile) {
-        if (sourceFile == null) {
-            return null
+    private File findProject(File changedFile, File application) {
+        Path changed = changedFile.canonicalFile.toPath()
+        List<File> projects = [application]
+        projects.addAll(watchedPlugins.keySet())
+        File known = projects.findAll { File project ->
+            SOURCE_DIRECTORIES.any { String directory -> changed.startsWith(project.toPath().resolve(directory)) }
+        }.max { File project -> project.toPath().nameCount }
+        if (known != null) {
+            return known
         }
-        Path normalizedFile = normalizePath(sourceFile)
-        File knownProject = findKnownProjectDirectory(normalizedFile)
-        if (knownProject != null) {
-            return knownProject
-        }
-
-        List<SourceRootCandidate> candidates = findSourceRootCandidates(normalizedFile)
-        if (candidates.isEmpty()) {
-            return null
-        }
-        if (candidates.size() == 1) {
-            return candidates.get(0).projectDir.toFile()
-        }
-
-        SourceRootCandidate corroborated = candidates.find { SourceRootCandidate candidate ->
-            isCorroboratedProjectDirectory(candidate)
-        }
-        if (corroborated != null) {
-            return corroborated.projectDir.toFile()
-        }
-
-        SourceRootCandidate nearestGrailsApp = candidates.find { SourceRootCandidate candidate ->
-            candidate.grailsAppRoot
-        }
-        if (nearestGrailsApp != null) {
-            return nearestGrailsApp.projectDir.toFile()
-        }
-
-        candidates.get(candidates.size() - 1).projectDir.toFile()
-    }
-
-    private File findKnownProjectDirectory(Path normalizedFile) {
-        Path bestProjectDir = null
-        int bestSourceRootDepth = -1
-
-        List<Path> knownProjects = new ArrayList<>(watchedProjectDirectories)
-        Path reloadLocation = activeReloadLocation.get()
-        if (reloadLocation != null) {
-            knownProjects.add(reloadLocation)
-        }
-
-        for (Path projectDir in knownProjects) {
-            for (String relativeRoot in PROJECT_SOURCE_ROOTS) {
-                Path sourceRoot = projectDir.resolve(relativeRoot).normalize()
-                if (normalizedFile.startsWith(sourceRoot) && normalizedFile != sourceRoot) {
-                    int depth = sourceRoot.nameCount
-                    if (depth > bestSourceRootDepth) {
-                        bestSourceRootDepth = depth
-                        bestProjectDir = projectDir
-                    }
-                }
+        for (String directory in ['grails-app', 'src/main/groovy']) {
+            String segment = "/${directory}/".replace('/', File.separator)
+            int index = changed.toString().indexOf(segment)
+            if (index > 0) {
+                return new File(changed.toString().substring(0, index))
             }
         }
-        bestProjectDir?.toFile()
-    }
-
-    private static List<SourceRootCandidate> findSourceRootCandidates(Path normalizedFile) {
-        List<SourceRootCandidate> candidates = []
-        Path dir = normalizedFile.parent
-        while (dir != null) {
-            String name = dir.fileName?.toString()
-            if (name == 'grails-app' && dir.parent != null) {
-                candidates.add(new SourceRootCandidate(dir.parent, true))
-            } else if (name == 'groovy') {
-                Path mainDir = dir.parent
-                Path srcDir = mainDir?.parent
-                if (mainDir?.fileName?.toString() == 'main' && srcDir?.fileName?.toString() == 'src' && srcDir.parent != null) {
-                    candidates.add(new SourceRootCandidate(srcDir.parent, false))
-                }
-            }
-            dir = dir.parent
-        }
-        candidates
-    }
-
-    private static boolean isCorroboratedProjectDirectory(SourceRootCandidate candidate) {
-        File dir = candidate.projectDir.toFile()
-        if (ProjectCompilerConfiguration.hasRecordedOptions(dir)) {
-            return true
-        }
-        if (new File(dir, 'build.gradle').file || new File(dir, 'build.gradle.kts').file) {
-            return true
-        }
-        !candidate.grailsAppRoot && new File(dir, 'grails-app').directory
-    }
-
-    private static Path normalizePath(File file) {
-        try {
-            return file.canonicalFile.toPath()
-        } catch (IOException ignored) {
-            return file.toPath().toAbsolutePath().normalize()
-        }
+        application
     }
 
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
@@ -580,13 +468,10 @@ class GrailsApp extends SpringApplication {
             }
         }
         // only one change, just to a simple recompile and propagate the change
-        File projectDirectory = findProjectDirectory(changedFile)
-        CompilerConfiguration effectiveConfig = compilerConfig
-        if (projectDirectory != null) {
-            File classesDirectory = watchedProjectClassesDirectories.get(normalizePath(projectDirectory))
-            effectiveConfig = ProjectCompilerConfiguration.forProject(compilerConfig, projectDirectory, classesDirectory)
-        }
-        def unit = new CompilationUnit(effectiveConfig)
+        // Groovy keeps what it read of a class file for as long as the JVM runs, so a statically compiled class would be
+        // checked against its collaborators as they were before they changed: have it ask the class loader instead
+        compilerConfig.optimizationOptions.put('asmResolving', false)
+        def unit = new CompilationUnit(compilerConfig)
         unit.addSource(changedFile)
         unit.compile()
     }
@@ -616,9 +501,6 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void configureDirectoryWatcher(DirectoryWatcher directoryWatcher, String location) {
-        if (location) {
-            registerWatchedProjectDirectory(new File(location))
-        }
         directoryWatcher.addWatchDirectory(new File(location, 'grails-app'), ['groovy', 'java'])
         directoryWatcher.addWatchDirectory(new File(location, 'src/main/groovy'), ['groovy', 'java'])
         directoryWatcher.addWatchDirectory(new File(location, 'src/main/java'), ['groovy', 'java'])
@@ -661,17 +543,5 @@ class GrailsApp extends SpringApplication {
      */
     static ConfigurableApplicationContext run(Class<?>[] sources, String[] args) {
         new GrailsApp(sources).run(args)
-    }
-
-    @CompileStatic
-    private static final class SourceRootCandidate {
-
-        final Path projectDir
-        final boolean grailsAppRoot
-
-        SourceRootCandidate(Path projectDir, boolean grailsAppRoot) {
-            this.projectDir = projectDir
-            this.grailsAppRoot = grailsAppRoot
-        }
     }
 }

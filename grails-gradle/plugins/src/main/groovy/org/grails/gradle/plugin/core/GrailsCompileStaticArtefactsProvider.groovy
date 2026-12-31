@@ -90,14 +90,6 @@ class GrailsCompileStaticArtefactsProvider implements CommandLineArgumentProvide
         configured
     }
 
-    /**
-     * @return the effective value for each artefact type explicitly configured by the DSL, by the name of
-     * its system property
-     */
-    Map<String, Boolean> optIns() {
-        getConfiguredOptIns()
-    }
-
     @Override
     Iterable<String> asArguments() {
         List<String> args = []

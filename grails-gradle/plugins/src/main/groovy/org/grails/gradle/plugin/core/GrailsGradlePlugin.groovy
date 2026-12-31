@@ -36,17 +36,12 @@ import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
-import org.gradle.api.artifacts.ArtifactView
 import org.gradle.api.artifacts.Configuration
-import org.gradle.api.artifacts.ConsumableConfiguration
 import org.gradle.api.artifacts.Dependency
 import org.gradle.api.artifacts.DependencyResolveDetails
 import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.artifacts.ModuleDependency
-import org.gradle.api.artifacts.component.ComponentIdentifier
-import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.dsl.DependencyHandler
-import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.AttributeMatchingStrategy
 import org.gradle.api.attributes.Category
 import org.gradle.api.execution.TaskExecutionGraph
@@ -145,10 +140,6 @@ class GrailsGradlePlugin implements Plugin<Project> {
             BuildSettings.COMPILE_STATIC_TAGLIBS,
             BuildSettings.COMPILE_STATIC_INTERCEPTORS
     ].asImmutable()
-
-    private static final String GENERATE_COMPILE_STATIC_OPTIONS_TASK = 'generateCompileStaticOptions'
-    private static final String COMPILE_STATIC_OPTIONS_CATEGORY = 'grails-compile-static-options'
-    private static final String COMPILE_STATIC_OPTIONS_ELEMENTS_CONFIGURATION = 'grailsCompileStaticOptionsElements'
 
     /**
      * A {@code configurationScript} configured on a GroovyCompile task, keyed by compile task name
@@ -409,18 +400,16 @@ class GrailsGradlePlugin implements Plugin<Project> {
     }
 
     /**
-     * Has {@code compileGroovy} leave the artefact opt-ins of the project in its build directory,
-     * and exposes that file through a dedicated Gradle variant so dependent Grails projects can
-     * discover plugin options without reaching across projects. Development reloading compiles a
-     * changed class in the JVM running the application, whether it is one of the application or of
-     * an exploded plugin, and finds there what the project of that class is compiled with.
+     * Has {@code compileGroovy} leave the artefact opt-ins of the project in its build directory. Development
+     * reloading compiles a changed class in the JVM running the application, whether it is one of the application
+     * or of an exploded plugin, and finds there what the project of that class is compiled with.
      */
     private static void configureCompileStaticOptionsFile(Project project) {
         GrailsExtension grailsExtension = project.extensions.findByType(GrailsExtension)
         if (grailsExtension == null) {
             return
         }
-        TaskProvider<GrailsCompileStaticOptionsTask> optionsTask = project.tasks.register(GENERATE_COMPILE_STATIC_OPTIONS_TASK,
+        TaskProvider<GrailsCompileStaticOptionsTask> optionsTask = project.tasks.register('generateCompileStaticOptions',
                 GrailsCompileStaticOptionsTask) { GrailsCompileStaticOptionsTask t ->
             t.description = 'Records the compileStatic options of the project for development reloading'
             t.artefacts.set(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic))
@@ -440,15 +429,6 @@ class GrailsGradlePlugin implements Plugin<Project> {
             if (c.name == 'compileGroovy') {
                 c.dependsOn(optionsTask)
             }
-        }
-
-        Category optionsCategory = project.objects.named(Category, COMPILE_STATIC_OPTIONS_CATEGORY)
-        project.configurations.consumable(COMPILE_STATIC_OPTIONS_ELEMENTS_CONFIGURATION) { ConsumableConfiguration c ->
-            c.description = 'Exposes this project\'s compileStatic options file to dependent projects for development reloading'
-            c.attributes { AttributeContainer attrs ->
-                attrs.attribute(Category.CATEGORY_ATTRIBUTE, optionsCategory)
-            }
-            c.outgoing.artifact(optionsTask.flatMap { GrailsCompileStaticOptionsTask t -> t.outputFile })
         }
     }
 
@@ -1162,12 +1142,6 @@ ${importStatements}
             // path relative to the project, not its name, so that two instances of one checkout have one each
             task.jvmArgumentProviders.add(new GrailsProjectOutputDirProvider(BuildSettings.PROJECT_TARGET_DIR,
                     project.projectDir, project.layout.buildDirectory, task.systemProperties))
-            // Where this project and each dependent Grails project plugin record their compileStatic options,
-            // so development reloading finds an exploded plugin's options even when its layout.buildDirectory
-            // differs from the application's
-            task.jvmArgumentProviders.add(new GrailsCompileStaticOptionsFilesProvider(
-                    project.projectDir, compileStaticOptionsFiles(project, (Task) task), task.systemProperties,
-                    project.providers.provider { task.workingDir }))
             // query-tail capture settings given as Gradle properties reach every forked application and test
             // JVM under their own names: ./gradlew bootRun -Pgrails.gorm.queryTail.enabled
             task.jvmArgumentProviders.add(new GrailsPropertyArgumentProvider(
@@ -1235,61 +1209,6 @@ ${importStatements}
     private static Provider<Directory> mainResourcesDir(Project project) {
         project.layout.dir(project.extensions.getByType(SourceSetContainer).named(SourceSet.MAIN_SOURCE_SET_NAME)
                 .map { SourceSet main -> main.output.resourcesDir })
-    }
-
-    /**
-     * Collects the {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE} locations of this project and
-     * dependent Grails project plugins (including transitive plugins behind ordinary libraries) via
-     * Gradle's lenient variant-reselection {@link ArtifactView} over the task's runtime classpath
-     * configuration(s), staying compatible with Isolated Projects and Configuration Cache.
-     */
-    private static FileCollection compileStaticOptionsFiles(Project project, Task task) {
-        List<Object> sources = []
-        if (project.tasks.names.contains(GENERATE_COMPILE_STATIC_OPTIONS_TASK)) {
-            sources.add(project.tasks.named(GENERATE_COMPILE_STATIC_OPTIONS_TASK, GrailsCompileStaticOptionsTask)
-                    .flatMap { GrailsCompileStaticOptionsTask t -> t.outputFile })
-        }
-        Category optionsCategory = project.objects.named(Category, COMPILE_STATIC_OPTIONS_CATEGORY)
-        for (Configuration classpath : compileStaticClasspathConfigurations(project, task)) {
-            sources.add(projectCompileStaticOptionsView(classpath, optionsCategory))
-        }
-        project.files(sources)
-    }
-
-    private static List<Configuration> compileStaticClasspathConfigurations(Project project, Task task) {
-        List<Configuration> configurations = []
-        if (task instanceof Test) {
-            Configuration taskTestRuntime = project.configurations.findByName("${task.name}RuntimeClasspath")
-            Configuration chosen = (taskTestRuntime != null && taskTestRuntime.canBeResolved)
-                    ? taskTestRuntime
-                    : project.configurations.findByName('testRuntimeClasspath')
-            if (chosen != null && chosen.canBeResolved) {
-                configurations.add(chosen)
-            }
-        } else {
-            Configuration runtimeClasspath = project.configurations.findByName('runtimeClasspath')
-            if (runtimeClasspath != null && runtimeClasspath.canBeResolved) {
-                configurations.add(runtimeClasspath)
-            }
-            if (task instanceof BootRun) {
-                Configuration devOnly = project.configurations.findByName('developmentOnly')
-                if (devOnly != null && devOnly.canBeResolved) {
-                    configurations.add(devOnly)
-                }
-            }
-        }
-        configurations
-    }
-
-    private static FileCollection projectCompileStaticOptionsView(Configuration configuration, Category optionsCategory) {
-        configuration.incoming.artifactView { ArtifactView.ViewConfiguration view ->
-            view.lenient(true)
-            view.withVariantReselection()
-            view.componentFilter { ComponentIdentifier id -> id instanceof ProjectComponentIdentifier }
-            view.attributes { AttributeContainer attrs ->
-                attrs.attribute(Category.CATEGORY_ATTRIBUTE, optionsCategory)
-            }
-        }.files
     }
 
     /**

@@ -17,22 +17,11 @@ tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
     if (providers.gradleProperty('fixtureJvmServices').present) {
         c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.services.static=${providers.gradleProperty('fixtureJvmServices').get()}".toString()
     }
-    if (providers.gradleProperty('fixtureJvmInterceptors').present) {
-        c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.interceptors.static=${providers.gradleProperty('fixtureJvmInterceptors').get()}".toString()
-    }
 }
 
 tasks.register('runsTheApplication', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'demo.InspectOptionsMain'
-}
-
-tasks.register('recordReloadOptions', JavaExec) {
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'demo.InspectOptionsMain'
-    def outFile = layout.buildDirectory.file('observed-reload-options.txt')
-    outputs.file(outFile)
-    args(outFile.get().asFile.absolutePath)
+    mainClass = 'does.not.Matter'
 }
 
 tasks.register('inspectCompileStatic') {
@@ -44,13 +33,9 @@ tasks.register('inspectCompileStatic') {
     def owners = [projectDir, project(':plugin').projectDir]
     def report = providers.provider {
         def published = { providers -> providers.collectMany { it.asArguments().toList() }.findAll { it.contains('.artefacts.') }.sort() }
-        def allAppArgs = tasks.named('runsTheApplication', JavaExec).get().allJvmArgs
-        String optionsPrefix = '-Dgrails.compile.static.options.files='
-        String optionsArg = allAppArgs.findAll { it.startsWith(optionsPrefix) }.with { it ? it.last().substring(optionsPrefix.length()) : '' }
         [
                 "COMPILER=${published(tasks.named('compileGroovy').get().groovyOptions.forkOptions.jvmArgumentProviders)}",
-                "RUNNING_APPLICATION=${published(tasks.named('runsTheApplication', JavaExec).get().jvmArgumentProviders)}",
-                "OPTIONS_FILES=${optionsArg}"
+                "RUNNING_APPLICATION=${published(tasks.named('runsTheApplication', JavaExec).get().jvmArgumentProviders)}"
         ]*.toString()
     }
     doLast {

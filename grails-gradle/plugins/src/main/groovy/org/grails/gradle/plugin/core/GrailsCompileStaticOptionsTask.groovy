@@ -67,8 +67,8 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
     abstract Property<String> getProjectDirectory()
 
     /**
-     * The compiled classes directory of the project's main Groovy sources, with forward slashes, so
-     * development reloading targets the exact output directory independently of where this file is placed.
+     * The directory the main Groovy sources of the project are compiled to, with forward slashes. Development
+     * reloading writes the changed classes of an exploded plugin there.
      */
     @Optional
     @Input

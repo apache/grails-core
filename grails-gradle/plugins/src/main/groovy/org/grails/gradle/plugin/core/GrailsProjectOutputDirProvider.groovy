@@ -63,7 +63,8 @@ import grails.util.BuildSettings
  * <p>The paths are also joined to the directory of a plugin subproject whose sources development watches, so they
  * assume every project lays out its build directory in the same way relative to itself, as Gradle's {@code -PbuildDir}
  * or an {@code allprojects} block does. A plugin subproject whose build directory is laid out differently from the
- * application's has its changes compiled where it does not load classes from.</p>
+ * application's has its changed message bundles copied where it does not load them from; its changed classes go where
+ * its own build recorded that it compiles them, see {@link GrailsCompileStaticOptionsTask}.</p>
  *
  * <p>All four values are {@link Internal}, as for {@link GrailsAppBaseDirProvider}: the classes and resources
  * directories are the task's classpath, already tracked there; the build directory itself only says where the

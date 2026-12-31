@@ -121,24 +121,6 @@ public class BinaryGrailsPlugin extends DefaultGrailsPlugin {
         return projectDirectory;
     }
 
-    /**
-     * The directory this exploded plugin's compiled classes were loaded from, or {@code null} when
-     * loaded from a JAR archive.
-     *
-     * @return the exploded classes directory, or {@code null}
-     * @since 9.0
-     */
-    public File getClassesDirectory() {
-        if (isJar) {
-            return null;
-        }
-        try {
-            return baseResource.getFile();
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
     protected void initializeViewMap(PluginDescriptor descriptor) {
         final Resource descriptorResource = descriptor.getResource();
 

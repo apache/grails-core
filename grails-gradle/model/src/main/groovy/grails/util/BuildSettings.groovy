@@ -220,23 +220,13 @@ class BuildSettings {
     public static final String COMPILE_STATIC_OPTIONS_PROJECT = 'project.directory'
 
     /**
-     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the compiled classes directory
-     * of the project, used by development reloading when the project's output layout differs from the
-     * application's.
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the directory the build of
+     * the project compiles its Groovy classes to. Development reloading writes the changed classes of an exploded plugin
+     * there; those of the application go to {@link #BUILD_CLASSES_PATH}.
      *
      * @since 9.0
      */
     public static final String COMPILE_STATIC_OPTIONS_CLASSES = 'classes.directory'
-
-    /**
-     * System property listing the {@link #COMPILE_STATIC_OPTIONS_FILE} locations of the application and
-     * any Grails plugin projects in the build, separated by {@link File#pathSeparator}. Development
-     * reloading checks these paths before falling back to {@link #PROJECT_TARGET_DIR} and {@code build},
-     * so a plugin whose {@code layout.buildDirectory} differs from the application's is still found.
-     *
-     * @since 9.0
-     */
-    public static final String COMPILE_STATIC_OPTIONS_FILES = 'grails.compile.static.options.files'
 
     /**
      * A property name that, when set to {@code true}, compiles every GSP page statically.
