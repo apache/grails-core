@@ -25,6 +25,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.tests.entities.Club
 import org.apache.grails.data.testing.tck.domains.Book
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.core.connections.ConnectionSources
 import org.grails.datastore.mapping.query.event.AbstractQueryEvent
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
@@ -729,6 +730,41 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         listening = false
     }
 
+    void "read(id) succeeds without an applicationEventPublisher"() {
+        given:
+        Serializable id = new Club(name: 'NoPublisher').save(flush: true, failOnError: true).id
+        session.clear()
+        HibernateDatastore datastoreWithoutPublisher = new HibernateDatastore(
+                manager.hibernateDatastore.mappingContext,
+                sessionFactory,
+                manager.hibernateDatastore.connectionSources.baseConfiguration
+        ) {
+            @Override
+            ConnectionSources getConnectionSources() {
+                manager.hibernateDatastore.connectionSources
+            }
+        }
+        HibernateGormStaticApi<Club> api = new HibernateGormStaticApi<>(
+                Club,
+                datastoreWithoutPublisher,
+                [],
+                Thread.currentThread().contextClassLoader,
+                null
+        )
+
+        expect:
+        datastoreWithoutPublisher.applicationEventPublisher == null
+
+        when:
+        Club loaded = api.read(id)
+
+        then:
+        loaded != null
+        loaded.id == id
+        loaded.name == 'NoPublisher'
+        manager.hibernateSession.isReadOnly(loaded)
+    }
+
     void "a session property that a listener sets for one read(id) is not visible to the next"() {
         given:
         Serializable id = Book.withNewTransaction {
@@ -815,7 +851,7 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         'max(2) and offset(1)' | ['Lady Susan', 'Persuasion']             | { it.max(2).offset(1) }
     }
 
-    void "a page of list publishes only the first event for its rows and both events for its total"() {
+    void "a page of list publishes only the first event for its rows and both events for its total when a listener sets #pagination"() {
         given:
         ['Emma', 'Persuasion', 'Sanditon', 'Lady Susan'].each {
             new Book(title: it, author: 'Jane Austen').save(failOnError: true)
@@ -827,7 +863,7 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
             if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
                 events << event
                 if (event instanceof PreQueryEvent) {
-                    event.query.offset(1)
+                    paginate.call(event.query)
                 }
             }
         } as ApplicationListener<ApplicationEvent>)
@@ -835,16 +871,16 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         when:
         def page = Book.list(sort: 'title', max: 2)
 
-        then: 'the offset of the listener applies to the rows'
-        page*.title == ['Lady Susan', 'Persuasion']
+        then: 'explicit max wins while listener offset still applies to the rows'
+        page*.title == expectedTitles
         page.max == 2
-        page.offset == 1
+        page.offset == expectedOffset
         events*.class == [PreQueryEvent]
 
         when:
         int total = page.totalCount
 
-        then: 'but not to the total'
+        then: 'the listener pagination does not apply to the total'
         total == 4
         events*.class == [PreQueryEvent, PreQueryEvent, PostQueryEvent]
         events.every { it.query.is(events[0].query) }
@@ -859,6 +895,11 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
 
         cleanup:
         listening = false
+
+        where:
+        pagination  | paginate         | expectedTitles               | expectedOffset
+        'offset(1)' | { it.offset(1) } | ['Lady Susan', 'Persuasion'] | 1
+        'max(0)'    | { it.max(0) }    | ['Emma', 'Lady Susan']       | 0
     }
 
     void "executeQuery applies a PreQueryEvent listener's limit unless the caller supplies max"() {

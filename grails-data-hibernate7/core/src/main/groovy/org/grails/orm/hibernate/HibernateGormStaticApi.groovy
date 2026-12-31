@@ -59,6 +59,7 @@ import org.hibernate.jpa.LegacySpecHints
 import org.hibernate.persister.entity.EntityPersister
 import org.hibernate.query.QueryFlushMode
 
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.core.convert.ConversionService
 import org.springframework.transaction.PlatformTransactionManager
 
@@ -337,18 +338,23 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
 
         // Keep a query so tenant and application filters apply, even for an id already in the session.
         // Only the id varies. Bind it directly and let Hibernate inherit the transaction's flush mode.
-        // Both events carry one query, on a GORM session of its own: this API outlives a Hibernate session, so what a
-        // listener stores in the GORM session of the API would be visible to every later read.
-        HibernateSession eventSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
-        HibernateQuery eventQuery = new HibernateQuery(eventSession, (GrailsHibernatePersistentEntity) persistentEntity)
-        firePreQueryEvent(eventQuery)
+        HibernateQuery eventQuery = null
+        if (datastore.applicationEventPublisher != null) {
+            // Both events carry one query, on a GORM session of its own: this API outlives a Hibernate session, so
+            // what a listener stores in the GORM session of the API would be visible to every later read.
+            HibernateSession eventSession = new HibernateSession((HibernateDatastore) datastore, sessionFactory)
+            eventQuery = new HibernateQuery(eventSession, (GrailsHibernatePersistentEntity) persistentEntity)
+            firePreQueryEvent(eventQuery)
+        }
         GrailsHibernateTemplate.HibernateCallback<D> readById = (Session session) ->
                 session.createQuery(readByIdHql, persistentClass)
                         .setParameter('id', id)
                         .setReadOnly(true)
                         .uniqueResult()
         D result = hibernateTemplate.execute(readById)
-        firePostQueryEvent(eventQuery, result)
+        if (eventQuery != null) {
+            firePostQueryEvent(eventQuery, result)
+        }
         return (D) proxyHandler.unwrap(result)
     }
 
@@ -1195,11 +1201,17 @@ class HibernateGormStaticApi<D> extends GormStaticApi<D> {
     }
 
     protected void firePostQueryEvent(GormQuery query, Object result) {
-        def list = result instanceof List ? (List) result : Collections.singletonList(result)
-        datastore.applicationEventPublisher.publishEvent(new PostQueryEvent(datastore, query, list))
+        ApplicationEventPublisher publisher = datastore.applicationEventPublisher
+        if (publisher != null) {
+            def list = result instanceof List ? (List) result : Collections.singletonList(result)
+            publisher.publishEvent(new PostQueryEvent(datastore, query, list))
+        }
     }
 
     protected void firePreQueryEvent(GormQuery query) {
-        datastore.applicationEventPublisher.publishEvent(new PreQueryEvent(datastore, query))
+        ApplicationEventPublisher publisher = datastore.applicationEventPublisher
+        if (publisher != null) {
+            publisher.publishEvent(new PreQueryEvent(datastore, query))
+        }
     }
 }

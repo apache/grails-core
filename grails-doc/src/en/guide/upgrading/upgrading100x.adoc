@@ -147,7 +147,7 @@ The setting has no effect when `hibernate.osiv.enabled` is `false`.
 
 ==== 5. Review Hibernate 7 Query Event Listeners
 
-For HQL operations such as `executeQuery`, `count`, `list` and `executeUpdate`, GORM for Hibernate 7 now passes the same query that runs to both `PreQueryEvent` and `PostQueryEvent`. In Grails 9, each event carried a separate query.
+For HQL operations such as `executeQuery`, `count`, `exists`, `list`, `executeUpdate` and `deleteAll`, GORM for Hibernate 7 now passes the same `org.grails.datastore.mapping.query.Query` instance that runs to both `PreQueryEvent` and `PostQueryEvent`. In Grails 9, each event carried a separate query.
 
 A `list` call that passes `max` returns a `PagedResultList` and publishes its events differently:
 
@@ -155,11 +155,9 @@ A `list` call that passes `max` returns a `PagedResultList` and publishes its ev
 * The first read of `page.totalCount` publishes a `PreQueryEvent` and a `PostQueryEvent` for the count. With four books, the results of the `PostQueryEvent` are `[4]`. Both events carry the query of the page, the same instance that the event for the rows carried, so `event.query` does not tell the count from the rows.
 * A `list` call without `max` publishes both events for its rows.
 
-A `list` call whose `fetch` argument makes GORM run it as a criteria query, such as one that names a join type or a nested association, publishes both events for its rows, with or without `max`, and its `event.query` is a `HibernateQuery`.
+A `list` call whose `fetch` argument makes GORM run it as a criteria query, such as one that names a join type or a nested association, publishes both `PreQueryEvent` and `PostQueryEvent` for its rows, except with `max: 0`, which returns an empty `PagedResultList` without running a row query or publishing row events (the first read of `totalCount` still publishes both events for the count).
 
-For HQL selects such as `list`, `count` and `executeQuery`, `event.query` is now a `SelectHqlQuery`. For mutations such as `executeUpdate`, it is a `MutationHqlQuery`. Both classes extend `org.grails.datastore.mapping.query.Query` directly. A call to `read(id)` still publishes a `HibernateQuery`. Use the common `Query` API in listeners, or check `event.query instanceof HibernateQuery` before casting.
-
-If you subclass `HibernateGormStaticApi`, update overrides of the protected hooks and any calls to `super`. The signatures changed from `firePreQueryEvent()` to `firePreQueryEvent(GormQuery)` and from `firePostQueryEvent(Object)` to `firePostQueryEvent(GormQuery, Object)`. Here `GormQuery` is a Groovy import alias for `org.grails.datastore.mapping.query.Query`.
+For HQL operations such as `list`, `count`, `exists`, `executeQuery`, `executeUpdate` and `deleteAll`, `event.query` implements `org.grails.datastore.mapping.query.Query` directly rather than a criteria-specific query subtype. Use the public `Query` API in listeners instead of assuming or casting `event.query` to a criteria-specific subtype.
 
 Review existing `PreQueryEvent` listeners that change pagination. For example, if two books match `Book.executeQuery('from Book b order by b.title')`, a listener that calls `event.query.max(1)` now limits the result to the first book. An explicit `max` or `offset` argument to `executeQuery` takes precedence over the corresponding listener setting.
 
