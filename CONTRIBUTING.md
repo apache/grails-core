@@ -178,6 +178,20 @@ Please note that a valid container runtime is required to run Grails Tests. The 
 build will pass.
 
 <!-- omit in toc -->
+##### Evaluating a Java module name
+
+To try a candidate automatic module name on one framework JAR, use the project name as the suffix of the Gradle property:
+
+```shell
+./gradlew :grails-core:jar -Pgrails.automaticModuleName.grails-core=org.apache.grails.core
+```
+
+The default build adds no names through this convention. The JDK checks the name's syntax, but a valid name alone
+does not make a set of JARs usable together on the module path. Before proposing a permanent name, check the actual
+JARs for duplicate names and packages shared across modules, and test a consuming application on the module path.
+Keep experimental properties out of release builds.
+
+<!-- omit in toc -->
 #### Testing Your Change
 
 Grails has test coverage in the form of `unit`, `integration`, and `functional` tests.

@@ -27,6 +27,7 @@ import spock.lang.Specification
 import spock.lang.TempDir
 
 import java.nio.file.Path
+import java.util.jar.JarFile
 
 class CompilePluginSpec extends Specification {
 
@@ -70,6 +71,59 @@ class CompilePluginSpec extends Specification {
 
         then:
         compileGroovy.inputs.files.files*.canonicalFile.findAll { it in factoriesFiles }.sort() == factoriesFiles.sort()
+    }
+
+    void 'automatic module names are opt-in and confined to the main jar'() {
+        given:
+        testProjectDir.resolve('settings.gradle').toFile().text = "rootProject.name = 'grails-example'"
+        testProjectDir.resolve('build.gradle').toFile().append('''
+            tasks.register('extraJar', Jar) {
+                archiveBaseName = 'extra'
+            }
+        ''')
+
+        when:
+        run(['jar', '-Pgrails.automaticModuleName.another-project=org.example.other'])
+
+        then:
+        moduleName('grails-example.jar') == null
+
+        when:
+        run(['jar', 'sourcesJar', 'javadocJar', 'extraJar', '-Pgrails.automaticModuleName.grails-example=org.example.grails'])
+
+        then:
+        moduleName('grails-example.jar') == 'org.example.grails'
+        moduleName('grails-example-sources.jar') == null
+        moduleName('grails-example-javadoc.jar') == null
+        moduleName('extra.jar') == null
+
+        when:
+        run(['jar'])
+
+        then:
+        moduleName('grails-example.jar') == null
+    }
+
+    void 'automatic module names must be legal Java module names'() {
+        given:
+        testProjectDir.resolve('settings.gradle').toFile().text = "rootProject.name = 'grails-example'"
+
+        when:
+        def result = GradleRunner.create()
+                .withProjectDir(testProjectDir.toFile())
+                .withArguments('jar', '-Pgrails.automaticModuleName.grails-example=invalid-name')
+                .withPluginClasspath()
+                .buildAndFail()
+
+        then:
+        result.output.contains('invalid-name')
+    }
+
+    private String moduleName(String fileName) {
+        File archive = testProjectDir.resolve("build/libs/${fileName}").toFile()
+        new JarFile(archive).withCloseable { JarFile jar ->
+            jar.manifest.mainAttributes.getValue('Automatic-Module-Name')
+        }
     }
 
     def setup() {

@@ -19,6 +19,7 @@
 
 package org.apache.grails.buildsrc
 
+import java.lang.module.ModuleDescriptor
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -149,6 +150,14 @@ class CompilePlugin implements Plugin<Project> {
                     'Implementation-Version': lookupPropertyByType(project, 'grailsVersion', String),
                     'Implementation-Vendor': 'grails.apache.org'
             )
+            // Only name a main jar after its packages and stable name have been reviewed.
+            if (jar.name == 'jar' && !jar.archiveClassifier.orNull) {
+                String name = project.providers.gradleProperty("grails.automaticModuleName.${project.name}").orNull
+                if (name != null) {
+                    ModuleDescriptor.newAutomaticModule(name) // validate using the JDK's module-name rules
+                    jar.manifest.attributes('Automatic-Module-Name': name)
+                }
+            }
             // Explicitly fail since duplicates indicate a double configuration that needs fixed
             jar.duplicatesStrategy = DuplicatesStrategy.FAIL
         }
