@@ -36,6 +36,7 @@ import org.springframework.expression.spel.ast.OpAnd
 import org.springframework.expression.spel.ast.OpDec
 import org.springframework.expression.spel.ast.OpInc
 import org.springframework.expression.spel.ast.OpOr
+import org.springframework.expression.spel.ast.OpPlus
 import org.springframework.expression.spel.ast.OperatorNot
 import org.springframework.expression.spel.ast.PropertyOrFieldReference
 import org.springframework.expression.spel.ast.StringLiteral
@@ -71,7 +72,7 @@ class MethodSecurityExpression {
     private final Condition condition
 
     /**
-     * Whether the parsed expression can be evaluated again with values of other types.
+     * Whether the parsed expression can be evaluated again with other values.
      */
     private final boolean reusable
 
@@ -94,7 +95,7 @@ class MethodSecurityExpression {
         this.condition = toCondition(expression.AST, beforeInvocation)
         this.direct = condition != null
         this.modifyingContext = isModifyingContext(expression.AST)
-        this.reusable = isReusable(expression.AST)
+        this.reusable = !modifyingContext && isReusable(expression.AST)
     }
 
     /**
@@ -130,14 +131,22 @@ class MethodSecurityExpression {
     }
 
     /**
-     * The syntax tree remembers the constructors and methods it has called. SpEL calls a remembered constructor again
-     * without comparing the argument types, converting the arguments to the parameter types of what may be the wrong
-     * overload. It does compare them for a method, but for a null-safe call on an {@link Optional} it does not compare
-     * the type of the object in the Optional, whose method it calls.
+     * The syntax tree remembers what it has used for earlier values, and some nodes then treat a later value differently
+     * than a newly parsed expression does:
+     * <ul>
+     * <li>a constructor is called again without comparing the argument types, which may be those of another overload</li>
+     * <li>a null-safe method call on an {@link Optional} does not compare the type of the object in the Optional</li>
+     * <li>a method call is tried a second time if the conversion of an argument fails</li>
+     * <li>a property is read or written a second time if its getter or setter fails</li>
+     * <li>a string concatenation no longer calls <code>toString()</code> on an operand of a type it has seen</li>
+     * </ul>
+     * The other nodes only remember what they need to be compiled, or compare all of what it depends on.
      */
     private static boolean isReusable(SpelNode node) {
-        if (node instanceof ConstructorReference ||
-                (node instanceof MethodReference && ((MethodReference) node).nullSafe)) {
+        if (node instanceof ConstructorReference || node instanceof PropertyOrFieldReference || node instanceof OpPlus) {
+            return false
+        }
+        if (node instanceof MethodReference && (((MethodReference) node).nullSafe || node.childCount > 0)) {
             return false
         }
         for (int i = 0; i < node.childCount; i++) {

@@ -205,6 +205,56 @@ class ExpressionBasedPreInvocationAdviceSpec extends Specification {
                        "hasAnyRole('ROLE_USER')", 'hasPermission(#report)', 'hasRole()']
     }
 
+    void 'an argument that fails is not tried again after other invocations: #expression'() {
+        given:
+        def method = ReportService.getMethod('any', Object)
+        permissionEvaluator.granted = ['read']
+
+        when: 'an expression that has not been evaluated before'
+        before(expression, method, [failing()] as Object[])
+
+        then:
+        thrown(RuntimeException)
+
+        when: 'the same expression after it has been evaluated for another argument'
+        boolean allowed = before(expression, method, [working()] as Object[])
+        before(expression, method, [failing()] as Object[])
+
+        then:
+        thrown(RuntimeException)
+        allowed
+
+        where:
+        expression                               | working                     | failing
+        "'x' + #report == 'xtest'"               | { new Names() }             | { new Names(failures: 1) }
+        "#report + 'x' == 'testx'"               | { new Names() }             | { new Names(failures: 1) }
+        "hasPermission(#report, 'read') == true" | { new Item() }              | { new Item(failures: 1) }
+        "#root.hasPermission(#report, 'read')"   | { new Item() }              | { new Item(failures: 1) }
+        "#report.label == 'item'"                | { new Item() }              | { new Item(failures: 1) }
+        "#report['label'] == 'item'"             | { new Item() }              | { new Item(failures: 1) }
+        "#report.describe() == 'item'"           | { new Item() }              | { new Item(failures: 1) }
+        "#report?.describe() == 'item'"          | { Optional.of(new Item()) } | { Optional.of(new Item(failures: 1)) }
+    }
+
+    void 'evaluates an expression for arguments of different types: #expression'() {
+        given:
+        def method = ReportService.getMethod('any', Object)
+
+        expect:
+        arguments.collect { before(expression, method, [it] as Object[]) } == allowed
+
+        where:
+        expression                               | arguments                                       || allowed
+        '#report == 1'                           | [1, 'a', 1L, null, 1]                           || [true, false, true, false, true]
+        "#report.toString() == '1'"              | [1, 'a', '1', 2L, 1L]                           || [true, false, true, false, true]
+        "#report?.toString() == '1'"             | [Optional.of(1), Optional.of('a'), Optional.of('1')] || [true, false, true]
+        "#report[0] == 'a'"                      | [['a'], 'abc', ['b', 'a'] as String[], ['a'] as String[]] || [true, true, false, true]
+        "#report['name'] == 'a'"                 | [[name: 'a'], new Thread('a'), new Thread('b')] || [true, true, false]
+        "#report instanceof T(String)"           | ['a', 1, 'b']                                   || [true, false, true]
+        "#report matches 'a+'"                   | ['a', 'b', 'aa']                                || [true, false, true]
+        '#report - 1 == 1'                       | [2, 2L, 2.0d, 3]                                || [true, true, true, false]
+    }
+
     void 'fails each time for an expression that cannot be parsed'() {
         when:
         before('hasRole(')
@@ -347,7 +397,7 @@ class ExpressionBasedPreInvocationAdviceSpec extends Specification {
         executor.shutdownNow()
 
         where:
-        expression << ['hasPermission(#left, #right)', 'hasPermission(#left, #right) == true']
+        expression << ['hasPermission(#left, #right)', 'hasPermission(#left, #right) == true', '#left == #right']
     }
 
     private boolean before(String expression) {
@@ -390,6 +440,61 @@ class ExpressionBasedPreInvocationAdviceSpec extends Specification {
         }
 
         void pair(@P('left') Object left, @P('right') Object right) {
+        }
+    }
+
+    /**
+     * Fails for the given number of calls, and works after that. SpEL converts a collection to text without calling its
+     * <code>toString()</code>.
+     */
+    static class Names extends AbstractList<String> {
+
+        int failures
+
+        @Override
+        String get(int index) {
+            'test'
+        }
+
+        @Override
+        int size() {
+            1
+        }
+
+        @Override
+        String toString() {
+            if (failures > 0) {
+                failures--
+                throw new IllegalStateException('failed')
+            }
+            'names'
+        }
+    }
+
+    /**
+     * Fails for the given number of calls, and works after that.
+     */
+    static class Item {
+
+        int failures
+
+        String getLabel() {
+            describe()
+        }
+
+        String describe() {
+            if (failures > 0) {
+                failures--
+                throw new IllegalStateException('failed')
+            }
+            'item'
+        }
+
+        /**
+         * Called by SpEL to convert an argument.
+         */
+        Object toObject() {
+            describe()
         }
     }
 

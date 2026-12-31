@@ -142,6 +142,39 @@ class ExpressionBasedPostInvocationAdviceSpec extends Specification {
         "T(String).valueOf(filterObject) == '[a]'"                         | [['a'] as char[], ['a']]                                      || [1]
     }
 
+    void 'a failing property is not tried again after other elements: #expression'() {
+        when: 'an expression that has not been evaluated before'
+        filter(expression, [failing()])
+
+        then:
+        thrown(EvaluationException)
+
+        when: 'the same expression after it has been evaluated for another collection'
+        def kept = filter(expression, [working()])
+        filter(expression, [failing()])
+
+        then:
+        thrown(EvaluationException)
+        kept.size() == 1
+
+        when: 'the same expression after it has been evaluated for another element'
+        filter(expression, [working(), failing()])
+
+        then:
+        thrown(EvaluationException)
+
+        where:
+        expression                         | working                     | failing
+        '(filterObject.checked = true)'    | { new Item() }              | { new Item(failures: 1) }
+        "(filterObject['checked'] = true)" | { new Item() }              | { new Item(failures: 1) }
+        '(filterObject.length = 2) == 2'   | { new Item() }              | { new Item(failures: 1) }
+        'filterObject.length++ == 2'       | { new Item() }              | { new Item(failures: 1) }
+        'filterObject.length == 2'         | { new Item() }              | { new Item(failures: 1) }
+        'filterObject.length == 2'         | { ['a', 'b'] as String[] }  | { new Item(failures: 1) }
+        'filterObject?.length == 2'        | { Optional.of(new Item()) } | { Optional.of(new Item(failures: 1)) }
+        'filterObject?.length == 2'        | { ['a', 'b'] as String[] }  | { Optional.of(new Item(failures: 1)) }
+    }
+
     void 'reads the permission evaluator once for a collection: #expression'() {
         given:
         permissionEvaluator.granted = [1]
@@ -281,6 +314,42 @@ class ExpressionBasedPostInvocationAdviceSpec extends Specification {
 
     private static ExpressionBasedAnnotationConfigAttribute attribute(String filterExpression, String authorizeExpression) {
         new ExpressionBasedAnnotationConfigAttribute(null, null, authorizeExpression, filterExpression)
+    }
+
+    /**
+     * Fails for the given number of calls, and works after that.
+     */
+    static class Item {
+
+        int failures
+        private boolean checked
+        private int length = 2
+
+        boolean isChecked() {
+            checked
+        }
+
+        void setChecked(boolean checked) {
+            failIfNeeded()
+            this.checked = checked
+        }
+
+        int getLength() {
+            failIfNeeded()
+            length
+        }
+
+        void setLength(int length) {
+            failIfNeeded()
+            this.length = length
+        }
+
+        private void failIfNeeded() {
+            if (failures > 0) {
+                failures--
+                throw new IllegalStateException('failed')
+            }
+        }
     }
 
     static class NumberTag {
