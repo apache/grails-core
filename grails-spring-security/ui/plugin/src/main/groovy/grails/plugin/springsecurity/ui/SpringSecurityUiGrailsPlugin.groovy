@@ -20,6 +20,11 @@ package grails.plugin.springsecurity.ui
 
 import groovy.util.logging.Slf4j
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
+import org.springframework.core.env.Environment
+
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.ui.strategy.DefaultAclStrategy
 import grails.plugin.springsecurity.ui.strategy.DefaultErrorsStrategy
@@ -32,6 +37,8 @@ import grails.plugin.springsecurity.ui.strategy.DefaultRoleStrategy
 import grails.plugin.springsecurity.ui.strategy.DefaultUserStrategy
 import grails.plugin.springsecurity.ui.strategy.MailPluginMailStrategy
 import grails.plugins.Plugin
+
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
 /**
  * @author Burt Beckwith
@@ -52,47 +59,60 @@ class SpringSecurityUiGrailsPlugin extends Plugin {
     def loadAfter = ['springSecurityCore', 'springSecurityAcl']
     def profiles = ['web']
 
-    Closure doWithSpring() {
-        { ->
+    private static final String PLUGIN_NAME = 'springSecurityUi'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityUiBeanDefinitionsPostProcessor'
 
-            def conf = SpringSecurityUtils.securityConfig
-            if (!conf || !conf.active) {
-                return
-            }
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
 
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
 
-            if (printStatusMessages) {
-                println '\nConfiguring Spring Security UI ...'
-            }
-
-            SpringSecurityUtils.loadSecondaryConfig 'DefaultUiSecurityConfig'
-
-            def serviceRef = { springSecurityUiService = ref('springSecurityUiService') }
-            uiAclStrategy DefaultAclStrategy, serviceRef
-            uiErrorsStrategy DefaultErrorsStrategy, serviceRef
-            uiPersistentLoginStrategy DefaultPersistentLoginStrategy, serviceRef
-            uiPropertiesStrategy DefaultPropertiesStrategy, serviceRef
-            uiQueryStrategy DefaultQueryStrategy, serviceRef
-            uiRegistrationCodeStrategy DefaultRegistrationCodeStrategy, serviceRef
-            uiRequestmapStrategy DefaultRequestmapStrategy, serviceRef
-            uiRoleStrategy DefaultRoleStrategy, serviceRef
-            uiUserStrategy DefaultUserStrategy, serviceRef
-
-            uiMailStrategy(MailPluginMailStrategy) { bean ->
-                // can't explicitly add a dependency for the mailService bean (mailService = ref('mailService'))
-                // since the mail plugin might not be installed
-                bean.autowire = 'byName'
-            }
-
-            springSecurityUiInterceptor(SpringSecurityUiInterceptor) {
-                uiPropertiesStrategy = ref('uiPropertiesStrategy')
-            }
-
-            if (printStatusMessages) {
-                println '... finished configuring Spring Security UI\n'
-            }
+        def conf = SpringSecurityUtils.securityConfig
+        if (!conf || !conf.active) {
+            return null
         }
+
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+
+        if (printStatusMessages) {
+            println '\nConfiguring Spring Security UI ...'
+        }
+
+        SpringSecurityUtils.loadSecondaryConfig 'DefaultUiSecurityConfig'
+
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
+
+        [uiAclStrategy: DefaultAclStrategy,
+         uiErrorsStrategy: DefaultErrorsStrategy,
+         uiPersistentLoginStrategy: DefaultPersistentLoginStrategy,
+         uiPropertiesStrategy: DefaultPropertiesStrategy,
+         uiQueryStrategy: DefaultQueryStrategy,
+         uiRegistrationCodeStrategy: DefaultRegistrationCodeStrategy,
+         uiRequestmapStrategy: DefaultRequestmapStrategy,
+         uiRoleStrategy: DefaultRoleStrategy,
+         uiUserStrategy: DefaultUserStrategy].each { String beanName, Class strategyClass ->
+            beans.bean(beanName, strategyClass)
+                    .property('springSecurityUiService', ref('springSecurityUiService'))
+        }
+
+        // can't explicitly add a dependency for the mailService bean (mailService = ref('mailService'))
+        // since the mail plugin might not be installed
+        beans.bean('uiMailStrategy', MailPluginMailStrategy)
+                .autowireByName()
+
+        beans.bean('springSecurityUiInterceptor', SpringSecurityUiInterceptor)
+                .property('uiPropertiesStrategy', ref('uiPropertiesStrategy'))
+
+        if (printStatusMessages) {
+            println '... finished configuring Spring Security UI\n'
+        }
+
+        beans
     }
 
     void doWithApplicationContext() {
