@@ -19,6 +19,8 @@
 
 package org.grails.datastore.gorm.events
 
+import java.util.function.Predicate
+
 import groovy.transform.CompileStatic
 
 import org.springframework.context.ApplicationContext
@@ -26,6 +28,7 @@ import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.AbstractApplicationContext
 
 /**
  * Bridge to Spring ApplicationContext event publishing
@@ -34,7 +37,8 @@ import org.springframework.context.ConfigurableApplicationContext
  * @since 6.0
  */
 @CompileStatic
-class ConfigurableApplicationContextEventPublisher implements ConfigurableApplicationEventPublisher, ApplicationContextAware {
+class ConfigurableApplicationContextEventPublisher implements ConfigurableApplicationEventPublisher, ApplicationContextAware,
+        ListenerAwareEventPublisher {
 
     /**
      * Volatile because it is no longer final. A publisher built without a context is completed by a
@@ -80,6 +84,39 @@ class ConfigurableApplicationContextEventPublisher implements ConfigurableApplic
     @Override
     void publishEvent(Object event) {
         context().publishEvent(event)
+    }
+
+    /**
+     * The listeners are only known when the active context delivers its events through a
+     * {@link GormApplicationEventMulticaster} and has no parent context, which would receive them too.
+     *
+     * @since 10.0
+     */
+    @Override
+    Object getListenerState() {
+        multicaster()?.listenerState
+    }
+
+    /**
+     * @since 10.0
+     */
+    @Override
+    boolean hasListener(ApplicationEvent event, Predicate<? super ApplicationListener<?>> predicate) {
+        GormApplicationEventMulticaster multicaster = multicaster()
+        // without the multicaster nothing is known, so a listener has to be assumed
+        multicaster == null || multicaster.hasListener(event, predicate)
+    }
+
+    private GormApplicationEventMulticaster multicaster() {
+        ConfigurableApplicationContext current = this.applicationContext
+        // A subclass, like a context that is not yet or no longer active, may do anything with an event
+        if (getClass() != ConfigurableApplicationContextEventPublisher ||
+                !(current instanceof AbstractApplicationContext) || !current.isActive() || current.parent != null) {
+            return null
+        }
+        Object multicaster = ((AbstractApplicationContext) current).beanFactory.getSingleton(
+                AbstractApplicationContext.APPLICATION_EVENT_MULTICASTER_BEAN_NAME)
+        multicaster instanceof GormApplicationEventMulticaster ? (GormApplicationEventMulticaster) multicaster : null
     }
 
     /**

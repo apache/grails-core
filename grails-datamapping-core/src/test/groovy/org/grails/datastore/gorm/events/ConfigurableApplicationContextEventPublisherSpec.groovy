@@ -18,6 +18,7 @@
  */
 package org.grails.datastore.gorm.events
 
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
@@ -154,5 +155,87 @@ class ConfigurableApplicationContextEventPublisherSpec extends Specification {
 
         then:
             1 * wrapped.publishEvent(payload)
+    }
+
+    void 'the listeners are known when the context delivers events through the GORM multicaster'() {
+        given:
+            context.registerBean('applicationEventMulticaster', GormApplicationEventMulticaster)
+            context.refresh()
+            def publisher = new ConfigurableApplicationContextEventPublisher(context)
+            def event = new PayloadApplicationEvent<>(this, 'payload')
+            ApplicationListener listener = { received -> } as ApplicationListener
+
+        expect:
+            publisher.listenerState != null
+            !publisher.hasListener(event, { it.is(listener) })
+
+        when:
+            def before = publisher.listenerState
+            publisher.addApplicationListener(listener)
+
+        then:
+            !publisher.listenerState.is(before)
+            publisher.hasListener(event, { it.is(listener) })
+    }
+
+    void 'the listeners are unknown when the multicaster is defined after the context started'() {
+        given:
+            context.refresh()
+            context.registerBeanDefinition('applicationEventMulticaster',
+                    new RootBeanDefinition(GormApplicationEventMulticaster))
+            context.getBean('applicationEventMulticaster')
+
+        expect:
+            new ConfigurableApplicationContextEventPublisher(context).listenerState == null
+    }
+
+    void 'the listeners are unknown with another multicaster'() {
+        given:
+            context.refresh()
+            def publisher = new ConfigurableApplicationContextEventPublisher(context)
+
+        expect:
+            publisher.listenerState == null
+            publisher.hasListener(new PayloadApplicationEvent<>(this, 'payload'), { false })
+    }
+
+    void 'the listeners are unknown before the context is refreshed and after it is closed'() {
+        given:
+            context.registerBean('applicationEventMulticaster', GormApplicationEventMulticaster)
+            def publisher = new ConfigurableApplicationContextEventPublisher(context)
+
+        expect:
+            publisher.listenerState == null
+
+        when:
+            context.refresh()
+            context.close()
+
+        then:
+            publisher.listenerState == null
+    }
+
+    void 'the listeners are unknown in a context whose parent receives its events too'() {
+        given:
+            def parent = new GenericApplicationContext()
+            parent.refresh()
+            context.parent = parent
+            context.registerBean('applicationEventMulticaster', GormApplicationEventMulticaster)
+            context.refresh()
+
+        expect:
+            new ConfigurableApplicationContextEventPublisher(context).listenerState == null
+
+        cleanup:
+            parent.close()
+    }
+
+    void 'the listeners of a subclass are unknown, as it may do more with an event'() {
+        given:
+            context.registerBean('applicationEventMulticaster', GormApplicationEventMulticaster)
+            context.refresh()
+
+        expect:
+            new ConfigurableApplicationContextEventPublisher(context) {}.listenerState == null
     }
 }

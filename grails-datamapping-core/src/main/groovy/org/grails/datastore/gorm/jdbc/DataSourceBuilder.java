@@ -38,12 +38,13 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 /**
  * NOTE: Forked from Spring Boot logic to avoid hard dependency on Boot.
  * Convenience class for building a {@link DataSource} with common implementations and
- * properties. If Tomcat, HikariCP or Commons DBCP are on the classpath one of them will
- * be selected (in that order with Tomcat first). In the interest of a uniform interface,
- * and so that there can be a fallback to an embedded database if one can be detected on
- * the classpath, only a small set of common configuration properties are supported. To
- * inject additional properties into the result you can downcast it, or use
- * {@code @ConfigurationProperties}.
+ * properties. If HikariCP, Tomcat JDBC Pool or Commons DBCP are on the classpath one of them
+ * will be selected (in that order with HikariCP first, as Spring Boot does). Without any of
+ * them, Spring's {@code DriverManagerDataSource} is used, which does not pool connections.
+ * In the interest of a uniform interface, and so that there can be a fallback to an embedded
+ * database if one can be detected on the classpath, only a small set of common configuration
+ * properties are supported. To inject additional properties into the result you can downcast
+ * it, or use {@code @ConfigurationProperties}.
  *
  * @author Dave Syer
  * @author Graeme Rocher
@@ -52,8 +53,8 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 public class DataSourceBuilder {
 
     private static final String[] DATA_SOURCE_TYPE_NAMES = new String[]{
-        "org.apache.tomcat.jdbc.pool.DataSource",
         "com.zaxxer.hikari.HikariDataSource",
+        "org.apache.tomcat.jdbc.pool.DataSource",
         "org.apache.commons.dbcp.BasicDataSource",
         "org.apache.commons.dbcp2.BasicDataSource",
         "org.springframework.jdbc.datasource.DriverManagerDataSource"
@@ -111,12 +112,26 @@ public class DataSourceBuilder {
             coerceDbProperties("dataSourceProperties");
         }
         MutablePropertyValues properties = new MutablePropertyValues(this.properties);
-        new RelaxedDataBinder(result).withAlias("url", "jdbcUrl")
+        RelaxedDataBinder dataBinder = new RelaxedDataBinder(result).withAlias("url", "jdbcUrl")
                 .withAlias("username", "user")
                 // The HikariConfig's property name is dataSourceProperties, not dbProperties so support both or either way being defined in config
                 .withAlias("dbProperties", "dataSourceProperties")
-                .withAlias("dataSourceProperties", "dbProperties")
-                .bind(properties);
+                .withAlias("dataSourceProperties", "dbProperties");
+        if (!hasProperty("readOnly")) {
+            // readOnly is passed as defaultReadOnly, which is what HikariCP calls readOnly. The binder keeps only one
+            // value for a property, so the alias must not compete with a readOnly pool property.
+            dataBinder.withAlias("defaultReadOnly", "readOnly");
+        }
+        dataBinder.bind(properties);
+    }
+
+    private boolean hasProperty(String name) {
+        for (String candidate : new RelaxedNames(name)) {
+            if (this.properties.containsKey(candidate)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public DataSourceBuilder properties(Map<String, String> properties) {

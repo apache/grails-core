@@ -144,3 +144,59 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. HikariCP Is the Default Connection Pool
+
+An application that does not set `dataSource.type` now gets https://github.com/brettwooldridge/HikariCP[HikariCP] whenever it is on the classpath, as Spring Boot does.
+In Grails 9, Tomcat JDBC Pool was selected ahead of HikariCP when both were on the classpath.
+This only changes an application that has both. HikariCP is often there without being declared, since `spring-boot-starter-jdbc` brings it.
+An application with only Tomcat JDBC Pool keeps it.
+
+Pool settings are not translated from one pool to the other, and the selected pool ignores, without a warning, a setting it does not have.
+To keep Tomcat JDBC Pool and its settings, select it for every data source:
+
+[source,yaml]
+.application.yml
+----
+dataSource:
+    type: org.apache.tomcat.jdbc.pool.DataSource
+----
+
+To move to HikariCP instead, remove `org.apache.tomcat:tomcat-jdbc` and review the pool settings under `dataSource.properties`:
+
+* A HikariCP pool holds at most 10 connections by default, where a Tomcat JDBC Pool holds up to 100. Set `maximumPoolSize` to the number the application needs.
+* `maxActive`, `minIdle`, `maxWait` and `maxAge` correspond to `maximumPoolSize`, `minimumIdle`, `connectionTimeout` and `maxLifetime`.
+* `initialSize`, `maxIdle`, `testOnBorrow`, `jdbcInterceptors` and the eviction and abandoned connection settings have no direct equivalent. HikariCP validates connections with JDBC's `Connection.isValid()`, so `validationQuery` is not needed with a JDBC 4 driver.
+* `dataSource.jmxExport` only applies to Tomcat JDBC Pool. Use `properties.registerMbeans = true` with HikariCP.
+* Code that casts the data source to a Tomcat JDBC Pool class fails with a `ClassCastException`.
+
+One change also affects an application that already used HikariCP: for a data source with pool settings under `dataSource.properties`, `dataSource.readOnly` now sets HikariCP's `readOnly`, as it already made the connections of a Tomcat JDBC Pool read-only.
+In Grails 9, HikariCP ignored it, so a data source configured with `readOnly: true` still handed out connections that were not read-only, and writes through it that succeeded before may now be rejected by the driver or the database.
+Remove `readOnly` from a data source the application writes to.
+An explicit `dataSource.properties.readOnly` still sets HikariCP's `readOnly` and takes precedence over `dataSource.readOnly`, so an application that needs `dataSource.readOnly` without read-only connections sets both:
+
+[source,yaml]
+.application.yml
+----
+dataSource:
+    readOnly: true
+    properties:
+        readOnly: false
+----
+
+The same applies to each additional data source, with `dataSources.<name>.readOnly` and `dataSources.<name>.properties.readOnly`.
+
+==== 6. Load Events Are Published Only When Something Receives Them
+
+With Hibernate 7, GORM publishes `PreLoadEvent` and `PostLoadEvent` for an entity only when its domain class has the matching load callback (`beforeLoad`, `onLoad` or `afterLoad`) or a listener in the application would receive the event.
+Listeners added at any time, including `@EventListener` methods, `ApplicationListener` beans and listeners added to the application context while it runs, receive the events of the entities loaded after they were added.
+Nothing has to change in an application for that.
+
+To decide this, Grails defines the `applicationEventMulticaster` bean, which delivers events as Spring's `SimpleApplicationEventMulticaster` does.
+An application that defines its own `applicationEventMulticaster` bean keeps it, and every load event is then published.
+
+Two things behave differently:
+
+* Spring remembers which listeners receive a type of event until a listener is added or removed. A `SmartApplicationListener` whose `supportsEventType` or `supportsSourceType` answer changes while the application runs may therefore not see the change for load events. Decide in `onApplicationEvent` instead.
+  A standalone `HibernateDatastore` using its default publisher checks listener eligibility on each load, so the listener can change its answer without registering again.
+* An application context class that overrides `publishEvent` to observe every event no longer sees the load events that no listener receives.

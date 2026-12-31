@@ -21,16 +21,27 @@ package grails.orm.bootstrap
 import javax.sql.DataSource
 
 import grails.gorm.annotation.Entity
+import grails.spring.BeanBuilder
+import org.grails.datastore.gorm.events.GormApplicationEventMulticaster
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.engine.event.PostLoadEvent
+import org.grails.datastore.mapping.engine.event.PreLoadEvent
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ApplicationEvent
+import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.event.SimpleApplicationEventMulticaster
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.ResolvableType
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.web.context.request.WebRequest
@@ -45,6 +56,153 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
 
     @AutoCleanup
     ConfigurableApplicationContext applicationContext
+
+    void "the application context gets the multicaster that lets GORM skip load events nothing receives"() {
+        when:
+        applicationContext = (ConfigurableApplicationContext) new HibernateDatastoreSpringInitializer(
+                ['dataSource.url': 'jdbc:h2:mem:multicaster;LOCK_TIMEOUT=10000'], Person).configure()
+
+        then:
+        applicationContext.getBean('applicationEventMulticaster') instanceof GormApplicationEventMulticaster
+    }
+
+    void "an application event multicaster the application defines is kept"() {
+        given:
+        def context = new GenericApplicationContext()
+        context.registerBeanDefinition('applicationEventMulticaster', new RootBeanDefinition(SimpleApplicationEventMulticaster))
+
+        when:
+        new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:ownMulticaster;LOCK_TIMEOUT=10000'], Person)
+                .configureForBeanDefinitionRegistry(context)
+        context.refresh()
+        applicationContext = context
+
+        then:
+        context.getBean('applicationEventMulticaster').getClass() == SimpleApplicationEventMulticaster
+    }
+
+    void "the multicaster a configuration class defines as #configuration.simpleName is kept when bean definitions cannot be overridden"() {
+        given: "a context that reads its configuration classes only after GORM registered its bean definitions"
+        def context = new AnnotationConfigApplicationContext()
+        applicationContext = context
+        context.allowBeanDefinitionOverriding = false
+        context.register(configuration)
+
+        when:
+        new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:configurationMulticaster;LOCK_TIMEOUT=10000'], Person)
+                .configureForBeanDefinitionRegistry(context)
+        context.refresh()
+
+        then:
+        context.getBean('applicationEventMulticaster').getClass() == CustomMulticaster
+        context.getBeansOfType(GormApplicationEventMulticaster).isEmpty()
+        context.getBean('hibernateDatastore', HibernateDatastore)
+
+        and: "it is the one the context publishes its events through"
+        context.getBean('applicationEventMulticaster', CustomMulticaster).multicast
+
+        where:
+        configuration << [NamedMulticaster, AliasedMulticaster]
+    }
+
+    void "a multicaster defined in the same Spring DSL #position the GORM beans is kept"() {
+        given: "bean definitions that are collected before any of them is registered, as those of the plugins are"
+        def context = new GenericApplicationContext()
+        applicationContext = context
+        def gormBeans = new HibernateDatastoreSpringInitializer(
+                ['dataSource.url': 'jdbc:h2:mem:pluginMulticaster;LOCK_TIMEOUT=10000'], Person).getBeanDefinitions(context)
+        def pluginBeans = { applicationEventMulticaster(CustomMulticaster) }
+        def beanBuilder = new BeanBuilder()
+
+        when:
+        (position == 'before' ? [pluginBeans, gormBeans] : [gormBeans, pluginBeans]).each { beanBuilder.beans(it) }
+        beanBuilder.registerBeans(context)
+        context.refresh()
+
+        then:
+        context.getBean('applicationEventMulticaster').getClass() == CustomMulticaster
+        context.getBeansOfType(GormApplicationEventMulticaster).isEmpty()
+
+        where:
+        position << ['before', 'after']
+    }
+
+    void "the bean definitions can be created without a registry"() {
+        given:
+        def context = new GenericApplicationContext()
+        applicationContext = context
+        def beanBuilder = new BeanBuilder()
+
+        when:
+        beanBuilder.beans(new HibernateDatastoreSpringInitializer(
+                ['dataSource.url': 'jdbc:h2:mem:noRegistry;LOCK_TIMEOUT=10000'], Person).getBeanDefinitions(null))
+        beanBuilder.registerBeans(context)
+        context.refresh()
+
+        then:
+        context.getBean('applicationEventMulticaster').getClass() == GormApplicationEventMulticaster
+    }
+
+    void "load events are published only while something in the application context receives them"() {
+        given:
+        def published = []
+        def context = new GenericApplicationContext() {
+            @Override
+            void publishEvent(ApplicationEvent event) {
+                published << event.getClass()
+                super.publishEvent(event)
+            }
+        }
+        applicationContext = context
+        new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:gatedLoadEvents;LOCK_TIMEOUT=10000',
+                                                 'hibernate.hbm2ddl.auto': 'create-drop'], Person)
+                .configureForBeanDefinitionRegistry(context)
+        context.refresh()
+        Long id = Person.withTransaction { new Person(name: 'Fred').save(flush: true, failOnError: true).id }
+        def loadEvents = {
+            published.clear()
+            assert Person.withNewSession { Person.get(id) }.name == 'Fred'
+            published.findAll { it in [PreLoadEvent, PostLoadEvent] }
+        }
+        def received = []
+        def listener = new ApplicationListener<PostLoadEvent>() {
+            @Override
+            void onApplicationEvent(PostLoadEvent event) {
+                received << event.entityObject.name
+            }
+        }
+
+        expect:
+        loadEvents() == []
+
+        when:
+        context.addApplicationListener(listener)
+
+        then:
+        loadEvents() == [PostLoadEvent]
+        received == ['Fred']
+
+        when:
+        context.removeApplicationListener(listener)
+
+        then:
+        loadEvents() == []
+        received == ['Fred']
+    }
+
+    void "the multicaster of a context that is already running is not replaced"() {
+        given:
+        def context = new GenericApplicationContext()
+        context.refresh()
+
+        when:
+        new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:runningMulticaster;LOCK_TIMEOUT=10000'], Person)
+                .configureForBeanDefinitionRegistry(context)
+        applicationContext = context
+
+        then:
+        !context.containsBeanDefinition('applicationEventMulticaster')
+    }
 
     void "Test configure multiple data sources"() {
         given:"An initializer instance"
@@ -273,6 +431,35 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
 
         then: 'the dataSource bean is the given data source'
         applicationContext.getBean('dataSource', DataSource).is(dataSource)
+    }
+
+    static class CustomMulticaster extends SimpleApplicationEventMulticaster {
+
+        boolean multicast
+
+        @Override
+        void multicastEvent(ApplicationEvent event, ResolvableType eventType) {
+            multicast = true
+            super.multicastEvent(event, eventType)
+        }
+    }
+
+    @Configuration
+    static class NamedMulticaster {
+
+        @Bean(name = 'applicationEventMulticaster')
+        CustomMulticaster customMulticaster() {
+            new CustomMulticaster()
+        }
+    }
+
+    @Configuration
+    static class AliasedMulticaster {
+
+        @Bean(name = ['customMulticaster', 'applicationEventMulticaster'])
+        CustomMulticaster customMulticaster() {
+            new CustomMulticaster()
+        }
     }
 }
 @Entity

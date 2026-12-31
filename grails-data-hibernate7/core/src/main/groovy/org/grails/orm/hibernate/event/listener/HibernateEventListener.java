@@ -46,6 +46,7 @@ import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.gorm.timestamp.TimestampProvider;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEventListener;
+import org.grails.datastore.mapping.engine.event.EventType;
 import org.grails.datastore.mapping.engine.event.ValidationEvent;
 import org.grails.orm.hibernate.HibernateDatastore;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentEntity;
@@ -160,6 +161,33 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
                 eventListener.onMerge(event);
             }
         }
+    }
+
+    /**
+     * Whether a load event would make this listener do anything. It only invokes the load callbacks of the domain class,
+     * for events of its own datastore. A subclass may do more, so it is always interested.
+     *
+     * @param event a load event of the source that would publish it
+     * @param entity the entity being loaded
+     * @param factory the session factory loading it
+     * @return whether the event has to be published for this listener
+     * @since 10.0
+     */
+    public boolean isInterestedInLoadEvent(
+            AbstractPersistenceEvent event, Object entity, SessionFactoryImplementor factory) {
+        if (getClass() != HibernateEventListener.class) {
+            return true;
+        }
+        if (!isValidSource(event)) {
+            return false;
+        }
+        ClosureEventListener eventListener = findEventListener(entity, factory);
+        if (eventListener == null) {
+            return false;
+        }
+        return event.getEventType() == EventType.PreLoad ?
+                eventListener.hasPreLoadCallback() :
+                eventListener.hasPostLoadCallback();
     }
 
     public void onPreLoad(PreLoadEvent event) {

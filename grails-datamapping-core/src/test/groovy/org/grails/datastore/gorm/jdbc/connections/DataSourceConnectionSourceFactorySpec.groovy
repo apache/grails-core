@@ -73,6 +73,43 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         connectionSource?.close()
     }
 
+    void "readOnly of the #name data source sets readOnly of HikariCP unless its pool properties do, with #settings"() {
+        given:
+        String prefix = name == ConnectionSource.DEFAULT ? 'dataSource' : "dataSources.${name}"
+        def config = [
+                'dataSource.url': 'jdbc:h2:mem:factoryReadOnlyTest',
+                (prefix + '.url'): 'jdbc:h2:mem:factoryReadOnlyTest',
+                (prefix + '.lazy'): false,
+                (prefix + '.transactionAware'): false
+        ] + settings.collectEntries { key, value -> [("${prefix}.${key}".toString()): value] }
+
+        when:
+        def connectionSource = new DataSourceConnectionSourceFactory()
+                .create(name, DatastoreUtils.createPropertyResolver(config))
+
+        then:
+        connectionSource.source instanceof HikariDataSource
+        ((HikariDataSource) connectionSource.source).readOnly == expected
+
+        cleanup:
+        connectionSource?.close()
+
+        where:
+        [name, row] << [
+                [ConnectionSource.DEFAULT, 'reports'],
+                [
+                        [[:], false],
+                        [['properties.maximumPoolSize': 5], false],
+                        [[readOnly: true, 'properties.maximumPoolSize': 5], true],
+                        [[readOnly: false, 'properties.readOnly': true], true],
+                        [[readOnly: true, 'properties.readOnly': false], false],
+                        [['properties.readOnly': true], true]
+                ]
+        ].combinations()
+        settings = row[0]
+        expected = row[1]
+    }
+
     void "create binds flattened named data source pool properties from the Spring Environment"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

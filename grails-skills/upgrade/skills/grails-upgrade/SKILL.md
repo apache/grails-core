@@ -104,6 +104,26 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## HikariCP Is the Default Connection Pool
+
+Without `dataSource.type`, Grails 10 selects HikariCP ahead of Tomcat JDBC Pool, where Grails 9 selected Tomcat JDBC Pool first.
+
+- An application is affected when both are on the runtime classpath. HikariCP often arrives transitively, such as through `spring-boot-starter-jdbc`, so check with `./gradlew dependencies --configuration runtimeClasspath` rather than by reading `build.gradle`.
+- Tomcat pool settings under `dataSource.properties` (and under each `dataSources.<name>.properties`), such as `maxActive`, `minIdle`, `maxWait`, `validationQuery` or `jdbcInterceptors`, are ignored by HikariCP without a warning.
+- To keep Tomcat JDBC Pool, set `dataSource.type` (and the `type` of each additional data source) to `org.apache.tomcat.jdbc.pool.DataSource`.
+- To move to HikariCP, remove `org.apache.tomcat:tomcat-jdbc` and set `maximumPoolSize`, whose default is 10 where Tomcat's `maxActive` is 100. Use `minimumIdle`, `connectionTimeout`, `maxLifetime` and `registerMbeans` (instead of `dataSource.jmxExport`).
+- Search for `org.apache.tomcat.jdbc` in code and tests: a cast to the Tomcat data source fails on HikariCP.
+- Applications that already used HikariCP are affected too: for a data source with pool settings under `properties`, `dataSource.readOnly` (and `dataSources.<name>.readOnly`) now sets HikariCP's `readOnly`, as it already did for Tomcat JDBC Pool, where Grails 9 left HikariCP's connections writable. Search for `readOnly: true` on data sources the application writes to, and remove it there.
+- An explicit `dataSource.properties.readOnly` still takes precedence. To keep `dataSource.readOnly: true` without read-only connections, set `dataSource.properties.readOnly: false`.
+
+## Hibernate 7 Load Events Are Published Only When Something Receives Them
+
+`PreLoadEvent` and `PostLoadEvent` are published only when the domain class has a load callback or a listener would receive them. Grails defines the `applicationEventMulticaster` bean to know that.
+
+- Ordinary listeners, including `@EventListener` methods and listeners added at runtime, need no change.
+- An application that defines its own `applicationEventMulticaster` bean keeps it, and every load event is published.
+- Check any `SmartApplicationListener` whose `supportsEventType` or `supportsSourceType` answer changes at runtime, and any application context class that overrides `publishEvent` to record every event.
+
 ## Grails Formats Resolved with Spring MVC Content Negotiation
 
 `grails.mime.negotiation.spring` is `true` by default from Grails 10. `request.format`, `response.format`, `withFormat` and the format `respond` writes in are resolved with Spring MVC's content negotiation manager, so the `spring.mvc.contentnegotiation.*` settings apply to them, and the `format` parameter, URL extensions and the `grails.mime` settings of the `Accept` header decide what Spring MVC writes for an action too, such as a `ResponseEntity`. A Spring MVC endpoint, and Spring Security's filters before a URL mapping has matched a request, negotiate as before.
@@ -146,6 +166,7 @@ Grails 10 includes the Spring Security Core X.509 entry-point change carried by 
 - [ ] The application was on the last Grails 9 release, with its tests passing, before the upgrade.
 - [ ] Every announced setting the application depends on is set explicitly.
 - [ ] `grails-xml` is declared if the application serves or reads XML.
+- [ ] Each data source uses the connection pool the application expects, with settings that pool has.
 - [ ] Requests answered `406` or in another format than on Grails 9 have been checked against Spring MVC content negotiation, or `grails.mime.negotiation.spring: false` keeps the Grails rules.
 - [ ] The test suite passes on the target Grails 10 version.
 - [ ] The upgrade guide of the target version has been read section by section.

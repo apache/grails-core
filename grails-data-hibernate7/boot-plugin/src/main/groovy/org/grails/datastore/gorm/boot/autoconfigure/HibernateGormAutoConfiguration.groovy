@@ -40,9 +40,11 @@ import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.support.AbstractApplicationContext
 import org.springframework.transaction.PlatformTransactionManager
 
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.GormApplicationEventMulticaster
 import org.grails.datastore.mapping.services.Service
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.cfg.HibernateMappingContextConfiguration
@@ -68,6 +70,16 @@ class HibernateGormAutoConfiguration implements ApplicationContextAware,BeanFact
     DataSource dataSource
 
     ConfigurableApplicationContext applicationContext
+
+    /**
+     * Lets GORM skip the load events that nothing receives. Static, so that the context can create it before the
+     * configuration itself.
+     */
+    @Bean(name = AbstractApplicationContext.APPLICATION_EVENT_MULTICASTER_BEAN_NAME)
+    @ConditionalOnMissingBean(name = AbstractApplicationContext.APPLICATION_EVENT_MULTICASTER_BEAN_NAME)
+    static GormApplicationEventMulticaster gormApplicationEventMulticaster() {
+        new GormApplicationEventMulticaster()
+    }
 
     @Bean
     HibernateDatastore hibernateDatastore() {
