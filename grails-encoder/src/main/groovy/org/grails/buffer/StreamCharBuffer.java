@@ -281,6 +281,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     private List<ConnectToWriter> connectToWriters;
     private ConnectedWritersWriter connectedWritersWriter;
     private Boolean notConnectedToEncodeAwareWriters = null;
+    private boolean deferConnectedWrite = false;
 
     boolean preferSubChunkWhenWritingToOtherBuffer = false;
 
@@ -630,11 +631,27 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      * @throws IOException if writing to the target fails
      */
     void appendTo(Writer target) throws IOException {
-        if (target instanceof StreamCharBufferWriter bufferWriter) {
+        if (target instanceof StreamCharBufferWriter bufferWriter && !bufferWriter.getBuffer().isConnectedMode()) {
             bufferWriter.write(this, null);
             return;
         }
-        StreamCharBuffer source = detachedFrom(findTargetBuffer(target));
+        StreamCharBuffer targetBuffer = findTargetBuffer(target);
+        StreamCharBuffer source = detachedFrom(targetBuffer);
+        if (targetBuffer != null && targetBuffer.isConnectedMode()) {
+            boolean previous = targetBuffer.deferConnectedWrite;
+            targetBuffer.deferConnectedWrite = true;
+            try {
+                appendWithoutFlush(source, target);
+            }
+            finally {
+                targetBuffer.deferConnectedWrite = previous;
+            }
+            return;
+        }
+        appendWithoutFlush(source, target);
+    }
+
+    private static void appendWithoutFlush(StreamCharBuffer source, Writer target) throws IOException {
         if (!writeToEncodedAppender(source, target, null, false)) {
             source.writeToImpl(target, false, false);
         }
@@ -1217,7 +1234,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
 
         private final boolean shouldWriteDirectly(final int len) {
-            if (!isConnectedMode()) {
+            if (!isConnectedMode() || deferConnectedWrite) {
                 return false;
             }
 

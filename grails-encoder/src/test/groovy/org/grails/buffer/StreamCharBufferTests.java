@@ -689,6 +689,45 @@ public class StreamCharBufferTests {
     }
 
     @Test
+    public void appendableDoesNotFlushConnectedDestination() throws IOException {
+        for (boolean encodedDestination : new boolean[] {false, true}) {
+            StringWriter target = new StringWriter();
+            BufferedWriter buffered = new BufferedWriter(target);
+            Writer encodingWriter = new EncodedAppenderWriter(new WriterEncodedAppender(buffered), new HTMLEncoder(), null);
+            StreamCharBuffer destination = new StreamCharBuffer(4096);
+            destination.connectTo(encodingWriter);
+            GrailsPrintWriter writer = new GrailsPrintWriter(
+                    encodedDestination ? destination.getWriterForEncoder(null, null) : destination.getWriter());
+            writer.write("P");
+
+            String largeString = "A".repeat(1024) + "&";
+            StreamCharBuffer stringPart = subChunkBuffer(largeString);
+            ((Appendable) writer).append(stringPart);
+            assertEquals("", target.toString());
+
+            // Multi-chunk char[] buffer that crosses the 256-char and 1024-char thresholds
+            StreamCharBuffer multiChunkPart = new StreamCharBuffer();
+            multiChunkPart.setPreferSubChunkWhenWritingToOtherBuffer(true);
+            StringBuilder multiChunkExpected = new StringBuilder();
+            for (int i = 0; i < 2049; i++) {
+                multiChunkPart.getWriter().write('B');
+                multiChunkExpected.append('B');
+            }
+            ((Appendable) writer).append(multiChunkPart);
+            assertEquals("", target.toString());
+
+            // Preserves already-encoded chunks without double-encoding on flush
+            StreamCharBuffer encodedPart = subChunkBuffer("");
+            encodedPart.getWriterForEncoder(new HTMLEncoder(), null).write("<");
+            ((Appendable) writer).append(encodedPart);
+            assertEquals("", target.toString());
+
+            writer.flush();
+            assertEquals("P" + "A".repeat(1024) + "&amp;" + multiChunkExpected + "&lt;", target.toString());
+        }
+    }
+
+    @Test
     public void appendableEncodesAgainWhenTheDestinationIgnoresEncodingStates() throws IOException {
         HTMLEncoder html = new HTMLEncoder();
         for (boolean allowSubBuffers : new boolean[] {true, false}) {

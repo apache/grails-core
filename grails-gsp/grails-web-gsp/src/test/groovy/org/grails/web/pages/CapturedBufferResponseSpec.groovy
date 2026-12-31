@@ -59,6 +59,40 @@ class CapturedBufferResponseSpec extends Specification {
         response.contentAsString == 'A&amp;B'
     }
 
+    void 'appending a large captured buffer to a connected destination buffer does not commit the response'() {
+        given:
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        StreamCharBuffer destination = new StreamCharBuffer(4096)
+        destination.connectTo(
+                new EncodedAppenderWriter(new WriterEncodedAppender(response.writer), new HTMLEncoder(), null))
+        GrailsPrintWriter writer = new GrailsPrintWriter(destination.writer)
+        writer.write('P')
+
+        String body = 'A' * 1024 + '&'
+        StreamCharBuffer part = new StreamCharBuffer()
+        part.writer.write(body)
+        part.preferSubChunkWhenWritingToOtherBuffer = true
+
+        when:
+        appendTo(writer, part)
+
+        then:
+        !response.committed
+
+        when: 'the response buffer can still be reset before flushing'
+        response.resetBuffer()
+
+        then:
+        !response.committed
+
+        when:
+        writer.flush()
+
+        then:
+        response.committed
+        response.contentAsString == 'P' + ('A' * 1024) + '&amp;'
+    }
+
     /** Uses the Appendable contract like a layout engine, instead of the overload for buffers. */
     @CompileStatic
     private static void appendTo(Appendable target, CharSequence content) {
