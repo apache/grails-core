@@ -181,9 +181,9 @@ class HibernateDatastoreSpringInitializer extends AbstractDatastoreInitializer {
             for (String dataSourceName in dataSources) {
                 if (dataSourceName == defaultDataSourceBeanName) continue
 
+                // The session factory and the transaction manager of an additional data source are
+                // defined once, by the hibernateDatastoreConnectionSourcesRegistrar registered below
                 "dataSource_$dataSourceName"(hibernateDatastore: 'getDataSource', dataSourceName)
-                "sessionFactory_$dataSourceName"(hibernateDatastore: 'getSessionFactory', dataSourceName)
-                "transactionManager_$dataSourceName"(hibernateDatastore: 'getTransactionManager', dataSourceName)
             }
 
             hibernateDatastoreConnectionSourcesRegistrar(HibernateDatastoreConnectionSourcesRegistrar, dataSources)

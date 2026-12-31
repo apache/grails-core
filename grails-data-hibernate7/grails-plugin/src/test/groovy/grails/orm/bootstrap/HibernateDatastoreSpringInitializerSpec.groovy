@@ -240,6 +240,28 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
                 'jdbc:h2:mem:defaultDataSourceBeanBooks'
     }
 
+    void "additional data sources are configured in a context that does not allow bean definition overriding"() {
+        given: 'a context that rejects a second definition of a bean name'
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        applicationContext = context
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer([
+                'dataSource.url': 'jdbc:h2:mem:noOverridePeople;LOCK_TIMEOUT=10000',
+                'hibernate.hbm2ddl.auto': 'create',
+                'dataSources.books.url': 'jdbc:h2:mem:noOverrideBooks;LOCK_TIMEOUT=10000'
+        ], Person, Book, Author)
+
+        when: 'the datastore beans are registered and the context is started'
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        context.refresh()
+
+        then: 'each bean of the additional data source is defined once and resolves to that data source'
+        def hibernateDatastore = context.getBean(HibernateDatastore)
+        context.getBean('sessionFactory_books', SessionFactory).is(hibernateDatastore.getDatastoreForConnection('books').sessionFactory)
+        context.getBean('transactionManager_books', PlatformTransactionManager).is(hibernateDatastore.getDatastoreForConnection('books').transactionManager)
+        context.getBean('dataSource_books', DataSource).connection.withCloseable { it.metaData.URL } == 'jdbc:h2:mem:noOverrideBooks'
+    }
+
     void "the data source passed to configureForDataSource remains the dataSource bean"() {
         given: 'a data source and an initializer without dataSource configuration'
         def dataSource = new DriverManagerDataSource('jdbc:h2:mem:configureForDataSource;LOCK_TIMEOUT=10000')
