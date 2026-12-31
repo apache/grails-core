@@ -1,7 +1,49 @@
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
+import org.gradle.process.CommandLineArgumentProvider
+
 // Verifies where grails { compileStatic { } } is published: to the compiler of the build, and to a file in the build
 // directory of each project, where development reloading reads what applies to a changed class.
 plugins {
     id 'org.apache.grails.gradle.grails-app'
+}
+
+class FixtureStaticArgProvider implements CommandLineArgumentProvider {
+
+    @Input
+    final String arg
+
+    @Internal
+    final File markerFile
+
+    FixtureStaticArgProvider(String arg, File markerFile = null) {
+        this.arg = arg
+        this.markerFile = markerFile
+    }
+
+    @Override
+    Iterable<String> asArguments() {
+        if (markerFile != null) {
+            markerFile.parentFile.mkdirs()
+            markerFile.text = arg
+        }
+        [arg]
+    }
+}
+
+class FixtureFileBackedArgProvider implements CommandLineArgumentProvider {
+
+    @Internal
+    final File flagFile
+
+    FixtureFileBackedArgProvider(File flagFile) {
+        this.flagFile = flagFile
+    }
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dgrails.compile.artefacts.interceptors.static=${flagFile.text.trim()}".toString()]
+    }
 }
 
 dependencies {
@@ -16,6 +58,28 @@ tasks.named('compileGroovy', GroovyCompile).configure { GroovyCompile c ->
     }
     if (providers.gradleProperty('fixtureJvmServices').present) {
         c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.services.static=${providers.gradleProperty('fixtureJvmServices').get()}".toString()
+    }
+    if (providers.gradleProperty('fixtureJvmInterceptors').present) {
+        c.groovyOptions.forkOptions.jvmArgs << "-Dgrails.compile.artefacts.interceptors.static=${providers.gradleProperty('fixtureJvmInterceptors').get()}".toString()
+    }
+    if (providers.gradleProperty('fixtureEarlierProviderInterceptors').present) {
+        c.groovyOptions.forkOptions.jvmArgumentProviders.add(0, new FixtureStaticArgProvider(
+                "-Dgrails.compile.artefacts.interceptors.static=${providers.gradleProperty('fixtureEarlierProviderInterceptors').get()}".toString()))
+    }
+    if (providers.gradleProperty('fixtureProviderInterceptors').present) {
+        File marker = providers.gradleProperty('fixtureProviderMarker').present ?
+                layout.buildDirectory.file(providers.gradleProperty('fixtureProviderMarker').get()).get().asFile : null
+        c.groovyOptions.forkOptions.jvmArgumentProviders.add(new FixtureStaticArgProvider(
+                "-Dgrails.compile.artefacts.interceptors.static=${providers.gradleProperty('fixtureProviderInterceptors').get()}".toString(),
+                marker))
+    }
+    if (providers.gradleProperty('fixtureDynamicProviderFile').present) {
+        c.groovyOptions.forkOptions.jvmArgumentProviders.add(new FixtureFileBackedArgProvider(
+                layout.projectDirectory.file(providers.gradleProperty('fixtureDynamicProviderFile').get()).asFile))
+    }
+    if (providers.gradleProperty('fixtureProviderServices').present) {
+        c.groovyOptions.forkOptions.jvmArgumentProviders.add(new FixtureStaticArgProvider(
+                "-Dgrails.compile.artefacts.services.static=${providers.gradleProperty('fixtureProviderServices').get()}".toString()))
     }
 }
 

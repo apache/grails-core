@@ -72,6 +72,7 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.language.jvm.tasks.ProcessResources
+import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.process.JavaForkOptions
 import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
 import org.grails.gradle.plugin.bom.BomPropertyOverridesExtension
@@ -133,13 +134,6 @@ class GrailsGradlePlugin implements Plugin<Project> {
 
     /** The switch that turns query-tail capture on, which a Gradle property given without a value sets. */
     private static final String QUERY_TAIL_ENABLED = QUERY_TAIL_PROPERTY_PREFIX + 'enabled'
-
-    private static final List<String> COMPILE_STATIC_ARTEFACT_PROPERTIES = [
-            BuildSettings.COMPILE_STATIC_CONTROLLERS,
-            BuildSettings.COMPILE_STATIC_SERVICES,
-            BuildSettings.COMPILE_STATIC_TAGLIBS,
-            BuildSettings.COMPILE_STATIC_INTERCEPTORS
-    ].asImmutable()
 
     /**
      * A {@code configurationScript} configured on a GroovyCompile task, keyed by compile task name
@@ -412,47 +406,34 @@ class GrailsGradlePlugin implements Plugin<Project> {
         TaskProvider<GrailsCompileStaticOptionsTask> optionsTask = project.tasks.register('generateCompileStaticOptions',
                 GrailsCompileStaticOptionsTask) { GrailsCompileStaticOptionsTask t ->
             t.description = 'Records the compileStatic options of the project for development reloading'
-            t.optIns.set(project.providers.provider {
-                GroovyCompile compile = (GroovyCompile) project.tasks.findByName('compileGroovy')
-                Map<String, Boolean> optIns = [:]
-                // the options are arguments of the compiler's own JVM, so a compiler that is not forked has none
-                if (compile?.groovyOptions?.fork) {
-                    optIns.putAll(extractCompileStaticJvmArgs(compile.groovyOptions.forkOptions.jvmArgs))
-                    optIns.putAll(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic).configuredOptIns)
+            Provider<GroovyCompile> compileGroovy = project.providers.provider {
+                (GroovyCompile) project.tasks.findByName('compileGroovy')
+            }
+            t.fork.set(compileGroovy.map { GroovyCompile c -> Boolean.valueOf(c.groovyOptions.fork) }.orElse(Boolean.FALSE))
+            t.jvmArgs.set(compileGroovy.map { GroovyCompile c ->
+                if (!c.groovyOptions.fork || !c.groovyOptions.forkOptions.jvmArgs) {
+                    return Collections.<String>emptyList()
                 }
-                optIns
-            })
+                ((List<?>) c.groovyOptions.forkOptions.jvmArgs).findResults { Object arg -> arg?.toString() }
+            }.orElse(Collections.<String>emptyList()))
+            t.jvmArgumentProviders.set(compileGroovy.map { GroovyCompile c ->
+                if (!c.groovyOptions.fork) {
+                    return Collections.<CommandLineArgumentProvider>emptyList()
+                }
+                new ArrayList<CommandLineArgumentProvider>(c.groovyOptions.forkOptions.jvmArgumentProviders)
+            }.orElse(Collections.<CommandLineArgumentProvider>emptyList()))
             t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
             t.classesDirectory.set(project.providers.provider {
                 mainGroovyClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
             })
             t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
+            t.outputs.upToDateWhen(GrailsCompileStaticOptionsTask.OUTPUT_MATCHES_EFFECTIVE_OPTIONS)
         }
         project.tasks.withType(GroovyCompile).configureEach { GroovyCompile c ->
             if (c.name == 'compileGroovy') {
                 c.dependsOn(optionsTask)
             }
         }
-    }
-
-    private static Map<String, Boolean> extractCompileStaticJvmArgs(List<String> jvmArgs) {
-        Map<String, Boolean> optIns = new LinkedHashMap<>()
-        if (!jvmArgs) {
-            return optIns
-        }
-        for (String arg : jvmArgs) {
-            if (arg == null || !arg.startsWith('-D')) {
-                continue
-            }
-            for (String property : COMPILE_STATIC_ARTEFACT_PROPERTIES) {
-                if (arg == "-D${property}") {
-                    optIns.put(property, Boolean.FALSE)
-                } else if (arg.startsWith("-D${property}=")) {
-                    optIns.put(property, Boolean.valueOf(Boolean.parseBoolean(arg.substring(property.length() + 3))))
-                }
-            }
-        }
-        optIns
     }
 
     private TaskProvider<GrailsCompilerConfigScriptTask> groovyCompilerConfigGenerator(Project project, String compileTaskName) {

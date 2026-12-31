@@ -146,6 +146,93 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         'explicit true when fork = false'                       | ['-PfixtureFork=false', '-PfixtureServices=true']        | false      | null
         'all when fork = false'                                 | ['-PfixtureFork=false', '-PfixtureAll=true']             | false      | null
         'explicit true, no compiler JVM arg'                    | ['-PfixtureServices=true']                               | true       | 'true'
+        'later provider overrides explicit false and jvmArgs'   | ['-PfixtureJvmServices=false', '-PfixtureServices=false', '-PfixtureProviderServices=true'] | true | 'true'
+        'later provider overrides explicit true'                | ['-PfixtureJvmServices=true', '-PfixtureServices=true', '-PfixtureProviderServices=false']  | false | 'false'
+        'provider ignored when fork = false'                    | ['-PfixtureFork=false', '-PfixtureAll=true', '-PfixtureProviderServices=true']              | false | null
+    }
+
+    void 'a later CommandLineArgumentProvider overrides compileStatic all and keeps evaluation lazy'() {
+        given:
+        def runner = setupTestResourceProject('compile-static-artefacts')
+        File projectDir = runner.projectDir
+        File interceptorFile = new File(projectDir, 'grails-app/controllers/demo/ProviderOverrideInterceptor.groovy')
+        interceptorFile.parentFile.mkdirs()
+        interceptorFile.text = '''\
+            package demo
+
+            class ProviderOverrideInterceptor {
+                boolean before() {
+                    Integer number = 5
+                    number.noSuchMethodHere()
+                    true
+                }
+            }
+        '''.stripIndent()
+
+        when: 'a non-compiling task and a dry-run of compileGroovy execute'
+        executeTask('help', ['-PfixtureAll=true', '-PfixtureProviderInterceptors=false', '-PfixtureProviderMarker=provider-evaluated.txt'])
+        executeTask(':compileGroovy', ['--dry-run', '-PfixtureAll=true', '-PfixtureProviderInterceptors=false', '-PfixtureProviderMarker=provider-evaluated.txt'])
+
+        then: 'the compiler argument provider was not evaluated during configuration or task-graph setup'
+        !new File(projectDir, 'build/provider-evaluated.txt').exists()
+
+        when: 'compileGroovy runs with compileStatic.all = true and a later provider setting interceptors = false'
+        executeTask(':compileGroovy', [
+                '-PfixtureAll=true',
+                '-PfixtureJvmInterceptors=true',
+                '-PfixtureProviderInterceptors=false',
+                '-PfixtureProviderMarker=provider-evaluated.txt'
+        ])
+
+        then: 'compilation accepts the interceptor, the provider ran lazily, and recorded options match compiler order'
+        new File(projectDir, 'build/provider-evaluated.txt').file
+        Properties recordedFalse = loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
+        recordedFalse.getProperty('grails.compile.artefacts.interceptors.static') == 'false'
+        recordedFalse.getProperty('grails.compile.artefacts.services.static') == 'true'
+        recordedFalse.getProperty('grails.compile.artefacts.controllers.static') == 'true'
+        recordedFalse.getProperty('grails.compile.artefacts.taglibs.static') == 'true'
+
+        when: 'only the provider value changes to true'
+        def failed = runner.withArguments([
+                ':compileGroovy',
+                '--stacktrace',
+                '-PfixtureAll=true',
+                '-PfixtureJvmInterceptors=false',
+                '-PfixtureProviderInterceptors=true'
+        ]).forwardOutput().buildAndFail()
+
+        then: 'compilation rejects the interceptor and the recorded options file updates to true'
+        failed.output.contains('noSuchMethodHere')
+        loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
+                .getProperty('grails.compile.artefacts.interceptors.static') == 'true'
+
+        when: 'an earlier provider sets interceptors = false before the Grails DSL provider with all = true'
+        def earlierProviderFailed = runner.withArguments([
+                ':compileGroovy',
+                '--stacktrace',
+                '-PfixtureAll=true',
+                '-PfixtureEarlierProviderInterceptors=false'
+        ]).forwardOutput().buildAndFail()
+
+        then: 'the later Grails DSL provider wins in both compilation and recorded options'
+        earlierProviderFailed.output.contains('noSuchMethodHere')
+        loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
+                .getProperty('grails.compile.artefacts.interceptors.static') == 'true'
+
+        when: 'a provider whose backing value is not annotated as a Gradle @Input changes between runs reusing configuration cache'
+        File flagFile = new File(projectDir, 'provider-flag.txt')
+        flagFile.text = 'false'
+        executeTask(':generateCompileStaticOptions', ['-PfixtureAll=true', '-PfixtureDynamicProviderFile=provider-flag.txt'])
+        String firstRecorded = loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
+                .getProperty('grails.compile.artefacts.interceptors.static')
+        flagFile.text = 'true'
+        def secondResult = executeTask(':generateCompileStaticOptions', ['-PfixtureAll=true', '-PfixtureDynamicProviderFile=provider-flag.txt'])
+
+        then: 'the options task stays configuration-cache compatible and updates the recorded value on the second run'
+        firstRecorded == 'false'
+        secondResult.output.contains('Reusing configuration cache')
+        loadProperties(new File(projectDir, 'build/grails-compile-static.properties'))
+                .getProperty('grails.compile.artefacts.interceptors.static') == 'true'
     }
 
     private static Properties loadProperties(File file) {
