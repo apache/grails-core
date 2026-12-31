@@ -1058,8 +1058,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
 
     /**
      * Returns a restriction to the instances of an entity for which an inner join of an association
-     * path returns a row. The path is joined in a subquery, which is correlated with the query by the
-     * identifier of the entity.
+     * path returns a row. The path is joined in a subquery and matched by the entity identifier.
      * <p>
      * A join through a collection returns an instance once for each element of the collection. That
      * multiplies the rows that a row limit and a count work on, and a collection that is fetched from
@@ -1077,7 +1076,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         // Hibernate uses this alias as it is in the SQL of the subquery, so it is not made from the
         // association path, which can be longer than a database allows an identifier to be. It is made
         // from the alias of the root, so that an alias in the subquery cannot hide the root that it refers to
-        String subqueryAlias = rootAlias + "_sub";
+        String subqueryAlias = rootAlias == null ? "join_sub" : rootAlias + "_sub";
         DetachedCriteria subquery = DetachedCriteria.forEntityName(entityName, subqueryAlias);
         String parentAlias = subqueryAlias;
         int level = 0;
@@ -1086,8 +1085,12 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             subquery.createAlias(parentAlias + '.' + association, alias, JoinType.INNER_JOIN);
             parentAlias = alias;
         }
-        subquery.add(Restrictions.eqProperty(subqueryAlias + ".id", rootAlias + ".id"));
         subquery.setProjection(Projections.id());
+        if (rootAlias == null) {
+            // No logical alias can refer back to this root. Match its local id against the joined ids instead.
+            return Subqueries.propertyIn("id", subquery);
+        }
+        subquery.add(Restrictions.eqProperty(subqueryAlias + ".id", rootAlias + ".id"));
         return Subqueries.exists(subquery);
     }
 

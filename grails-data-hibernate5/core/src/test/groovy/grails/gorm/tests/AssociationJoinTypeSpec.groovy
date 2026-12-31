@@ -68,6 +68,32 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         manager.session.clear()
     }
 
+    void 'correlated inList honors inner join on #path'() {
+        given:
+        final inner = new DetachedCriteria(Team).eqProperty('id', 't.id').join(path, JoinType.INNER).property('id')
+
+        expect:
+        new DetachedCriteria(Team, 't').inList('id', inner).findAllByNameLike('%')*.name.sort() == expected
+
+        where:
+        path        | expected
+        'players'   | TEAMS_WITH_PLAYERS
+        'club'      | TEAMS_WITH_A_CLUB
+        'this.club' | TEAMS_WITH_A_CLUB
+    }
+
+    void 'correlated notExists checks for another team with players using inner alias #alias'() {
+        given:
+        final other = new DetachedCriteria(Team, alias).eqProperty('club', 't.club').neProperty('id', 't.id')
+                .join('players', JoinType.INNER).property('id')
+
+        expect: 'only Playerless First Team has another team with players in the same club'
+        new DetachedCriteria(Team, 't').notExists(other).findAllByNameLike('%')*.name.sort() == TEAMS_WITH_PLAYERS
+
+        where:
+        alias << [null, 'otherTeam']
+    }
+
     void 'dynamic finders honor an inner join qualified by the detached criteria root alias'() {
         given:
         final teams = new DetachedCriteria(Team, 't').join('t.club', JoinType.INNER)

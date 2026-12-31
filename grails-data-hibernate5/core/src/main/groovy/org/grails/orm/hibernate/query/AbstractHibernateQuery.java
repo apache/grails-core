@@ -1301,7 +1301,8 @@ public abstract class AbstractHibernateQuery extends Query {
      * a qualifying root alias only once.
      */
     private String normalizeFetchPath(String property) {
-        return GrailsHibernateUtil.stripRootAlias(entity, getRootAlias(), property);
+        String root = getRootAlias();
+        return GrailsHibernateUtil.stripRootAlias(entity, root == null ? CriteriaSpecification.ROOT_ALIAS : root, property);
     }
 
     // An unnamed correlated subquery has a generated SQL alias rather than Hibernate's logical `this` alias.
