@@ -19,12 +19,15 @@
 package org.grails.datastore.gorm.mongodb.embedded;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -84,7 +87,12 @@ final class ExactVersionPackageResolver implements PackageResolver {
     private static final Comparator<NumericVersion> ASCENDING_PATCH =
             Comparator.comparingInt(NumericVersion::patch);
 
-    private final PackageResolver known;
+    private static final Map<Command, NavigableMap<MajorMinor, List<NumericVersion>>> CATALOG_INDEX_CACHE =
+            new ConcurrentHashMap<>();
+
+    private final Command command;
+
+    private final PlatformPackageResolver catalog;
 
     private final PackageFinder debianDirect;
 
@@ -92,25 +100,26 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private final PackageFinder redhatDirect;
 
-    private final NavigableMap<MajorMinor, List<NumericVersion>> catalogByLine;
-
     ExactVersionPackageResolver(Command command) {
-        PlatformPackageResolver catalog = new PlatformPackageResolver(command);
-        this.known = catalog;
+        this.command = command;
+        this.catalog = new PlatformPackageResolver(command);
         this.debianDirect = new DebianPackageFinder(command);
         this.ubuntuDirect = new UbuntuPackageFinder(command);
         this.redhatDirect = new RedhatPackageFinder(command);
-        this.catalogByLine = indexCatalogVersions(catalog);
     }
 
     @Override
     public Package packageFor(Distribution distribution) {
         try {
-            return this.known.packageFor(distribution);
+            return this.catalog.packageFor(distribution);
         }
         catch (IllegalArgumentException notListed) {
             return packageFromTemplate(distribution, notListed);
         }
+    }
+
+    private NavigableMap<MajorMinor, List<NumericVersion>> catalogByLine() {
+        return CATALOG_INDEX_CACHE.computeIfAbsent(this.command, ignored -> indexCatalogVersions(this.catalog));
     }
 
     private Package packageFromTemplate(Distribution distribution, IllegalArgumentException notListed) {
@@ -147,7 +156,7 @@ final class ExactVersionPackageResolver implements PackageResolver {
         if (wanted.patch() < Integer.MAX_VALUE) {
             candidates.add(NumericVersion.of(wanted.major(), wanted.minor(), wanted.patch() + 1));
         }
-        candidates.addAll(this.catalogByLine.getOrDefault(MajorMinor.of(wanted), List.of()));
+        candidates.addAll(catalogByLine().getOrDefault(MajorMinor.of(wanted), List.of()));
         candidates.sort(sameLineOrder(wanted));
         Set<String> seen = new HashSet<>();
         seen.add(wantedPath);
@@ -164,6 +173,11 @@ final class ExactVersionPackageResolver implements PackageResolver {
                     if (postTransition != null && postTransition.pkg().url().contains("-rhel8-")) {
                         return substituteVersion(postTransition.pkg(), postTransition.version(), wantedPath);
                     }
+                    String normalizedUrl = normalizeLegacyRhel8Url(template.url())
+                            .replace(candidatePath, wantedPath);
+                    log.info("Flapdoodle does not list MongoDB {}, so it is downloaded from {}, named after {}",
+                            wantedPath, normalizedUrl, candidatePath);
+                    return ImmutablePackage.copyOf(template).withUrl(normalizedUrl);
                 }
                 return substituteVersion(template, candidatePath, wantedPath);
             }
@@ -201,10 +215,11 @@ final class ExactVersionPackageResolver implements PackageResolver {
      */
     private Package resolveFromEarlierLines(NumericVersion wanted, String wantedPath, Platform platform) {
         MajorMinor wantedLine = MajorMinor.of(wanted);
+        NavigableMap<MajorMinor, List<NumericVersion>> lines = catalogByLine();
         ResolvedTemplate best = null;
         List<NumericVersion> bestLineVersions = null;
-        for (MajorMinor earlierLine : this.catalogByLine.headMap(wantedLine, false).descendingKeySet()) {
-            List<NumericVersion> lineVersions = this.catalogByLine.getOrDefault(earlierLine, List.of());
+        for (MajorMinor earlierLine : lines.headMap(wantedLine, false).descendingKeySet()) {
+            List<NumericVersion> lineVersions = lines.getOrDefault(earlierLine, List.of());
             if (lineVersions.isEmpty()) {
                 continue;
             }
@@ -243,8 +258,9 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private ResolvedTemplate closestLaterLineTemplate(MajorMinor wantedLine, Platform platform,
             NumericVersion wanted) {
-        for (MajorMinor laterLine : this.catalogByLine.tailMap(wantedLine, false).keySet()) {
-            List<NumericVersion> lineVersions = this.catalogByLine.getOrDefault(laterLine, List.of());
+        NavigableMap<MajorMinor, List<NumericVersion>> lines = catalogByLine();
+        for (MajorMinor laterLine : lines.tailMap(wantedLine, false).keySet()) {
+            List<NumericVersion> lineVersions = lines.getOrDefault(laterLine, List.of());
             ResolvedTemplate earliest = resolveFirstUsable(lineVersions, platform, wanted);
             if (earliest != null) {
                 return earliest;
@@ -340,7 +356,7 @@ final class ExactVersionPackageResolver implements PackageResolver {
     private Package tryResolveUsable(String candidateVersion, Platform platform, NumericVersion wanted) {
         Package template;
         try {
-            template = this.known.packageFor(Distribution.of(
+            template = this.catalog.packageFor(Distribution.of(
                     de.flapdoodle.embed.process.distribution.Version.of(candidateVersion), platform));
         }
         catch (IllegalArgumentException notForThisPlatform) {
@@ -406,6 +422,10 @@ final class ExactVersionPackageResolver implements PackageResolver {
         return url.contains("-rhel80-") || url.contains("-rhel82-");
     }
 
+    private static String normalizeLegacyRhel8Url(String url) {
+        return url.replace("-rhel80-", "-rhel8-").replace("-rhel82-", "-rhel8-");
+    }
+
     private static Comparator<NumericVersion> sameLineOrder(NumericVersion wanted) {
         return Comparator
                 .comparingLong((NumericVersion candidate) -> Math.abs((long) candidate.patch() - wanted.patch()))
@@ -444,10 +464,11 @@ final class ExactVersionPackageResolver implements PackageResolver {
                 // Skip non-numeric diagnostic tokens if Flapdoodle's explanation text changes.
             }
         }
-        for (List<NumericVersion> versions : byLine.values()) {
-            versions.sort(ASCENDING_PATCH);
+        for (Map.Entry<MajorMinor, List<NumericVersion>> entry : byLine.entrySet()) {
+            entry.getValue().sort(ASCENDING_PATCH);
+            entry.setValue(List.copyOf(entry.getValue()));
         }
-        return byLine;
+        return Collections.unmodifiableNavigableMap(byLine);
     }
 
     private record MajorMinor(int major, int minor) implements Comparable<MajorMinor> {
