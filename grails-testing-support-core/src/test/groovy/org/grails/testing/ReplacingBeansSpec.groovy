@@ -50,9 +50,25 @@ class ReplacingHarnessDefaultsSpec extends Specification implements GrailsUnitTe
         applicationContext.getBean('messageSource') instanceof TestMessageSource
     }
 
-    void "a beans block does not replace one an included plugin registers too, as core does proxyHandler"() {
+    void "a beans block replaces the framework's default proxy handler, as an application's does"() {
         expect:
-        applicationContext.getBean('proxyHandler').getClass() == DefaultProxyHandler
+        applicationContext.getBean('proxyHandler') instanceof TestProxyHandler
+    }
+}
+
+class IncludedPluginHarnessDefaultOverBeansBlockSpec extends Specification implements GrailsUnitTest {
+
+    Set<String> getIncludePlugins() {
+        GrailsApplicationBuilder.DEFAULT_INCLUDED_PLUGINS + ['includedBeans'] as Set<String>
+    }
+
+    def beans = {
+        bean('messageSource', TestMessageSource)
+    }
+
+    void "a beans block does not replace a harness default an included plugin registers too"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof IncludedMessageSource
     }
 }
 
@@ -114,15 +130,19 @@ abstract class InheritedStaticHarnessDefaultBeans {
 
 class BeanRegistrarOverPluginStandInSpec extends Specification implements GrailsUnitTest {
 
+    Set<String> getIncludePlugins() {
+        GrailsApplicationBuilder.DEFAULT_INCLUDED_PLUGINS + ['includedBeans'] as Set<String>
+    }
+
     BeanRegistrar beanRegistrar() {
         return { BeanRegistry registry, Environment environment ->
-            registry.registerBean('proxyHandler', TestProxyHandler)
+            registry.registerBean('messageSource', TestMessageSource)
         } as BeanRegistrar
     }
 
     void "the test's beanRegistrar() replaces a harness default an included plugin registers too"() {
         expect:
-        applicationContext.getBean('proxyHandler') instanceof TestProxyHandler
+        applicationContext.getBean('messageSource') instanceof TestMessageSource
     }
 }
 

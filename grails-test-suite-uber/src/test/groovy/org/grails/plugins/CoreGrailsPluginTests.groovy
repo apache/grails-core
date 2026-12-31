@@ -26,7 +26,6 @@ import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.StandardEnvironment
 
 import static org.junit.jupiter.api.Assertions.assertEquals
-import grails.core.support.proxy.DefaultProxyHandler
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import grails.web.servlet.plugins.GrailsWebPluginManager
@@ -56,7 +55,6 @@ class CoreGrailsPluginTests extends AbstractGrailsMockTests {
         def appCtx = configure(plugin, springConfig)
 
         assert appCtx.containsBean("customEditors")
-        assert appCtx.getBean("proxyHandler") instanceof DefaultProxyHandler
         assert appCtx.getBean("org.springframework.aop.config.internalAutoProxyCreator") instanceof GroovyAwareAspectJAwareAdvisorAutoProxyCreator
     }
 

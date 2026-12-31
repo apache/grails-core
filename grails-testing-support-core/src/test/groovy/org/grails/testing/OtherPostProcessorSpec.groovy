@@ -68,6 +68,6 @@ class OtherPostProcessorSpec extends Specification {
         then:
         def context = builder.grailsApplication.mainContext
         context.getBean(GrailsApplicationBuilder.POST_PROCESSOR_BEAN_NAME) instanceof OtherPostProcessor
-        context.containsBean('proxyHandler')
+        context.containsBean('customEditors')
     }
 }

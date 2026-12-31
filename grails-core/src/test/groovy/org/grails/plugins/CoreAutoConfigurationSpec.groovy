@@ -20,6 +20,7 @@
 package org.grails.plugins
 
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration
@@ -32,6 +33,8 @@ import grails.config.ConfigProperties
 import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
+import grails.core.support.proxy.DefaultProxyHandler
+import grails.core.support.proxy.ProxyHandler
 
 import org.grails.spring.context.support.GrailsPlaceholderConfigurer
 
@@ -88,6 +91,7 @@ class CoreAutoConfigurationSpec extends Specification {
             assert !context.containsBean('classLoader')
             assert !context.containsBean('grailsConfigProperties')
             assert !context.containsBean('grailsResourceLocator')
+            assert !context.containsBean('proxyHandler')
         }
 
         and: 'the whole configuration stands down, so the application places holders as Spring Boot does'
@@ -96,6 +100,40 @@ class CoreAutoConfigurationSpec extends Specification {
                     context.getBean(PropertySourcesPlaceholderConfigurer)
             assert !(configurer instanceof GrailsPlaceholderConfigurer)
         }
+    }
+
+    void 'the default proxy handler is registered for an application whose plugins registered none'() {
+        expect:
+        contextRunner().run { context ->
+            assert context.getBean('proxyHandler').getClass() == DefaultProxyHandler
+            assert context.getBean(ProxyHandler).is(context.getBean('proxyHandler'))
+        }
+    }
+
+    void 'a proxy handler registered as #registration before the auto-configuration is kept'() {
+        given: 'a proxy handler such as a GORM implementation registers for its own proxies'
+        RootBeanDefinition datastoreProxyHandler = new RootBeanDefinition(DatastoreProxyHandler)
+
+        expect: 'it answers to the name, and the default is not defined over it in a context that allows no overriding'
+        contextRunner()
+                .withInitializer({ ConfigurableApplicationContext context ->
+                    DefaultListableBeanFactory beanFactory = (DefaultListableBeanFactory) context.beanFactory
+                    beanFactory.allowBeanDefinitionOverriding = false
+                    beanFactory.registerBeanDefinition(beanName, datastoreProxyHandler)
+                    if (beanName != 'proxyHandler') {
+                        beanFactory.registerAlias(beanName, 'proxyHandler')
+                    }
+                } as ApplicationContextInitializer<ConfigurableApplicationContext>)
+                .run { context ->
+                    assert context.startupFailure == null
+                    assert context.getBean('proxyHandler') instanceof DatastoreProxyHandler
+                    assert context.getBeanNamesForType(ProxyHandler) as List == [beanName]
+                }
+
+        where:
+        registration          | beanName
+        'a bean of that name' | 'proxyHandler'
+        'an alias of its own' | 'datastoreProxyHandler'
     }
 
     void 'the classLoader bean exposes the GrailsApplication class loader'() {
@@ -194,6 +232,9 @@ class CoreAutoConfigurationSpec extends Specification {
 
         String name
 
+    }
+
+    static class DatastoreProxyHandler extends DefaultProxyHandler {
     }
 
 }

@@ -41,7 +41,6 @@ import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.core.support.GrailsApplicationAware
-import grails.core.support.proxy.DefaultProxyHandler
 import grails.core.support.proxy.ProxyHandler
 import grails.util.BuildSettings
 
@@ -141,12 +140,13 @@ class CoreGrailsPluginRegistrarSpec extends Specification {
         context.close()
     }
 
-    void 'a proxy handler is available'() {
+    void 'the registrar does not register the proxy handler, which the beans block supplies after every plugin'() {
         given:
         GenericApplicationContext context = buildContext(new DefaultGrailsApplication())
 
-        expect:
-        context.getBean(ProxyHandler) instanceof DefaultProxyHandler
+        expect: 'the registrar runs before those of the plugins that load after core, a GORM implementation among them'
+        !context.containsBeanDefinition('proxyHandler')
+        context.getBeanNamesForType(ProxyHandler).length == 0
 
         cleanup:
         context.close()

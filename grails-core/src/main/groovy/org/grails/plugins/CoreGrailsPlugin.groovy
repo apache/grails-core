@@ -117,6 +117,12 @@ class CoreGrailsPlugin extends Plugin {
             }
         }
 
+        // The GORM implementations register a proxy handler that knows how to unwrap their own
+        // proxies under this name, from a plugin's beanRegistrar() or doWithSpring, which run
+        // earlier; this one is for an application that has none. Being a condition evaluated after
+        // every plugin has registered its beans, it does not depend on the load order of the plugins.
+        bean('proxyHandler', DefaultProxyHandler).conditionalOnMissingBeanName()
+
         // A static factory method reading the Environment, rather than an instance method reading an
         // injected @Value field as the hand-written class had it: this bean is a
         // BeanFactoryPostProcessor, so it is created before @Value injection is active and a field
@@ -247,13 +253,6 @@ class CoreGrailsPlugin extends Plugin {
                     configurer.customEditors = editors
                     configurer
                 }
-            }
-
-            // The GORM implementations register a proxy handler that knows how to unwrap their own
-            // proxies; this is the one for an application that has none. Registering it over theirs
-            // left a Hibernate application unwrapping Hibernate proxies with the general case.
-            if (!hasBeanDefinition(application, 'proxyHandler')) {
-                registry.registerBean('proxyHandler', DefaultProxyHandler)
             }
 
             // an abstract parent definition, which registerBean cannot express since it always
