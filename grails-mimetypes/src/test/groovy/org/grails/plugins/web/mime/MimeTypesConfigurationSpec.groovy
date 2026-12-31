@@ -24,6 +24,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 
+import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.support.AutowireCandidateQualifier
@@ -139,6 +140,32 @@ class MimeTypesConfigurationSpec extends Specification {
         MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(mimeUtility, new DefaultGrailsApplication(), Stub(ObjectProvider),
                 new DefaultListableBeanFactory())
                 .contentNegotiationStrategy.configuredMimeTypes as List == custom as List
+    }
+
+    void 'a configurer created without a bean factory asks the provider for the MVC manager for each request'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def utility = Stub(ObjectProvider) { getObject() >> new DefaultMimeUtility(MimeType.createDefaults()) }
+        def managers = Mock(ObjectProvider)
+
+        when:
+        GrailsMimeTypesWebMvcConfigurer configurer =
+                MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, managers)
+        def strategy = configurer.contentNegotiationStrategy
+
+        then:
+        0 * managers._
+
+        when:
+        def results = (1..2).collect { strategy.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension }
+
+        then:
+        2 * managers.getIfAvailable() >>> [
+                new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON)),
+                new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        ]
+        results == [['json'], ['xml']]
     }
 
     void 'each configurer looks up its own MVC manager lazily and observes manager updates'() {
@@ -321,6 +348,11 @@ class MimeTypesConfigurationSpec extends Specification {
         'no autowire candidate'   | { RootBeanDefinition it -> it.autowireCandidate = false }
         'qualified as another'    | { RootBeanDefinition it -> it.addQualifier(new AutowireCandidateQualifier(Qualifier, 'other')) }
         'in a scope not active'   | { RootBeanDefinition it -> it.scope = 'request' }
+        'named by an attribute'   | { RootBeanDefinition it -> it.setAttribute('value', 'other') }
+        'a null of a FactoryBean' | { RootBeanDefinition it ->
+            it.instanceSupplier = null
+            it.beanClass = NullManagerFactoryBean
+        }
     }
 
     private static GenericWebApplicationContext negotiationContext(GrailsApplication application) {
@@ -550,6 +582,19 @@ class MimeTypesConfigurationSpec extends Specification {
         application.setApplicationContext(bb.createApplicationContext())
         MimeTypesConfiguration mimeTypesConfiguration = application.mainContext.getBean(MimeTypesConfiguration)
         return mimeTypesConfiguration.mimeTypes()
+    }
+
+    static class NullManagerFactoryBean implements FactoryBean<ContentNegotiationManager> {
+
+        @Override
+        ContentNegotiationManager getObject() {
+            null
+        }
+
+        @Override
+        Class<?> getObjectType() {
+            ContentNegotiationManager
+        }
     }
 
     @Configuration

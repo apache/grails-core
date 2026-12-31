@@ -18,11 +18,11 @@
  */
 package org.grails.web.servlet
 
-import java.util.concurrent.ConcurrentHashMap
-
 import spock.lang.Specification
 
 import org.springframework.validation.MapBindingResult
+
+import org.grails.web.servlet.older.GrailsFlashScope as OlderGrailsFlashScope
 
 class GrailsFlashScopeSerializationSpec extends Specification {
 
@@ -82,18 +82,31 @@ class GrailsFlashScopeSerializationSpec extends Specification {
         def restored = new ByteArrayInputStream(bytes.toByteArray()).withObjectInputStream(GrailsFlashScope.classLoader) {
             it.readObject() as GrailsFlashScope
         }
+        def olderNode = readOnOlderNode(bytes.toByteArray())
 
-        then: 'serialization leaves unused maps unallocated on the live scope'
-        (flash.@current == null) == (local == null)
-        (flash.@next == null) == (message == null)
+        then: 'the live scope is unchanged'
+        flash.local == local
+        flash.message == message
 
-        and: 'default deserialization provides the fields older nodes rely on'
-        restored.@registerWithSession == registerWithSession
-        restored.@current instanceof ConcurrentHashMap
-        restored.@next instanceof ConcurrentHashMap
-        !restored.@current.is(restored.@next)
+        and:
         restored.local == local
         restored.message == message
+
+        and:
+        olderNode.registeredWithSession == registerWithSession
+        olderNode.now == (local != null ? [local: local] : [:])
+
+        when: 'the older node advances the flash, which clears both maps unconditionally'
+        olderNode.next()
+
+        then:
+        olderNode.now == (message != null ? [message: message] : [:])
+
+        when:
+        olderNode.next()
+
+        then:
+        olderNode.now == [:]
 
         when:
         restored.next()
@@ -114,5 +127,22 @@ class GrailsFlashScopeSerializationSpec extends Specification {
         null   | 'saved' | false
         'here' | null    | true
         'here' | 'saved' | false
+    }
+
+    /** Reads the flash as an older node does, with the class of an earlier release. */
+    private static OlderGrailsFlashScope readOnOlderNode(byte[] bytes) {
+        new OlderNodeInputStream(new ByteArrayInputStream(bytes)).withCloseable { it.readObject() as OlderGrailsFlashScope }
+    }
+
+    private static class OlderNodeInputStream extends ObjectInputStream {
+
+        OlderNodeInputStream(InputStream input) {
+            super(input)
+        }
+
+        @Override
+        protected Class<?> resolveClass(ObjectStreamClass description) {
+            description.name == GrailsFlashScope.name ? OlderGrailsFlashScope : super.resolveClass(description)
+        }
     }
 }

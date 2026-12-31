@@ -54,6 +54,8 @@ public class GrailsFlashScope implements FlashScope {
     @Serial
     private static final long serialVersionUID = 1457772347769500476L;
     // Keep the serialized field names and types. A null map represents an unused scope.
+    // The monitor of this object only guards these references. The maps are changed without it: a function passed to
+    // flash.now.compute() holds a lock of that map while it may call back into this scope, which takes the monitor.
     private volatile Map current;
     private volatile Map next;
     public static final String ERRORS_PREFIX = "org.codehaus.groovy.grails.ERRORS_";
@@ -71,30 +73,41 @@ public class GrailsFlashScope implements FlashScope {
 
     @Serial
     private void writeObject(ObjectOutputStream out) throws IOException {
+        Map currentMap;
+        Map nextMap;
+        synchronized (this) {
+            // Read together, so that a concurrent next() cannot move the pending entries out of both
+            currentMap = current;
+            nextMap = next;
+        }
         // Older nodes call clear() on both maps unconditionally when advancing the flash.
         ObjectOutputStream.PutField fields = out.putFields();
         fields.put("registerWithSession", registerWithSession);
-        fields.put("current", Objects.requireNonNullElseGet(current, ConcurrentHashMap::new));
-        fields.put("next", Objects.requireNonNullElseGet(next, ConcurrentHashMap::new));
+        fields.put("current", Objects.requireNonNullElseGet(currentMap, ConcurrentHashMap::new));
+        fields.put("next", Objects.requireNonNullElseGet(nextMap, ConcurrentHashMap::new));
         out.writeFields();
     }
 
     public void next() {
-        Map advanced;
+        Map previousCurrent;
+        Map advanced = null;
         synchronized (this) {
-            if (current != null) {
-                current.clear();
-                current = null;
+            previousCurrent = current;
+            if (next != null && !next.isEmpty()) {
+                // The map itself advances, so that a concurrent put() that already chose it is not lost
+                advanced = next;
+                next = null;
             }
-            if (next == null || next.isEmpty()) {
-                return;
-            }
-            advanced = new ConcurrentHashMap(next);
-            next.clear();
             current = advanced;
         }
-        // Calls the setErrors() of the stored objects, which can take locks of their own.
-        reassociateObjectsWithErrors(advanced);
+        if (previousCurrent != null) {
+            // Callers can keep a reference to flash.now
+            previousCurrent.clear();
+        }
+        if (advanced != null) {
+            // Calls the setErrors() of the stored objects, which can take locks of their own.
+            reassociateObjectsWithErrors(advanced);
+        }
     }
 
     public synchronized Map getNow() {
@@ -148,9 +161,17 @@ public class GrailsFlashScope implements FlashScope {
         return currentOrEmpty().size() + nextOrEmpty().size();
     }
 
-    public synchronized void clear() {
-        currentOrEmpty().clear();
-        nextOrEmpty().clear();
+    public void clear() {
+        Map currentMap;
+        synchronized (this) {
+            currentMap = current;
+            // Dropped rather than cleared, so that a concurrent put() cannot leave a value without its errors
+            next = null;
+        }
+        if (currentMap != null) {
+            // Stays the current map, as callers can keep a reference to flash.now
+            currentMap.clear();
+        }
     }
 
     public boolean isEmpty() {
@@ -225,22 +246,26 @@ public class GrailsFlashScope implements FlashScope {
         registerWithSessionIfNecessary();
         Objects.requireNonNull(key);
         // Calls the getErrors() of the stored objects, which can take locks of their own. The errors are
-        // added together with the value, so that a concurrent next() advances both or neither.
+        // added to the same map as the value, so that a concurrent next() advances both or neither.
         Map errors = new HashMap();
         storeErrorsIfPossible(errors, value);
+        Map currentMap;
+        Map nextMap;
         synchronized (this) {
-            currentOrEmpty().remove(key);
-            if (value == null) {
-                return nextOrEmpty().remove(key);
-            }
-            if (next == null) {
+            if (next == null && value != null) {
                 next = new ConcurrentHashMap();
             }
-            if (!errors.isEmpty()) {
-                next.putAll(errors);
-            }
-            return next.put(key, value);
+            currentMap = currentOrEmpty();
+            nextMap = nextOrEmpty();
         }
+        currentMap.remove(key);
+        if (value == null) {
+            return nextMap.remove(key);
+        }
+        if (!errors.isEmpty()) {
+            nextMap.putAll(errors);
+        }
+        return nextMap.put(key, value);
     }
 
     private void storeErrorsIfPossible(Map scope, Object value) {

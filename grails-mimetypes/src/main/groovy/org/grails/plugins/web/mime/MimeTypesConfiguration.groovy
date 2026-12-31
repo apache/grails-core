@@ -176,16 +176,34 @@ class MimeTypesConfiguration {
     }
 
     /**
+     * Creates the configurer without a bean factory, for callers of the signature that preceded the one Spring calls.
+     * Spring MVC's content negotiation manager is always asked of the provider.
+     *
+     * @param mimeUtility provides the application's {@code MimeUtility}
+     * @param grailsApplication the application
+     * @param contentNegotiationManager provides Spring MVC's content negotiation manager
+     * @return the configurer
+     */
+    static GrailsMimeTypesWebMvcConfigurer grailsMimeTypesWebMvcConfigurer(
+            ObjectProvider<MimeUtility> mimeUtility, GrailsApplication grailsApplication,
+            ObjectProvider<ContentNegotiationManager> contentNegotiationManager) {
+        return grailsMimeTypesWebMvcConfigurer(mimeUtility, grailsApplication, contentNegotiationManager, null)
+    }
+
+    /**
      * Whether Spring MVC's content negotiation manager can be looked up by its name. The provider evaluates the
      * qualifier each time it is asked, which is costly for every request, and can only choose the bean of that name where
-     * the context the configurer belongs to declares it, as a singleton that is an autowire candidate and names no other
-     * qualifier, and neither that context nor its ancestors have another manager. Anything else, such as a primary
-     * manager with the qualifier or the manager of a parent context, is left to the provider. Asked for each request, as
-     * beans can be registered and replaced while the application runs; Spring caches the names by type until then.
+     * the context the configurer belongs to declares it, as a singleton that is an autowire candidate and has neither
+     * qualifiers nor attributes, which Spring matches the qualifier against as well, and neither that context nor its
+     * ancestors have another manager. Anything else, such as a primary manager with the qualifier, the manager of a
+     * parent context or one a {@code FactoryBean} creates, which can be {@code null}, is left to the provider. Asked for
+     * each request, as beans can be registered and replaced while the application runs; Spring caches the names by type
+     * until then.
      */
     private static boolean isOnlyContentNegotiationManager(ConfigurableListableBeanFactory beanFactory) {
         String name = GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER
-        if (!beanFactory.isConfigurationFrozen() || !beanFactory.containsBeanDefinition(name)) {
+        if (beanFactory == null || !beanFactory.isConfigurationFrozen() || !beanFactory.containsBeanDefinition(name) ||
+                beanFactory.isFactoryBean(name)) {
             return false
         }
         String[] names = BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory, ContentNegotiationManager)
@@ -193,7 +211,7 @@ class MimeTypesConfiguration {
             return false
         }
         BeanDefinition definition = beanFactory.getMergedBeanDefinition(name)
-        return definition.isSingleton() && definition.isAutowireCandidate() &&
+        return definition.isSingleton() && definition.isAutowireCandidate() && definition.attributeNames().length == 0 &&
                 definition instanceof AbstractBeanDefinition && ((AbstractBeanDefinition) definition).qualifiers.isEmpty()
     }
 

@@ -33,7 +33,7 @@ import spock.lang.Specification
 
 class GrailsFlashScopeSpec extends Specification {
 
-    void 'reading and advancing an unused flash leaves its maps unallocated'() {
+    void 'an unused flash stays empty when read and advanced, and is usable once restored'() {
         given:
         def flash = new GrailsFlashScope(false)
         int hash = flash.hashCode()
@@ -55,8 +55,6 @@ class GrailsFlashScopeSpec extends Specification {
         flash.values().isEmpty()
         flash.equals(flash)
         flash.hashCode() == hash
-        flash.@current == null
-        flash.@next == null
 
         when:
         def restored = deserialize(serialize(flash))
@@ -82,7 +80,7 @@ class GrailsFlashScopeSpec extends Specification {
         populated.isEmpty()
     }
 
-    void 'views of an empty flash scope are mutable and leave backing maps unallocated'() {
+    void 'views of an empty flash scope are mutable copies'() {
         given:
         def flash = new GrailsFlashScope(false)
         def keys = flash.keySet()
@@ -106,8 +104,6 @@ class GrailsFlashScopeSpec extends Specification {
         flash.keySet().isEmpty()
         flash.values().isEmpty()
         flash.entrySet().isEmpty()
-        flash.@current == null
-        flash.@next == null
     }
 
     void 'an unused flash retains concurrent map null checks for #operation'() {
