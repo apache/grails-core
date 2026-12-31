@@ -159,6 +159,45 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         'aliased list'     | { -> new DetachedCriteria(Team, 't').join('t.players').eq('name', 'A').list(max: 10) }
     }
 
+    void 'generated club alias skips the root and the explicit players alias'() {
+        given:
+        final teams = new DetachedCriteria(Team, 'club_alias0').build {
+            players('club_alias1') {}
+            club { eq('name', 'Arsenal') }
+        }
+
+        expect:
+        teams.findAllByNameLike('%')*.name == ['Arsenal First Team']
+    }
+
+    void 'a root named club and a distinct root resolve club.id differently'() {
+        given:
+        final id = Club.findByName('Arsenal').id
+
+        expect:
+        new DetachedCriteria(Team, 'club').eq('club.id', id).findAllByNameLike('%')*.id == [id]
+        new DetachedCriteria(Team, 't').eq('club.id', id).findAllByNameLike('%')*.name.sort() == ['Arsenal First Team', 'Playerless First Team']
+    }
+
+    void 'a finder projects a direct property through its declared alias'() {
+        expect:
+        new DetachedCriteria(Team, 't').property('t.name').findAllByNameLike('%').sort() == ALL_TEAMS
+
+        when:
+        new DetachedCriteria(Team, 't').property('this.name').findAllByNameLike('%')
+
+        then:
+        thrown(org.hibernate.QueryException)
+    }
+
+    void 'a finder criterion does not traverse an association through its root alias'() {
+        when:
+        new DetachedCriteria(Team, 't').eq('t.club.name', 'Arsenal').findAllByNameLike('%')
+
+        then:
+        thrown(org.hibernate.QueryException)
+    }
+
     protected static void savePlayer(String name, Team team) {
         final player = new Player(name: name, team: team)
         player.contract = new Contract(salary: 1000G, player: player)

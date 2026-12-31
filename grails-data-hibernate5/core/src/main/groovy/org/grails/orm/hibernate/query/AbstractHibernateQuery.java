@@ -1616,8 +1616,11 @@ public abstract class AbstractHibernateQuery extends Query {
 
     protected String generateAlias(String associationName) {
         String prefix = calculatePropertyName(associationName) + calculatePropertyName(ALIAS);
-        String candidate = prefix + aliasCount++;
-        return candidate.equals(getRootAlias()) ? prefix + aliasCount++ : candidate;
+        String candidate;
+        do {
+            candidate = prefix + aliasCount++;
+        } while (candidate.equals(getRootAlias()) || createdAssociationPaths.containsKey(candidate));
+        return candidate;
     }
 
     protected abstract void setDetachedCriteriaValue(QueryableCriteria value, PropertyCriterion pc);
