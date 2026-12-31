@@ -95,6 +95,9 @@ dependencies {
         // impl: ConfigurableConversionService, Converter
     }
 
+    implementation project(':grails-spring'), {
+        // impl: BeanBuilder
+    }
     implementation project(':grails-bootstrap'), {
         // impl: GrailsResourceUtils
          if (excludeUnusedTransDeps) {
