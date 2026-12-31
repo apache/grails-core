@@ -29,7 +29,6 @@ import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 import grails.gorm.services.Service
 import grails.gorm.services.Where
-import grails.gorm.transactions.Transactional
 
 import org.grails.orm.hibernate.HibernateDatastore
 
@@ -111,37 +110,6 @@ class WhereServiceAggregateSpec extends Specification {
         'count'  | WhereServiceAggregateSpec.&atMostCountOf  || [1, 2]
     }
 
-    void "an aggregate in a where query of a transactional method runs when the method has a #variable named delegate"() {
-        expect: 'the variable of the method does not take the place of anything the query is compiled to'
-        found(query(new WsaReadingFinder())) == [10]
-
-        where:
-        variable         | query
-        'parameter'      | { WsaReadingFinder finder -> finder.aboveAverageWithParameter('x') }
-        'local variable' | { WsaReadingFinder finder -> finder.aboveAverageWithLocalVariable() }
-    }
-
-    void "an aggregate in a data service @Where runs when a parameter of the service method is named like the generated one"() {
-        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average is 4 and the parameter is the other bound'
-        found(service.aboveAverageAndParameter(9)) == [10]
-        found(service.aboveAverageAndParameter(10)) == []
-    }
-
-    void "an aggregate in a data service @Where runs when the body declares a local named #local"() {
-        expect: 'the quantities are 1, 2, 3, 4 and 10, so the average is 4 and the local 9 is the other bound'
-        found(call(service)) == [10]
-
-        where:
-        local        | call
-        '$subquery'  | { WsaReadingService s -> s.aboveAverageAndBodyLocal() }
-        'threshold'  | { WsaReadingService s -> s.aboveAverageAndThreshold() }
-    }
-
-    void "an aggregate in a data service @Where runs when the body has a loop variable named like the generated parameter"() {
-        expect:
-        found(service.aboveAverageWithLoopVariable()) == [10]
-    }
-
     void "a data service delete method that compares with an aggregate is refused, as deleteAll of the where query is, and writes nothing"() {
         when: 'a bulk delete does not take a subquery as the value of a comparison on Hibernate 5'
         WsaReading.withNewTransaction { service.deleteBelowAverage() }
@@ -149,16 +117,6 @@ class WhereServiceAggregateSpec extends Specification {
         then:
         thrown(ConverterNotFoundException)
         WsaReading.withNewTransaction { WsaReading.list()*.qty.sort() } == [1, 2, 3, 4, 10]
-    }
-
-    void "an aggregate in a data service @Where runs when the body declares the generated name in a multiple assignment"() {
-        expect:
-        found(service.aboveAverageAndMultipleAssignment()) == [10]
-    }
-
-    void "an aggregate in a where query runs when the class has a field named like the generated parameter"() {
-        expect:
-        found(new WsaReadingFinder().aboveAverageAndField()) == [10]
     }
 
     void "an aggregate in a statically compiled where query is run as a subquery"() {
@@ -240,37 +198,11 @@ class WsaBase {
 class WsaSub extends WsaBase {
 }
 
-@Transactional
-class WsaReadingFinder {
-
-    Integer $subquery = 9
-    Integer $subquery$ = 0
-
-    List<WsaReading> aboveAverageAndField() {
-        WsaReading.where { qty > avg(qty) && qty > $subquery && qty > $subquery$ }.list()
-    }
-
-    List<WsaReading> aboveAverageWithParameter(Object delegate) {
-        WsaReading.where { qty > avg(qty) }.list()
-    }
-
-    List<WsaReading> aboveAverageWithLocalVariable() {
-        def delegate = 'x'
-        WsaReading.where { qty > avg(qty) }.list()
-    }
-}
-
 @Service(WsaReading)
 interface WsaReadingService {
 
     @Where({ qty < avg(qty) })
     void deleteBelowAverage()
-
-    @Where({
-        def (one, $subquery) = [1, 9]
-        qty > avg(qty) && qty > $subquery && qty > one
-    })
-    List<WsaReading> aboveAverageAndMultipleAssignment()
 
     @Where({ qty > avg(qty) })
     List<WsaReading> aboveAverage()
@@ -289,25 +221,4 @@ interface WsaReadingService {
 
     @Where({ qty <= count(qty) })
     List<WsaReading> atMostTheCount()
-
-    @Where({ qty > avg(qty) && qty > $subquery })
-    List<WsaReading> aboveAverageAndParameter(Integer $subquery)
-
-    @Where({
-        def $subquery = 9
-        qty > avg(qty) && qty > $subquery
-    })
-    List<WsaReading> aboveAverageAndBodyLocal()
-
-    @Where({
-        def threshold = 9
-        qty > avg(qty) && qty > threshold
-    })
-    List<WsaReading> aboveAverageAndThreshold()
-
-    @Where({
-        for (def $subquery in [9]) { }
-        qty > avg(qty)
-    })
-    List<WsaReading> aboveAverageWithLoopVariable()
 }

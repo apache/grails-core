@@ -20,9 +20,6 @@
 package org.grails.datastore.gorm.services.implementers
 
 import groovy.transform.CompileStatic
-
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Method
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -60,23 +57,6 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
 
     public static final int POSITION = FindAllByImplementer.POSITION - 100
 
-    // the transformer keeps this overload package-private, as the patch line adds no public member
-    private static final Method TRANSFORM_CLOSURE
-
-    static {
-        TRANSFORM_CLOSURE = DetachedCriteriaTransformer.getDeclaredMethod('transformClosureExpression', ClassNode, ClosureExpression, Collection)
-        TRANSFORM_CLOSURE.accessible = true
-    }
-
-    private static void transformClosure(DetachedCriteriaTransformer transformer, ClassNode domainClassNode, ClosureExpression closureExpression, Collection<String> reservedNames) {
-        try {
-            TRANSFORM_CLOSURE.invoke(transformer, domainClassNode, closureExpression, reservedNames)
-        }
-        catch (InvocationTargetException e) {
-            throw e.targetException
-        }
-    }
-
     @Override
     int getOrder() {
         return POSITION
@@ -106,7 +86,7 @@ abstract class AbstractWhereImplementer extends AbstractReadOperationImplementer
             ClosureExpression originalClosureExpression = (ClosureExpression) expr
             ClosureExpression closureExpression = AstUtils.makeClosureAwareOfArguments(newMethodNode, originalClosureExpression)
             DetachedCriteriaTransformer transformer = new DetachedCriteriaTransformer(sourceUnit)
-            transformClosure(transformer, domainClassNode, closureExpression, newMethodNode.parameters*.name)
+            transformer.transformClosureExpression(domainClassNode, closureExpression)
 
             BlockStatement body = (BlockStatement) newMethodNode.getCode()
 
