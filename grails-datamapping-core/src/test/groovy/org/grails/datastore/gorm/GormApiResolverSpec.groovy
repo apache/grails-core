@@ -343,6 +343,144 @@ class GormApiResolverSpec extends Specification {
         resolver.findDatastore(PlainEntity, 'tenant1').is(tenantDs)
     }
 
+    void "findDatastore calls the #scope override of getDatastoreForConnection on the #role datastore"() {
+        given:
+        def override = { String name -> delegate.connections['overridden'] }
+        if (scope == 'class') {
+            ConnectionsDatastore.metaClass.getDatastoreForConnection = override
+        }
+        def datastore = new ConnectionsDatastore(connections: [secondary: Stub(Datastore), overridden: Stub(Datastore)])
+        if (scope == 'instance') {
+            datastore.metaClass.getDatastoreForConnection = override
+        }
+        def resolver = resolverFor(datastore, role)
+
+        when:
+        def result = scope == 'category' ?
+                use(ConnectionCategory) { resolver.findDatastore(TenantEntity, 'secondary') } :
+                resolver.findDatastore(TenantEntity, 'secondary')
+
+        then:
+        result.is(datastore.connections['overridden'])
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(ConnectionsDatastore)
+
+        where:
+        [role, scope] << [['default', 'preferred'], ['instance', 'class', 'category']].combinations()
+    }
+
+    void "findDatastore calls the #scope override of resolveTenantIdentifier for the #role datastore in DATABASE mode"() {
+        given:
+        def override = { -> 'overridden' }
+        if (scope == 'class') {
+            FixedTenantResolver.metaClass.resolveTenantIdentifier = override
+        }
+        def tenantResolver = new FixedTenantResolver()
+        if (scope == 'instance') {
+            tenantResolver.metaClass.resolveTenantIdentifier = override
+        }
+        def datastore = new ConnectionsDatastore(
+                connections: [tenant1: Stub(Datastore), overridden: Stub(Datastore)],
+                tenantResolver: tenantResolver)
+        def resolver = resolverFor(datastore, role)
+
+        when:
+        def result = scope == 'category' ?
+                use(TenantIdentifierCategory) { resolver.findDatastore(TenantEntity) } :
+                resolver.findDatastore(TenantEntity)
+
+        then:
+        result.is(datastore.connections['overridden'])
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(FixedTenantResolver)
+
+        where:
+        [role, scope] << [['default', 'preferred'], ['instance', 'class', 'category']].combinations()
+    }
+
+    void "findDatastore calls the resolveTenantIdentifier set on the meta class of a tenant resolver that is no Groovy object"() {
+        given:
+        def tenantResolver = { -> 'tenant1' } as TenantResolver
+        tenantResolver.metaClass.resolveTenantIdentifier = { -> 'overridden' }
+        def datastore = new ConnectionsDatastore(
+                connections: [tenant1: Stub(Datastore), overridden: Stub(Datastore)], tenantResolver: tenantResolver)
+
+        expect:
+        resolverFor(datastore, 'default').findDatastore(TenantEntity).is(datastore.connections['overridden'])
+    }
+
+    void "findDatastore calls the getTenantResolver set on the meta class of the #role datastore"() {
+        given:
+        def datastore = new ConnectionsDatastore(connections: [tenant1: Stub(Datastore), overridden: Stub(Datastore)])
+        datastore.metaClass.getTenantResolver = { -> new FixedTenantResolver(tenantId: 'overridden') }
+
+        expect:
+        resolverFor(datastore, role).findDatastore(TenantEntity).is(datastore.connections['overridden'])
+
+        where:
+        role << ['default', 'preferred']
+    }
+
+    void "findDatastore calls the getMultiTenancyMode set on the meta class of a datastore"() {
+        given: 'a DATABASE mode datastore that is told to be a DISCRIMINATOR mode one'
+        def tenantResolver = Stub(TenantResolver) {
+            resolveTenantIdentifier() >> { throw new TenantNotFoundException() }
+        }
+        def datastore = new ConnectionsDatastore(connections: [tenant1: Stub(Datastore)], tenantResolver: tenantResolver)
+        datastore.metaClass.getMultiTenancyMode = { -> MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR }
+        def resolver = resolverFor(datastore, 'default')
+
+        expect: 'the qualifier is a tenant of the datastore itself, and a missing tenant is not a failure'
+        resolver.findDatastore(TenantEntity, 'tenant1').is(datastore)
+        resolver.findDatastore(TenantEntity).is(datastore)
+    }
+
+    void "findDatastore calls the getMappingContext set on the meta class of the preferred datastore"() {
+        given: 'a preferred datastore whose own mapping context does not know the entity'
+        def defaultDs = Stub(Datastore)
+        def preferred = new PlainDatastore()
+        preferred.metaClass.getMappingContext = { -> Stub(MappingContext) }
+        def registry = new GormRegistry()
+        registry.registerEntityDatastore(PlainEntity.name, ConnectionSource.DEFAULT, defaultDs)
+        registry.registerEntityDatastore(PlainEntity.name, 'secondary', preferred)
+        GormEnhancerRegistry.instance.setPreferredDatastore(preferred)
+
+        expect:
+        new GormApiResolver(registry).findDatastore(PlainEntity).is(preferred)
+    }
+
+    void "findDatastore calls the datastore and tenant resolver through invokeMethod if they are interceptable"() {
+        given:
+        def datastore = new InterceptableDatastore(
+                connections: [secondary: Stub(Datastore), tenant1: Stub(Datastore), overridden: Stub(Datastore)],
+                tenantResolver: new InterceptableTenantResolver())
+        def resolver = resolverFor(datastore, 'default')
+
+        when:
+        def connection = resolver.findDatastore(TenantEntity, 'secondary')
+        def tenant = resolver.findDatastore(TenantEntity)
+
+        then:
+        connection.is(datastore.connections['overridden'])
+        tenant.is(datastore.connections['overridden'])
+        datastore.requested == ['secondary', 'intercepted']
+    }
+
+    /**
+     * A resolver for a multi-tenant entity whose datastore is the default one, or the preferred one of the thread.
+     */
+    private GormApiResolver resolverFor(ConnectionsDatastore datastore, String role) {
+        def registry = new GormRegistry()
+        registry.registerEntityDatastore(TenantEntity.name, ConnectionSource.DEFAULT, datastore)
+        if (role == 'preferred') {
+            datastore.mappingContext = Stub(MappingContext)
+            GormEnhancerRegistry.instance.setPreferredDatastore(datastore)
+        }
+        new GormApiResolver(registry)
+    }
+
     void "findDatastore asks a registry that overrides #method for the datastores of an entity"() {
         given: 'an entity with a single datastore, and an active session of one that only the override maps it to'
         def booksDs = Stub(Datastore) {
@@ -1357,6 +1495,77 @@ class GormApiResolverSpec extends Specification {
 
         Datastore getDatastoreForTenantId(String tenantId) {
             byString
+        }
+    }
+
+    static class ConnectionsDatastore extends PlainDatastore
+            implements MultiTenantCapableDatastore<Object, ConnectionSourceSettings>, MultipleConnectionSourceCapableDatastore {
+
+        Map<String, Datastore> connections
+        MappingContext mappingContext
+        TenantResolver tenantResolver = new FixedTenantResolver()
+        final MultiTenancySettings.MultiTenancyMode multiTenancyMode = MultiTenancySettings.MultiTenancyMode.DATABASE
+        final ConnectionSources<Object, ConnectionSourceSettings> connectionSources = null
+
+        @Override
+        <T1> T1 withNewSession(Serializable tenantId, Closure<T1> callable) {
+            callable.call()
+        }
+
+        @Override
+        Datastore getDatastoreForTenantId(Serializable tenantId) {
+            connections[tenantId.toString()]
+        }
+
+        @Override
+        Datastore getDatastoreForConnection(String connectionName) {
+            connections[connectionName]
+        }
+    }
+
+    static class InterceptableDatastore extends ConnectionsDatastore implements GroovyInterceptable {
+
+        final List<String> requested = []
+
+        @Override
+        Object invokeMethod(String name, Object args) {
+            if (name == 'getDatastoreForConnection') {
+                requested << ((Object[]) args)[0]
+                return connections['overridden']
+            }
+            metaClass.getMetaMethod(name, (Object[]) args).invoke(this, (Object[]) args)
+        }
+    }
+
+    static class FixedTenantResolver implements TenantResolver {
+
+        Serializable tenantId = 'tenant1'
+
+        @Override
+        Serializable resolveTenantIdentifier() {
+            tenantId
+        }
+    }
+
+    static class InterceptableTenantResolver extends FixedTenantResolver implements GroovyInterceptable {
+
+        @Override
+        Object invokeMethod(String name, Object args) {
+            'intercepted'
+        }
+    }
+
+    static class ConnectionCategory {
+
+        static Datastore getDatastoreForConnection(ConnectionsDatastore self, String connectionName) {
+            self.connections['overridden']
+        }
+    }
+
+    static class TenantIdentifierCategory {
+
+        static Serializable resolveTenantIdentifier(FixedTenantResolver self) {
+            'overridden'
         }
     }
 
