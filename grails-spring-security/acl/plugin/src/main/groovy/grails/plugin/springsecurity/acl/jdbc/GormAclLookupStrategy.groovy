@@ -20,6 +20,9 @@ package grails.plugin.springsecurity.acl.jdbc
 
 import java.lang.reflect.Field
 
+import groovy.transform.CompileDynamic
+import groovy.transform.CompileStatic
+
 import org.springframework.security.acls.domain.AccessControlEntryImpl
 import org.springframework.security.acls.domain.AclAuthorizationStrategy
 import org.springframework.security.acls.domain.AclImpl
@@ -46,8 +49,12 @@ import grails.plugin.springsecurity.acl.model.StubAclParent
 /**
  * GORM implementation of {@link LookupStrategy}. Ported from <code>BasicLookupStrategy</code>.
  *
+ * The methods that use the properties of the domain classes are dynamic, because an application can replace these classes
+ * with its own ones, whose properties can have other types.
+ *
  * @author <a href='mailto:burt@burtbeckwith.com'>Burt Beckwith</a>
  */
+@CompileStatic
 class GormAclLookupStrategy implements LookupStrategy {
 
     protected Field aceAclField
@@ -74,51 +81,78 @@ class GormAclLookupStrategy implements LookupStrategy {
     }
 
     Map<ObjectIdentity, Acl> readAclsById(List<ObjectIdentity> objects, List<Sid> sids) {
-        Map<ObjectIdentity, Acl> result = [:]
-        Set<ObjectIdentity> currentBatchToLoad = []
+        int count = objects.size()
 
-        for (int i = 0; i < objects.size(); i++) {
+        // Each permission check looks up a single ACL, which most of the time is in the cache
+        if (count == 1) {
+            ObjectIdentity object = objects.get(0)
+            Acl acl = findInCache(object, sids)
+            // The caller may change the map, as it may change the one of any other lookup
+            Map<ObjectIdentity, Acl> single = new LinkedHashMap<>(2)
+            if (acl != null) {
+                single.put(acl.objectIdentity, acl)
+            } else {
+                Set<ObjectIdentity> batch = new LinkedHashSet<>(2)
+                batch.add(object)
+                loadBatch(batch, sids, single)
+            }
+            return single
+        }
+
+        Map<ObjectIdentity, Acl> result = [:]
+        Set<ObjectIdentity> currentBatchToLoad = null
+
+        for (int i = 0; i < count; i++) {
             ObjectIdentity object = objects.get(i)
             // Check we don't already have this ACL in the results
-            boolean aclFound = result.containsKey(object)
-
-            // Check cache for the present ACL entry
-            if (!aclFound) {
-                Acl acl = aclCache.getFromCache(object)
-
-                // Ensure any cached element supports all the requested SIDs
-                // (they should always, as our base impl doesn't filter on SID)
-                if (acl) {
-                    Assert.state(acl.isSidLoaded(sids),
-                            'Error: SID-filtered element detected when implementation does not perform SID filtering ' +
-                                    '- have you added something to the cache manually?')
-
-                    result[acl.objectIdentity] = acl
-                    aclFound = true
+            if (!result.containsKey(object)) {
+                Acl acl = findInCache(object, sids)
+                if (acl != null) {
+                    result.put(acl.objectIdentity, acl)
+                } else {
+                    // Load the ACL from the database
+                    if (currentBatchToLoad == null) {
+                        currentBatchToLoad = new LinkedHashSet<>()
+                    }
+                    currentBatchToLoad.add(object)
                 }
-            }
-
-            // Load the ACL from the database
-            if (!aclFound) {
-                currentBatchToLoad << object
             }
 
             // Is it time to load from JDBC the currentBatchToLoad?
-            if (currentBatchToLoad.size() == batchSize || (i + 1) == objects.size()) {
-                if (currentBatchToLoad) {
-                    Map<ObjectIdentity, Acl> loadedBatch = lookupObjectIdentities(currentBatchToLoad, sids)
-                    // Add loaded batch (all elements 100% initialized) to results
-                    result.putAll loadedBatch
-                    // Add the loaded batch to the cache
-                    loadedBatch.values().each { aclCache.putInCache it }
-                    currentBatchToLoad.clear()
-                }
+            if (currentBatchToLoad && (currentBatchToLoad.size() == batchSize || (i + 1) == count)) {
+                loadBatch(currentBatchToLoad, sids, result)
+                currentBatchToLoad.clear()
             }
         }
 
         result
     }
 
+    private Acl findInCache(ObjectIdentity object, List<Sid> sids) {
+        Acl acl = aclCache.getFromCache(object)
+
+        // Ensure any cached element supports all the requested SIDs
+        // (they should always, as our base impl doesn't filter on SID)
+        if (acl != null) {
+            Assert.state(acl.isSidLoaded(sids),
+                    'Error: SID-filtered element detected when implementation does not perform SID filtering ' +
+                            '- have you added something to the cache manually?')
+        }
+
+        acl
+    }
+
+    private void loadBatch(Collection<ObjectIdentity> objects, List<Sid> sids, Map<ObjectIdentity, Acl> result) {
+        Map<ObjectIdentity, Acl> loadedBatch = lookupObjectIdentities(objects, sids)
+        // Add loaded batch (all elements 100% initialized) to results
+        result.putAll(loadedBatch)
+        // Add the loaded batch to the cache
+        for (Acl acl : loadedBatch.values()) {
+            aclCache.putInCache((MutableAcl) acl)
+        }
+    }
+
+    @CompileDynamic
     protected Map<ObjectIdentity, Acl> lookupObjectIdentities(Collection<ObjectIdentity> objectIdentities, List<Sid> sids) {
 
         Assert.notEmpty objectIdentities, 'Must provide identities to lookup'
@@ -157,6 +191,7 @@ class GormAclLookupStrategy implements LookupStrategy {
         result
     }
 
+    @CompileDynamic
     protected void unwrapProxies(List<AclObjectIdentity> aclObjectIdentities) {
         if (hibernateProxyHandler) {
             for (ListIterator<AclObjectIdentity> iter = aclObjectIdentities.listIterator(); iter.hasNext();) {
@@ -165,6 +200,7 @@ class GormAclLookupStrategy implements LookupStrategy {
         }
     }
 
+    @CompileDynamic
     protected Map<AclObjectIdentity, List<AclEntry>> findAcls(List<AclObjectIdentity> aclObjectIdentities) {
 
         List<AclEntry> entries
@@ -187,6 +223,7 @@ class GormAclLookupStrategy implements LookupStrategy {
         map
     }
 
+    @CompileDynamic
     protected AclImpl convert(Map<Serializable, Acl> inputMap, Serializable currentIdentity) {
         Assert.notEmpty inputMap, 'InputMap required'
         Assert.notNull currentIdentity, 'CurrentIdentity required'
@@ -216,6 +253,7 @@ class GormAclLookupStrategy implements LookupStrategy {
         result
     }
 
+    @CompileDynamic
     protected List<AclObjectIdentity> convertEntries(Map<AclObjectIdentity, List<AclEntry>> aclObjectIdentityMap,
                                                      Map<Serializable, Acl> acls, List<Sid> sids) {
 
@@ -246,6 +284,7 @@ class GormAclLookupStrategy implements LookupStrategy {
         parents
     }
 
+    @CompileDynamic
     protected void createAcl(Map<Serializable, Acl> acls, AclObjectIdentity aclObjectIdentity,
                              List<AclEntry> entries) {
 

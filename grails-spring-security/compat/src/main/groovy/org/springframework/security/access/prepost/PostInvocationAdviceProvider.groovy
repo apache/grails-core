@@ -47,13 +47,12 @@ class PostInvocationAdviceProvider implements AfterInvocationProvider {
             return returnedObject
         }
 
-        def attribute = configAttributes.find {
-            supports(it)
-        } as ExpressionBasedAnnotationConfigAttribute
-
-        attribute == null ?
-                returnedObject :
-                postInvocationAdvice.after(authentication, (MethodInvocation) object, attribute, returnedObject)
+        for (ConfigAttribute attribute : configAttributes) {
+            if (supports(attribute)) {
+                return postInvocationAdvice.after(authentication, (MethodInvocation) object, attribute, returnedObject)
+            }
+        }
+        returnedObject
     }
 
     @Override

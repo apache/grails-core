@@ -18,6 +18,9 @@
  */
 package grails.plugin.springsecurity.acl.model
 
+import groovy.transform.CompileDynamic
+import groovy.transform.CompileStatic
+
 import org.springframework.security.acls.domain.ObjectIdentityImpl
 import org.springframework.security.acls.model.ObjectIdentity
 
@@ -28,8 +31,10 @@ import grails.plugin.springsecurity.acl.util.ProxyUtils
  *
  * @author <a href='mailto:burt@burtbeckwith.com'>Burt Beckwith</a>
  */
+@CompileStatic
 class GormObjectIdentityRetrievalStrategy implements ObjectIdentityRetrievalStrategyAndGenerator {
 
+    @CompileDynamic
     ObjectIdentity getObjectIdentity(domainObject) {
         createObjectIdentity domainObject.id, ProxyUtils.unproxy(domainObject.getClass()).name
     }

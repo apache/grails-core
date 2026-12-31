@@ -18,123 +18,99 @@
  */
 package org.springframework.security.access.expression.method
 
+import java.lang.annotation.Annotation
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
 
 import groovy.transform.CompileStatic
 
 import org.aopalliance.intercept.MethodInvocation
 
-import org.springframework.expression.EvaluationContext
-import org.springframework.expression.ExpressionParser
-import org.springframework.expression.spel.standard.SpelExpressionParser
-import org.springframework.expression.spel.support.StandardEvaluationContext
 import org.springframework.security.access.PermissionEvaluator
 import org.springframework.security.access.prepost.ExpressionBasedAnnotationConfigAttribute
 import org.springframework.security.core.Authentication
+import org.springframework.security.core.GrantedAuthority
 import org.springframework.security.core.parameters.P
 
 @CompileStatic
 class ExpressionBasedPreInvocationAdvice {
 
+    private static final String[] NO_VARIABLE_NAMES = new String[0]
+
     DefaultMethodSecurityExpressionHandler expressionHandler
 
-    private final ExpressionParser expressionParser = new SpelExpressionParser()
+    private final MethodSecurityExpressions expressions = new MethodSecurityExpressions(true)
+    private final ConcurrentMap<Method, String[]> variableNamesByMethod = new ConcurrentHashMap<>()
 
     boolean before(Authentication authentication, MethodInvocation invocation, Object attribute) {
         if (!(attribute instanceof ExpressionBasedAnnotationConfigAttribute)) {
             return true
         }
 
-        def expressionAttribute = attribute as ExpressionBasedAnnotationConfigAttribute
+        def expressionAttribute = (ExpressionBasedAnnotationConfigAttribute) attribute
         if (expressionAttribute.preAuthorizeExpression == null) {
             return true
         }
 
-        def context = createEvaluationContext(authentication, invocation)
-        def allowed = expressionParser
-                .parseExpression(expressionAttribute.preAuthorizeExpression)
-                .getValue(context, Boolean)
-        Boolean.TRUE == allowed
-    }
-
-    private EvaluationContext createEvaluationContext(Authentication authentication, MethodInvocation invocation) {
-        def permissionEvaluator = resolvePermissionEvaluator()
+        def permissionEvaluator = MethodSecurityExpressions.resolvePermissionEvaluator(expressionHandler)
         def root = new MethodSecurityExpressionRoot(authentication, permissionEvaluator)
-        def context = new StandardEvaluationContext(root)
-        bindMethodArguments(context, invocation.method, invocation.arguments)
-        context
+        String[] variableNames = variableNamesOf(invocation.method)
+        Object[] arguments = invocation.arguments
+        def expression = expressions.get(expressionAttribute.preAuthorizeExpression)
+        def context = expression.direct ?
+                null :
+                expressions.createEvaluationContext(root, variableNames, arguments)
+        expression.evaluate(root, context, variableNames, arguments)
     }
 
-    private PermissionEvaluator resolvePermissionEvaluator() {
-        if (expressionHandler == null) {
-            return null
+    /**
+     * @return the names of the parameters by index, <code>null</code> for a parameter that has no {@link P} annotation
+     */
+    private String[] variableNamesOf(Method method) {
+        def names = variableNamesByMethod.get(method)
+        if (names == null) {
+            names = findVariableNames(method)
+            variableNamesByMethod.put(method, names)
         }
-
-        def current = expressionHandler.class
-        while (current != null) {
-            try {
-                def method = current.getDeclaredMethod('getPermissionEvaluator').tap {
-                    accessible = true
-                }
-                return (PermissionEvaluator) method.invoke(expressionHandler)
-            }
-            catch (NoSuchMethodException ignored) {
-            }
-
-            try {
-                def field = current.getDeclaredField('permissionEvaluator').tap {
-                    accessible = true
-                }
-                return (PermissionEvaluator) field.get(expressionHandler)
-            }
-            catch (NoSuchFieldException ignored) {
-            }
-
-            current = current.superclass
-        }
-
-        return null
+        names
     }
 
-    private static void bindMethodArguments(StandardEvaluationContext context, Method method, Object[] arguments) {
-        def parameterAnnotations = method.parameterAnnotations
+    private static String[] findVariableNames(Method method) {
+        // creates a new array on each call
+        Annotation[][] parameterAnnotations = method.parameterAnnotations
+        String[] names = NO_VARIABLE_NAMES
         for (int i = 0; i < parameterAnnotations.length; i++) {
-            for (def annotation : parameterAnnotations[i]) {
+            for (Annotation annotation : parameterAnnotations[i]) {
                 if (annotation instanceof P) {
-                    context.setVariable(((P) annotation).value(), arguments[i])
+                    if (names.length == 0) {
+                        names = new String[parameterAnnotations.length]
+                    }
+                    names[i] = ((P) annotation).value()
                 }
             }
         }
+        names
     }
 
-    private static class MethodSecurityExpressionRoot {
-        final Authentication authentication
-        final PermissionEvaluator permissionEvaluator
-        final Object read = 1
-        final Object write = 2
-        final Object create = 4
-        final Object delete = 8
-        final Object admin = 16
+    @CompileStatic
+    static class MethodSecurityExpressionRoot extends AbstractMethodSecurityExpressionRoot {
 
         MethodSecurityExpressionRoot(Authentication authentication, PermissionEvaluator permissionEvaluator) {
-            this.authentication = authentication
-            this.permissionEvaluator = permissionEvaluator
+            super(authentication, permissionEvaluator)
         }
 
         boolean hasRole(String role) {
-            authentication?.authorities?.any { grantedAuthority ->
-                grantedAuthority.authority == role
+            Collection<? extends GrantedAuthority> authorities = authentication?.authorities
+            if (authorities == null) {
+                return false
             }
-        }
-
-        boolean hasPermission(Object target, Object permission) {
-            permissionEvaluator != null && authentication != null &&
-                    permissionEvaluator.hasPermission(authentication, target, permission)
-        }
-
-        boolean hasPermission(Object targetId, String targetType, Object permission) {
-            permissionEvaluator != null && authentication != null &&
-                    permissionEvaluator.hasPermission(authentication, (Serializable) targetId, targetType, permission)
+            for (GrantedAuthority grantedAuthority : authorities) {
+                if (grantedAuthority.authority == role) {
+                    return true
+                }
+            }
+            false
         }
     }
 }
