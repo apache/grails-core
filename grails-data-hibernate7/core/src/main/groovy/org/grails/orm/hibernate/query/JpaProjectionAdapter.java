@@ -55,11 +55,18 @@ public class JpaProjectionAdapter {
 
     public void adapt(Query.ProjectionList projectionList, jakarta.persistence.criteria.AbstractQuery<?> query) {
         List<Query.Projection> projections = projectionList.getProjectionList();
-        if (projections.stream().anyMatch(p -> p instanceof Query.DistinctProjection || p instanceof Query.DistinctPropertyProjection)) {
-            query.distinct(true);
+        if (projections.isEmpty()) {
+            selectRoot(context, query);
+            return;
+        }
+        for (Query.Projection p : projections) {
+            if (p instanceof Query.DistinctProjection || p instanceof Query.DistinctPropertyProjection) {
+                query.distinct(true);
+                break;
+            }
         }
 
-        List<Selection<?>> selections = new ArrayList<>();
+        List<Selection<?>> selections = new ArrayList<>(projections.size());
         int i = 0;
         for (Query.Projection p : projections) {
             Selection<?> selection = translator.translate(p);
@@ -86,15 +93,22 @@ public class JpaProjectionAdapter {
                 }
             }
         } else {
-            Selection<?> selection = (Selection<?>) context.getRoot();
-            if (query instanceof Subquery subquery) {
-                if (selection.getAlias() == null) {
-                    selection.alias("root_alias");
-                }
-                subquery.select((jakarta.persistence.criteria.Expression) selection);
-            } else if (query instanceof CriteriaQuery criteriaQuery) {
-                criteriaQuery.select((Selection) selection);
+            selectRoot(context, query);
+        }
+    }
+
+    /**
+     * Selects the root of the query, which a query or subquery without a selection of its own selects.
+     */
+    static void selectRoot(JpaQueryContext context, jakarta.persistence.criteria.AbstractQuery<?> query) {
+        Selection<?> selection = (Selection<?>) context.getRoot();
+        if (query instanceof Subquery subquery) {
+            if (selection.getAlias() == null) {
+                selection.alias("root_alias");
             }
+            subquery.select((jakarta.persistence.criteria.Expression) selection);
+        } else if (query instanceof CriteriaQuery criteriaQuery) {
+            criteriaQuery.select((Selection) selection);
         }
     }
 }
