@@ -23,6 +23,7 @@ import grails.gorm.annotation.Entity
 import grails.gorm.hibernate.HibernateEntity
 import org.apache.grails.data.hibernate5.core.GrailsDataHibernate5TckManager
 import org.apache.grails.data.testing.tck.base.GrailsDataTckSpec
+import org.grails.datastore.mapping.query.Query
 import spock.lang.Issue
 
 @SuppressWarnings("GrMethodMayBeStatic")
@@ -177,6 +178,28 @@ class DetachCriteriaSubquerySpec extends GrailsDataTckSpec<GrailsDataHibernate5T
         then:
         noExceptionThrown()
         result.size() == 1
+    }
+
+    void "nested inList subqueries do not repeatedly translate the leaf criteria"() {
+        given:
+        User selected = createUser('selected@a')
+        createUser('other@a')
+        int reads = 0
+        def leaf = new DetachedCriteria<User>(User) {
+            @Override
+            List<Query.Criterion> getCriteria() {
+                reads++
+                super.getCriteria()
+            }
+        }
+        leaf.eq('email', selected.email)
+        leaf.projections { id() }
+        def operand = leaf
+        4.times { operand = new DetachedCriteria(User).inList('id', operand).id() }
+
+        expect:
+        operand.list() == [selected.id]
+        reads <= 2
     }
 
     private User createUser(String email) {

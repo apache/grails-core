@@ -600,8 +600,8 @@ public abstract class AbstractHibernateCriterionAdapter {
     public org.hibernate.criterion.Criterion toHibernateCriterion(AbstractHibernateQuery hibernateQuery, Query.Criterion criterion, String alias) {
         final CriterionAdaptor criterionAdaptor = criterionAdaptors.get(criterion.getClass());
         if (criterionAdaptor != null) {
-            // Typed subquery adapters consume the original GORM query themselves.
-            if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion) &&
+            // The In and typed subquery adapters translate the original GORM query themselves.
+            if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.In) && !(pc instanceof Query.SubqueryCriterion) &&
                     pc.getValue() instanceof QueryableCriteria<?> subquery) {
                 pc.setValue(toHibernateDetachedCriteria(hibernateQuery, subquery));
                 try {
