@@ -104,6 +104,14 @@ The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10
 
 The `grails-upgrade` skill of the last Grails 9 release describes what each setting changes and how to check an application with it.
 
+## GraphQL Document Cache
+
+Applies to an application that uses the GORM for GraphQL plugin (`grails-data-graphql`). Grails 10 keeps valid GraphQL documents parsed and validated by default, so that one a client sends again is not parsed again.
+
+- Nothing has to change for it. By default nothing is cached when the schema has a custom `GraphqlFieldVisibility`, when the application adds a graphql-java `Instrumentation` or has one as a bean, or when it supplies its own `graphQLBuilder` bean. A document with a literal value coerced by a scalar of the application or by a configurable date/time scalar (`Date` and the format-configured `java.time` scalars) is not cached by default either; one that passes the value as a variable is.
+- To keep the Grails 9 behavior, set `grails.gorm.graphql.documentCache.enabled` to `false`. Setting it to `true` caches despite a custom visibility, an `Instrumentation`, or the literals of a custom or configurable date/time scalar; do so only if visibility and validation are the same for every request, the `parseLiteral` method of every scalar always accepts the same literals, and no `Instrumentation` relies on `beginParse`, `beginValidation` or `instrumentDocumentAndVariables` for every request.
+- Look for a `GraphQL` that is transformed with an `Instrumentation` chained after the one it has, such as `graphQL.transform { it.instrumentation(new ChainedInstrumentation(graphQL.instrumentation, custom)) }`. Chain it before instead, `new ChainedInstrumentation(custom, graphQL.instrumentation)`, or turn the cache off if it changes documents.
+
 ## Grails Formats Resolved with Spring MVC Content Negotiation
 
 `grails.mime.negotiation.spring` is `true` by default from Grails 10. `request.format`, `response.format`, `withFormat` and the format `respond` writes in are resolved with Spring MVC's content negotiation manager, so the `spring.mvc.contentnegotiation.*` settings apply to them, and the `format` parameter, URL extensions and the `grails.mime` settings of the `Accept` header decide what Spring MVC writes for an action too, such as a `ResponseEntity`. A Spring MVC endpoint, and Spring Security's filters before a URL mapping has matched a request, negotiate as before.

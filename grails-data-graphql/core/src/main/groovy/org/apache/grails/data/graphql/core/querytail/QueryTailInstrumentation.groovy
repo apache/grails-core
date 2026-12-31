@@ -74,7 +74,14 @@ class QueryTailInstrumentation extends SimplePerformantInstrumentation {
         Instrumentation existing = graphQL.instrumentation
         Instrumentation instrumentation = existing == null ? new QueryTailInstrumentation() :
                 new ChainedInstrumentation(existing, new QueryTailInstrumentation())
-        graphQL.transform { GraphQL.Builder builder -> builder.instrumentation(instrumentation) }
+        graphQL.transform { GraphQL.Builder builder ->
+            // these two are reset to their defaults unless they are given again
+            builder.valueUnboxer(graphQL.valueUnboxer)
+            if (graphQL.doNotAutomaticallyDispatchDataLoader) {
+                builder.doNotAutomaticallyDispatchDataLoader()
+            }
+            builder.instrumentation(instrumentation)
+        }
     }
 
     @Override

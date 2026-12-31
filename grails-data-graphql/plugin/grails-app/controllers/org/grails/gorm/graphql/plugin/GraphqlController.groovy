@@ -19,16 +19,18 @@
 
 package org.grails.gorm.graphql.plugin
 
+import grails.compiler.GrailsCompileStatic
+import grails.gorm.validation.ConstrainedProperty
+import grails.gorm.validation.Constraint
 import grails.io.IOUtils
+import grails.validation.Constrained
 import grails.web.mapping.LinkGenerator
 import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
-import groovy.transform.CompileStatic
 import org.springframework.context.MessageSource
-import org.springframework.http.HttpMethod
 
-@CompileStatic
+@GrailsCompileStatic
 class GraphqlController {
 
     static responseFormats = ['json', 'xml']
@@ -51,16 +53,13 @@ class GraphqlController {
 
         GraphQLRequest graphQLRequest
 
-        HttpMethod method = HttpMethod.valueOf(request.method)
-        if (request.contentLength != 0 && method != HttpMethod.GET) {
-            String encoding = request.characterEncoding ?: 'UTF-8'
-            String body = IOUtils.toString(request.inputStream, encoding)
-            graphQLRequest = GraphQLRequestUtils.graphQLRequestWithBodyAndMimeTypes(body, request.mimeTypes)
+        if (request.contentLength != 0 && !'GET'.equalsIgnoreCase(request.method)) {
+            graphQLRequest = GraphQLRequestUtils.graphQLRequestWithBody(request)
         } else {
             graphQLRequest = GraphQLRequestUtils.graphQLRequestWithParams(params)
         }
 
-        if (!graphQLRequest?.validate()) {
+        if (!isValid(graphQLRequest)) {
             String message = messageSource.getMessage('graphql.invalid.request', [] as Object[], 'Invalid GraphQL request', request.locale)
             render view: '/graphql/invalidRequest', model: [error: message]
             return
@@ -89,6 +88,45 @@ class GraphqlController {
         result.put('data', executionResult.data)
 
         result
+    }
+
+    private volatile EvaluatedConstraints evaluatedConstraints
+
+    /**
+     * Evaluating the constraints of a request costs far more than checking them, and they are the same for every
+     * request until they are cleared: its query and its variables are not null. A request is validated by the
+     * constraints only if the default constraints of the application add others to these.
+     */
+    private boolean isValid(GraphQLRequest graphQLRequest) {
+        if (graphQLRequest == null || graphQLRequest.query == null || graphQLRequest.variables == null) {
+            return false
+        }
+        // another map once the constraints are cleared and evaluated again
+        Map<String, Constrained> constraintsMap = GraphQLRequest.constraintsMap
+        EvaluatedConstraints evaluated = evaluatedConstraints
+        if (evaluated == null || !evaluated.constraintsMap.is(constraintsMap)) {
+            evaluated = new EvaluatedConstraints(constraintsMap)
+            evaluatedConstraints = evaluated
+        }
+        evaluated.onlyNullable || graphQLRequest.validate()
+    }
+
+    /**
+     * Whether a map of constraints has none but nullable ones, together with the map this was found out for
+     */
+    private static final class EvaluatedConstraints {
+
+        final Map<String, Constrained> constraintsMap
+        final boolean onlyNullable
+
+        EvaluatedConstraints(Map<String, Constrained> constraintsMap) {
+            this.constraintsMap = constraintsMap
+            this.onlyNullable = constraintsMap.values().every { Constrained constrained ->
+                constrained instanceof ConstrainedProperty && ((ConstrainedProperty) constrained).appliedConstraints.every { Constraint constraint ->
+                    constraint.name == ConstrainedProperty.NULLABLE_CONSTRAINT
+                }
+            }
+        }
     }
 
     private String resolvedBrowserHtml

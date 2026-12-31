@@ -29,6 +29,9 @@ import org.springframework.core.env.Environment
 import grails.plugins.Plugin
 import grails.web.mime.MimeType
 import graphql.GraphQL
+import graphql.execution.instrumentation.Instrumentation
+import graphql.execution.preparsed.NoOpPreparsedDocumentProvider
+import graphql.execution.preparsed.PreparsedDocumentProvider
 import graphql.schema.GraphQLCodeRegistry
 import graphql.schema.GraphQLSchema
 import org.apache.grails.data.graphql.core.querytail.QueryTailInstrumentation
@@ -150,16 +153,50 @@ class GormGraphqlGrailsPlugin extends Plugin {
                     it.bean('graphQLSchemaGenerator', Schema).generate()
                 }
             }
+            registry.registerBean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider) {
+                // created only for a builder that asks for it, which one the application supplies may not do
+                it.lazyInit().supplier {
+                    GrailsGraphQLConfiguration.DocumentCache documentCache =
+                            it.bean('grailsGraphQLConfiguration', GrailsGraphQLConfiguration).documentCache
+                    boolean automatic = documentCache.enabled == null
+                    boolean enabled = automatic || documentCache.enabled
+                    if (automatic) {
+                        // told by its type, and never created here, as an instrumentation may itself need the GraphQL
+                        it.beanProvider(Instrumentation).stream { Class<?> type ->
+                            enabled = enabled && DocumentCacheInstrumentation.allowsCachingOfType(type)
+                            false
+                        }.toList()
+                    }
+                    enabled ? new DefaultGraphQLPreparsedDocumentProvider(documentCache.maxSize, automatic) :
+                            NoOpPreparsedDocumentProvider.INSTANCE
+                }
+            }
             registry.registerBean('graphQLBuilder', GraphQL.Builder) {
                 it.supplier {
                     GraphQL.newGraphQL(it.bean('graphQLSchema', GraphQLSchema))
+                            .preparsedDocumentProvider(it.bean('graphQLPreparsedDocumentProvider', PreparsedDocumentProvider))
                 }
             }
             registry.registerBean('graphQL', GraphQL) {
                 it.supplier {
                     GraphQL graphQL = it.bean('graphQLBuilder', GraphQL.Builder).build()
                     // counted by operation only while statements are captured, so that nothing runs per operation otherwise
-                    QueryTailSettings.of(environment).enabled ? QueryTailInstrumentation.install(graphQL) : graphQL
+                    if (QueryTailSettings.of(environment).enabled) {
+                        graphQL = QueryTailInstrumentation.install(graphQL)
+                    }
+                    PreparsedDocumentProvider documents = graphQL.preparsedDocumentProvider
+                    if (!(documents instanceof DefaultGraphQLPreparsedDocumentProvider)) {
+                        return graphQL
+                    }
+                    if (((DefaultGraphQLPreparsedDocumentProvider) documents).automatic &&
+                            !DocumentCacheInstrumentation.allowsCaching(graphQL.instrumentation)) {
+                        // an instrumentation of the application may change a document when it is parsed, and is not asked
+                        // to do so for one that is cached
+                        return DocumentCacheInstrumentation.transform(graphQL) { GraphQL.Builder builder ->
+                            builder.preparsedDocumentProvider(NoOpPreparsedDocumentProvider.INSTANCE)
+                        }
+                    }
+                    return DocumentCacheInstrumentation.install(graphQL)
                 }
             }
         }

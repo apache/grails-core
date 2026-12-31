@@ -24,6 +24,7 @@ import grails.gorm.annotation.Entity
 import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
+import graphql.execution.ValueUnboxer
 import graphql.execution.instrumentation.InstrumentationContext
 import graphql.execution.instrumentation.InstrumentationState
 import graphql.execution.instrumentation.SimpleInstrumentationContext
@@ -223,6 +224,21 @@ class QueryTailInstrumentationSpec extends Specification {
         result.errors.empty
         operations.get() == 1
         statementsOf(request)*.page.unique() == ["${REQUEST} (query Authors)"]
+    }
+
+    void "installing the instrumentation keeps what a GraphQL is built with"() {
+        given:
+        ValueUnboxer unboxer = { Object value -> value } as ValueUnboxer
+        GraphQL.Builder builder = GraphQL.newGraphQL(schema).valueUnboxer(unboxer)
+
+        when:
+        GraphQL automatic = QueryTailInstrumentation.install(builder.build())
+        GraphQL manual = QueryTailInstrumentation.install(builder.doNotAutomaticallyDispatchDataLoader().build())
+
+        then:
+        [automatic, manual].every { it.valueUnboxer.is(unboxer) }
+        !automatic.doNotAutomaticallyDispatchDataLoader
+        manual.doNotAutomaticallyDispatchDataLoader
     }
 
     /**

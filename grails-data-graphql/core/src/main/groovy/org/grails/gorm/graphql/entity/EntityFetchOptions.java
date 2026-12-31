@@ -24,7 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import graphql.execution.MergedField;
 import graphql.language.Field;
@@ -54,6 +53,7 @@ public class EntityFetchOptions {
 
     private static final String JOIN = "join";
     private static final String FETCH = "fetch";
+    private static final int MAX_SCANNED_FIELDS = 16;
 
     public EntityFetchOptions(Class<?> entityClass) {
         this(entityClass, null);
@@ -122,7 +122,7 @@ public class EntityFetchOptions {
         // SelectionSet#getSelections() is declared to return a raw List<Selection> in graphql-java itself,
         // so there's no parameterized type available to hold its result without an unchecked cast.
         @SuppressWarnings("rawtypes")
-        List<Selection> selections = (set == null ? new ArrayList<>() : set.getSelections());
+        List<Selection> selections = (set == null ? List.of() : set.getSelections());
 
         if (!association.isEmbedded()) {
             if (isForeignKeyInChild(association)) {
@@ -140,30 +140,61 @@ public class EntityFetchOptions {
 
         List<Field> fields = new ArrayList<>();
 
-        selections.stream()
-                .filter(Field.class::isInstance)
-                .map(Field.class::cast)
-                .forEach((Field field) -> {
-                    if (field.getName().equals(association.getReferencedPropertyName())) {
-                        if (field.getSelectionSet() != null) {
-
-                            List<Field> nestedFields = field
-                                    .getSelectionSet()
-                                    .getSelections()
-                                    .stream()
-                                    .filter(Field.class::isInstance)
-                                    .map(Field.class::cast)
-                                    .collect(Collectors.toList());
-
-                            joinProperties.addAll(getJoinProperties(nestedFields));
-                        }
+        for (Selection<?> selection : selections) {
+            if (selection instanceof Field field) {
+                if (field.getName().equals(association.getReferencedPropertyName())) {
+                    if (field.getSelectionSet() != null) {
+                        List<Field> nestedFields = new ArrayList<>();
+                        addSelectedFields(field, nestedFields);
+                        joinProperties.addAll(getJoinProperties(nestedFields));
                     }
-                    else {
-                        fields.add(field);
-                    }
-                });
+                }
+                else {
+                    fields.add(field);
+                }
+            }
+        }
 
-        joinProperties.addAll(new EntityFetchOptions(entity, resolvedName).getJoinProperties(fields));
+        if (selectsAssociation(entity, fields)) {
+            joinProperties.addAll(new EntityFetchOptions(entity, resolvedName).getJoinProperties(fields));
+        }
+    }
+
+    private static void addSelectedFields(Field parent, List<Field> fields) {
+        if (parent.getSelectionSet() != null) {
+            for (Selection<?> selection : parent.getSelectionSet().getSelections()) {
+                if (selection instanceof Field field) {
+                    fields.add(field);
+                }
+            }
+        }
+    }
+
+    private static boolean selectsAssociation(PersistentEntity entity, List<Field> fields) {
+        if (fields.isEmpty()) {
+            return false;
+        }
+        if (fields.size() > MAX_SCANNED_FIELDS) {
+            // the client decides how many fields it selects, so a long selection is not scanned for each association
+            Set<String> fieldNames = new HashSet<>();
+            for (Field field : fields) {
+                fieldNames.add(field.getName());
+            }
+            for (Association<?> association : entity.getAssociations()) {
+                if (fieldNames.contains(association.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (Association<?> association : entity.getAssociations()) {
+            for (Field field : fields) {
+                if (field.getName().equals(association.getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public Set<String> getJoinProperties(List<Field> fields) {
@@ -181,17 +212,12 @@ public class EntityFetchOptions {
         Set<String> joinProperties = new HashSet<>();
 
         if (fields != null) {
-            fields.stream()
-                    .filter(field -> associationNames.contains(field.getName()))
-                    .filter(field -> {
-                        if (skipCollections) {
-                            return !(associations.get(field.getName()) instanceof ToMany);
-                        }
-                        else {
-                            return true;
-                        }
-                    })
-                    .forEach(field -> handleField(propertyName, field, joinProperties));
+            for (Field field : fields) {
+                if (associationNames.contains(field.getName()) &&
+                        !(skipCollections && associations.get(field.getName()) instanceof ToMany)) {
+                    handleField(propertyName, field, joinProperties);
+                }
+            }
         }
 
         return joinProperties;
@@ -213,19 +239,11 @@ public class EntityFetchOptions {
     public Set<String> getJoinProperties(DataFetchingEnvironment environment, boolean skipCollections) {
         MergedField environmentMergedField = environment.getMergedField();
 
-        List<Field> fields;
-        if (environmentMergedField == null) {
-            fields = new ArrayList<>();
-        }
-        else {
-            fields = environmentMergedField
-                    .getFields()
-                    .stream()
-                    .filter(field -> field.getSelectionSet() != null)
-                    .flatMap(field -> field.getSelectionSet().getSelections().stream())
-                    .filter(Field.class::isInstance)
-                    .map(Field.class::cast)
-                    .collect(Collectors.toList());
+        List<Field> fields = new ArrayList<>();
+        if (environmentMergedField != null) {
+            for (Field field : environmentMergedField.getFields()) {
+                addSelectedFields(field, fields);
+            }
         }
 
         return getJoinProperties(fields, skipCollections);

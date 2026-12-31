@@ -144,3 +144,22 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+[[graphqlDocumentCache]]
+==== 5. GORM for GraphQL Caches Parsed Documents
+
+The GORM for GraphQL plugin keeps the most recently used valid GraphQL documents parsed and validated, up to 1,024 of them, so that one a client sends again is executed without being parsed and validated again. An application does not have to change for it. Documents are not cached by default when the schema has a custom `GraphqlFieldVisibility`, when the application adds a graphql-java `Instrumentation`, or when it supplies its own `graphQLBuilder` bean. A document with a literal value coerced by a scalar of the application (such as `{ price(item: "tea") }` where `item` is of a scalar the application defines) or by a configurable date/time scalar (`Date` and the format-configured `java.time` scalars) is not cached by default either, since the scalar may reject the value the next time; one that passes the value as a variable is.
+
+To parse and validate every document, as Grails 9 does, turn the cache off:
+
+[source,yaml]
+.grails-app/conf/application.yml
+----
+grails:
+    gorm:
+        graphql:
+            documentCache:
+                enabled: false
+----
+
+Set it to `true` to cache documents despite a custom field visibility, an `Instrumentation`, or the literals of a custom or configurable date/time scalar. See the link:https://grails.apache.org/docs/latest/grails-data/graphql/manual/[GORM for GraphQL documentation] for how documents are identified and for the `grails.gorm.graphql.documentCache.maxSize` setting.
