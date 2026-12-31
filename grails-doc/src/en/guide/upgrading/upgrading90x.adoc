@@ -1896,6 +1896,19 @@ Earlier versions also accepted a `grailsVersion` with an upper bound, such as `"
 
 A plugin with another form of `grailsVersion` declares `"A > *"` or `"A"`, with `A` a Grails version, instead.
 
+==== The GORM Plugins Register Their Beans From `beanRegistrar()`
+
+GORM for Hibernate 5, GORM for Hibernate 7, GORM for MongoDB and GORM for Neo4j register their beans from the `beanRegistrar()` of their plugin instead of `doWithSpring`. The beans have the same names and definitions as before, but a name that already has a bean when the plugin registers its own keeps that bean. The beans of every plugin's `doWithSpring` are registered before those of any plugin's `beanRegistrar()`, so:
+
+* A bean that a plugin defines in `doWithSpring` under one of the names a GORM plugin uses, such as `transactionManager`, `sessionFactory` or `grailsDatastoreEventPublisher`, is the one the application gets, whatever order the plugins load in. In Grails 8 the bean of the plugin that loaded last was the one the application got, so a plugin that loaded before the GORM plugin had its bean replaced.
+* An application that uses GORM for Hibernate together with GORM for MongoDB or GORM for Neo4j gets the beans that both define, such as `grailsDatastoreEventPublisher`, from GORM for Hibernate, which loads first. In Grails 8 the second plugin defined them again, with the same class.
+* The default `proxyHandler`, which unwraps no proxies of a GORM implementation, is defined only when no plugin defined a bean of that name. A `proxyHandler` declared by a `@Bean` method or a `beans` block of the application now replaces the default; Grails 8 kept the default and left the application's out.
+* The beans of `grails-app/conf/spring/resources.groovy` and of the application's `doWithSpring` are registered after those of the plugins and replace them, as before.
+
+===== Required Actions
+
+None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the GORM plugin for that. A plugin that defined one of these beans so that the GORM plugin, loading after it, would replace it, defines its bean under a name of its own instead.
+
 ==== The Documentation Engine Is Published Without a Template
 
 The engine Grails renders its user guide with is published as `org.apache.grails:grails-docs-core`. It carries none of the look of the Grails guide: a build that publishes a guide with its `grails.doc.gradle.PublishGuideTask` sets the task's `template` to a directory holding the `css`, `fonts`, `img`, `js` and `style` directories, with the page templates `guideItem.html`, `section.html`, `referenceItem.html` and `layout.html` under `style`. Images, stylesheets, fonts, scripts and page templates in the task's `resourcesDir` are copied over the template.
