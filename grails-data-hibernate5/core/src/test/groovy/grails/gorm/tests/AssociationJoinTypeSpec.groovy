@@ -139,6 +139,26 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         'delete'  | { criteria -> criteria.deleteAll() }                | ['Without category']
     }
 
+    void 'paged #caller retains its fetched players after detachment'() {
+        given:
+        final squad = new Team(name: 'A').save(failOnError: true)
+        savePlayer('A1', squad)
+        savePlayer('A2', squad)
+        manager.session.clear()
+
+        when:
+        final team = query().first()
+        manager.session.clear()
+
+        then:
+        team.players*.name.sort() == ['A1', 'A2']
+
+        where:
+        caller             | query
+        'unaliased finder' | { -> new DetachedCriteria(Team).join('this.players').findAllByName('A', [max: 10]) }
+        'aliased list'     | { -> new DetachedCriteria(Team, 't').join('t.players').eq('name', 'A').list(max: 10) }
+    }
+
     protected static void savePlayer(String name, Team team) {
         final player = new Player(name: name, team: team)
         player.contract = new Contract(salary: 1000G, player: player)

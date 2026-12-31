@@ -36,4 +36,9 @@ public interface QueryAliasAwareSession extends Session {
      * @return The query
      */
     Query createQuery(Class type, String alias);
+
+    /** Creates an aliased query for a dynamic finder. */
+    default Query createFinderQuery(Class type, String alias) {
+        return createQuery(type, alias);
+    }
 }

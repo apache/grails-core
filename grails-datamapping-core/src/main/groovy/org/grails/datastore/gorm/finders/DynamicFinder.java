@@ -585,7 +585,7 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
     static Query createQuery(Session session, Class<?> clazz, DetachedCriteria<?> detachedCriteria) {
         String alias = detachedCriteria == null ? null : detachedCriteria.getAlias();
         if (StringUtils.hasLength(alias) && session instanceof QueryAliasAwareSession aliasAwareSession) {
-            return aliasAwareSession.createQuery(clazz, alias);
+            return aliasAwareSession.createFinderQuery(clazz, alias);
         }
         return session.createQuery(clazz);
     }

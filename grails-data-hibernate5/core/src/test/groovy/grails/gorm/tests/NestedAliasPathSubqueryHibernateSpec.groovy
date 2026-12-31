@@ -452,4 +452,19 @@ class NestedAliasPathSubqueryHibernateSpec extends GrailsDataTckSpec<GrailsDataH
         then:
         teams*.name.sort() == ['United First Team', 'United Reserves']
     }
+
+    void 'notExists correlates the team id with an inner alias of #innerAlias'() {
+        given:
+        def inner = new DetachedCriteria(Team, innerAlias).eqProperty(localId, 't.id')
+                .eq(localName, 'United First Team').property(localId)
+
+        expect:
+        new DetachedCriteria(Team, 't').notExists(inner).findAllByNameLike('%')*.name.sort() == ['Arsenal First Team', 'United Reserves']
+
+        where:
+        innerAlias | localId   | localName
+        null       | 'id'      | 'name'
+        null       | 'this.id' | 'this.name'
+        'u'        | 'u.id'    | 'u.name'
+    }
 }

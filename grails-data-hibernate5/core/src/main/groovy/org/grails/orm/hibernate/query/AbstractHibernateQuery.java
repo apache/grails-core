@@ -75,6 +75,7 @@ import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.api.AssociationCriteria;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
@@ -156,6 +157,7 @@ public abstract class AbstractHibernateQuery extends Query {
      * still has it: see {@link #createJoin(CriteriaAndAlias)}.
      */
     private final Map<String, JoinType> supersededJoinTypes = new HashMap<>();
+    private boolean finderFetchPagination;
     // A fetch without a join type still needs the collection pagination guard once the limit is known.
     private final Set<String> rootQualifiedFetches = new HashSet<>();
     /**
@@ -1192,6 +1194,18 @@ public abstract class AbstractHibernateQuery extends Query {
 
         String propertyName = ((Query.PropertyProjection) projection).getPropertyName();
         String normalizedPropertyName = calculateProjectionPropertyName(propertyName);
+        return projectionWithProperty(projection, propertyName, normalizedPropertyName);
+    }
+
+    public Query.Projection localProjection(Query.Projection projection) {
+        if (projection instanceof PropertyProjection property) {
+            String name = property.getPropertyName();
+            return projectionWithProperty(projection, name, localProperty(name));
+        }
+        return projection;
+    }
+
+    private Query.Projection projectionWithProperty(Query.Projection projection, String propertyName, String normalizedPropertyName) {
         if (propertyName.equals(normalizedPropertyName)) {
             return projection;
         }
@@ -1220,12 +1234,19 @@ public abstract class AbstractHibernateQuery extends Query {
         return org.grails.datastore.mapping.query.Projections.property(normalizedPropertyName);
     }
 
+    public void enableFinderFetchPagination() {
+        finderFetchPagination = !CriteriaSpecification.ROOT_ALIAS.equals(getRootAlias());
+    }
+
     @Override
     public Query join(String property) {
         String requested = property;
         property = normalizeFetchPath(property);
-        if (requested != null && !requested.equals(property)) {
+        if (finderFetchPagination && requested != null && !requested.equals(property)) {
             rootQualifiedFetches.add(property);
+        }
+        else {
+            rootQualifiedFetches.remove(property);
         }
         this.hasJoins = true;
         supersedeJoinType(property);
@@ -1281,6 +1302,35 @@ public abstract class AbstractHibernateQuery extends Query {
      */
     private String normalizeFetchPath(String property) {
         return GrailsHibernateUtil.stripRootAlias(entity, getRootAlias(), property);
+    }
+
+    // An unnamed correlated subquery has a generated SQL alias rather than Hibernate's logical `this` alias.
+    String localProperty(String property) {
+        if (detachedCriteria != null && detachedCriteria.getAlias() == null && property.startsWith(CriteriaSpecification.ROOT_ALIAS + '.')) {
+            return property.substring(CriteriaSpecification.ROOT_ALIAS.length() + 1);
+        }
+        return property;
+    }
+
+    public boolean referencesOuterRoot(QueryableCriteria<?> subquery) {
+        String root = getRootAlias();
+        return root != null && !CriteriaSpecification.ROOT_ALIAS.equals(root) && referencesAlias(subquery.getCriteria(), root + '.');
+    }
+
+    private boolean referencesAlias(List<Criterion> criteria, String prefix) {
+        for (Criterion criterion : criteria) {
+            if (criterion instanceof PropertyComparisonCriterion comparison &&
+                    (comparison.getProperty().startsWith(prefix) || comparison.getOtherProperty().startsWith(prefix))) {
+                return true;
+            }
+            if (criterion instanceof Junction junction && referencesAlias(junction.getCriteria(), prefix)) {
+                return true;
+            }
+            if (criterion instanceof AssociationCriteria association && referencesAlias(association.getCriteria(), prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String getRootAlias() {
