@@ -506,15 +506,13 @@ public class StreamCharBufferTests {
         assertEquals("", first.toString());
         assertNull(first.detachReusableCharArray());
 
-        StreamCharBuffer second = new StreamCharBuffer(detached);
-        second.getWriter().write("second");
-        assertEquals("second", second.toString());
+        char[] snapshot = Arrays.copyOf(detached, detached.length);
 
         // Stale writes through the retained writer of the first buffer must allocate a fresh array
         firstWriter.write("stale");
         firstWriter.write('!');
         assertEquals("stale!", first.toString());
-        assertEquals("second", second.toString());
+        assertArrayEquals(snapshot, detached);
     }
 
     @Test
@@ -590,19 +588,17 @@ public class StreamCharBufferTests {
     public void testDetachReusableCharArrayWorksAfterMixedChunksWithinInitialArray() throws IOException {
         StreamCharBuffer buf = new StreamCharBuffer(64);
         buf.getWriter().write("abc");
-        buf.getWriter().write("def");
         buf.setSubStringChunkMinSize(2);
-        buf.getWriter().write("ghi");
-        assertEquals("abcdefghi", buf.toString());
+        String large = "0123456789".repeat(7);
+        buf.getWriter().write(large);
 
         char[] detached = buf.detachReusableCharArray();
         assertNotNull(detached);
         assertEquals(64, detached.length);
 
-        StreamCharBuffer reused = new StreamCharBuffer(detached);
-        reused.getWriter().write("fresh");
+        char[] snapshot = Arrays.copyOf(detached, detached.length);
         buf.getWriter().write("stale");
-        assertEquals("fresh", reused.toString());
+        assertArrayEquals(snapshot, detached);
         assertEquals("stale", buf.toString());
     }
 

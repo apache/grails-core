@@ -179,8 +179,9 @@ public class TagOutput {
 
     /**
      * Writes the body of a tag to its output, as {@code out << body()} does. Prefer it in a tag that is rendered
-     * often: because the captured buffer does not need to be returned to the caller, it can be reused across
-     * invocations on the same output stack while keeping the tag's output isolated until the body completes.
+     * often: because the captured buffer does not need to be returned to the caller, its backing character array can
+     * be reused across invocations on the same output stack while keeping the tag's output isolated until the body
+     * completes.
      *
      * @param out the writer to write the body to, usually the {@code out} of the tag the body belongs to
      * @param body the body, as it was passed to the tag
