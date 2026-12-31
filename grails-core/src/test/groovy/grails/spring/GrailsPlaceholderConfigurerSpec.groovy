@@ -648,15 +648,17 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
     }
 
-    @Requires({ ManagementFactory.threadMXBean instanceof ThreadMXBean && ManagementFactory.threadMXBean.threadAllocatedMemorySupported })
+    @Requires({
+        ManagementFactory.threadMXBean instanceof ThreadMXBean &&
+                ManagementFactory.threadMXBean.threadAllocatedMemorySupported &&
+                ManagementFactory.threadMXBean.threadAllocatedMemoryEnabled
+    })
     void "resolving #placeholder again allocates nothing for each setting of a loaded configuration file"() {
         given:
         int settings = 5000
         def yaml = 'app.names: [one, two]\nother:\n' + (0..<settings).collect { "  setting$it: value$it" }.join('\n')
         def source = new SpringBootYamlPropertySourceLoader().load('loaded', new ByteArrayResource(yaml.bytes)).first()
         def threads = (ThreadMXBean) ManagementFactory.threadMXBean
-        boolean enabled = threads.threadAllocatedMemoryEnabled
-        threads.threadAllocatedMemoryEnabled = true
 
         expect:
         environmentRunner(true) { it.addLast(source) }.run { context ->
@@ -674,13 +676,37 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
             assert allocated < 8 * settings
         }
 
-        cleanup:
-        threads.threadAllocatedMemoryEnabled = enabled
-
         where:
         placeholder               | value
         '${app.names:empty}'      | 'one,two'
         '${app.missing:fallback}' | 'fallback'
+    }
+
+    void "a placeholder resolved again is not bound again with a source backed by a #type of many entries"() {
+        given: 'entries in many buckets, which a Hashtable iterates in one order by entrySet() and in another by forEach()'
+        configuration['app.names[0]'] = 'one'
+        100.times { configuration["app.setting$it".toString()] = 'value' }
+        def environment = new CountingEnvironment()
+        def runner = contextRunner(load('app.unrelated: value')).withInitializer { context ->
+            context.environment = environment
+            environment.propertySources.addFirst(new MapPropertySource('mutable', configuration))
+            ConfigurationPropertySources.attach(environment)
+        }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            assertBoundOnce(context, environment, '${app.names:none}', 'one')
+            assertBoundOnce(context, environment, '${app.missing:none}', 'none')
+
+            // bound anew after a change, and then not again
+            configuration['app.names[0]'] = 'two'
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+        }
+
+        where:
+        configuration << [new Hashtable<String, Object>(), new Properties()]
+        type = configuration.getClass().simpleName
     }
 
     void "a placeholder resolved again does not wait for the lock of a source backed by Properties"() {

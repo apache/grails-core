@@ -287,7 +287,7 @@ final class PropertySourcesSnapshot {
 
     private static Object[] entriesOf(Map<?, ?> map) {
         List<Object> entries = new ArrayList<>(2 * map.size());
-        map.forEach((key, value) -> {
+        presentEntries(map, (key, value) -> {
             entries.add(key);
             entries.add(value);
         });
@@ -297,25 +297,34 @@ final class PropertySourcesSnapshot {
     /**
      * Compares the entries in the order the map iterates them, which hashes nothing and finds the same objects as
      * long as the map is unchanged. A map iterating the same entries in another order is taken as changed.
-     *
-     * <p>The entry set of an unmodifiable map, which holds a configuration file Spring Boot loaded, wraps each entry
-     * anew each time, so the map is asked to present its entries instead. A {@link Hashtable}, such as the system
-     * properties, locks itself to do that, which threads resolving placeholders would wait for.</p>
      */
     private static boolean hasEntries(Map<?, ?> map, Object[] entries) {
         if (2 * map.size() != entries.length) {
             return false;
         }
         EntryMatcher matcher = new EntryMatcher(entries);
+        presentEntries(map, matcher);
+        return matcher.matchedAll();
+    }
+
+    /**
+     * Presents the entries of a map, in the same order each time as long as the map is unchanged. Entries are both
+     * captured and compared through this method, because the ways to iterate a map can differ in their order: the
+     * entry set of a {@link Hashtable} reads its buckets in the opposite direction to {@code forEach}.
+     *
+     * <p>The entry set of an unmodifiable map, which holds a configuration file Spring Boot loaded, wraps each entry
+     * anew each time, so the map is asked to present its entries instead. A {@link Hashtable}, such as the system
+     * properties, locks itself to do that, which threads resolving placeholders would wait for.</p>
+     */
+    private static void presentEntries(Map<?, ?> map, BiConsumer<Object, Object> consumer) {
         if (map instanceof Hashtable) {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                matcher.accept(entry.getKey(), entry.getValue());
+                consumer.accept(entry.getKey(), entry.getValue());
             }
         }
         else {
-            map.forEach(matcher);
+            map.forEach(consumer);
         }
-        return matcher.matchedAll();
     }
 
     private static boolean isSameValue(Object value, Object current) {
