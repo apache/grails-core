@@ -20,6 +20,8 @@ package org.grails.plugins.web.rest.render
 
 import java.lang.reflect.Method
 import java.lang.reflect.Type
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
 
 import groovy.transform.CompileStatic
 
@@ -31,14 +33,14 @@ import org.springframework.core.annotation.SynthesizingMethodParameter
 import org.springframework.http.MediaType
 import org.springframework.http.converter.HttpMessageConverter
 import org.springframework.util.ReflectionUtils
-import org.springframework.web.accept.ContentNegotiationManager
-import org.springframework.web.accept.FixedContentNegotiationStrategy
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.method.support.ModelAndViewContainer
 import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor
 
 import grails.core.GrailsControllerClass
+import org.grails.plugins.web.rest.render.json.GrailsMapperJsonConverter
+import org.grails.plugins.web.rest.render.json.NamedJsonConfigurationConverter
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
 
@@ -57,6 +59,14 @@ final class SpringResponseBody {
     /** The method a value is written as the return value of where the request names no action of the controller. */
     private static final Method RETURNED_VALUE = SpringResponseBody.getDeclaredMethod('respond')
 
+    /** The return types of each controller class, which the class keeps, so that a reloaded class is not held. */
+    private static final ClassValue<ReturnTypes> RETURN_TYPES = new ClassValue<ReturnTypes>() {
+        @Override
+        protected ReturnTypes computeValue(Class<?> controllerType) {
+            return new ReturnTypes(controllerType)
+        }
+    }
+
     private SpringResponseBody() {
     }
 
@@ -71,12 +81,7 @@ final class SpringResponseBody {
      */
     static void write(Object value, ServletRenderContext context, HttpMessageConverter<?> converter, MediaType type) {
         GrailsWebRequest webRequest = context.webRequest
-        SpringMessageConverters springMessageConverters =
-                webRequest.applicationContext?.getBeanProvider(SpringMessageConverters)?.getIfAvailable()
-        List<Object> advice = springMessageConverters?.responseBodyAdvice ?: SpringMessageConverters.DEFAULT_RESPONSE_BODY_ADVICE
-        RequestResponseBodyMethodProcessor handler = new RequestResponseBodyMethodProcessor(
-                [converter] as List<HttpMessageConverter<?>>,
-                new ContentNegotiationManager(new FixedContentNegotiationStrategy(type)), advice)
+        RequestResponseBodyMethodProcessor handler = handler(webRequest, converter, type)
         Object controller = webRequest.attributes?.getController(webRequest.currentRequest)
         MethodParameter returnType = returnType(webRequest, controller)
         HttpServletRequest request = webRequest.currentRequest
@@ -100,6 +105,24 @@ final class SpringResponseBody {
         webRequest.renderView = false
     }
 
+    private static RequestResponseBodyMethodProcessor handler(GrailsWebRequest webRequest, HttpMessageConverter<?> converter,
+                                                              MediaType type) {
+        SpringMessageConverters springMessageConverters = SpringMessageConverters.findIn(webRequest.applicationContext)
+        if (springMessageConverters == null) {
+            return SpringMessageConverters.newResponseBodyHandler(converter, type,
+                    SpringMessageConverters.DEFAULT_RESPONSE_BODY_ADVICE)
+        }
+        if (isForOneResponse(converter)) {
+            return SpringMessageConverters.newResponseBodyHandler(converter, type, springMessageConverters.responseBodyAdvice)
+        }
+        return springMessageConverters.responseBodyHandler(converter, type)
+    }
+
+    private static boolean isForOneResponse(HttpMessageConverter<?> converter) {
+        return converter instanceof NamedJsonConfigurationConverter ||
+                (converter instanceof GrailsMapperJsonConverter && ((GrailsMapperJsonConverter) converter).projected)
+    }
+
     /**
      * The return type the value is written as: of the action the request names, with the action's annotations, or of
      * a method that stands for it, where the request names none, as a unit test that calls an action may not.
@@ -112,12 +135,42 @@ final class SpringResponseBody {
             // the action as its URL names it, such as show-book with the hyphenated URL converter, to the name of its method
             String methodName = controllerClass instanceof GrailsControllerClass ?
                     ((GrailsControllerClass) controllerClass).actionUriToViewName(actionName) : actionName
-            Method method = ReflectionUtils.findMethod(controllerType, methodName)
-            if (method != null) {
-                return new ActionReturnType(method, controllerType)
-            }
+            return RETURN_TYPES.get(controllerType).ofAction(methodName)
         }
-        return new MethodParameter(RETURNED_VALUE, -1).withContainingClass(controllerType ?: SpringResponseBody)
+        return RETURN_TYPES.get(controllerType ?: SpringResponseBody).returnedValue
+    }
+
+    /**
+     * The return types of a controller class, which its responses share, as Spring MVC's responses share the parameters
+     * of a handler method.
+     */
+    @CompileStatic
+    private static final class ReturnTypes {
+
+        final MethodParameter returnedValue
+
+        private final Class<?> controllerType
+
+        private final ConcurrentMap<String, MethodParameter> actions = new ConcurrentHashMap<>()
+
+        ReturnTypes(Class<?> controllerType) {
+            this.controllerType = controllerType
+            this.returnedValue = new MethodParameter(RETURNED_VALUE, -1).withContainingClass(controllerType)
+        }
+
+        MethodParameter ofAction(String methodName) {
+            MethodParameter returnType = actions.get(methodName)
+            if (returnType == null) {
+                Method method = ReflectionUtils.findMethod(controllerType, methodName)
+                // only the methods of the class are kept, so that the names requests give do not add to them
+                if (method == null) {
+                    return returnedValue
+                }
+                actions.putIfAbsent(methodName, new ActionReturnType(method, controllerType))
+                returnType = actions.get(methodName)
+            }
+            return returnType
+        }
     }
 
     /**

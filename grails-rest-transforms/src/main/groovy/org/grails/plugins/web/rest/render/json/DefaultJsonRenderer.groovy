@@ -42,6 +42,7 @@ import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.JacksonSerializable
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsontype.TypeSerializer
 
 import grails.converters.JSON
@@ -55,6 +56,7 @@ import grails.web.render.NamedJsonRenderer
 import org.grails.plugins.web.rest.render.JacksonWriteFailures
 import org.grails.plugins.web.rest.render.ProblemDetailResponse
 import org.grails.plugins.web.rest.render.ServletRenderContext
+import org.grails.plugins.web.rest.render.SpringMessageConverters
 import org.grails.plugins.web.rest.render.SpringResponseBody
 import org.grails.plugins.web.rest.render.html.DefaultHtmlRenderer
 import org.grails.web.converters.jackson.GrailsJsonMapperCustomizer
@@ -386,15 +388,32 @@ class DefaultJsonRenderer<T> implements Renderer<T> {
         if (grailsMapper) {
             JacksonJsonHttpMessageConverter source = (JacksonJsonHttpMessageConverter) converter
             JsonProjection projection = JsonProjection.of(object, includes, excludes)
-            GrailsMapperJsonConverter grails = new GrailsMapperJsonConverter(source,
-                    grailsJsonMapperCustomizer.forGrails(source.mapper),
-                    prefixOf(source, new MediaType(converterType, StandardCharsets.UTF_8)), projection)
+            GrailsMapperJsonConverter grails =
+                    grailsConverter(source, converterType, projection, (ServletRenderContext) context)
             SpringResponseBody.write(object, (ServletRenderContext) context, grails, mediaType)
             projection?.reportUnapplied()
             return null
         }
         SpringResponseBody.write(object, (ServletRenderContext) context, converter, converterType)
         return null
+    }
+
+    /**
+     * The converter that writes with the Grails mapper derived from that of an application's converter: one made for the
+     * response where it has a projection, and otherwise the one kept for the application's converter.
+     */
+    private GrailsMapperJsonConverter grailsConverter(JacksonJsonHttpMessageConverter source, MediaType converterType,
+                                                      JsonProjection projection, ServletRenderContext context) {
+        JsonMapper mapper = grailsJsonMapperCustomizer.forGrails(source.mapper)
+        SpringMessageConverters holder = projection == null ?
+                SpringMessageConverters.findIn(context.webRequest.applicationContext) : null
+        GrailsMapperJsonConverter grails = holder?.getGrailsConverter(source)
+        if (grails == null || !grails.mapper.is(mapper) || grails.sourceTypes != source.supportedMediaTypes) {
+            grails = new GrailsMapperJsonConverter(source, mapper,
+                    prefixOf(source, new MediaType(converterType, StandardCharsets.UTF_8)), projection)
+            holder?.keepGrailsConverter(source, grails)
+        }
+        return grails
     }
 
     /**

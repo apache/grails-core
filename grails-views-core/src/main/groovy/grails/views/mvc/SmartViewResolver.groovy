@@ -55,6 +55,8 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
     public static final String OBJECT_TEMPLATE_NAME = '/object/_object'
 
+    private static final String[] NO_QUALIFIERS = new String[0]
+
     ResolvableGroovyTemplateEngine templateEngine
 
     Class<? extends GenericGroovyTemplateView> viewClass = GenericGroovyTemplateView
@@ -112,10 +114,7 @@ class SmartViewResolver implements GrailsConfigurationAware {
 
         View v = viewCache.getIfPresent(url)
         if (v == null) {
-            def template = resolveTemplate(url, locale)
-            if (template != null) {
-                return getViewCacheWithDefault(url)
-            }
+            return findView(url, locale, NO_QUALIFIERS)
         }
         return v
     }
@@ -124,15 +123,29 @@ class SmartViewResolver implements GrailsConfigurationAware {
         String url = "${viewName}${suffix}"
         View v = viewCache.getIfPresent(url)
         if (v == null) {
-
-            def locale = localeResolver?.resolveLocale(request) ?: request.locale
-            List qualifiers = buildQualifiers(request, response)
-            def template = resolveTemplate(url, locale, qualifiers as String[])
-            if (template != null) {
-                return getViewCacheWithDefault(url)
+            Locale locale = localeResolver != null ? localeResolver.resolveLocale(request) : null
+            if (locale == null) {
+                locale = request.locale
             }
+            return findView(url, locale, toNames(buildQualifiers(request, response)))
         }
         return v
+    }
+
+    private View findView(String url, Locale locale, String[] qualifiers) {
+        resolveTemplate(url, locale, qualifiers) != null ? getViewCacheWithDefault(url) : null
+    }
+
+    private static String[] toNames(List qualifiers) {
+        if (qualifiers.isEmpty()) {
+            return NO_QUALIFIERS
+        }
+        String[] names = new String[qualifiers.size()]
+        int i = 0
+        for (Object qualifier : qualifiers) {
+            names[i++] = qualifier?.toString()
+        }
+        return names
     }
 
     View resolveView(Class type, HttpServletRequest request, HttpServletResponse response) {
@@ -151,11 +164,22 @@ class SmartViewResolver implements GrailsConfigurationAware {
         return v != null ? v : objectView
     }
 
+    /**
+     * The qualifiers that scope the view of a request: the extension of the response's MIME type and the version the
+     * request accepts.
+     *
+     * @return the qualifiers, a new list a subclass may add to
+     */
     protected List buildQualifiers(HttpServletRequest request, HttpServletResponse response) {
-        def qualifiers = []
-        def version = request.getHeader(HttpHeaders.ACCEPT_VERSION)
+        String version = request.getHeader(HttpHeaders.ACCEPT_VERSION)
         MimeType mimeType = response.getMimeType()
-        if (mimeType != null && mimeType != MimeType.ALL) {
+        boolean hasMimeType = mimeType != null && mimeType != MimeType.ALL
+        if (!hasMimeType && version == null) {
+            // a capacity of zero allocates no backing array until a subclass adds to the list
+            return new ArrayList<String>(0)
+        }
+        List<String> qualifiers = new ArrayList<String>(2)
+        if (hasMimeType) {
             qualifiers.add(mimeType.extension)
         }
         if (version != null) {

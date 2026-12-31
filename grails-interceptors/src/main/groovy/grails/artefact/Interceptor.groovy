@@ -90,9 +90,9 @@ trait Interceptor implements ResponseRenderer, ResponseRedirector, RequestForwar
      * include is dispatched on. A matcher that disagreed with dispatch on either point would let a request reach a
      * controller without its interceptors, so dispatch wins.
      *
-     * <p>The path is canonicalized once per call and passed to every {@link Matcher}. A request whose URI contains
-     * an illegal percent escape, which a Servlet 6.0 container rejects with 400 before dispatch, is matched
-     * undecoded rather than failing.
+     * <p>The path is canonicalized at most once per call and passed to every {@link Matcher} that reads it; where no
+     * matcher of this interceptor has a URI pattern, it is not resolved. A request whose URI contains an illegal percent
+     * escape, which a Servlet 6.0 container rejects with 400 before dispatch, is matched undecoded rather than failing.
      *
      * @param request The request to match
      * @return Whether the current interceptor does match
@@ -107,20 +107,22 @@ trait Interceptor implements ResponseRenderer, ResponseRedirector, RequestForwar
             allMatchers << matcher
         }
 
-        String uri
-        try {
-            uri = UrlPathHelper.defaultInstance.getPathWithinApplication(request)
-        } catch (IllegalArgumentException ignored) {
-            // illegal percent escape: match the undecoded path rather than fail
-            UrlPathHelper rawPathHelper = new UrlPathHelper()
-            rawPathHelper.urlDecode = false
-            uri = rawPathHelper.getPathWithinApplication(request)
-        }
+        String uri = null
         String contextPath = request.contextPath
         String method = request.method
         UrlMappingInfo grailsMappingInfo = (UrlMappingInfo) request.getAttribute(UrlMappingsHandlerMapping.MATCHED_REQUEST)
 
         for (Matcher matcher in allMatchers) {
+            if (uri == null && (!(matcher instanceof UrlMappingMatcher) || ((UrlMappingMatcher) matcher).uriRequired)) {
+                try {
+                    uri = UrlPathHelper.defaultInstance.getPathWithinApplication(request)
+                } catch (IllegalArgumentException ignored) {
+                    // illegal percent escape: match the undecoded path rather than fail
+                    UrlPathHelper rawPathHelper = new UrlPathHelper()
+                    rawPathHelper.urlDecode = false
+                    uri = rawPathHelper.getPathWithinApplication(request)
+                }
+            }
             if (matcher.doesMatch(uri, grailsMappingInfo, method, contextPath)) {
                 return true
             }

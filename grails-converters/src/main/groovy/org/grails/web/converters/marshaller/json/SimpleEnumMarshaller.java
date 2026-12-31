@@ -40,9 +40,10 @@ public class SimpleEnumMarshaller implements ObjectMarshaller<JSON> {
 
     public void marshalObject(Object en, JSON json) throws ConverterException {
         try {
-            Method nameMethod = BeanUtils.findDeclaredMethod(en.getClass(), "name");
+            // an enum's name is read directly: looking up a name method by reflection throws for each class that lacks it
+            Method nameMethod = en instanceof Enum<?> ? null : BeanUtils.findDeclaredMethod(en.getClass(), "name");
             try {
-                json.convertAnother(nameMethod.invoke(en));
+                json.convertAnother(en instanceof Enum<?> value ? value.name() : nameMethod.invoke(en));
             }
             catch (Exception e) {
                 json.convertAnother("");

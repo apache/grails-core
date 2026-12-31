@@ -18,6 +18,8 @@
  */
 package org.grails.plugins.web.interceptors
 
+import java.util.regex.Pattern
+
 import grails.artefact.Interceptor
 import grails.util.Environment
 import grails.web.mapping.UrlMappingInfo
@@ -118,6 +120,172 @@ class UrlMappingMatcherSpec extends Specification {
         '/'         | true
         ''          | true
         null        | true
+    }
+
+    @Unroll
+    void "match(controller: #criterion) matches the controller #controller: #matches"() {
+        given:
+        def matcher = new UrlMappingMatcher(Mock(Interceptor))
+        matcher.matches(controller: criterion)
+
+        expect:
+        matcher.doesMatch('/x', mappingInfo(controllerName: controller), 'GET') == matches
+
+        where:
+        criterion                                          | controller  || matches
+        'demo'                                             | 'demo'      || true
+        'demo'                                             | 'demos'     || false
+        'demo'                                             | 'Demo'      || false
+        'demo'                                             | null        || false
+        'demo-book_1'                                      | 'demo-book_1' || true
+        '*'                                                | 'anything'  || true
+        '*'                                                | null        || true
+        null                                               | 'anything'  || true
+        ''                                                 | 'anything'  || true
+        'book|author'                                      | 'author'    || true
+        'book|author'                                      | 'book|author' || false
+        'demo.*'                                           | 'demoBook'  || true
+        'demo.'                                            | 'demo1'     || true
+        'demo?'                                            | 'dem'       || true
+        'demo+'                                            | 'demooo'    || true
+        '(demo)'                                           | 'demo'      || true
+        '[dD]emo'                                          | 'Demo'      || true
+        'd{1}emo'                                          | 'demo'      || true
+        '^demo$'                                           | 'demo'      || true
+        '\\w+'                                             | 'demo'      || true
+        ~/demo/                                            | 'demo'      || true
+        ~/demo/                                            | 'demos'     || false
+        Pattern.compile('demo', Pattern.CASE_INSENSITIVE)  | 'DEMO'      || true
+        Pattern.compile('demo.book', Pattern.LITERAL)      | 'demo.book' || true
+        Pattern.compile('demo.book', Pattern.LITERAL)      | 'demoXbook' || false
+        ~/.*/                                              | 'anything'  || true
+    }
+
+    @Unroll
+    void "match(#arguments) with method #method matches: #matches"() {
+        given:
+        def matcher = new UrlMappingMatcher(Mock(Interceptor))
+        matcher.matches(arguments)
+        def info = mappingInfo(controllerName: 'demo', actionName: 'another', namespace: 'admin', httpMethod: 'PUT')
+
+        expect:
+        matcher.doesMatch('/x', info, method) == matches
+
+        where:
+        arguments                                                        | method || matches
+        [controller: 'demo', action: 'another']                          | 'GET'  || true
+        [controller: 'demo', action: 'other']                            | 'GET'  || false
+        [controller: 'demo', action: 'another', namespace: 'admin']      | 'GET'  || true
+        [controller: 'demo', action: 'another', namespace: 'api']        | 'GET'  || false
+        [controller: 'demo', method: 'GET']                              | 'GET'  || true
+        [controller: 'demo', method: 'GET']                              | 'POST' || false
+        [controller: 'demo', method: 'PUT']                              | null   || true
+        [controller: 'demo', method: 'PUT']                              | ''     || true
+        [action: 'another']                                              | 'GET'  || true
+    }
+
+    void 'a criterion that was not given reads nothing from the mapping'() {
+        given:
+        def matcher = new UrlMappingMatcher(Mock(Interceptor))
+        matcher.matches(controller: 'demo')
+        def info = Mock(UrlMappingInfo)
+
+        when:
+        def matched = matcher.doesMatch('/x', info, null)
+
+        then:
+        matched
+        1 * info.getControllerName() >> 'demo'
+        0 * info._
+    }
+
+    @Unroll
+    void "matchAll().excludes(#exclude) for #controller/#action: #matches"() {
+        given:
+        def matcher = new UrlMappingMatcher(Mock(Interceptor))
+        matcher.matchAll().excludes(exclude)
+
+        expect:
+        matcher.doesMatch('/x', mappingInfo(controllerName: controller, actionName: action, namespace: 'admin',
+                httpMethod: 'GET'), 'GET') == matches
+
+        where:
+        exclude                                   | controller | action  || matches
+        [controller: 'demo', action: 'another']   | 'demo'     | 'another' || false
+        [controller: 'demo', action: 'another']   | 'demo'     | 'other'   || true
+        [controller: 'demo', action: 'another']   | 'book'     | 'another' || true
+        [controller: 'demo']                      | 'demo'     | 'other'   || false
+        [controller: 'demo|book']                 | 'book'     | 'other'   || false
+        [controller: ~/de.*/]                     | 'demo'     | 'other'   || false
+        [action: 'another']                       | 'book'     | 'another' || false
+        [namespace: 'admin']                      | 'book'     | 'show'    || false
+        [namespace: 'api']                        | 'book'     | 'show'    || true
+        [method: 'GET']                           | 'book'     | 'show'    || false
+        [method: 'POST']                          | 'book'     | 'show'    || true
+        [controller: '*', action: 'show']         | 'book'     | 'show'    || false
+        [controller: null, action: 'show']        | 'book'     | 'list'    || true
+    }
+
+    void 'an exclude closure is only asked where there is a mapping'() {
+        given:
+        def calls = 0
+        def matcher = new UrlMappingMatcher(Mock(Interceptor))
+        matcher.matchAll().excludes { calls++; true }
+
+        expect:
+        matcher.doesMatch('/x', null, 'GET')
+        calls == 0
+
+        and:
+        !matcher.doesMatch('/x', mappingInfo(controllerName: 'demo'), 'GET')
+        calls == 1
+    }
+
+    void 'the path is only required by a matcher that has URI patterns, or that is a subclass'() {
+        given:
+        def interceptor = Mock(Interceptor)
+
+        expect:
+        !new UrlMappingMatcher(interceptor).matches(controller: 'demo').uriRequired
+        !new UrlMappingMatcher(interceptor).matchAll().excludes(controller: 'demo').uriRequired
+        new UrlMappingMatcher(interceptor).matches(uri: '/demo/**').uriRequired
+        new UrlMappingMatcher(interceptor).matchAll().excludes(uri: '/demo/**').uriRequired
+        new UrlMappingMatcher(interceptor) { }.uriRequired
+    }
+
+    void 'the pattern fields a subclass reads or sets are the ones matched'() {
+        given:
+        def matcher = new UrlMappingMatcher(Mock(Interceptor)) {
+            Pattern controllerPattern() {
+                controllerRegex
+            }
+
+            void controllerPattern(Pattern pattern) {
+                controllerRegex = pattern
+            }
+        }
+
+        when:
+        matcher.matches(controller: 'demo')
+
+        then:
+        matcher.controllerPattern().pattern() == 'demo'
+
+        when:
+        matcher.controllerPattern(~/bo+k/)
+
+        then:
+        matcher.doesMatch('/x', mappingInfo(controllerName: 'book'), 'GET')
+        !matcher.doesMatch('/x', mappingInfo(controllerName: 'demo'), 'GET')
+    }
+
+    private UrlMappingInfo mappingInfo(Map values) {
+        Stub(UrlMappingInfo) {
+            getControllerName() >> values.controllerName
+            getActionName() >> values.actionName
+            getNamespace() >> values.namespace
+            getHttpMethod() >> values.httpMethod
+        }
     }
 
     void "the three argument doesMatch behaves as if no context path was given"() {

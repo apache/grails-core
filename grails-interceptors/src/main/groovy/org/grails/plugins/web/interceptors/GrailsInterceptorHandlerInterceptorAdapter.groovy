@@ -93,7 +93,7 @@ class GrailsInterceptorHandlerInterceptorAdapter implements HandlerInterceptor {
     @Override
     boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if (!interceptors.isEmpty()) {
-            List<Interceptor> matchInterceptors = []
+            List<Interceptor> matchInterceptors = new ArrayList<Interceptor>(interceptors.size())
             request.setAttribute(ATTRIBUTE_MATCHED_INTERCEPTORS, matchInterceptors)
             for (Interceptor i in interceptors) {
                 if (i.doesMatch(request)) {
@@ -110,7 +110,7 @@ class GrailsInterceptorHandlerInterceptorAdapter implements HandlerInterceptor {
     @Override
     void postHandle(HttpServletRequest request, HttpServletResponse response, Object handler, ModelAndView modelAndView) throws Exception {
         Object matchedInterceptorsObject = request.getAttribute(ATTRIBUTE_MATCHED_INTERCEPTORS)
-        if (matchedInterceptorsObject) {
+        if (matchedInterceptorsObject != null && !((List<Interceptor>) matchedInterceptorsObject).isEmpty()) {
             if (modelAndView != null) {
                 request.setAttribute(GrailsApplicationAttributes.MODEL_AND_VIEW, modelAndView)
             }
@@ -146,7 +146,7 @@ class GrailsInterceptorHandlerInterceptorAdapter implements HandlerInterceptor {
         }
         request.setAttribute(Matcher.THROWABLE, throwable)
         Object matchedInterceptorsObject = request.getAttribute(ATTRIBUTE_MATCHED_INTERCEPTORS)
-        if (matchedInterceptorsObject) {
+        if (matchedInterceptorsObject != null) {
             for (Interceptor i in ((List<Interceptor>) matchedInterceptorsObject)) {
                 i.afterView()
             }

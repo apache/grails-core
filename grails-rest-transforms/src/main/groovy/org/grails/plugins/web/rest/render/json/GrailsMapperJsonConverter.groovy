@@ -42,6 +42,8 @@ class GrailsMapperJsonConverter extends JacksonJsonHttpMessageConverter {
 
     private static final MediaType TEXT_JSON = new MediaType('text', 'json')
 
+    final List<MediaType> sourceTypes
+
     private final JsonProjection projection
 
     /**
@@ -52,7 +54,8 @@ class GrailsMapperJsonConverter extends JacksonJsonHttpMessageConverter {
      */
     GrailsMapperJsonConverter(JacksonJsonHttpMessageConverter source, JsonMapper mapper, String prefix, JsonProjection projection) {
         super(mapper)
-        List<MediaType> types = new ArrayList<MediaType>(source.supportedMediaTypes)
+        this.sourceTypes = List.copyOf(source.supportedMediaTypes)
+        List<MediaType> types = new ArrayList<MediaType>(this.sourceTypes)
         if (!types.any { MediaType type -> type.includes(TEXT_JSON) }) {
             types.add(TEXT_JSON)
         }
@@ -61,6 +64,11 @@ class GrailsMapperJsonConverter extends JacksonJsonHttpMessageConverter {
             setJsonPrefix(prefix)
         }
         this.projection = projection
+    }
+
+    /** Whether this converter has the projection of one response, and so writes only that response. */
+    boolean isProjected() {
+        projection != null
     }
 
     /** The writer of one write, which has the projection and finds a repeated object wherever the write writes it. */
