@@ -86,7 +86,6 @@ Verify these before touching application code; `gradle.properties`, the Gradle w
 - Applications using Spring AI (`grails-spring-ai`) move from Spring AI 2.0.1 to 2.1.0, the Spring Boot 4.2 line, which the Grails BOM manages. In the test environment `grails-testing-support-ai` also defaults the new `spring.ai.model.decision` selection to `none`.
 - Gradle 9.7 or later, the minimum Grails 8 already required. The requirements page of the guide names the Gradle version Grails 9 generates applications with.
 - RxGORM (`grails-datamapping-rx`) depends on `io.reactivex.rxjava3:rxjava`. The RxJava 1 artifact `io.reactivex:rxjava` is no longer transitively available through it.
-- The Grails BOM no longer manages `io.reactivex:rxjava` (RxJava 1) or `io.reactivex.rxjava2:rxjava` (RxJava 2), and the `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2` modules are not published for Grails 9.
 - Groovy source sets compile with invokedynamic by default; `grails { indy = false }` was the Grails 8 default and is now unset.
 - XML support is the separate `org.apache.grails:grails-xml` module, which the Grails 9 web starter and `grails-web-boot` still bring.
 - Every changed JSON, XML and Spring MVC path keeps its Grails 8 behaviour by default and has a setting that opts in, listed under [Opt-In Settings Ahead of Grails 10](#opt-in-settings-ahead-of-grails-10). A `ProblemDetail` given to `respond` is the exception: it is written as Spring MVC writes it, whatever the settings. Smaller changes also apply whatever the settings, such as `Accept` headers matched whatever their case; they are in the sections on `grails-xml`, `grails.converters.JSON`, single values, problems, format resolution, web unit tests and Spring MVC responses, and `grails-converters` now brings Boot's `JsonMapper`, which Spring MVC's JSON converter then writes with.
@@ -97,7 +96,7 @@ Verify these before touching application code; `gradle.properties`, the Gradle w
 2. Run `./gradlew clean`, then build without tests (`./gradlew compileGroovy compileTestGroovy`) and fix compilation errors module by module. The clean build matters: classes Grails 8 compiled can keep generated `id` and `version` fields on a plain superclass.
 3. Apply the Spring Boot 4.2 and Spring Framework 7.1 changes, following [Spring Boot 4.2 and Spring Framework 7.1](#spring-boot-42-and-spring-framework-71): run with the Spring Boot properties migrator to find renamed properties, and check forwarded headers, redirects, tests and metrics. For an application using the GraphQL plugin, follow [graphql-java 26 for GraphQL Applications](#graphql-java-26-for-graphql-applications).
 4. Replace GPars with `groovy.concurrent`, following the sections below.
-5. Port RxGORM and RxJava code, and replace the removed RxJava 1 and 2 async and events modules with their RxJava 3 or Reactor counterparts.
+5. Port RxGORM and RxJava code. Grails 9.0.0 removes the RxJava 1 and 2 async and events modules; replace them with their RxJava 3 or Reactor counterparts, following [Removed RxJava 1 and RxJava 2 Modules](#removed-rxjava-1-and-rxjava-2-modules).
 6. Decide on XML: declare `grails-xml` explicitly if the application serves or reads XML, or exclude it if the application is JSON-only.
 7. Run the test suite and fix the web unit tests, following [Web Unit Tests](#web-unit-tests).
 8. Work through the opt-in settings one at a time: turn each on, check the responses and tests it affects, and set it explicitly in `application.yml` either way. Change the three JSON settings together.
@@ -540,19 +539,6 @@ RxJava 3 never emits `null`.
 
 A datastore implementation of RxGORM compiled for Grails 8 or earlier, such as the RxGORM for MongoDB plugin, links against RxJava 1 and fails at runtime with `NoClassDefFoundError: rx/Observable`. It must be rebuilt against this release. The `rx-mongodb` profile feature is removed, because the plugin it generated has had no release since GORM 6.1 and was never published to Maven Central. `RxEntity` has had no datastore implementation for several releases and its removal is under discussion for Grails 9, so an application that implements it should plan to move to `GormEntity` with the RxJava data services, which work on every GORM datastore. The import and blocking-call changes above apply to both.
 
-## Removed RxJava 1 and RxJava 2 Modules
-
-`grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2` are removed. A build that still declares one of them fails with `Could not find org.apache.grails.async:grails-async-rxjava` or the like.
-
-- Replace `org.apache.grails.async:grails-async-rxjava` or `grails-async-rxjava2` with `grails-async-rxjava3`, or with `grails-async-reactor` to run promises on Project Reactor.
-- Replace `org.apache.grails.events:grails-events-rxjava` or `grails-events-rxjava2` with `grails-events-rxjava3`, or with `grails-events-reactor` to deliver events through Project Reactor.
-- Add only one promise factory module and only one event bus module: the first `PromiseFactory` found is used, and the application does not start with two `EventBus` implementations.
-- The `Promise` and `EventBus` APIs are the same for every implementation, so an application that only uses the Grails APIs needs no code change. The RxJava 3 and Reactor promise factories carry a `null` value as the RxJava 1 one did: `createPromise()` resolves to `null`, a task that returns `null` resolves to `null`, and a `null` keeps its place in the list `onComplete` and `waitAll` deliver. The RxJava 2 factory did not: it failed with a `NullPointerException` or resolved to the `java.lang.Void` class instead.
-- Code that names the removed classes moves to `org.grails.async.factory.rxjava3.RxPromiseFactory` and `org.grails.events.rxjava3.RxEventBus`, or to `org.grails.async.factory.reactor.ReactorPromiseFactory` and `org.grails.events.reactor.ReactorEventBus`.
-- Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types as described above. `ReactorEventBus` and `ReactorPromiseFactory` take a `reactor.core.scheduler.Scheduler`.
-- Configure RxJava 3 scheduling through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`. The Reactor modules run on `Schedulers.boundedElastic()`, sized with the `reactor.schedulers.defaultBoundedElasticSize` system property.
-- An application that uses RxJava 1 or RxJava 2 in its own code declares the version of `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` itself, since the Grails BOM no longer manages one.
-
 ## Spring Boot Registers the Character Encoding Filter
 
 Grails no longer registers a character encoding filter of its own. Spring Boot's runs at `Ordered.HIGHEST_PRECEDENCE`, ahead of every other filter, and `spring.servlet.encoding` configures it. In Grails 8, Grails' filter made Spring Boot's back off, so `spring.servlet.encoding` had no effect.
@@ -721,6 +707,20 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - Search `build.gradle` for `nativeMetadata`. An application that does not trace needs no change.
 - A trace that now fails to start shows what the image would fail on, such as a circular dependency between beans. Fix that.
 - To keep the previous result, set `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
+
+## Removed RxJava 1 and RxJava 2 Modules
+
+`grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2` are removed, and the Grails BOM no longer manages `io.reactivex:rxjava` (RxJava 1) or `io.reactivex.rxjava2:rxjava` (RxJava 2). Grails 9.0.0-M1 still published the four modules, deprecated, with a warning when their promise factory or event bus was created. A build that still declares one of them fails with `Could not find org.apache.grails.async:grails-async-rxjava` or the like.
+
+- Search the build files for `grails-async-rxjava`, `grails-events-rxjava`, `io.reactivex:rxjava` and `io.reactivex.rxjava2:rxjava`.
+- Replace `org.apache.grails.async:grails-async-rxjava` or `grails-async-rxjava2` with `grails-async-rxjava3`, or with `grails-async-reactor` to run promises on Project Reactor.
+- Replace `org.apache.grails.events:grails-events-rxjava` or `grails-events-rxjava2` with `grails-events-rxjava3`, or with `grails-events-reactor` to deliver events through Project Reactor.
+- Add only one promise factory module and only one event bus module: the first `PromiseFactory` found is used, and the application does not start with two `EventBus` implementations.
+- The `Promise` and `EventBus` APIs are the same for every implementation, so an application that only uses the Grails APIs needs no code change. The RxJava 3 and Reactor promise factories carry a `null` value as the RxJava 1 one did: `createPromise()` resolves to `null`, a task that returns `null` resolves to `null`, and a `null` keeps its place in the list `onComplete` and `waitAll` deliver. The RxJava 2 factory did not: it failed with a `NullPointerException` or resolved to the `java.lang.Void` class instead.
+- Code that names the removed classes moves to `org.grails.async.factory.rxjava3.RxPromiseFactory` and `org.grails.events.rxjava3.RxEventBus`, or to `org.grails.async.factory.reactor.ReactorPromiseFactory` and `org.grails.events.reactor.ReactorEventBus`.
+- Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types in the import table of [RxGORM on RxJava 3](#rxgorm-on-rxjava-3). `ReactorEventBus` and `ReactorPromiseFactory` take a `reactor.core.scheduler.Scheduler`.
+- Configure RxJava 3 scheduling through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`. The Reactor modules run on `Schedulers.boundedElastic()`, sized with the `reactor.schedulers.defaultBoundedElasticSize` system property.
+- An application that uses RxJava 1 or RxJava 2 in its own code declares the version of `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` itself, since the Grails BOM no longer manages one.
 
 # After the Upgrade
 

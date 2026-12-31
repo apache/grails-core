@@ -146,15 +146,25 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
      * Concatenates the results of the given promises into one list, in order, with a {@code null} value restored
      * from the sentinel it travels through the stream as. A promise this factory did not create contributes its
      * result through {@code get()}, so a bound promise that holds a failure fails the list, as it does with the
-     * default and synchronous factories. Only a bound promise is read on the subscribing thread, since it never
-     * blocks; any other is read on the scheduler.
+     * default and synchronous factories. What {@code get()} throws is caught here and signalled as the failure of
+     * the list: Reactor rethrows an error it considers fatal to the JVM, such as a {@link LinkageError}, on the
+     * thread that reads the promise instead of signalling it, which would leave the list without a result for ever.
+     * Only a bound promise is read on the subscribing thread, since it never blocks; any other is read on the
+     * scheduler.
      */
     private <T> Mono<List<T>> values(List<Promise<T>> promises) {
         List<Mono<Object>> sources = promises.collect { Promise<T> p ->
             if (p instanceof ReactorPromise) {
                 return ((ReactorPromise<T>) p).toMono()
             }
-            Mono<Object> value = Mono.fromCallable { ReactorPromise.wrap(p.get()) }
+            Mono<Object> value = Mono.defer {
+                try {
+                    return Mono.just(ReactorPromise.wrap(p.get()))
+                }
+                catch (Throwable failure) {
+                    return Mono.<Object>error(failure)
+                }
+            }
             return p instanceof BoundPromise ? value : value.subscribeOn(scheduler)
         }
         return Flux.concat(sources).collectList().map { List<Object> values ->

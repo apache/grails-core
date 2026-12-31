@@ -18,12 +18,14 @@
  */
 package org.grails.async.factory.reactor
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 import grails.async.Promise
 import grails.async.PromiseList
 import grails.async.Promises
+import org.grails.async.factory.SynchronousPromise
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
@@ -169,5 +171,78 @@ class ReactorPromiseListSpec extends Specification {
             IllegalStateException e = thrown()
             e.is(failure)
             completed == null
+    }
+
+    void 'onError over a list reports an error Reactor treats as fatal that #holder holds, #position'() {
+        given: 'a promise that holds the error, alone or after a task that has not finished'
+            def failure = new NoClassDefFoundError('missing')
+            def release = new CountDownLatch(1)
+            List<Promise<Object>> promises = [holding(failure)]
+            if (afterTask) {
+                promises.add(0, Promises.createPromise { release.await(); 1 })
+            }
+            List<Throwable> observed = []
+
+        when: 'the error callback is registered'
+            Promise<List<Object>> read = Promises.onError(promises) { observed << it }
+
+        then: 'the failure stays in the promise'
+            noExceptionThrown()
+
+        when: 'the list is read'
+            release.countDown()
+            read.get(30, TimeUnit.SECONDS)
+
+        then: 'the aggregate throws the failure and the error callback received it once'
+            NoClassDefFoundError e = thrown()
+            e.is(failure)
+            observed.size() == 1
+            observed[0].is(failure)
+
+        cleanup:
+            release.countDown()
+
+        where:
+            holder                         | position               | afterTask | holding
+            'a bound promise'              | 'alone'                | false     | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a bound promise'              | 'after a pending task' | true      | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a promise of another factory' | 'alone'                | false     | { Throwable error -> new SynchronousPromise({ throw error }) }
+            'a promise of another factory' | 'after a pending task' | true      | { Throwable error -> new SynchronousPromise({ throw error }) }
+    }
+
+    void 'onComplete over a list skips its callback for an error Reactor treats as fatal that #holder holds, #position'() {
+        given: 'a promise that holds the error, alone or after a task that has not finished'
+            def failure = new NoClassDefFoundError('missing')
+            def release = new CountDownLatch(1)
+            List<Promise<Object>> promises = [holding(failure)]
+            if (afterTask) {
+                promises.add(0, Promises.createPromise { release.await(); 1 })
+            }
+            List completed = null
+
+        when: 'the completion callback is registered'
+            Promise<Object> read = Promises.onComplete(promises) { completed = it }
+
+        then: 'the failure stays in the promise'
+            noExceptionThrown()
+
+        when: 'the list is read'
+            release.countDown()
+            read.get(30, TimeUnit.SECONDS)
+
+        then: 'the aggregate throws the failure and the completion callback never ran'
+            NoClassDefFoundError e = thrown()
+            e.is(failure)
+            completed == null
+
+        cleanup:
+            release.countDown()
+
+        where:
+            holder                         | position               | afterTask | holding
+            'a bound promise'              | 'alone'                | false     | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a bound promise'              | 'after a pending task' | true      | { Throwable error -> Promises.createBoundPromise(null).then { throw error } }
+            'a promise of another factory' | 'alone'                | false     | { Throwable error -> new SynchronousPromise({ throw error }) }
+            'a promise of another factory' | 'after a pending task' | true      | { Throwable error -> new SynchronousPromise({ throw error }) }
     }
 }
