@@ -184,23 +184,19 @@ class SimpleMapQuery extends Query {
     /** Set while evaluating a block that holds another block: it reads associations by name, as before. */
     private boolean blockHoldsBlocks
 
-    /**
-     * Set where eq and ne compare an entity as they did before, without reducing it to its identifier: in a block
-     * inside a block, whose matches are not traced back to the owners, and among several criteria that a block on a
-     * to-many association requires together, which different elements of the collection can meet.
-     */
-    private boolean comparesEntitiesAsBefore
+    /** Set while evaluating a block inside another block: its matches are not traced back to the owners. */
+    private boolean insideNestedBlock
 
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
-            boolean outer = comparesEntitiesAsBefore
-            comparesEntitiesAsBefore = true
+            boolean outer = insideNestedBlock
+            insideNestedBlock = true
             try {
                 return executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
             }
             finally {
-                comparesEntitiesAsBefore = outer
+                insideNestedBlock = outer
             }
         },
 
@@ -344,10 +340,17 @@ class SimpleMapQuery extends Query {
     /**
      * The identifier of a value that is an entity or a proxy. Any other value is returned as it is, and so is a value
      * without an identifier, such as a persistent collection, which the proxy factory takes for a proxy, and every
-     * value of a property that the entity a block is on embeds. So is every value where entities compare as before.
+     * value of a property that the entity a block is on embeds.
+     *
+     * Every value is returned as it is, so eq and ne compare as before, in a block inside another block and in a
+     * block on an association that is not to one entity: each criterion of such a block is answered for any element
+     * of the collection, so the criteria of a query can be met by different elements.
      */
     private identifierIfEntity(Association association, String propertyName, value) {
-        if (comparesEntitiesAsBefore || association.associatedEntity.getPropertyByName(propertyName) instanceof Embedded) {
+        if (insideNestedBlock || !(association instanceof ToOne)) {
+            return value
+        }
+        if (association.associatedEntity.getPropertyByName(propertyName) instanceof Embedded) {
             return value
         }
         final id = resolveIdIfEntity(value)
@@ -364,24 +367,16 @@ class SimpleMapQuery extends Query {
 
     def executeAssociationSubQuery(allEntities, PersistentEntity associatedEntity, Query.Junction queryCriteria, PersistentProperty property) {
         List resultList = []
-        boolean outer = comparesEntitiesAsBefore
-        // each criterion is answered for any element of a collection, so a conjunction does not hold them to one element
-        comparesEntitiesAsBefore = outer || (!(property instanceof ToOne) && queryCriteria instanceof Query.Conjunction && queryCriteria.getCriteria().size() > 1)
-        try {
-            for (Query.Criterion criterion in queryCriteria.getCriteria()) {
-                def handler = associationQueryHandlers[criterion.getClass()]
+        for (Query.Criterion criterion in queryCriteria.getCriteria()) {
+            def handler = associationQueryHandlers[criterion.getClass()]
 
-                if (handler) {
-                    resultList << handler.call(allEntities, property, criterion)
-                }
-                else if (criterion instanceof Query.Junction) {
-                    Query.Junction junction = criterion
-                    resultList << executeAssociationSubQuery(allEntities, associatedEntity, junction, property)
-                }
+            if (handler) {
+                resultList << handler.call(allEntities, property, criterion)
             }
-        }
-        finally {
-            comparesEntitiesAsBefore = outer
+            else if (criterion instanceof Query.Junction) {
+                Query.Junction junction = criterion
+                resultList << executeAssociationSubQuery(allEntities, associatedEntity, junction, property)
+            }
         }
         return applyJunctionToResults(queryCriteria, resultList)
     }

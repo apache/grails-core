@@ -1113,16 +1113,16 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 
 ## In-memory datastore: `eq` and `ne` on an entity inside an association block
 
-Inside an association block of a criteria query on the in-memory datastore, `eq` and `ne` on another entity, such as `Owner.createCriteria().list { holder { eq('town', townA) } }`, compared the identifier of the given entity with the entity that the holder refers to, so `eq` matched no owner and `ne` left out no owner that has a holder. As of 7.0.19 they compare the identifiers of both, as `eq` and `ne` do outside a block.
+Inside an association block of a criteria query on the in-memory datastore, `eq` and `ne` on another entity, such as `Owner.createCriteria().list { holder { eq('town', townA) } }`, compared the identifier of the given entity with the entity that the holder refers to, so `eq` matched no owner and `ne` left out no owner that has a holder. As of 7.0.19, in a block on a to-one association such as `holder`, they compare the identifiers of both, as `eq` and `ne` do outside a block.
 
 - Before and after, with an owner `linked` whose holder is in town A and an owner `other` whose holder is in town B: `Owner.createCriteria().list { holder { eq('town', townA) } }*.label` was `[]` and is `['linked']`, and the same query with `ne` was `['linked', 'other']` and is `['other']`.
 - Search the unit tests for `eq` or `ne` on a domain instance inside an association block, and for `==` or `!=` on a property of an association in a where query. A test that passed because such an `eq` found no owner, or because such an `ne` found every owner that has a holder, now gets the owners the criterion matches.
-- The same holds in a block on a to-many association that has one criterion, inside `not` and `or` in a block, for `count` and `get`, for detached criteria, and for a where query such as `Owner.where { holder.town == townA }`.
-- In a block on a to-many association, `eq` and `ne` on an entity are unchanged when the block requires them together with another criterion, as in `holders { eq('town', townA); eq('name', 'blue') }`. The in-memory datastore answers each criterion of such a block for any element of the collection, so two different elements can meet them, as before.
+- The change applies to a block on a to-one association. `not` and `or` inside such a block, `count` and `get`, detached criteria, and a where query such as `Owner.where { holder.town == townA }` change with it.
+- A block on a to-many association, such as `holders { eq('town', townA) }`, is unchanged. The in-memory datastore answers each criterion of such a block for any element of the collection.
 - `eq` and `ne` on the identifier of the entity, such as `holder { eq('town', townA.id) }`, change in the same way.
 - `ne` returns an owner whose holder has no town, as before and as `ne` does outside a block. `eq` and `ne` on `null` give the same results as before.
 - `in` and `inList` in a block are unchanged: they compare the entities themselves, so a list of identifiers matches nothing.
-- `eq` and `ne` on an entity in a block inside another association block, as in `route { holder { eq('town', townA) } }`, are unchanged. Such a block can still return the wrong owners, as before: the inner block answers with the identifiers of the associated entities. Do not rely on its result.
+- A block inside another association block, as in `route { holder { eq('town', townA) } }`, is unchanged. It can still return the wrong owners, as before: the inner block answers with the identifiers of the associated entities. Do not rely on its result.
 - No setting restores the earlier results: they contradict the query, and the same criteria outside a block return the new ones.
 
 ## GORM for Hibernate 5: setting for an association block inside `or`

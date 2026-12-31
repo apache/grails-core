@@ -27,7 +27,7 @@ import org.grails.datastore.mapping.proxy.EntityProxy
 import spock.lang.Issue
 
 /**
- * Inside a criteria block on an association, eq and ne on another entity compare identifiers, on the in-memory store.
+ * Inside a criteria block on a to-one association, eq and ne on another entity compare identifiers, on the in-memory store.
  */
 @Issue('https://github.com/apache/grails-core/issues/17633')
 class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
@@ -121,17 +121,6 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         whereNe.list()*.label == ['other']
     }
 
-    void "eq and ne on an entity in a block on a to-many association compare identifiers"() {
-        given:
-        seed()
-        manager.session.clear()
-        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
-
-        expect:
-        EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA) } }*.label == ['linked']
-        EntityValueBlockOwner.createCriteria().list { holders { ne('town', townA) } }*.label == ['other']
-    }
-
     void "eq and ne in a block hold when a subquery returns the entity"() {
         given:
         seed()
@@ -198,7 +187,7 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         EntityValueBlockOwner.get(owner.id).label == 'onB'
     }
 
-    void "eq on an entity next to another criterion in a block on a to-many association returns what it returned before, also for a count and an update"() {
+    void "eq and ne on an entity in a block on a to-many association return what they returned before, also for a count and an update"() {
         given: 'one owner with a red holder in town A and a blue holder in town B: no holder meets two of the criteria'
         EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
         EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)
@@ -209,10 +198,13 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
         EntityValueBlockTown townB = EntityValueBlockTown.findByName('B')
 
-        expect:
+        expect: 'one criterion, two criteria in one block, and two blocks on the association'
         EntityValueBlockOwner.get(owner.id).holders.collect { "$it.name in $it.town.name".toString() }.sort() == ['blue in B', 'red in A']
+        EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA) } }*.label == []
+        EntityValueBlockOwner.createCriteria().list { holders { ne('town', townA) } }*.label == ['redAndBlue']
         EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA); eq('name', 'blue') } }*.label == []
         EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA); eq('town', townB) } }*.label == []
+        EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA) }; holders { eq('name', 'blue') } }*.label == []
 
         when: 'the same criteria select the owners to count and to update'
         List<Number> counted = [
