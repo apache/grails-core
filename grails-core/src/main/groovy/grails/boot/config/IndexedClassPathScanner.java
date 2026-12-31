@@ -58,28 +58,30 @@ final class IndexedClassPathScanner extends ClassPathScanner {
     private static final String HEADER = "grails-artefacts-v1 ";
 
     Collection<Class> scanApplication(Class<?> applicationClass, Collection<String> packageNames) {
-        Collection<String> normalizedPackageNames = normalizePackageNames(packageNames);
         if (Boolean.getBoolean(DISABLED_PROPERTY)) {
             LOG.debug("Artefact index disabled via {}", DISABLED_PROPERTY);
-        } else if (normalizedPackageNames == null) {
+        } else if (packageNames == null) {
             LOG.debug("Using classpath scanning for null package names");
-        } else if (hasNonStandardPackageName(normalizedPackageNames)) {
-            LOG.debug("Using classpath scanning for non-standard package names");
         } else {
-            try {
-                URL resource = ResourceUtils.toRelativeURL(
-                        IOUtils.findRootResource(applicationClass), "META-INF/grails/artefacts.idx");
-                Set<Class> classes = read(resource, applicationClass.getClassLoader(), normalizedPackageNames);
-                LOG.debug("Using artefact index at {} ({} classes)", resource, classes.size());
-                return classes;
-            } catch (FileNotFoundException e) {
-                LOG.debug("No artefact index for {}, using classpath scanning", applicationClass.getName());
-            } catch (IOException | ClassNotFoundException | RuntimeException | LinkageError e) {
-                LOG.debug("Artefact index for {} is invalid, falling back to classpath scanning", applicationClass.getName(), e);
+            Collection<String> normalizedPackageNames = normalizeStandardPackageNames(packageNames);
+            if (normalizedPackageNames == null) {
+                LOG.debug("Using classpath scanning for non-standard package names");
+            } else {
+                try {
+                    URL resource = ResourceUtils.toRelativeURL(
+                            IOUtils.findRootResource(applicationClass), "META-INF/grails/artefacts.idx");
+                    Set<Class> classes = read(resource, applicationClass.getClassLoader(), normalizedPackageNames);
+                    LOG.debug("Using artefact index at {} ({} classes)", resource, classes.size());
+                    return classes;
+                } catch (FileNotFoundException e) {
+                    LOG.debug("No artefact index for {}, using classpath scanning", applicationClass.getName());
+                } catch (IOException | ClassNotFoundException | RuntimeException | LinkageError e) {
+                    LOG.debug("Artefact index for {} is invalid, falling back to classpath scanning", applicationClass.getName(), e);
+                }
             }
         }
         Set<Class> classes = new HashSet<>();
-        classes.addAll(scan(applicationClass, normalizedPackageNames));
+        classes.addAll(scan(applicationClass, packageNames));
         return classes;
     }
 
@@ -123,15 +125,20 @@ final class IndexedClassPathScanner extends ClassPathScanner {
         return classes;
     }
 
-    private static Collection<String> normalizePackageNames(Collection<?> packageNames) {
-        if (packageNames == null) {
-            return null;
-        }
+    private static Collection<String> normalizeStandardPackageNames(Collection<?> packageNames) {
         List<String> normalized = new ArrayList<>(packageNames.size());
         for (Object packageName : packageNames) {
-            if (packageName != null) {
-                normalized.add(packageName.toString());
+            if (packageName == null) {
+                continue;
             }
+            if (!(packageName instanceof CharSequence)) {
+                return null;
+            }
+            String text = packageName.toString();
+            if (!isStandardPackageName(text)) {
+                return null;
+            }
+            normalized.add(text);
         }
         return normalized;
     }
@@ -139,15 +146,6 @@ final class IndexedClassPathScanner extends ClassPathScanner {
     private static boolean hasVisibleGrailsAnnotation(Class<?> type) {
         for (Annotation annotation : type.getDeclaredAnnotations()) {
             if (annotation.annotationType().getName().startsWith("grails.")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasNonStandardPackageName(Collection<String> packageNames) {
-        for (String packageName : packageNames) {
-            if (!isStandardPackageName(packageName)) {
                 return true;
             }
         }

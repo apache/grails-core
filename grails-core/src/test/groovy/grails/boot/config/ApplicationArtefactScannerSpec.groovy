@@ -613,6 +613,62 @@ ${IndexedFirstArtefact.name}
     }
 
     @RestoreSystemProperties
+    void 'non-CharSequence packageNames fall back unchanged to regular scanning: indexed=#withIndex'() {
+        given:
+        File classesDir = compileGroovySources([
+                'Marker.groovy': '''
+                    package grails.review
+                    import java.lang.annotation.Retention
+                    import java.lang.annotation.RetentionPolicy
+                    @Retention(RetentionPolicy.RUNTIME)
+                    @interface Marker {}
+                '''.stripIndent(),
+                'Entry.groovy': '''
+                    package local.books
+                    import grails.review.Marker
+                    @Marker
+                    class Entry {}
+                '''.stripIndent(),
+                'CharArrayApp.groovy': '''
+                    package local.app
+                    import grails.boot.config.GrailsAutoConfiguration
+                    class CharArrayApp extends GrailsAutoConfiguration {
+                        @Override
+                        Collection<String> packageNames() {
+                            ['local.books'.toCharArray()] as Collection
+                        }
+                    }
+                '''.stripIndent()
+        ])
+        if (withIndex) {
+            writeIndex(classesDir, 'local.books.Entry')
+        }
+        File archive = packageJar(classesDir, 'BOOT-INF/classes/')
+        URL root = URI.create("jar:${archive.toURI()}!/BOOT-INF/classes/").toURL()
+        URLClassLoader loader = new URLClassLoader([root] as URL[], getClass().classLoader)
+        classLoaders << loader
+        Class<?> appType = loader.loadClass('local.app.CharArrayApp')
+        GrailsAutoConfiguration application = appType.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+
+        when:
+        Collection<Class> discovered = application.classes()
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> scanned = application.classes()
+
+        then:
+        !logCapture.events.any { it.formattedMessage.contains('Using artefact index') }
+        discovered*.name.contains('local.books.Entry')
+        (discovered as Set) == (scanned as Set)
+
+        cleanup:
+        logCapture?.close()
+
+        where:
+        withIndex << [true, false]
+    }
+
+    @RestoreSystemProperties
     void 'path-style and trailing-dot package selections match disabled index through a JAR class loader'() {
         given:
         File classesDir = compileGroovySources([
