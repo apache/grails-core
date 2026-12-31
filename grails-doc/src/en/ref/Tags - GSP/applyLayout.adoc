@@ -70,7 +70,7 @@ Body attributes such as `body.title` retain their HTML escaping when written wit
 
 Use `parse="true"` when you need the sections extracted from the rendered HTML.
 Named content that the inner layout omits from its HTML is unavailable when you force parsing.
-Grails also parses the inner layout's HTML when that is the only way to read its properties, for example when its `<html>`, `<head>` or `<title>` tag has attributes or when you configure custom SiteMesh tag rules.
+Grails also parses the inner layout's HTML when that is the only way to read its properties, for example when its `<html>`, `<head>` or `<title>` tag has attributes, when it contains an HTML comment, when a tag around its `<head>`, `<title>` or `<body>` changes what they contain, or when you configure custom SiteMesh tag rules.
 If the inner layout cannot be found, its body passes through unchanged and its `params` do not override the outer layout's page properties.
 
 Attributes

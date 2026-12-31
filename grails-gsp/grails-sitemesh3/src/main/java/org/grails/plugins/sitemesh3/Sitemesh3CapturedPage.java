@@ -49,6 +49,9 @@ public class Sitemesh3CapturedPage implements Content {
 
     public static final String REQUEST_ATTRIBUTE = Sitemesh3CapturedPage.class.getName();
 
+    // The tags that the GSP preprocessor captures.
+    private static final String[] SECTION_NAMES = {"head", "title", "meta", "body", "content", "parameter"};
+
     private final InMemoryContent delegate = new InMemoryContent();
 
     private StreamCharBuffer headBuffer;
@@ -59,11 +62,13 @@ public class Sitemesh3CapturedPage implements Content {
     private CharSequence renderedContent;
     private boolean parseOnReuse;
 
-    // The open tag of each captured <meta>, without its closing bracket.
-    private final List<String> capturedMetaTags = new ArrayList<>();
+    // The open tags of the captured <body> and of each captured <meta>, without the
+    // closing bracket. A <meta> that only a parser can read is recorded as null.
+    private String bodyTag;
+    private final List<MetaTag> capturedMetaTags = new ArrayList<>();
     private final Map<String, StreamCharBuffer> contentBuffers = new LinkedHashMap<>();
     private final Map<String, String> pageProperties = new HashMap<>();
-    // Attribute values as the markup has them, where encoding changed the original.
+    // Body attribute values as the markup has them, where encoding changed the original.
     private final Map<String, String> renderedProperties = new HashMap<>();
 
     // Volatile: a captured page can be passed to an async dispatch thread
@@ -84,7 +89,7 @@ public class Sitemesh3CapturedPage implements Content {
         }
     }
 
-    public Sitemesh3CapturedPage captureFor(CharSequence output) {
+    public Sitemesh3CapturedPage captureFor(CharSequence output) throws IOException {
         if (used) {
             return this;
         }
@@ -116,24 +121,53 @@ public class Sitemesh3CapturedPage implements Content {
     }
 
     // A source page and chained decorators read the original values. Content that
-    // was written out and is decorated again has the values a parser would find.
+    // was written out and is decorated again has the values a parser would find, under
+    // the names it would use: exactly as written, without aliases or nesting at the dots.
     private void useRenderedProperties() {
+        pageProperties.keySet().removeIf(name -> name.startsWith("meta."));
         pageProperties.putAll(renderedProperties);
+        ContentProperty root = delegate.getExtractedProperties();
         if (propertiesMaterialized) {
-            ContentProperty root = delegate.getExtractedProperties();
+            clearValues(root.getChild("meta"));
             for (Map.Entry<String, String> entry : renderedProperties.entrySet()) {
                 setByDottedName(root, entry.getKey(), entry.getValue());
             }
         }
         renderedProperties.clear();
+        for (MetaTag tag : capturedMetaTags) {
+            if (tag.name() != null) {
+                setMeta(root.getChild("meta"), "meta.", tag.name(), tag.content());
+            } else if (tag.httpEquiv() != null) {
+                setMeta(root.getChild("meta").getChild("http-equiv"), "meta.http-equiv.", tag.httpEquiv(), tag.content());
+            }
+        }
+    }
+
+    private void setMeta(ContentProperty parent, String prefix, String name, String content) {
+        parent.getChild(name).setValue(content);
+        if (content == null) {
+            pageProperties.remove(prefix + name);
+        } else if (name.indexOf('.') < 0) {
+            // A layout that forwards this head takes its properties from here.
+            pageProperties.put(prefix + name, content);
+        }
+    }
+
+    private static void clearValues(ContentProperty property) {
+        property.setValue(null);
+        for (ContentProperty child : property.getChildren()) {
+            clearValues(child);
+        }
     }
 
     // A tag can write markup directly, bypassing the GSP capture tags, and a
-    // captured tag can end up outside the output. Check for both during the
-    // existing output comparison, so SiteMesh can extract the missing properties
+    // captured tag can end up outside the output, or in it with other content than
+    // was captured, when a tag around it rewrites its body. Check for these during the
+    // existing output comparison, so SiteMesh can extract the actual properties
     // without parsing ordinary layouts. Markup for which SiteMesh has a rule
-    // that the capture tags do not implement needs parsing as well.
-    private boolean matchesLayout(CharSequence output, int start) {
+    // that the capture tags do not implement needs parsing as well, and so does
+    // markup whose tags SiteMesh skips, such as a comment, but the capture tags do not.
+    private boolean matchesLayout(CharSequence output, int start) throws IOException {
         int metas = 0;
         int titles = titleCaptured ? 1 : 0;
         int heads = headBuffer != null ? 1 : 0;
@@ -148,16 +182,24 @@ public class Sitemesh3CapturedPage implements Content {
                 boolean uncaptured = switch (Character.toLowerCase(renderedContent.charAt(i + 1))) {
                     case 'm' -> isTag(renderedContent, i, "<meta") && !isCapturedMeta(i, metas++);
                     // The capture tags do not record attributes of these.
-                    case 't' -> isTag(renderedContent, i, "<title") && (!isBare(i, "<title") || --titles < 0);
+                    case 't' -> isTag(renderedContent, i, "<title") &&
+                            (--titles < 0 || !isWritten(i, "<title>", titleContent, "</title>"));
                     case 'h' -> isTag(renderedContent, i, "<html") && !isBare(i, "<html") ||
-                            isTag(renderedContent, i, "<head") && (!isBare(i, "<head") || --heads < 0);
+                            isTag(renderedContent, i, "<head") &&
+                                    (--heads < 0 || !isWritten(i, "<head>", headBuffer, "</head>"));
                     case 'b' -> isTag(renderedContent, i, "<body") &&
-                            (renderedContent.charAt(i + "<body".length()) == '/' || --bodies < 0);
+                            (--bodies < 0 || !isWritten(i, (bodyTag != null ? bodyTag : "<body") + '>', bodyBuffer, "</body>"));
                     // Captured content and parameters never emit their wrapper tags.
                     case 'c' -> isTag(renderedContent, i, "<content");
                     case 'p' -> isTag(renderedContent, i, "<parameter");
                     case 'f' -> isTag(renderedContent, i, "<frameset");
-                    case 's' -> startsWithIgnoreCase(renderedContent, i, "<sitemesh:");
+                    case 's' -> startsWithIgnoreCase(renderedContent, i, "<sitemesh:") ||
+                            isTag(renderedContent, i, "<script") && hidesSection(i, "</script>");
+                    case 'x' -> isTag(renderedContent, i, "<xmp") && hidesSection(i, "</xmp>") ||
+                            isTag(renderedContent, i, "<xml") && hidesSection(i, "</xml>");
+                    case '?' -> hidesSection(i, "?>");
+                    case '!' -> startsWithIgnoreCase(renderedContent, i, "<!--") ||
+                            startsWithIgnoreCase(renderedContent, i, "<![");
                     default -> false;
                 };
                 if (uncaptured) {
@@ -168,11 +210,44 @@ public class Sitemesh3CapturedPage implements Content {
         return metas == capturedMetaTags.size() && titles == 0 && heads == 0 && bodies == 0;
     }
 
-    private boolean isCapturedMeta(int start, int index) {
-        if (index >= capturedMetaTags.size()) {
+    // Whether the output has the section exactly as it was captured.
+    private boolean isWritten(int start, String openTag, CharSequence content, String closeTag) throws IOException {
+        if (content == null) {
             return false;
         }
-        String tag = capturedMetaTags.get(index);
+        OutputMatcher matcher = new OutputMatcher(renderedContent, start);
+        matcher.write(openTag);
+        if (content instanceof StreamCharBuffer buffer) {
+            buffer.writeTo(matcher);
+        } else {
+            matcher.write(content.toString());
+        }
+        matcher.write(closeTag);
+        return matcher.matches;
+    }
+
+    // SiteMesh reads no tags in a script, for example, but the GSP preprocessor does.
+    private boolean hidesSection(int start, String end) {
+        int limit = indexOfIgnoreCase(renderedContent, end, start + 1);
+        if (limit < 0) {
+            limit = renderedContent.length();
+        }
+        for (int i = indexOf(renderedContent, '<', start + 1); i >= 0 && i < limit; i = indexOf(renderedContent, '<', i + 1)) {
+            int nameStart = i + 1 < limit && renderedContent.charAt(i + 1) == '/' ? i + 2 : i + 1;
+            for (String name : SECTION_NAMES) {
+                if (startsWithIgnoreCase(renderedContent, nameStart, name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean isCapturedMeta(int start, int index) {
+        if (index >= capturedMetaTags.size() || capturedMetaTags.get(index) == null) {
+            return false;
+        }
+        String tag = capturedMetaTags.get(index).openTag();
         int end = start + tag.length();
         if (end >= renderedContent.length()) {
             return false;
@@ -305,10 +380,24 @@ public class Sitemesh3CapturedPage implements Content {
         parseOnReuse = true;
     }
 
+    // The properties of an earlier body tag stay behind, even if it was never written.
+    void recordBodyTag(String openTag) {
+        if (bodyTag != null) {
+            requireParseOnReuse();
+        }
+        bodyTag = openTag;
+    }
+
     // One emitted tag can have several property aliases, none (charset),
-    // or the same name as an earlier tag.
-    void recordMetaTag(String openTag) {
-        capturedMetaTags.add(openTag);
+    // or the same name as an earlier tag. All values are as the markup has them,
+    // or null for an attribute that the tag does not have.
+    void recordMetaTag(String openTag, String name, String httpEquiv, String content) {
+        capturedMetaTags.add(new MetaTag(openTag, name, httpEquiv, content));
+    }
+
+    // Matches no output, not even one that lacks the tag.
+    void recordUnreadableMetaTag() {
+        capturedMetaTags.add(null);
     }
 
     // A parsed source has no record of which properties its head contributed: they can
@@ -321,11 +410,6 @@ public class Sitemesh3CapturedPage implements Content {
             for (Map.Entry<String, String> entry : captured.pageProperties.entrySet()) {
                 if (entry.getKey().startsWith("meta.")) {
                     addProperty(entry.getKey(), entry.getValue());
-                }
-            }
-            for (Map.Entry<String, String> entry : captured.renderedProperties.entrySet()) {
-                if (entry.getKey().startsWith("meta.")) {
-                    renderedProperties.put(entry.getKey(), entry.getValue());
                 }
             }
         }
@@ -582,5 +666,48 @@ public class Sitemesh3CapturedPage implements Content {
             public void close() {
             }
         };
+    }
+
+    private record MetaTag(String openTag, String name, String httpEquiv, String content) {
+    }
+
+    /** Compares what is written to it with the output, without collecting it first. */
+    private static final class OutputMatcher extends Writer {
+
+        private final CharSequence output;
+        private int position;
+        private boolean matches = true;
+
+        private OutputMatcher(CharSequence output, int position) {
+            this.output = output;
+            this.position = position;
+        }
+
+        @Override
+        public void write(int c) {
+            matches = matches && position < output.length() && output.charAt(position++) == (char) c;
+        }
+
+        @Override
+        public void write(char[] chars, int offset, int length) {
+            for (int i = offset; matches && i < offset + length; i++) {
+                write(chars[i]);
+            }
+        }
+
+        @Override
+        public void write(String text, int offset, int length) {
+            for (int i = offset; matches && i < offset + length; i++) {
+                write(text.charAt(i));
+            }
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
     }
 }

@@ -168,13 +168,13 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
         Object content = writeTagContent(out, 'body', attrs, body, false, renderedAttrs)
         if (page != null && content != null) {
             page.setBodyBuffer(wrapContentInBuffer(content))
+            page.recordBodyTag(openTag('body', renderedAttrs))
             if (renderedAttrs) {
                 for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
                     String name = attr.key.toString()
                     page.addProperty("body.${name.toLowerCase()}".toString(), attrs.get(attr.key)?.toString(), attr.value)
                 }
-                if (hasMixedCaseName(renderedAttrs)) {
-                    // A parser keeps the case of the name, the capture does not.
+                if (!isReadAsWritten(renderedAttrs)) {
                     page.requireParseOnReuse()
                 }
             }
@@ -231,17 +231,19 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
         if (page == null) {
             return
         }
-        // The lookups below miss a name such as CONTENT, which a parser accepts. Leave
-        // such a tag unrecorded, so that reusing the markup around it needs a parse.
-        if (!hasMixedCaseName(renderedAttrs)) {
-            page.recordMetaTag(openTag('meta', renderedAttrs))
+        // The lookups below miss a name such as CONTENT, which a parser accepts.
+        // Reusing the markup around such a tag needs a parse.
+        if (isReadAsWritten(renderedAttrs)) {
+            page.recordMetaTag(openTag('meta', renderedAttrs), renderedAttrs.get('name'),
+                    renderedAttrs.get('http-equiv'), renderedAttrs.get('content'))
+        } else {
+            page.recordUnreadableMetaTag()
         }
         if (renderedAttrs.containsKey('content')) {
             String valueStr = attrs.content?.toString()
-            String renderedValue = renderedAttrs.get('content')
             if (attrs.name) {
-                page.addProperty("meta.${attrs.name}".toString(), valueStr, renderedValue)
-                page.addProperty("meta.${attrs.name.toString().toLowerCase()}".toString(), valueStr, renderedValue)
+                page.addProperty("meta.${attrs.name}".toString(), valueStr)
+                page.addProperty("meta.${attrs.name.toString().toLowerCase()}".toString(), valueStr)
             } else if (attrs['http-equiv']) {
                 String httpEquiv = attrs['http-equiv'] as String
                 List<String> httpEquivFormats = [httpEquiv, httpEquiv.toLowerCase()]
@@ -249,26 +251,28 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                     httpEquivFormats << 'Content-Type'
                 }
                 for (String format : httpEquivFormats) {
-                    page.addProperty("meta.http-equiv.${format}".toString(), valueStr, renderedValue)
+                    page.addProperty("meta.http-equiv.${format}".toString(), valueStr)
                 }
             }
         }
     }
 
-    private static boolean hasMixedCaseName(Map<Object, String> renderedAttrs) {
-        for (Object key : renderedAttrs.keySet()) {
-            String name = key.toString()
-            if (name != name.toLowerCase()) {
-                return true
+    // Whether a parser finds the attributes that were captured. It keeps the case and the
+    // dots of a name, the capture does not, and a value that is not escaped can end early.
+    private static boolean isReadAsWritten(Map<Object, String> renderedAttrs) {
+        for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
+            String name = attr.key.toString()
+            if (name != name.toLowerCase() || name.contains('.') || attr.value.contains('"') || attr.value.contains('<')) {
+                return false
             }
         }
-        false
+        true
     }
 
     // The tag as writeTagContent emits it, up to its closing bracket.
     private static String openTag(String tagname, Map<Object, String> renderedAttrs) {
         StringBuilder tag = new StringBuilder('<').append(tagname)
-        for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
+        for (Map.Entry<Object, String> attr : (renderedAttrs ?: Collections.<Object, String> emptyMap()).entrySet()) {
             tag.append(' ').append(attr.key).append('="').append(attr.value).append('"')
         }
         tag.toString()

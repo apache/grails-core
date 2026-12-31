@@ -128,7 +128,7 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         reused.extractedProperties.getChild('body').getChild('title').value == 'A &amp; B &quot;sample&quot;'
         reused.extractedProperties.getChild('body').getChild('onload').value == ''
         reused.extractedProperties.getChild('meta').getChild('Description').value == 'A &amp; B &quot;sample&quot;'
-        reused.extractedProperties.getChild('meta').getChild('description').value == 'A &amp; B &quot;sample&quot;'
+        !reused.extractedProperties.getChild('meta').getChild('description').hasValue()
         reused.extractedProperties.getChild('meta').getChild('http-equiv').getChild('refresh').value == '1;url=/?a&amp;b'
 
         cleanup:
@@ -167,7 +167,8 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
 
         then:
         parent.captureFor(output).is(page)
-        page.extractedProperties.getChild('meta').getChild('author').value == 'second'
+        page.extractedProperties.getChild('meta').getChild('Author').value == 'second'
+        !page.extractedProperties.getChild('meta').getChild('author').hasValue()
 
         cleanup:
         RequestContextHolder.resetRequestAttributes()
