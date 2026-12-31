@@ -63,6 +63,8 @@ import org.grails.web.converters.jackson.DomainClassRenderer;
 import org.grails.web.converters.jackson.DomainClassRendering;
 import org.grails.web.converters.marshaller.ClosureObjectMarshaller;
 import org.grails.web.converters.marshaller.ObjectMarshaller;
+import org.grails.web.converters.marshaller.json.DeepDomainClassMarshaller;
+import org.grails.web.converters.marshaller.json.DomainClassMarshaller;
 import org.grails.web.converters.marshaller.json.JsonMapperValueMarshaller;
 import org.grails.web.json.JSONArray;
 import org.grails.web.json.JSONElement;
@@ -455,10 +457,10 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
             return pinnedRenderings.get(instance);
         }
         // Jackson asks for the rendering for each property. Reuse the selection for this exact instance
-        // when it is already a DomainClassRenderer on a stock JSON converter, falling back to
-        // lookupObjectMarshaller for subclasses and decorating marshallers.
+        // when a stock marshaller writes it. Any other marshaller may leave the instance to another, and
+        // no longer support it meanwhile, so the marshaller that renders it is looked up.
         ObjectMarshaller<JSON> selected = getClass() == JSON.class && currentValue == instance &&
-                currentMarshaller instanceof DomainClassRenderer ? currentMarshaller : lookupObjectMarshaller(instance);
+                isStockDomainClassMarshaller(currentMarshaller) ? currentMarshaller : lookupObjectMarshaller(instance);
         if (!(selected instanceof DomainClassRenderer renderer)) {
             return null;
         }
@@ -469,6 +471,15 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
             domainClassRenderings.put(type, rendering);
         }
         return rendering;
+    }
+
+    /**
+     * Whether a marshaller is one of the framework's that write a domain class instance themselves: not a subclass, nor
+     * another {@link DomainClassRenderer}, either of which may delegate to a marshaller that renders it differently.
+     */
+    private static boolean isStockDomainClassMarshaller(ObjectMarshaller<JSON> marshaller) {
+        Class<?> type = marshaller.getClass();
+        return type == DomainClassMarshaller.class || type == DeepDomainClassMarshaller.class;
     }
 
     /**

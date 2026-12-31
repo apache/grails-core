@@ -18,7 +18,9 @@
  */
 package org.grails.web.converters.jackson;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -27,8 +29,10 @@ import java.util.stream.BaseStream;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.TokenStreamContext;
 import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.node.TreeBuildingGenerator;
 
 import org.grails.web.converters.Converter.CircularReferenceBehaviour;
 
@@ -69,10 +73,23 @@ final class Cycles {
     }
 
     /**
-     * The parent stays at the name or array index of the bean until the bean has finished writing.
-     * Only build a path when a cycle actually needs it.
+     * The context a value is about to be written into, which stays at the name or array index of the value until it has
+     * been written. A generator that builds a tree does not count the elements of an array in its contexts, so the
+     * context of one keeps the generator, whose tree has them.
+     *
+     * @param generator the generator the value is about to be written with
+     * @return the context, for {@link #write} to tell where the value is
      */
+    static TokenStreamContext enclosing(JsonGenerator generator) {
+        TokenStreamContext context = generator.streamWriteContext();
+        return generator instanceof TreeBuildingGenerator tree ? new TreeContext(context, tree) : context;
+    }
+
+    /** The path of a value being written, only built when a cycle actually needs it. */
     private static String path(TokenStreamContext parent) {
+        if (parent instanceof TreeContext context) {
+            return context.path();
+        }
         StringBuilder path = new StringBuilder();
         for (TokenStreamContext context = parent; context != null && !context.inRoot(); context = context.getParent()) {
             path.insert(0, context.inArray() ? "[" + context.getCurrentIndex() + "]" : "." + context.currentName());
@@ -126,5 +143,54 @@ final class Cycles {
         Object current = context.currentValue();
         return current == null || current instanceof Iterable || current instanceof Iterator ||
                 current instanceof BaseStream || current.getClass().isArray();
+    }
+
+    /** A context of a generator that builds a tree, which finds the indexes the context does not have in the tree. */
+    private static final class TreeContext extends TokenStreamContext {
+
+        private final TokenStreamContext context;
+
+        private final TreeBuildingGenerator generator;
+
+        private TreeContext(TokenStreamContext context, TreeBuildingGenerator generator) {
+            super(context);
+            this.context = context;
+            this.generator = generator;
+        }
+
+        @Override
+        public TokenStreamContext getParent() {
+            return context.getParent();
+        }
+
+        @Override
+        public String currentName() {
+            return context.currentName();
+        }
+
+        /**
+         * The path of the value being written into the context. The value, and each object and array it is in, is still
+         * being written, so it is the last element so far of the array it is in.
+         */
+        private String path() {
+            Deque<TokenStreamContext> contexts = new ArrayDeque<>();
+            for (TokenStreamContext current = context; current != null && !current.inRoot(); current = current.getParent()) {
+                contexts.push(current);
+            }
+            StringBuilder path = new StringBuilder("root");
+            JsonNode node = generator.treeBuilt();
+            for (TokenStreamContext current : contexts) {
+                if (current.inArray()) {
+                    int index = node.size() - 1;
+                    path.append('[').append(index).append(']');
+                    node = node.get(index);
+                }
+                else {
+                    path.append('.').append(current.currentName());
+                    node = node.get(current.currentName());
+                }
+            }
+            return path.toString();
+        }
     }
 }

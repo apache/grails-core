@@ -26,7 +26,11 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import com.fasterxml.jackson.annotation.JsonValue
 import com.fasterxml.jackson.annotation.JsonView
+import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.std.ToStringSerializer
 
@@ -422,6 +426,73 @@ class GrailsJsonMapperCustomizerSpec extends Specification {
         written.rows[2].entry.next.ref == 'root.rows[2].entry'
     }
 
+    void 'PATH of a bean reached again in #rows is #path whether it is written as text, as a tree or into a token buffer'() {
+        given:
+        def node = new JacksonNode(name: 'cycle')
+        node.next = node
+        def mapper = beanCycleMapper('PATH')
+        def value = [rows: elements(node)]
+
+        expect: 'text, whose generator counts the elements of an array'
+        mapper.readTree(mapper.writeValueAsString(value)).findValuesAsString('ref') == [path]
+
+        and: 'a tree, whose generator does not'
+        mapper.valueToTree(value).findValuesAsString('ref') == [path]
+
+        and: 'the token buffer a value is converted through'
+        mapper.readTree(mapper.writeValueAsString(mapper.convertValue(value, Map))).findValuesAsString('ref') == [path]
+
+        where:
+        rows                        | elements                         || path
+        '[entry]'                   | { [it] }                         || 'root.rows[0]'
+        '[null, entry]'             | { [null, it] }                   || 'root.rows[1]'
+        '[null, null, entry]'       | { [null, null, it] }             || 'root.rows[2]'
+        '[1, null, entry]'          | { [1, null, it] }                || 'root.rows[2]'
+        '[1, "x", null, entry]'     | { [1, 'x', null, it] }           || 'root.rows[3]'
+        '[null, entry, null]'       | { [null, it, null] }             || 'root.rows[1]'
+        '[[null], [null, entry]]'   | { [[null], [null, it]] }         || 'root.rows[1][1]'
+        '[{}, {entry}]'             | { [[:], [first: 1, entry: it]] } || 'root.rows[1].entry'
+        '[null, {entries: [1, e]}]' | { [null, [entries: [1, it]]] }   || 'root.rows[1].entries[1]'
+        'an array [null, entry]'    | { [null, it] as Object[] }       || 'root.rows[1]'
+    }
+
+    void 'PATH of each bean reached again in a tree is its own'() {
+        given:
+        def nodes = (1..3).collect { number -> new JacksonNode(name: "node $number").tap { next = it } }
+        def list = new JacksonListNode(name: 'list')
+        list.children = [new JacksonListNode(name: 'child', children: []), new JacksonListNode(name: 'parent', children: [list])]
+        def mapper = beanCycleMapper('PATH')
+        def value = nodes + [null, list]
+
+        expect: 'also where the root is an array'
+        mapper.valueToTree(value).findValuesAsString('ref') == ['root[0]', 'root[1]', 'root[2]', 'root[4]']
+        mapper.valueToTree(value).toString() == mapper.writeValueAsString(value)
+    }
+
+    void 'PATH of a bean reached again in a tree that a serializer builds for its property is where the bean is written'() {
+        given: 'a bean with a property written as a tree of its own, in which the bean is at another index'
+        def node = new JacksonTreeNode(name: 'outer')
+        node.next = [null, null, null, node]
+        def mapper = beanCycleMapper('PATH')
+        def value = [rows: [null, node]]
+
+        expect:
+        mapper.readTree(mapper.writeValueAsString(value)).findValuesAsString('ref') == ['root.rows[1]']
+        mapper.valueToTree(value).findValuesAsString('ref') == ['root.rows[1]']
+    }
+
+    void 'PATH of a domain object reached again in a tree has the index of the element it is written as'() {
+        given:
+        def person = new JacksonPerson(name: 'Ada').tap { id = 1 }
+        person.address = new JacksonAddress(street: 'Main', geo: new JacksonGeo(owner: person))
+        def mapper = cycleMapper('PATH')
+        def value = [null, 1, person]
+
+        expect:
+        mapper.valueToTree(value).findValuesAsString('ref') == ['root[2]']
+        mapper.valueToTree(value).toString() == mapper.writeValueAsString(value)
+    }
+
     void 'a cycle reached as an element of a list is #outcome when the behaviour is #behaviour'() {
         given:
         def first = new JacksonListNode(name: 'first')
@@ -668,6 +739,20 @@ class SpecialJacksonBook extends JacksonBook {
 class JacksonNode {
     String name
     JacksonNode next
+}
+
+class JacksonTreeNode {
+    String name
+    @JsonSerialize(using = TreeValueSerializer)
+    Object next
+}
+
+class TreeValueSerializer extends ValueSerializer<Object> {
+
+    @Override
+    void serialize(Object value, JsonGenerator generator, SerializationContext context) {
+        generator.writeTree(context.valueToTree(value))
+    }
 }
 
 class BehaviourReadsConfig extends PropertySourcesConfig {

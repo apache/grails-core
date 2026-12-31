@@ -100,7 +100,7 @@ final class CycleTracking extends ValueSerializer<Object> {
             onCycle.write(value, enclosing, gen, ctxt);
             return;
         }
-        instances.put(value, gen.streamWriteContext());
+        instances.put(value, Cycles.enclosing(gen));
         try {
             delegate.serialize(value, gen, ctxt);
         }
@@ -117,7 +117,7 @@ final class CycleTracking extends ValueSerializer<Object> {
             onCycle.write(value, enclosing, gen, ctxt);
             return;
         }
-        instances.put(value, gen.streamWriteContext());
+        instances.put(value, Cycles.enclosing(gen));
         try {
             delegate.serializeWithType(value, gen, ctxt, typeSer);
         }

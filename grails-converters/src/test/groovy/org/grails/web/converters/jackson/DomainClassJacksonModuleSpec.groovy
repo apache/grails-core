@@ -83,6 +83,7 @@ import org.grails.web.converters.configuration.ConvertersConfigurationHolder
 import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
 import org.grails.web.converters.marshaller.ObjectMarshaller
 import org.grails.web.converters.marshaller.json.DomainClassMarshaller
+import org.grails.web.converters.marshaller.json.TargetTypeMarshaller
 
 /**
  * A JsonMapper with a {@link DomainClassJacksonModule} renders domain class instances as {@code grails.converters.JSON}
@@ -1469,6 +1470,40 @@ class DomainClassJacksonModuleSpec extends Specification {
         new JSON(writer).toString() == '{"id":1}'
     }
 
+    void "a decorating DomainClassMarshaller subclass keeps the excluded properties of the marshaller it delegates to out"() {
+        given: 'a DomainClassMarshaller that excludes name, and one that decorates it, which is a DomainClassRenderer itself'
+        registerMarshallerExcludingName()
+        JSON.registerObjectMarshaller(new DecoratingDomainClassMarshaller(grailsApplication), 2)
+        def writer = new Writer(name: 'secret')
+        writer.id = 1
+
+        expect:
+        new JSON(writer).toString() == '{"id":1}'
+
+        and: 'each instance nested in other values'
+        new JSON([writers: [null, writer, writer]]).toString() == '{"writers":[null,{"id":1},{"id":1}]}'
+    }
+
+    void "a decorating TargetTypeMarshaller subclass keeps the excluded properties of the marshaller it delegates to out"() {
+        given:
+        registerMarshallerExcludingName()
+        JSON.registerObjectMarshaller(new DecoratingTargetTypeMarshaller(grailsApplication), 2)
+        def writer = new Writer(name: 'secret')
+        writer.id = 1
+
+        expect:
+        new JSON(writer).toString() == '{"id":1}'
+    }
+
+    private void registerMarshallerExcludingName() {
+        JSON.registerObjectMarshaller(new DomainClassMarshaller(false, grailsApplication) {
+            @Override
+            protected boolean excludesProperty(Object object, String property) {
+                property == 'name'
+            }
+        }, 1)
+    }
+
     void "a JSON subclass overriding lookupObjectMarshaller uses the marshaller it returns for domain class rendering"() {
         given:
         def customMarshaller = new DomainClassMarshaller(false, grailsApplication) {
@@ -1653,6 +1688,58 @@ class Shelf {
 @Entity
 class Writer {
     String name
+}
+
+/** Leaves an instance to the marshaller registered below it, while it is a DomainClassMarshaller itself. */
+class DecoratingDomainClassMarshaller extends DomainClassMarshaller {
+
+    private boolean delegating
+
+    DecoratingDomainClassMarshaller(GrailsApplication application) {
+        super(false, application)
+    }
+
+    @Override
+    boolean supports(Object object) {
+        !delegating && object instanceof Writer
+    }
+
+    @Override
+    void marshalObject(Object object, JSON json) {
+        delegating = true
+        try {
+            json.lookupObjectMarshaller(object).marshalObject(object, json)
+        }
+        finally {
+            delegating = false
+        }
+    }
+}
+
+/** Leaves an instance to the marshaller registered below it, while its rendering is that of another. */
+class DecoratingTargetTypeMarshaller extends TargetTypeMarshaller {
+
+    private boolean delegating
+
+    DecoratingTargetTypeMarshaller(GrailsApplication application) {
+        super(Writer, new DomainClassMarshaller(false, application))
+    }
+
+    @Override
+    boolean supports(Object object) {
+        !delegating && super.supports(object)
+    }
+
+    @Override
+    void marshalObject(Object object, JSON json) {
+        delegating = true
+        try {
+            json.lookupObjectMarshaller(object).marshalObject(object, json)
+        }
+        finally {
+            delegating = false
+        }
+    }
 }
 
 @Entity
