@@ -26,6 +26,7 @@ import org.grails.datastore.mapping.query.Query
 import org.grails.datastore.mapping.query.event.PreQueryEvent
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.dialect.H2Dialect
+import org.hibernate.resource.jdbc.spi.StatementInspector
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
 import spock.lang.AutoCleanup
@@ -40,12 +41,14 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
 
     @Shared @AutoCleanup HibernateDatastore datastore
     @Shared ClubCriteriaListener listener = new ClubCriteriaListener()
+    @Shared List<String> statements = []
 
     void setupSpec() {
         Map config = [
                 'dataSource.url'        : 'jdbc:h2:mem:preQueryListenerAssociationCriteria;LOCK_TIMEOUT=10000',
                 'dataSource.dialect'    : H2Dialect.name,
                 'hibernate.hbm2ddl.auto': 'create',
+                'hibernate.session_factory.statement_inspector': { String sql -> statements.add(sql); sql } as StatementInspector,
         ]
         datastore = new HibernateDatastore(DatastoreUtils.createPropertyResolver(config), ListenerClub, ListenerTeam)
         ((ConfigurableApplicationEventPublisher) datastore.applicationEventPublisher).addApplicationListener(listener)
@@ -59,6 +62,32 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
     void cleanup() {
         listener.active = false
         listener.sortProperty = null
+        listener.projectedQueries = null
+    }
+
+    void 'the #kind page and its unordered total expose projections to the listener'() {
+        given:
+        listener.sortProperty = 'name'
+        listener.projectedQueries = []
+
+        when:
+        def result = ListenerTeam.withTransaction {
+            def page = ListenerTeam.where { league == 'Premier' }.projections(projection).list(max: 1)
+            statements.clear()
+            [page.first(), page.totalCount]
+        }
+
+        then:
+        result == [first, total]
+        listener.projectedQueries == [true, true]
+        statements.size() == 1
+        !statements.first().toLowerCase(Locale.ROOT).contains('order by')
+
+        where:
+        kind        | projection                | first               | total
+        'grouped'   | { groupProperty('name') } | 'Arsenal First Team' | 3
+        'distinct'  | { distinct('name') }      | 'Arsenal First Team' | 3
+        'aggregate' | { rowCount() }            | 3L                  | 1
     }
 
     void 'a count removes the order a listener adds by #property but keeps its joins for #api'() {
@@ -100,9 +129,17 @@ class PreQueryListenerAssociationCriteriaSpec extends Specification {
 
         volatile boolean active
         volatile String sortProperty
+        List<Boolean> projectedQueries
 
         @Override
         void onApplicationEvent(ApplicationEvent event) {
+            if (projectedQueries != null && event instanceof PreQueryEvent && event.query.entity.javaClass == ListenerTeam) {
+                boolean projected = !event.query.projections().isEmpty()
+                projectedQueries.add(projected)
+                if (!projected) {
+                    event.query.eq('name', 'Arsenal First Team')
+                }
+            }
             if (sortProperty != null && event instanceof PreQueryEvent && ((PreQueryEvent) event).query.entity.javaClass == ListenerTeam) {
                 ((PreQueryEvent) event).query.order(Query.Order.asc(sortProperty))
             }

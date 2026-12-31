@@ -201,13 +201,16 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
         }
         HibernateQuery copy = (HibernateQuery) unpaged;
         CriteriaImpl criteria = (CriteriaImpl) copy.criteria;
-        criteria.setProjection(projections);
+        copy.hibernateProjectionList = copy.new HibernateProjectionList(hibernateProjectionList);
+        criteria.setProjection(copy.hibernateProjectionList.getHibernateProjectionList());
         Datastore datastore = session.getDatastore();
         ApplicationEventPublisher publisher = datastore.getApplicationEventPublisher();
         if (publisher != null) {
             publisher.publishEvent(new PreQueryEvent(datastore, copy));
         }
         copy.applyDeferredJoins();
+        // Listener orders can introduce joins that affect the total; keep the joins, not the ordering.
+        removeOrders(criteria);
         SessionImplementor implementor = (SessionImplementor) criteria.getSession();
         OuterJoinLoadable persister = (OuterJoinLoadable) implementor.getFactory().getMetamodel().entityPersister(criteria.getEntityOrClassName());
         int total = ProjectedRowCount.count(implementor, criteria, persister, flushMode);
