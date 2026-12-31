@@ -2912,8 +2912,14 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
             ClassNode receiverType, MethodNode method, GenericsType[] callGenerics) {
-        if (memberType == null || receiverType == null || declaringClass == null ||
-                !GenericsUtils.hasUnresolvedGenerics(memberType)) {
+        if (memberType == null || receiverType == null || declaringClass == null) {
+            return memberType;
+        }
+        GenericsType[] methodParams = method != null ? method.getGenericsTypes() : null;
+        boolean hasExplicitCallGenerics = methodParams != null && methodParams.length > 0 &&
+                callGenerics != null && callGenerics.length == methodParams.length;
+        boolean hasUnresolvedMember = GenericsUtils.hasUnresolvedGenerics(memberType);
+        if (!hasUnresolvedMember && !hasExplicitCallGenerics) {
             return memberType;
         }
         try {
@@ -2952,38 +2958,44 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                     }
                 }
             }
-            GenericsType[] methodParams = method != null ? method.getGenericsTypes() : null;
             if (methodParams != null && methodParams.length > 0) {
                 Map<String, ClassNode> boundSpec = new LinkedHashMap<>(spec);
                 for (GenericsType methodParam : methodParams) {
                     boundSpec.remove(methodParam.getName());
                 }
-                boolean hasExplicitCallGenerics = callGenerics != null && callGenerics.length == methodParams.length;
                 for (int i = 0; i < methodParams.length; i++) {
                     GenericsType methodParam = methodParams[i];
-                    ClassNode bound = hasExplicitCallGenerics ?
-                            resolveExplicitMethodTypeArgument(callGenerics[i]) : null;
-                    if (bound == null) {
-                        bound = ClassHelper.OBJECT_TYPE;
-                        ClassNode[] upperBounds = methodParam.getUpperBounds();
-                        if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null) {
-                            bound = upperBounds[0];
-                            if (!boundSpec.isEmpty() && GenericsUtils.hasUnresolvedGenerics(bound)) {
-                                ClassNode resolvedBound = GenericsUtils.correctToGenericsSpecRecurse(boundSpec, bound);
-                                if (resolvedBound != null) {
-                                    bound = resolvedBound;
-                                }
+                    ClassNode[] upperBounds = methodParam.getUpperBounds();
+                    ClassNode primaryBound = ClassHelper.OBJECT_TYPE;
+                    List<ClassNode> resolvedUpperBounds = new ArrayList<>();
+                    if (upperBounds != null) {
+                        for (ClassNode upperBound : upperBounds) {
+                            if (upperBound == null) {
+                                continue;
                             }
-                            if (GenericsUtils.hasUnresolvedGenerics(bound)) {
-                                bound = eraseUnresolvedPlaceholders(bound);
+                            ClassNode resolvedBound = resolveMethodUpperBound(upperBound, boundSpec);
+                            resolvedUpperBounds.add(resolvedBound);
+                        }
+                        if (!resolvedUpperBounds.isEmpty()) {
+                            primaryBound = resolvedUpperBounds.get(0);
+                        }
+                    }
+                    ClassNode explicitArg = hasExplicitCallGenerics ?
+                            resolveExplicitMethodTypeArgument(callGenerics[i]) : null;
+                    if (explicitArg != null) {
+                        for (ClassNode resolvedUpperBound : resolvedUpperBounds) {
+                            if (!ClassHelper.isObjectType(resolvedUpperBound) &&
+                                    !isSubtypeOf(explicitArg, resolvedUpperBound)) {
+                                return null;
                             }
                         }
                     }
+                    ClassNode bound = explicitArg != null ? explicitArg : primaryBound;
                     spec.put(methodParam.getName(), bound);
                     boundSpec.put(methodParam.getName(), bound);
                 }
             }
-            if (spec.isEmpty()) {
+            if (!hasUnresolvedMember || spec.isEmpty()) {
                 return memberType;
             }
             ClassNode resolved = GenericsUtils.correctToGenericsSpecRecurse(spec, memberType);
@@ -2992,6 +3004,20 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         catch (RuntimeException ignored) {
             return memberType;
         }
+    }
+
+    private static ClassNode resolveMethodUpperBound(ClassNode upperBound, Map<String, ClassNode> boundSpec) {
+        ClassNode bound = upperBound;
+        if (!boundSpec.isEmpty() && GenericsUtils.hasUnresolvedGenerics(bound)) {
+            ClassNode resolvedBound = GenericsUtils.correctToGenericsSpecRecurse(boundSpec, bound);
+            if (resolvedBound != null) {
+                bound = resolvedBound;
+            }
+        }
+        if (GenericsUtils.hasUnresolvedGenerics(bound)) {
+            bound = eraseUnresolvedPlaceholders(bound);
+        }
+        return bound;
     }
 
     private static ClassNode resolveExplicitMethodTypeArgument(GenericsType callGeneric) {

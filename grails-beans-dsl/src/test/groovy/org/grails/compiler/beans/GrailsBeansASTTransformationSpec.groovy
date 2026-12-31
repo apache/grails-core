@@ -7742,6 +7742,9 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('explicitGenericSelfMethodArg', ServiceApi).autowireByName() {
                         this.<ConcreteServiceImpl>createLocal()
                     }
+                    bean('explicitGenericOverloadBoundFilter', ServiceApi).autowireByName() {
+                        new GenericServiceFactory().<OtherServiceImpl>createByBound('key')
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7844,6 +7847,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <T extends ServiceApi> T create() { new ConcreteServiceImpl() as T }
                 static <T extends ServiceApi> T createStatic() { new ConcreteServiceImpl() as T }
                 <T> T wrap() { new GenericMakerHolder<ServiceMaker>(maker: new ServiceMaker()) as T }
+                <T extends ServiceApi> ConcreteServiceImpl createByBound(String key) { new ConcreteServiceImpl() }
+                <T extends Number> T createByBound(Integer key) { null }
             }
         '''
 
@@ -7886,6 +7891,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('explicitGenericStaticMethodArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('explicitGenericNestedHolderArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('explicitGenericSelfMethodArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericOverloadBoundFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 
