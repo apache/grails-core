@@ -18,10 +18,20 @@
  */
 package org.grails.plugins.sitemesh3
 
+import org.sitemesh.content.memory.InMemoryContent
+import org.sitemesh.webapp.WebAppContext
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.web.context.request.RequestContextHolder
+
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.GrailsPrintWriter
 import org.grails.encoder.impl.StandaloneCodecLookup
+import org.grails.taglib.TagBodyClosure
 import org.grails.taglib.TagMethodInvoker
+import org.grails.taglib.encoder.OutputContextLookupHelper
+import org.grails.web.servlet.mvc.GrailsWebRequest
+
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -75,6 +85,107 @@ class Sitemesh3LayoutTagLibSpec extends Specification {
         then: 'the value stays inside the attribute instead of closing it and opening a tag'
         !out.toString().contains('<script>')
         out.toString().contains('&quot;&gt;&lt;script&gt;')
+    }
+
+    void 'attribute properties keep source values until the rendered markup is reused'() {
+        given:
+        def tags = new Sitemesh3LayoutTagLib(codecLookup: codecLookup())
+        def page = new Sitemesh3CapturedPage()
+        def request = new MockHttpServletRequest()
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, page)
+        if (decorating) {
+            request.setAttribute(WebAppContext.CONTENT_KEY, new InMemoryContent())
+        }
+        def webRequest = new GrailsWebRequest(request, new MockHttpServletResponse(), request.servletContext)
+        webRequest.out = new StringWriter()
+        RequestContextHolder.setRequestAttributes(webRequest)
+
+        when:
+        tags.captureMeta([name: 'Description', content: 'A & B "sample"'], null)
+        tags.captureMeta(['http-equiv': 'refresh', content: '1;url=/?a&b'], null)
+        tags.captureBody([title: 'A & B "sample"', onload: null]) { 'text' }
+        tags.out.flush()
+        String output = GrailsWebRequest.lookup().out.toString()
+        if (materialized) {
+            page.extractedProperties
+        }
+
+        then:
+        output == '<meta name="Description" content="A &amp; B &quot;sample&quot;">' +
+                '<meta http-equiv="refresh" content="1;url=/?a&amp;b">' +
+                '<body title="A &amp; B &quot;sample&quot;" onload="">text</body>'
+        !materialized || page.extractedProperties.getChild('body').getChild('title').value == 'A & B "sample"'
+        !materialized || page.extractedProperties.getChild('meta').getChild('description').value == 'A & B "sample"'
+
+        when:
+        page.setRenderedContent(output)
+        def parent = new Sitemesh3CapturedPage()
+        parent.rememberLayout(page)
+        def reused = parent.captureFor(output)
+
+        then:
+        reused.is(page)
+        reused.extractedProperties.getChild('body').getChild('title').value == 'A &amp; B &quot;sample&quot;'
+        reused.extractedProperties.getChild('body').getChild('onload').value == ''
+        reused.extractedProperties.getChild('meta').getChild('Description').value == 'A &amp; B &quot;sample&quot;'
+        !reused.extractedProperties.getChild('meta').getChild('description').hasValue()
+        reused.extractedProperties.getChild('meta').getChild('http-equiv').getChild('refresh').value == '1;url=/?a&amp;b'
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        decorating | materialized
+        false      | false
+        false      | true
+        true       | false
+        true       | true
+    }
+
+    void 'reusing meta tags matches emitted tags independently of aliases and duplicate names'() {
+        given:
+        def tags = new Sitemesh3LayoutTagLib()
+        def page = new Sitemesh3CapturedPage()
+        def request = new MockHttpServletRequest()
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, page)
+        def webRequest = new GrailsWebRequest(request, new MockHttpServletResponse(), request.servletContext)
+        webRequest.out = new StringWriter()
+        RequestContextHolder.setRequestAttributes(webRequest)
+
+        when:
+        tags.captureHead([:], new TagBodyClosure(this, OutputContextLookupHelper.lookupOutputContext(), {
+            tags.captureMeta([name: 'Author', content: 'first'], null)
+            tags.captureMeta([name: 'Author', content: 'second'], null)
+            tags.captureMeta([charset: 'UTF-8'], null)
+        }))
+        tags.captureBody([:]) { 'text' }
+        tags.out.flush()
+        String output = GrailsWebRequest.lookup().out.toString()
+        page.setRenderedContent(output)
+        def parent = new Sitemesh3CapturedPage()
+        parent.rememberLayout(page)
+
+        then:
+        parent.captureFor(output).is(page)
+        page.extractedProperties.getChild('meta').getChild('Author').value == 'second'
+        !page.extractedProperties.getChild('meta').getChild('author').hasValue()
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+    }
+
+    void 'literal capture retains the original string and existing buffers stay reusable'() {
+        given:
+        def tags = new Sitemesh3LayoutTagLib()
+        String text = new String('literal')
+
+        when:
+        def captured = tags.wrapContentInBuffer { text }
+
+        then:
+        captured.toString().is(text)
+        captured.preferSubChunkWhenWritingToOtherBuffer
+        tags.wrapContentInBuffer(captured).is(captured)
     }
 
     private static StandaloneCodecLookup codecLookup() {

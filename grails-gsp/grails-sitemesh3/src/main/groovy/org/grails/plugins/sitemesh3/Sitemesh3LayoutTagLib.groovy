@@ -18,13 +18,12 @@
  */
 package org.grails.plugins.sitemesh3
 
-import groovy.transform.CompileStatic
-
 import jakarta.servlet.http.HttpServletRequest
 
 import org.springframework.beans.factory.annotation.Autowired
 
 import grails.artefact.TagLibrary
+import grails.compiler.GrailsCompileStatic
 import grails.gsp.TagLib
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.GrailsPrintWriter
@@ -43,7 +42,7 @@ import org.grails.gsp.compiler.GrailsLayoutPreprocessor
  * {@code <head>}, {@code <body>}, etc. to {@code <grailsLayout:capture*>}
  * tags.</p>
  */
-@CompileStatic
+@GrailsCompileStatic
 @TagLib
 class Sitemesh3LayoutTagLib implements TagLibrary {
 
@@ -58,6 +57,11 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
     CodecLookup codecLookup
 
     def captureTagContent(GrailsPrintWriter writer, String tagname, Map attrs, Object body, boolean noEndTagForEmpty = false) {
+        writeTagContent(writer, tagname, attrs, body, noEndTagForEmpty, null)
+    }
+
+    private Object writeTagContent(GrailsPrintWriter writer, String tagname, Map attrs, Object body,
+                                   boolean noEndTagForEmpty, Map<Object, String> renderedAttrs) {
         Object content = null
         if (body != null) {
             if (body instanceof Closure) {
@@ -83,8 +87,10 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                 writer << ' '
                 writer << k
                 writer << '="'
-                writer << (htmlEncoder != null ? htmlEncoder.encode(v) : v)
+                Object renderedValue = htmlEncoder != null ? htmlEncoder.encode(v) : v
+                writer << renderedValue
                 writer << '"'
+                renderedAttrs?.put(k, renderedValue == null ? '' : renderedValue.toString())
             }
         }
 
@@ -115,6 +121,10 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
         }
         if (!(content instanceof StreamCharBuffer)) {
             FastStringWriter stringWriter = new FastStringWriter()
+            // A literal tag body can stay in its original String chunk.
+            if (content instanceof String) {
+                stringWriter.buffer.setSubStringChunkMinSize(0)
+            }
             stringWriter.print(content)
             StreamCharBuffer newbuffer = stringWriter.buffer
             newbuffer.setPreferSubChunkWhenWritingToOtherBuffer(true)
@@ -153,15 +163,19 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
      * @attr class optional — body CSS class, stored as {@code body.class}
      */
     def captureBody(Map attrs, Closure body) {
-        Object content = captureTagContent(out, 'body', attrs, body)
-        if (content != null) {
-            Sitemesh3CapturedPage page = findCapturedPage(request)
-            if (page != null) {
-                page.setBodyBuffer(wrapContentInBuffer(content))
-                if (attrs) {
-                    attrs.each { k, v ->
-                        page.addProperty("body.${k?.toString()?.toLowerCase()}".toString(), v?.toString())
-                    }
+        Sitemesh3CapturedPage page = findCapturedPage(request)
+        Map<Object, String> renderedAttrs = page != null && attrs ? new LinkedHashMap<Object, String>() : null
+        Object content = writeTagContent(out, 'body', attrs, body, false, renderedAttrs)
+        if (page != null && content != null) {
+            page.setBodyBuffer(wrapContentInBuffer(content))
+            page.recordBodyTag(openTag('body', renderedAttrs))
+            if (renderedAttrs) {
+                for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
+                    String name = attr.key.toString()
+                    page.addProperty("body.${name.toLowerCase()}".toString(), attrs.get(attr.key)?.toString(), attr.value)
+                }
+                if (!isReadAsWritten(renderedAttrs)) {
+                    page.requireParseOnReuse()
                 }
             }
         }
@@ -177,8 +191,7 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
         Sitemesh3CapturedPage page = findCapturedPage(request)
         Object content = captureTagContent(out, 'title', attrs, body)
         if (page != null && content != null) {
-            page.addProperty('title', content.toString())
-            page.setTitleCaptured(true)
+            page.captureTitle(content instanceof StreamCharBuffer ? (StreamCharBuffer) content : content.toString())
         }
     }
 
@@ -212,11 +225,22 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
      * @attr http-equiv optional — the {@code http-equiv} attribute of the meta tag
      */
     def captureMeta(Map attrs, Closure body) {
-        captureTagContent(out, 'meta', attrs, body, true)
         Sitemesh3CapturedPage page = findCapturedPage(request)
-        Object val = attrs?.content
-        if (attrs && page != null && val != null) {
-            String valueStr = val.toString()
+        Map<Object, String> renderedAttrs = page != null ? new LinkedHashMap<Object, String>() : null
+        writeTagContent(out, 'meta', attrs, body, true, renderedAttrs)
+        if (page == null) {
+            return
+        }
+        // The lookups below miss a name such as CONTENT, which a parser accepts.
+        // Reusing the markup around such a tag needs a parse.
+        if (isReadAsWritten(renderedAttrs)) {
+            page.recordMetaTag(openTag('meta', renderedAttrs), renderedAttrs.get('name'),
+                    renderedAttrs.get('http-equiv'), renderedAttrs.get('content'))
+        } else {
+            page.recordUnreadableMetaTag()
+        }
+        if (renderedAttrs.containsKey('content')) {
+            String valueStr = attrs.content?.toString()
             if (attrs.name) {
                 page.addProperty("meta.${attrs.name}".toString(), valueStr)
                 page.addProperty("meta.${attrs.name.toString().toLowerCase()}".toString(), valueStr)
@@ -231,6 +255,27 @@ class Sitemesh3LayoutTagLib implements TagLibrary {
                 }
             }
         }
+    }
+
+    // Whether a parser finds the attributes that were captured. It keeps the case and the
+    // dots of a name, the capture does not, and a value that is not escaped can end early.
+    private static boolean isReadAsWritten(Map<Object, String> renderedAttrs) {
+        for (Map.Entry<Object, String> attr : renderedAttrs.entrySet()) {
+            String name = attr.key.toString()
+            if (name != name.toLowerCase() || name.contains('.') || attr.value.contains('"') || attr.value.contains('<')) {
+                return false
+            }
+        }
+        true
+    }
+
+    // The tag as writeTagContent emits it, up to its closing bracket.
+    private static String openTag(String tagname, Map<Object, String> renderedAttrs) {
+        StringBuilder tag = new StringBuilder('<').append(tagname)
+        for (Map.Entry<Object, String> attr : (renderedAttrs ?: Collections.<Object, String> emptyMap()).entrySet()) {
+            tag.append(' ').append(attr.key).append('="').append(attr.value).append('"')
+        }
+        tag.toString()
     }
 
     /**

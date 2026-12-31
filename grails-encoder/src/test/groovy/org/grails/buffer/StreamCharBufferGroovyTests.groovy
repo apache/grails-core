@@ -18,12 +18,30 @@
  */
 package org.grails.buffer
 
-import org.grails.buffer.StreamCharBuffer
 import org.junit.jupiter.api.Test
 
-import static org.junit.jupiter.api.Assertions.*
+import static org.junit.jupiter.api.Assertions.assertArrayEquals
+import static org.junit.jupiter.api.Assertions.assertEquals
+import static org.junit.jupiter.api.Assertions.assertThrows
+import static org.junit.jupiter.api.Assertions.assertTrue
 
 class StreamCharBufferGroovyTests {
+
+    @Test
+    void testResetAfterStringAndSubBufferOnlyWrites() {
+        def buffer = new StreamCharBuffer()
+        def child = new StreamCharBuffer()
+        child.writer.write('child')
+        child.preferSubChunkWhenWritingToOtherBuffer = true
+        buffer.writer.write('x' * 600)
+        child.writeTo(buffer.writer)
+        assertEquals('x' * 600 + 'child', buffer.toString())
+        buffer.reset()
+        assertTrue(buffer.empty)
+        assertArrayEquals(new char[0], buffer.toCharArray())
+        buffer.writer.write('after reset')
+        assertEquals('after reset', buffer.toString())
+    }
 
     @Test
     void testStringDelegatingMetaClass() {
@@ -34,6 +52,19 @@ class StreamCharBufferGroovyTests {
         assertEquals(1, (int) charBuffer.indexOf('123'))
         // test another java.lang.String method
         assertEquals('xxxxxxxxxx', charBuffer.replaceAll(/\d/, 'x'))
+    }
+
+    @Test
+    void testCharAtAfterPartialReadAndGrowth() {
+        def buffer = new StreamCharBuffer()
+        buffer.writer.write('abcd')
+        buffer.getReader(true).withCloseable { reader ->
+            assertEquals((int) 'a'.charAt(0), reader.read())
+        }
+        assertEquals('b' as char, buffer.charAt(0))
+        buffer.writer.write('x' * 300)
+        assertEquals('x' as char, buffer.charAt(302))
+        assertThrows(IndexOutOfBoundsException) { buffer.charAt(303) }
     }
 
     @Test

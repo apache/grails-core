@@ -43,54 +43,47 @@ import org.sitemesh.webapp.WebAppContext;
 public class CaptureAwareContentProcessor implements ContentProcessor {
 
     private final ContentProcessor fallback;
+    private final boolean defaultFallback;
 
     public CaptureAwareContentProcessor() {
-        this(new TagBasedContentProcessor(
+        this.fallback = new TagBasedContentProcessor(
                 new CoreHtmlTagRuleBundle(),
                 new DecoratorTagRuleBundle(),
-                new Sm2TagRuleBundle()));
+                new Sm2TagRuleBundle());
+        this.defaultFallback = true;
     }
 
     public CaptureAwareContentProcessor(ContentProcessor fallback) {
         this.fallback = fallback;
+        this.defaultFallback = false;
     }
 
     public CaptureAwareContentProcessor(TagRuleBundle... bundles) {
         this(new TagBasedContentProcessor(bundles));
     }
 
+    /**
+     * Whether parsing applies only the default rules. A custom processor or rule bundle may
+     * extract properties even from plain text, or from the output of a nested layout, so
+     * neither may skip it.
+     */
+    public boolean usesDefaultRules() {
+        return defaultFallback && getClass() == CaptureAwareContentProcessor.class;
+    }
+
     @Override
     public Content build(CharBuffer data, SiteMeshContext context) throws IOException {
-        Sitemesh3CapturedPage captured = findCapturedPage(context);
-
-        // Decoration phase: RenderSitemeshTagLib has already inlined layout
-        // placeholders at tag-render time, so the layout output is final.
-        // If the layout's own capture taglibs populated a page (the common
-        // case when the layout has <head>/<body>), attach the raw layout
-        // output as the page's rendered data and return it — chained
-        // decoration can still read head/body/title properties from the
-        // captured page. Fall back to the parser only when no capture
-        // happened (e.g. a layout with no HTML skeleton).
-        if (context.getContentToMerge() != null) {
-            if (captured != null && captured.isUsed()) {
-                captured.setRenderedContent(data);
-                return captured;
-            }
+        Sitemesh3CapturedPage page = findCapturedPage(context);
+        boolean reusable = page != null && (page.isUsed() || usesDefaultRules());
+        Sitemesh3CapturedPage captured = reusable ? page.captureFor(data) : null;
+        if (captured == null) {
             return fallback.build(data, context);
         }
-
-        if (captured != null && captured.isUsed()) {
-            // The capture taglib also writes the full <head>/<body> markup to
-            // the response buffer, so `data` is the complete original page.
-            // Attach it as the page's rendered data so that, when no decorator
-            // is selected, SiteMeshView writes the original page back instead
-            // of the (empty) reconstructed-from-properties data chunk. Head/body
-            // child properties are still materialized for any decorator that IS
-            // selected, so meta-layout pages are unaffected.
-            captured.setRenderedContent(data);
-            return captured;
-        }
-        return fallback.build(data, context);
+        // Both views and decorators emit the complete markup alongside the
+        // capture. Keep the actual output, including whitespace around an
+        // applyLayout, for callers that write the page without decorating it.
+        captured.setRenderedContent(data);
+        return captured;
     }
 
     private Sitemesh3CapturedPage findCapturedPage(SiteMeshContext context) {

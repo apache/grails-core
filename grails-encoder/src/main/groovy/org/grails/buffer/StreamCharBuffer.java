@@ -31,6 +31,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.lang.ref.SoftReference;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -253,6 +254,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     static final long serialVersionUID = EXTERNALIZABLE_VERSION;
     private static final Log log = LogFactory.getLog(StreamCharBuffer.class);
 
+    private static final char[] EMPTY_BUFFER = new char[0];
+    private static final int INITIAL_CAPACITY = 128;
     private static final int DEFAULT_CHUNK_SIZE = Integer.getInteger("streamcharbuffer.chunksize", 512);
     private static final int DEFAULT_MAX_CHUNK_SIZE = Integer.getInteger("streamcharbuffer.maxchunksize", 1024 * 1024);
     private static final int DEFAULT_CHUNK_SIZE_GROW_PROCENT = Integer.getInteger("streamcharbuffer.growprocent", 100);
@@ -1567,7 +1570,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     final class AllocatedBuffer {
         private int id = allocatedBufferIdSequence++;
-        private int size;
+        private final int size;
         private char[] buffer;
         private int used = 0;
         private int chunkStart = 0;
@@ -1575,8 +1578,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         private EncodingState nextEncoders;
 
         public AllocatedBuffer(int size) {
+            if (size < 0) {
+                throw new NegativeArraySizeException(Integer.toString(size));
+            }
             this.size = size;
-            buffer = new char[size];
+            buffer = EMPTY_BUFFER;
         }
 
         public void clear() {
@@ -1601,7 +1607,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
 
         public int chunkSize() {
-            return buffer.length;
+            return size;
         }
 
         public int spaceLeft(EncodingState encodingState) {
@@ -1626,9 +1632,26 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             encodingState = nextEncoders;
         }
 
+        // Keep the configured chunk size as the flush boundary, even when a
+        // response or tag only needs a fraction of it. String and sub-buffer
+        // chunks can bypass this storage entirely.
+        private void ensureCapacity(int length) {
+            int required = used + length;
+            if (required > buffer.length) {
+                if (buffer.length == 0) {
+                    int initial = totalChunkSize == 0 ? Math.min(size, INITIAL_CAPACITY) : size;
+                    buffer = new char[Math.max(initial, required)];
+                } else {
+                    int grown = buffer.length <= size / 2 ? buffer.length * 2 : size;
+                    buffer = Arrays.copyOf(buffer, Math.max(required, grown));
+                }
+            }
+        }
+
         public boolean write(final char ch) throws IOException {
             if (used < size) {
                 applyEncoders();
+                ensureCapacity(1);
                 buffer[used++] = ch;
                 return true;
             }
@@ -1638,30 +1661,35 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
         public final void write(final char[] ch, final int off, final int len) throws IOException {
             applyEncoders();
+            ensureCapacity(len);
             arrayCopy(ch, off, buffer, used, len);
             used += len;
         }
 
         public final void writeString(final String str, final int off, final int len) throws IOException {
             applyEncoders();
+            ensureCapacity(len);
             str.getChars(off, off + len, buffer, used);
             used += len;
         }
 
         public final void writeStringBuilder(final StringBuilder stringBuilder, final int off, final int len) throws IOException {
             applyEncoders();
+            ensureCapacity(len);
             stringBuilder.getChars(off, off + len, buffer, used);
             used += len;
         }
 
         public final void writeStringBuffer(final StringBuffer stringBuffer, final int off, final int len) throws IOException {
             applyEncoders();
+            ensureCapacity(len);
             stringBuffer.getChars(off, off + len, buffer, used);
             used += len;
         }
 
         public final void writeCharArrayAccessible(final CharArrayAccessible charArrayAccessible, final int off, final int len) throws IOException {
             applyEncoders();
+            ensureCapacity(len);
             charArrayAccessible.getChars(off, off + len, buffer, used);
             used += len;
         }
@@ -2595,6 +2623,9 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     /* Compatibility methods so that StreamCharBuffer will behave more like java.lang.String in groovy code */
 
     public char charAt(int index) {
+        if (firstChunk == null && index >= 0 && index < allocBuffer.charsUsed()) {
+            return allocBuffer.buffer[allocBuffer.chunkStart + index];
+        }
         return toString().charAt(index);
     }
 

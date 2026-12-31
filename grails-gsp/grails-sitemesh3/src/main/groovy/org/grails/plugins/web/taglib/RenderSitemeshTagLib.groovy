@@ -35,12 +35,14 @@ import org.springframework.context.annotation.Lazy
 import org.springframework.web.servlet.ViewResolver
 
 import grails.artefact.TagLibrary
+import grails.compiler.GrailsCompileStatic
 import grails.gsp.TagLib
-import grails.util.TypeConvertingMap
+import grails.util.GrailsStringUtils
 import org.grails.buffer.FastStringWriter
 import org.grails.buffer.StreamCharBuffer
 import org.grails.encoder.CodecLookup
 import org.grails.encoder.Encoder
+import org.grails.plugins.sitemesh3.CaptureAwareContentProcessor
 import org.grails.plugins.sitemesh3.GrailsSiteMeshViewContext
 import org.grails.plugins.sitemesh3.Sitemesh3CapturedPage
 import org.grails.taglib.TagLibraryLookup
@@ -52,8 +54,11 @@ import org.grails.web.util.WebUtils
  * Tags rendered by SiteMesh itself (not the Grails taglib pipeline) when a
  * layout GSP is being processed. Kept in the {@code sitemesh} namespace.
  */
+@GrailsCompileStatic
 @TagLib
 class RenderSitemeshTagLib implements TagLibrary {
+
+    private static final char TAG_OPEN = '<'
 
     @Autowired
     CodecLookup codecLookup
@@ -118,7 +123,8 @@ class RenderSitemeshTagLib implements TagLibrary {
                     'of SiteMesh\'s view-resolver integration, and this application context has none; ' +
                     'sitemesh.integration=filter does not register them')
         }
-        String savedAttribute = request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)
+        def request = getRequest()
+        Object savedAttribute = request.getAttribute(WebUtils.LAYOUT_ATTRIBUTE)
         // Save the request-scoped captured page (the one being decorated by the
         // outer SiteMesh render) and push a fresh one for the duration of the
         // content render. The content of <g:applyLayout> may be a full GSP
@@ -130,8 +136,8 @@ class RenderSitemeshTagLib implements TagLibrary {
         // the outer page's body/title/properties.
         Object savedCapturedPage = request.getAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE)
         String contentType = attrs.contentType ? attrs.contentType as String : 'text/html'
-        Map pageParams = attrs.params instanceof Map ? (Map) attrs.params : [:]
-        Map viewModel = attrs.model instanceof Map ? (Map) attrs.model : [:]
+        Map pageParams = attrs.params instanceof Map ? (Map) attrs.params : Collections.emptyMap()
+        Map viewModel = attrs.model instanceof Map ? (Map) attrs.model : Collections.emptyMap()
         GrailsSiteMeshViewContext context = new GrailsSiteMeshViewContext(
                 contentType, request, response, servletContext,
                 contentProcessor, new ResponseMetaData(), false,
@@ -160,59 +166,58 @@ class RenderSitemeshTagLib implements TagLibrary {
                 renderedBody = new URL(attrs.url as String).getText(StandardCharsets.UTF_8.name())
             } else if (attrs.action && attrs.controller) {
                 externalContent = true
-                Map includeAttrs = [action: attrs.action, controller: attrs.controller,
-                                    params: pageParams, model: viewModel]
+                Map includeAttrs = new LinkedHashMap(4)
+                includeAttrs.put('action', attrs.action)
+                includeAttrs.put('controller', attrs.controller)
+                includeAttrs.put('params', pageParams)
+                includeAttrs.put('model', viewModel)
                 renderedBody = TagOutput.captureTagOutput(gspTagLibraryLookup, 'g', 'include',
                         includeAttrs, null, OutputContextLookupHelper.lookupOutputContext())
             } else if (attrs.view || attrs.template) {
                 renderedBody = TagOutput.captureTagOutput(gspTagLibraryLookup, 'g', 'render',
                         attrs, null, OutputContextLookupHelper.lookupOutputContext())
             } else {
-                renderedBody = body()
+                renderedBody = body.call()
             }
-            StreamCharBuffer bodyBuffer
-            if (renderedBody instanceof StreamCharBuffer) {
-                bodyBuffer = (StreamCharBuffer) renderedBody
+            CharSequence markup
+            if (renderedBody instanceof StreamCharBuffer || renderedBody instanceof String) {
+                markup = (CharSequence) renderedBody
             } else {
-                FastStringWriter stringWriter = new FastStringWriter()
-                stringWriter.print(renderedBody)
-                bodyBuffer = stringWriter.buffer
+                markup = new FastStringWriter(renderedBody).buffer
             }
-            bodyBuffer.setPreferSubChunkWhenWritingToOtherBuffer(true)
+            if (markup instanceof StreamCharBuffer) {
+                markup.setPreferSubChunkWhenWritingToOtherBuffer(true)
+            }
 
+            boolean forceParse = externalContent || GrailsStringUtils.toBoolean(attrs.parse?.toString())
+            boolean defaultRules = contentProcessor instanceof CaptureAwareContentProcessor && contentProcessor.usesDefaultRules()
+            // Only the stock rules are known to extract what a nested layout captured.
+            Sitemesh3CapturedPage captured = !forceParse && (bodyPage.used || defaultRules) ? bodyPage.captureFor(markup) : null
             Content content
-            // parse="true" forces a SiteMesh parse of the rendered markup even
-            // when the GSP capture taglibs populated the page — the same
-            // override SiteMesh 2 honors before reusing its GSP-captured page.
-            boolean forceParse = externalContent || ((TypeConvertingMap) attrs).boolean('parse')
-            if (!forceParse && bodyPage.isUsed()) {
-                // The body was a full GSP document: the compile-time capture
-                // taglibs have already populated bodyPage with its
-                // <head>/<title>/<body>. Only fall back to the whole markup
-                // when no <body> tag was present; never overwrite a captured
-                // body with the full document (that would nest the document
-                // inside the layout's <g:layoutBody> output).
-                if (bodyPage.getBodyBuffer() == null) {
-                    bodyPage.setBodyBuffer(bodyBuffer)
+            if (captured != null) {
+                if (captured.bodyBuffer == null) {
+                    captured.bodyBuffer = asBuffer(markup)
                 }
+                content = captured
+            } else if (!forceParse && defaultRules && isPlainText(markup)) {
+                bodyPage.bodyBuffer = asBuffer(markup)
+                bodyPage.setRenderedContent(markup)
                 content = bodyPage
             } else {
-                // No capture taglib ran while rendering the body: it is raw
-                // markup — plain text, or the already-decorated output of a
-                // nested <g:applyLayout>. Parse it so a full HTML document
-                // contributes its head/title/body to the decoration chain
-                // (SiteMesh 2 parses in the same situation). Markup without a
-                // <body> tag falls back to the whole fragment as the body.
-                content = contentProcessor.build(CharBuffer.wrap(bodyBuffer.toString()), context)
+                // A forced parse must not rediscover the capture on the request.
+                request.removeAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE)
+                CharBuffer data = markup instanceof StreamCharBuffer ?
+                        CharBuffer.wrap(markup.toCharArray()) : CharBuffer.wrap(markup)
+                content = contentProcessor.build(data, context)
             }
 
-            // Expose <g:applyLayout params="[...]"> entries as page properties so
-            // the layout can read them via <g:pageProperty name="..."/>. This
-            // mirrors SiteMesh 2's GrailsLayoutTagLib, which calls
-            // page.addProperty(k, v) for each params entry.
-            pageParams.each { k, v ->
-                if (k != null && v != null) {
-                    addContentProperty(content, k.toString(), v.toString())
+            // Nested layouts may already have materialized their properties.
+            // Apply params to the same tree the decorator will read.
+            if (!pageParams.isEmpty()) {
+                for (Map.Entry entry : pageParams.entrySet()) {
+                    if (entry.key != null && entry.value != null) {
+                        propertyOf(content, entry.key.toString()).setValue(entry.value.toString())
+                    }
                 }
             }
 
@@ -221,8 +226,8 @@ class RenderSitemeshTagLib implements TagLibrary {
             }
             boolean decorated = false
             String[] decoratorPaths = decoratorSelector.selectDecoratorPaths(content, context)
-            for (String decoratorPath : decoratorPaths) {
-                Content next = context.decorate(decoratorPath, content)
+            for (int i = 0; decoratorPaths != null && i < decoratorPaths.length; i++) {
+                Content next = context.decorate(decoratorPaths[i], content)
                 if (next == null) {
                     break
                 }
@@ -231,11 +236,14 @@ class RenderSitemeshTagLib implements TagLibrary {
             }
             if (decorated) {
                 content.getData().writeValueTo(out)
+                if (savedCapturedPage instanceof Sitemesh3CapturedPage && content instanceof Sitemesh3CapturedPage) {
+                    savedCapturedPage.rememberLayout(content)
+                }
             } else {
                 // No layout was resolved: emit the undecorated body verbatim,
                 // matching SiteMesh 2's GrailsLayoutTagLib which writes the raw
                 // content when no decorator is found.
-                out << bodyBuffer
+                out << markup
             }
         } finally {
             if (savedCapturedPage != null) {
@@ -251,31 +259,43 @@ class RenderSitemeshTagLib implements TagLibrary {
         }
     }
 
-    private void addContentProperty(Content content, String name, String value) {
-        if (content instanceof Sitemesh3CapturedPage) {
-            ((Sitemesh3CapturedPage) content).addProperty(name, value)
-            return
+    private static boolean isPlainText(CharSequence markup) {
+        if (markup instanceof String) {
+            return !markup.contains('<')
         }
+        int length = markup.length()
+        for (int i = 0; i < length; i++) {
+            if (markup.charAt(i) == TAG_OPEN) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static StreamCharBuffer asBuffer(CharSequence markup) {
+        if (markup instanceof StreamCharBuffer) {
+            return (StreamCharBuffer) markup
+        }
+        FastStringWriter writer = new FastStringWriter()
+        writer.print(markup)
+        return writer.buffer
+    }
+
+    private static ContentProperty propertyOf(Content content, String name) {
         ContentProperty property = content.getExtractedProperties()
-        for (String part : name.split('\\.')) {
-            property = property.getChild(part)
+        int start = 0
+        int dot = name.indexOf('.')
+        while (dot >= 0) {
+            property = property.getChild(name.substring(start, dot))
+            start = dot + 1
+            dot = name.indexOf('.', start)
         }
-        property.setValue(value)
+        return property.getChild(name.substring(start))
     }
 
     private ContentProperty getContentProperty(String name) {
-        if (!name) {
-            return null
-        }
         Content content = (Content) request.getAttribute(WebAppContext.CONTENT_KEY)
-        if (content == null) {
-            return null
-        }
-        ContentProperty currentProperty = content.getExtractedProperties()
-        for (String childPropertyName : name.split('\\.')) {
-            currentProperty = currentProperty.getChild(childPropertyName)
-        }
-        currentProperty
+        return content != null && name ? propertyOf(content, name) : null
     }
 
     /**
@@ -329,7 +349,7 @@ class RenderSitemeshTagLib implements TagLibrary {
         List names = ((attrs.name instanceof List) ? (List) attrs.name : [attrs.name])
 
         def invokeBody = true
-        for (i in 0..<names.size()) {
+        for (int i = 0; i < names.size(); i++) {
             def propertyValue = getContentProperty(names[i] as String)?.getValue()
             if (propertyValue) {
                 if (attrs.containsKey('equals')) {
@@ -345,7 +365,7 @@ class RenderSitemeshTagLib implements TagLibrary {
             }
         }
         if (invokeBody && body instanceof Closure) {
-            out << body()
+            out << body.call()
         }
     }
 
@@ -365,11 +385,17 @@ class RenderSitemeshTagLib implements TagLibrary {
     }
 
     def layoutHead(Map attrs, Closure body) {
-        ContentProperty headProp = getContentProperty('head')
+        Content source = (Content) request.getAttribute(WebAppContext.CONTENT_KEY)
+        ContentProperty headProp = source?.extractedProperties?.getChild('head')
         if (headProp?.hasValue()) {
             headProp.writeValueTo(out)
+            // Forwarded markup does not run the layout's captureMeta tags again.
+            def target = request.getAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE)
+            if (target instanceof Sitemesh3CapturedPage && !target.is(source)) {
+                target.copyHeadMetadata(source)
+            }
         } else if (body) {
-            out << body()
+            out << body.call()
         }
     }
 
@@ -378,7 +404,7 @@ class RenderSitemeshTagLib implements TagLibrary {
         if (bodyProp?.hasValue()) {
             bodyProp.writeValueTo(out)
         } else if (body) {
-            out << body()
+            out << body.call()
         }
     }
 
@@ -387,7 +413,7 @@ class RenderSitemeshTagLib implements TagLibrary {
         out << '<content tag="'
         out << (htmlEncoder != null ? htmlEncoder.encode(attrs.tag) : attrs.tag)
         out << '">'
-        out << body()
+        out << body.call()
         out << '</content>'
     }
 }

@@ -26,6 +26,7 @@ import org.sitemesh.SiteMeshContext
 import org.sitemesh.content.Content
 import org.sitemesh.content.ContentProcessor
 import org.sitemesh.content.memory.InMemoryContent
+import org.sitemesh.content.tagrules.html.CoreHtmlTagRuleBundle
 import org.sitemesh.webapp.WebAppContext
 
 import org.springframework.mock.web.MockHttpServletRequest
@@ -46,6 +47,14 @@ class CaptureAwareContentProcessorSpec extends Specification {
             getRequest() >> request
             getContentToMerge() >> null
         }
+    }
+
+    void 'only the stock processor uses the default rules'() {
+        expect:
+        new CaptureAwareContentProcessor().usesDefaultRules()
+        !processor.usesDefaultRules()
+        !new CaptureAwareContentProcessor(new CoreHtmlTagRuleBundle()).usesDefaultRules()
+        !new CaptureAwareContentProcessor() { }.usesDefaultRules()
     }
 
     void 'returns captured page when populated'() {
@@ -72,6 +81,64 @@ class CaptureAwareContentProcessorSpec extends Specification {
         then:
         1 * fallback.build(_ as CharBuffer, _ as SiteMeshContext) >> fallbackContent
         content.is(fallbackContent)
+    }
+
+    void 'a view consisting of an applied layout keeps the final markup and captured properties'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('body'))
+        nested.addContentBuffer('nav', bufferOf('links'))
+        nested.setRenderedContent('<body>body</body>')
+        parent.rememberLayout(nested)
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, parent)
+        String output = '\n<body>body</body>\n'
+
+        when:
+        Content content = new CaptureAwareContentProcessor().build(CharBuffer.wrap(output), context)
+
+        then:
+        content.is(nested)
+        content.data.value == output
+        content.extractedProperties.getChild('body').value == 'body'
+        content.extractedProperties.getChild('page').getChild('nav').value == 'links'
+    }
+
+    void 'a custom processor parses a view consisting of an applied layout'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('body'))
+        nested.setRenderedContent('<body>body</body>')
+        parent.rememberLayout(nested)
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, parent)
+        CharBuffer output = CharBuffer.wrap('<body>body</body>')
+        Content custom = new InMemoryContent()
+
+        when:
+        Content content = processor.build(output, context)
+
+        then:
+        1 * fallback.build(output, context) >> custom
+        content.is(custom)
+    }
+
+    void 'a layout with surrounding markup is parsed as a whole'() {
+        given:
+        def parent = new Sitemesh3CapturedPage()
+        def nested = new Sitemesh3CapturedPage()
+        nested.setBodyBuffer(bufferOf('body'))
+        nested.setRenderedContent('<body>body</body>')
+        parent.rememberLayout(nested)
+        request.setAttribute(Sitemesh3CapturedPage.REQUEST_ATTRIBUTE, parent)
+        CharBuffer output = CharBuffer.wrap('<div><body>body</body></div>')
+
+        when:
+        Content content = new CaptureAwareContentProcessor().build(output, context)
+
+        then:
+        content instanceof InMemoryContent
+        content.extractedProperties.getChild('body').value == 'body'
     }
 
     void 'falls back when captured page is present but unused'() {

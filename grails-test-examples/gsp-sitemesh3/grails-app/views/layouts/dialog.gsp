@@ -18,5 +18,5 @@
   --%>
 <html>
 <head><g:layoutHead /><title>Dialog - <g:layoutTitle /></title></head>
-<body onload="${g.pageProperty(name:'body.onload')}"><div id="dialog"><g:layoutBody /></div></body>
+<body title="${label}" onload="${g.pageProperty(name:'body.onload')}"><div id="dialog"><g:layoutBody /></div></body>
 </html>

@@ -33,7 +33,10 @@ import grails.io.IOUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 
 /**
@@ -99,6 +102,55 @@ public class StreamCharBufferTests {
         charBuffer.getWriter().write("12345");
         assertEquals("ABCDE12345", charBuffer.toString());
         assertEquals(10, charBuffer.size());
+    }
+
+    @Test
+    public void testSmallResponseDoesNotReserveTheFlushBoundary() throws IOException {
+        StreamCharBuffer buffer = new StreamCharBuffer(8042, 0, 8042);
+        StringWriter destination = new StringWriter() {
+            @Override
+            public void write(char[] chars, int offset, int length) {
+                assertTrue(chars.length < 8042);
+                super.write(chars, offset, length);
+            }
+        };
+        buffer.connectTo(destination);
+        buffer.getWriter().write("tiny");
+        buffer.getWriter().flush();
+        assertEquals("tiny", destination.toString());
+    }
+
+    @Test
+    public void testSmallWritesRespectConnectedFlushBoundary() throws IOException {
+        StreamCharBuffer buffer = new StreamCharBuffer(8042, 0, 8042);
+        StringWriter destination = new StringWriter();
+        buffer.connectTo(destination);
+        Writer writer = buffer.getWriter();
+        for (int i = 0; i < 8042; i++) {
+            writer.write('a');
+        }
+        assertEquals("", destination.toString());
+        writer.write('b');
+        assertEquals("a".repeat(8042), destination.toString());
+        writer.flush();
+        assertEquals("a".repeat(8042) + "b", destination.toString());
+    }
+
+    @Test
+    public void testGrowthAcrossChunksWithActiveReader() throws IOException {
+        StreamCharBuffer buffer = new StreamCharBuffer(512);
+        Writer writer = buffer.getWriter();
+        try (Reader reader = buffer.getReader()) {
+            writer.write("first");
+            assertEquals('f', reader.read());
+            writer.append(new StringBuilder("a".repeat(150)));
+            writer.append(new StringBuffer("b".repeat(200)));
+            String remaining = "irst" + "a".repeat(150) + "b".repeat(200);
+            assertEquals(remaining, IOUtils.toString(reader));
+            writer.write("c".repeat(800).toCharArray());
+            assertEquals("c".repeat(800), IOUtils.toString(reader));
+            assertEquals("f" + remaining + "c".repeat(800), buffer.toString());
+        }
     }
 
     @Test
