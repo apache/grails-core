@@ -2,7 +2,6 @@
 # the groups that a store does not answer as its own criteria are answered. One cell per line, separated by tabs:
 # the cell, the answer of this store, and how it compares with Hibernate 5. The spec writes the list as it should be
 # now to build/criteria-grid/.
-criteria block isNull(city)	[]	differs-from-hibernate5
 criteria block isNull(teamName)	[]	same-as-hibernate5
 criteria block not { and { eq(city, Paris); ne(city, Paris) } }	[1, 2, 3, 4, 5, 6]	differs-from-hibernate5
 criteria block not { and { eq(team, red); eq(city, Paris) } }	[2, 3, 4, 5, 6]	differs-from-hibernate5
@@ -24,7 +23,6 @@ criteria block not { eq(city, Paris) }	[2, 3, 5, 6]	differs-from-hibernate5
 criteria block not { eq(teamName, red) }	[2, 4, 5]	differs-from-hibernate5
 criteria block not { inList(city, [Paris]) }	[2, 3, 5, 6]	differs-from-hibernate5
 criteria block not { inList(teamName, [red]) }	[2, 4, 5]	differs-from-hibernate5
-criteria block not { isNull(city) }	[1, 2, 3, 4, 5, 6]	differs-from-hibernate5
 criteria block not { isNull(teamName) }	[1, 2, 3, 4, 5, 6]	differs-from-hibernate5
 criteria block not { ne(city, Paris) }	[1, 4, 5, 6]	differs-from-hibernate5
 criteria block not { ne(teamName, red) }	[1, 3, 5, 6]	differs-from-hibernate5
@@ -84,7 +82,6 @@ criteria dotted not { or { eq(team, red); eq(city, Paris) } }	[2, 5]	differs-fro
 criteria dotted not { or { ne(age, 30); eq(city, Paris) } }	[2, 5]	differs-from-hibernate5
 criteria dotted not { or { ne(age, 30); eq(team, red) } }	[2, 5]	differs-from-hibernate5
 criteria dotted not { or { ne(team, red); eq(city, Paris) } }	[3, 6]	differs-from-hibernate5
-detached block isNull(city)	[]	differs-from-hibernate5
 detached block isNull(teamName)	[]	same-as-hibernate5
 detached block not { and { eq(city, Paris); ne(city, Paris) } }	[1, 2, 3, 4, 5, 6]	differs-from-hibernate5
 detached block not { and { eq(team, red); eq(city, Paris) } }	[2, 3, 4, 5, 6]	differs-from-hibernate5
@@ -106,7 +103,6 @@ detached block not { eq(city, Paris) }	[2, 3, 5, 6]	differs-from-hibernate5
 detached block not { eq(teamName, red) }	[2, 4, 5]	differs-from-hibernate5
 detached block not { inList(city, [Paris]) }	[2, 3, 5, 6]	differs-from-hibernate5
 detached block not { inList(teamName, [red]) }	[2, 4, 5]	differs-from-hibernate5
-detached block not { isNull(city) }	[1, 2, 3, 4, 5, 6]	differs-from-hibernate5
 detached block not { isNull(teamName) }	[1, 2, 3, 4, 5, 6]	differs-from-hibernate5
 detached block not { ne(city, Paris) }	[1, 4, 5, 6]	differs-from-hibernate5
 detached block not { ne(teamName, red) }	[1, 3, 5, 6]	differs-from-hibernate5

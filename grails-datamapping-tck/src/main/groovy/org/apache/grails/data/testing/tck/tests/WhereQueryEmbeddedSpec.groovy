@@ -181,6 +181,35 @@ class WhereQueryEmbeddedSpec extends GrailsDataTckSpec {
         results[0].description == 'first'
     }
 
+    @Issue('https://github.com/apache/grails-core/issues/17491')
+    void 'isNull in an embedded association block matches an item with no embedded component'() {
+        given:
+        createWorkItems()
+        new WorkItem(description: 'third').save(flush: true, failOnError: true)
+
+        when:
+        def inBlock = WorkItem.createCriteria().list {
+            extRef1 {
+                isNull('provider')
+            }
+        }
+        def dotted = WorkItem.createCriteria().list {
+            isNull('extRef1.provider')
+        }
+        def negated = WorkItem.createCriteria().list {
+            not {
+                extRef1 {
+                    isNull('provider')
+                }
+            }
+        }
+
+        then: 'the block answers as the dotted form does, and its negation is the other items'
+        inBlock*.description == ['third']
+        dotted*.description == ['third']
+        negated*.description.sort() == ['first', 'second']
+    }
+
     @Issue('https://github.com/apache/grails-core/issues/15955')
     void 'count on a where query with an embedded component predicate in a junction'() {
         given:
