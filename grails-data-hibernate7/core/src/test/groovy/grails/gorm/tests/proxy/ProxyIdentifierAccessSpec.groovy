@@ -85,6 +85,31 @@ class ProxyIdentifierAccessSpec extends HibernateGormDatastoreSpec {
         'getAt(id)'       | { it['id'] }               | false
     }
 
+    void 'a composite proxy inherits key metadata and retains equality across initialization'() {
+        given:
+        def key = new ProxyCompositeKeyRecord(code: 'PAIR', edition: 7)
+        new ProxyCompositeKeyRecord(code: 'PAIR', edition: 7, payload: 'loaded').save(flush: true, failOnError: true)
+        ProxyCompositeKeyRecord.withSession { it.clear() }
+        def proxy = ProxyCompositeKeyRecord.load(key)
+
+        expect:
+        !Hibernate.isInitialized(proxy)
+        proxy.getClass().keyFields == ['code', 'edition']
+        proxy.id == key
+        proxy.ident() == key
+        !Hibernate.isInitialized(proxy)
+
+        when:
+        Hibernate.initialize(proxy)
+
+        then:
+        proxy.payload == 'loaded'
+        proxy.getClass().keyFields == ['code', 'edition']
+        proxy.ident() == key
+        proxy == key
+        proxy.hashCode() == key.hashCode()
+    }
+
     void 'a renamed identifier getter stays lazy and its overload executes normally'() {
         given:
         new ProxyNamedKeyRecord(code: 'NAMED', payload: 'content').save(flush: true, failOnError: true)
@@ -146,6 +171,8 @@ class ProxyIdentifierAccessSpec extends HibernateGormDatastoreSpec {
 @Entity
 @EqualsAndHashCode(includes = ['code', 'edition'])
 class ProxyCompositeKeyRecord implements Serializable {
+    static final List<String> keyFields = ['code', 'edition']
+
     String code
     Integer edition
     String payload

@@ -162,6 +162,11 @@ public class ClassPropertyFetcher {
 
     public Object getPropertyValue(String name) {
         MetaClass theMetaClass = this.theMetaClass;
+        // A miss makes the MetaClass look at, and create, the MetaClass of every supertype
+        if (theMetaClass == classInfo.getMetaClassForClass() && MissingProperties.hasStockMetaClass(clazz) &&
+                MissingProperties.isStaticPropertyMissing(clazz, name)) {
+            return null;
+        }
         return getStaticPropertyValue(theMetaClass, name);
     }
 
@@ -187,7 +192,54 @@ public class ClassPropertyFetcher {
     }
 
     public static <T> T getStaticPropertyValue(Class clazz, String name, Class<T> requiredType) {
-        return returnOnlyIfInstanceOf(getStaticPropertyValue(GroovySystem.getMetaClassRegistry().getMetaClass(clazz), name), requiredType);
+        if (name == null) {
+            return null;
+        }
+        ClassInfo info = ClassInfo.getClassInfo(clazz);
+        if (MissingProperties.hasStockMetaClass(clazz)) {
+            if (MissingProperties.isStaticPropertyMissing(clazz, name)) {
+                return null;
+            }
+            // This lookup, unlike getMetaClass(), never creates a MetaClass
+            if (info.getMetaClassForClass() == null) {
+                // Each check has to come before the lookup it guards. Both also rule out a hierarchy whose members cannot
+                // be read: the lookup fails on a private method that needs an absent class, which a MetaClass tolerates.
+                if (!MissingProperties.hasCompetingAccessor(clazz, name)) {
+                    Method getter = staticGetter(clazz, name);
+                    if (getter != null && getter.trySetAccessible()) {
+                        return returnOnlyIfInstanceOf(invokeStaticGetter(clazz, getter), requiredType);
+                    }
+                }
+                // An accessor, even of an instance or in another case, can shadow the field or make the property non-static
+                if (!MissingProperties.hasAccessor(clazz, name)) {
+                    Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
+                    if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) &&
+                            field.trySetAccessible()) {
+                        return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.getField(field, null), requiredType);
+                    }
+                }
+            }
+        }
+        // Always honor an installed MetaClass, including a plugin's replacement of a real static getter, on the
+        // class or on a supertype: Groovy inherits it even before the subclass has a MetaClass of its own.
+        return returnOnlyIfInstanceOf(getStaticPropertyValue(info.getMetaClass(), name), requiredType);
+    }
+
+    // Invoked by Groovy, so that whatever the getter throws reaches the caller as it does from the getter of a MetaClass
+    private static Object invokeStaticGetter(Class<?> clazz, Method getter) {
+        return new CachedMethod(getter).invoke(clazz, MetaClassHelper.EMPTY_ARRAY);
+    }
+
+    private static Method staticGetter(Class<?> clazz, String name) {
+        Method getter = org.springframework.util.ReflectionUtils.findMethod(clazz, NameUtils.getGetterName(name, true));
+        if (getter == null || getter.getReturnType() != boolean.class || !Modifier.isStatic(getter.getModifiers())) {
+            getter = org.springframework.util.ReflectionUtils.findMethod(clazz, NameUtils.getGetterName(name));
+        }
+        if (getter != null && Modifier.isPublic(getter.getModifiers()) && Modifier.isStatic(getter.getModifiers()) &&
+                getter.getReturnType() != void.class && name.equals(NameUtils.getPropertyNameForGetterOrSetter(getter.getName()))) {
+            return getter;
+        }
+        return null;
     }
 
     /**
@@ -220,12 +272,39 @@ public class ClassPropertyFetcher {
     }
 
     private static <T> List<T> getStaticPropertyValuesFromInheritanceHierarchy(ClassInfo classInfo, String name, Class<T> c) {
+        if (name == null) {
+            return Collections.emptyList();
+        }
         CachedClass cachedClass = classInfo.getCachedClass();
         Collection<ClassInfo> hierarchy = cachedClass.getHierarchy();
         Class javaClass = cachedClass.getTheClass();
         List<T> values = new ArrayList<>(hierarchy.size());
         for (ClassInfo current : hierarchy) {
             if (current.getCachedClass().isInterface()) continue;
+            Class<?> owner = current.getTheClass();
+            if (MissingProperties.hasStockMetaClass(owner)) {
+                if (MissingProperties.isStaticPropertyMissing(owner, name)) {
+                    continue;
+                }
+                if (current.getMetaClassForClass() == null && !MissingProperties.hasCompetingAccessor(owner, name)) {
+                    // Hierarchy reads prefer the backing field even when a getter is present.
+                    Field field = org.springframework.util.ReflectionUtils.findField(owner, name);
+                    if (field != null && field.getDeclaringClass() == owner && Modifier.isStatic(field.getModifiers()) &&
+                            isReadableAs(field.getType(), c) && field.trySetAccessible()) {
+                        addIfInstanceOf(values, org.springframework.util.ReflectionUtils.getField(field, null), c);
+                        continue;
+                    }
+                    // The private backing field of a superclass property is not visible here, only its getter is
+                    if ((field == null || (field.getDeclaringClass() != owner && Modifier.isPrivate(field.getModifiers()))) &&
+                            !hasInterfaceConstant(hierarchy, name)) {
+                        Method getter = staticGetter(owner, name);
+                        if (getter != null && isReadableAs(getter.getReturnType(), c) && getter.trySetAccessible()) {
+                            addIfInstanceOf(values, invokeStaticGetter(owner, getter), c);
+                            continue;
+                        }
+                    }
+                }
+            }
             MetaProperty metaProperty = current.getMetaClass().getMetaProperty(name);
             if (metaProperty != null && Modifier.isStatic(metaProperty.getModifiers())) {
                 Class type = metaProperty.getType();
@@ -269,6 +348,25 @@ public class ClassPropertyFetcher {
         }
         Collections.reverse(values);
         return values;
+    }
+
+    private static boolean isReadableAs(Class<?> declaredType, Class<?> requiredType) {
+        return declaredType == Object.class || requiredType.isAssignableFrom(declaredType);
+    }
+
+    private static <T> void addIfInstanceOf(List<T> values, Object value, Class<T> type) {
+        if (type.isInstance(value)) {
+            values.add(type.cast(value));
+        }
+    }
+
+    private static boolean hasInterfaceConstant(Collection<ClassInfo> hierarchy, String name) {
+        for (ClassInfo info : hierarchy) {
+            if (info.getCachedClass().isInterface() && !MissingProperties.isStaticPropertyMissing(info.getTheClass(), name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public <T> T getPropertyValue(String name, Class<T> c) {
@@ -420,6 +518,9 @@ public class ClassPropertyFetcher {
     }
 
     public static Class<?> getPropertyType(Class<?> cls, String propertyName) {
+        if (MissingProperties.hasStockMetaClass(cls) && MissingProperties.isPropertyMissing(cls, propertyName)) {
+            return null;
+        }
         MetaProperty metaProperty = GroovySystem.getMetaClassRegistry().getMetaClass(cls).getMetaProperty(propertyName);
         if (metaProperty != null) {
             return metaProperty.getType();

@@ -39,6 +39,7 @@ import grails.util.Environment
 import grails.util.Holders
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
+import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
 import spock.lang.Specification
 
 /**
@@ -49,6 +50,64 @@ import spock.lang.Specification
  * it afterwards.
  */
 class EarlyPluginRegistrationOrderingSpec extends Specification {
+
+    void 'each context scans once while a custom classes override runs in both phases (context #iteration)'() {
+        given:
+            def ctx = new AnnotationConfigApplicationContext()
+            def loader = new ScanCountingLoader(getClass().classLoader)
+            ctx.classLoader = loader
+            promoteDiscovery(ctx, earlyOrderingPluginClass)
+            ctx.register(ScanCountingApplication)
+            new GrailsPluginLifecycleInitializer().initialize(ctx)
+
+        when:
+            ctx.refresh()
+
+        then: 'the late instance has its own mutable result and sees the scanned artefact'
+            loader.scans == 1
+            loader.calls == 2
+            ctx.getBean(GrailsApplicationPostProcessor).classes.contains(grails.boot.config.tools.Foo)
+
+        when: 'the application requests a fresh scan after startup'
+            ctx.getBean(ScanCountingApplication).classes()
+
+        then:
+            loader.scans == 2
+
+        cleanup:
+            ctx.close()
+            Holders.clear()
+            Environment.setInitializing(false)
+
+        where:
+            iteration << [1, 2]
+    }
+
+    void 'a class transformed after the early phase is an artefact although the scan is shared (limited: #limited)'() {
+        given:
+            def ctx = new AnnotationConfigApplicationContext()
+            promoteDiscovery(ctx, earlyOrderingPluginClass)
+            ctx.register(application)
+            new GrailsPluginLifecycleInitializer().initialize(ctx)
+
+        when:
+            ctx.refresh()
+
+        then: 'the early phase could not know the class that the late one finds'
+            !ctx.getBean(application).firstScan
+            ctx.getBean(GrailsApplicationPostProcessor).classes.contains(transformed)
+
+        cleanup:
+            ctx.close()
+            Holders.clear()
+            Environment.setInitializing(false)
+            AbstractGrailsArtefactTransformer.@KNOWN_TRANSFORMED_CLASSES.remove(transformed.name)
+
+        where:
+            limited | application                  | transformed
+            true    | LateTransformingApplication  | LateTransformedController
+            false   | UnlimitedLateTransformingApplication | UnlimitedLateTransformedController
+    }
 
     void 'a plugin doWithSpring bean registered early makes a @ConditionalOnMissingBean auto-config bean defer'() {
         given: 'a context whose configuration would, by itself, register a conditional myResolver'
@@ -426,6 +485,42 @@ class EarlyOrderingGrailsPlugin {
 class EarlyOrderingApplication extends GrailsAutoConfiguration {
 }
 
+class ScanCountingLoader extends ClassLoader {
+    int scans
+    int calls
+
+    ScanCountingLoader(ClassLoader parent) {
+        super(parent)
+    }
+
+    @Override
+    Enumeration<URL> getResources(String name) {
+        if (name == 'grails/boot/config/tools/') {
+            scans++
+        }
+        super.getResources(name)
+    }
+}
+
+@Configuration
+class ScanCountingApplication extends GrailsAutoConfiguration {
+    @Override
+    protected boolean limitScanningToApplication() { false }
+
+    @Override
+    Collection<String> packageNames() { List.of('grails.boot.config.tools') }
+
+    @Override
+    Collection<Class> classes() {
+        def classes = super.classes()
+        def loader = (ScanCountingLoader) applicationContext.classLoader
+        if (++loader.calls == 1) {
+            classes.clear()
+        }
+        classes
+    }
+}
+
 class EarlyOrderingBootDefaultResolver {
 }
 
@@ -532,3 +627,37 @@ class EarlyOrderingOverrideApplication extends GrailsAutoConfiguration {
         }
     }
 }
+
+/** Registers a transformed class right after its first, early, scan. */
+@Configuration
+class LateTransformingApplication extends GrailsAutoConfiguration {
+
+    boolean firstScan
+
+    protected Class<?> getTransformed() { LateTransformedController }
+
+    @Override
+    Collection<String> packageNames() { List.of('grails.boot.config.tools') }
+
+    @Override
+    Collection<Class> classes() {
+        def classes = super.classes()
+        firstScan = !classes.contains(transformed)
+        AbstractGrailsArtefactTransformer.addToTransformedClasses(transformed.name)
+        classes
+    }
+}
+
+@Configuration
+class UnlimitedLateTransformingApplication extends LateTransformingApplication {
+
+    @Override
+    protected boolean limitScanningToApplication() { false }
+
+    @Override
+    protected Class<?> getTransformed() { UnlimitedLateTransformedController }
+}
+
+class LateTransformedController {}
+
+class UnlimitedLateTransformedController {}

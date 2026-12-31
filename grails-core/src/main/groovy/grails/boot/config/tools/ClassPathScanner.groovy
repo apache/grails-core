@@ -23,11 +23,16 @@ import groovy.transform.InheritConstructors
 import groovy.transform.Memoized
 import groovy.util.logging.Slf4j
 
+import org.springframework.asm.AnnotationVisitor
+import org.springframework.asm.ClassReader
+import org.springframework.asm.ClassVisitor
+import org.springframework.asm.Opcodes
+import org.springframework.asm.Type
+import org.springframework.core.annotation.AnnotationFilter
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.Resource
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.core.io.support.ResourcePatternResolver
-import org.springframework.core.type.classreading.SimpleMetadataReaderFactory
 import org.springframework.util.ClassUtils
 
 import grails.config.Settings
@@ -133,7 +138,8 @@ class ClassPathScanner {
      */
     Set<Class> scan(ClassLoader classLoader, ResourcePatternResolver resourcePatternResolver, Collection<String> packageNames, Closure<Boolean> annotationFilter = { String annotation -> annotation.startsWith('grails.') }) {
         Set<Class> classes = []
-        for (String pkg in packageNames.unique()) {
+        def visitor = new ClassAnnotationVisitor(classLoader, annotationFilter)
+        for (String pkg in packageNames.unique(false)) {
             if (pkg == null) continue
             if (ignoredRootPackages().contains(pkg)) {
                 continue
@@ -143,13 +149,13 @@ class ClassPathScanner {
                 // try the default package in case of a script without recursing into subpackages
                 log.warn('The application defines a Groovy source using the default package. Please move all Groovy sources into a package.')
                 String pattern = ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX + '*.class'
-                scanUsingPattern(resourcePatternResolver, pattern, classLoader, annotationFilter, classes)
+                scanUsingPattern(resourcePatternResolver, pattern, classLoader, visitor, classes)
             }
             else {
                 String pattern = ResourcePatternResolver.CLASSPATH_ALL_URL_PREFIX +
                         ClassUtils.convertClassNameToResourcePath(pkg) + Settings.CLASS_RESOURCE_PATTERN
 
-                scanUsingPattern(resourcePatternResolver, pattern, classLoader, annotationFilter, classes)
+                scanUsingPattern(resourcePatternResolver, pattern, classLoader, visitor, classes)
             }
         }
         return classes
@@ -173,18 +179,77 @@ class ClassPathScanner {
         DEFAULT_IGNORED_ROOT_PACKAGES
     }
 
-    private void scanUsingPattern(ResourcePatternResolver resourcePatternResolver, String pattern, ClassLoader classLoader, Closure<Boolean> annotationFilter, Set<Class> classes) {
+    private void scanUsingPattern(ResourcePatternResolver resourcePatternResolver, String pattern, ClassLoader classLoader, ClassAnnotationVisitor visitor, Set<Class> classes) {
         def resources = resourcePatternResolver.getResources(pattern)
 
-        def factory = new SimpleMetadataReaderFactory(classLoader)
         for (Resource res in resources) {
             // ignore closures / inner classes
             if (!isExcluded(res)) {
-                def reader = factory.getMetadataReader(res)
-                def metadata = reader.annotationMetadata
-                if (metadata.annotationTypes.any(annotationFilter)) {
-                    classes << classLoader.loadClass(reader.classMetadata.className)
+                try (InputStream input = res.inputStream) {
+                    new ClassReader(input).accept(visitor, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
                 }
+                if (visitor.matched) {
+                    classes << classLoader.loadClass(ClassUtils.convertResourcePathToClassName(visitor.className))
+                }
+            }
+        }
+    }
+
+    private static class ClassAnnotationVisitor extends ClassVisitor {
+
+        private final ClassLoader classLoader
+        // Not Closure<Boolean>, for which a filter that relies on Groovy truth would fail with a ClassCastException
+        private final Closure<?> annotationFilter
+        private final Map<String, Boolean> selectableAnnotations = new HashMap<>()
+        private final AnnotationValueVisitor valueVisitor
+        String className
+        boolean matched
+
+        ClassAnnotationVisitor(ClassLoader classLoader, Closure<Boolean> annotationFilter) {
+            super(Opcodes.ASM9)
+            this.classLoader = classLoader
+            this.annotationFilter = annotationFilter
+            this.valueVisitor = new AnnotationValueVisitor(classLoader)
+        }
+
+        @Override
+        void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+            className = name
+            matched = false
+        }
+
+        @Override
+        AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
+            String name = Type.getType(descriptor).className
+            // The filter is application code: only give it names it can load
+            if (!visible || !isSelectable(name)) {
+                return null
+            }
+            matched = matched || annotationFilter.call(name)
+            // Leave all member visitors to ASM to skip.
+            return valueVisitor
+        }
+
+        /**
+         * Applies the rules by which Spring's annotation metadata lists the annotations of a class: plain
+         * {@code java.lang} and {@code org.springframework.lang} annotations are left out, and so are
+         * annotations that cannot be loaded, since they may come from compile-only dependencies.
+         */
+        private boolean isSelectable(String name) {
+            Boolean selectable = selectableAnnotations.get(name)
+            if (selectable == null) {
+                selectable = !AnnotationFilter.PLAIN.matches(name) && isLoadable(name)
+                selectableAnnotations.put(name, selectable)
+            }
+            return selectable
+        }
+
+        private boolean isLoadable(String name) {
+            try {
+                ClassUtils.forName(name, classLoader)
+                return true
+            } catch (ClassNotFoundException | LinkageError ignored) {
+                return false
             }
         }
     }
@@ -266,6 +331,54 @@ class ClassPathScanner {
             } catch (ClassNotFoundException cnfe) {
                 return applicationClass.getClassLoader().loadClass(name)
             }
+        }
+    }
+
+    /**
+     * Rejects the annotation values that Spring's annotation metadata cannot represent either: an enum constant and a
+     * nested annotation need their type, whereas a class value is only known by its name and may be absent.
+     */
+    private static class AnnotationValueVisitor extends AnnotationVisitor {
+
+        private final ClassLoader classLoader
+        private final Map<String, Class> types = new HashMap<>()
+
+        AnnotationValueVisitor(ClassLoader classLoader) {
+            super(Opcodes.ASM9)
+            this.classLoader = classLoader
+        }
+
+        @Override
+        void visitEnum(String name, String descriptor, String value) {
+            Enum.valueOf((Class) resolve(Type.getType(descriptor).className), value)
+        }
+
+        @Override
+        AnnotationVisitor visitAnnotation(String name, String descriptor) {
+            String annotationName = Type.getType(descriptor).className
+            if (AnnotationFilter.PLAIN.matches(annotationName)) {
+                return null
+            }
+            resolve(annotationName)
+            return this
+        }
+
+        @Override
+        AnnotationVisitor visitArray(String name) {
+            return this
+        }
+
+        private Class resolve(String typeName) {
+            Class type = types.get(typeName)
+            if (type == null) {
+                try {
+                    type = ClassUtils.forName(typeName, classLoader)
+                } catch (ClassNotFoundException | LinkageError e) {
+                    throw new TypeNotPresentException(typeName, e)
+                }
+                types.put(typeName, type)
+            }
+            return type
         }
     }
 }

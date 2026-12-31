@@ -20,6 +20,7 @@ package org.grails.orm.hibernate.proxy;
 
 import java.util.concurrent.Callable;
 
+import groovy.lang.MetaClass;
 import org.codehaus.groovy.runtime.InvokerHelper;
 
 import net.bytebuddy.implementation.bind.annotation.RuntimeType;
@@ -46,6 +47,11 @@ public class GroovyProxyMetaClassDispatcher {
 
     public GroovyProxyMetaClassDispatcher(Class<?> persistentClass) {
         this.persistentClass = persistentClass;
+    }
+
+    /** Called by the generated override, including during superclass construction. */
+    public static MetaClass resolve(MetaClass metaClass, Class<?> persistentClass) {
+        return metaClass != null ? metaClass : InvokerHelper.getMetaClass(persistentClass);
     }
 
     @RuntimeType

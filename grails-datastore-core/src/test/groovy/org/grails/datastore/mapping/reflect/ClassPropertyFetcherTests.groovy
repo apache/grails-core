@@ -42,6 +42,8 @@ class ClassPropertyFetcherTests  {
 
     @Test
     void testGetStaticPropertyInheritance() {
+        assert ClassPropertyFetcher.getStaticPropertyValue(TransientSubChild, 'mapWith', String) == 'neo4j'
+        assert ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(TransientSubChild, GormProperties.TRANSIENT, Collection) == [[], ['transientProperty'], ['bar']]
         def tc = ClassPropertyFetcher.forClass(TransientChild)
         def tp = ClassPropertyFetcher.forClass(TransientParent)
         def tsc = ClassPropertyFetcher.forClass(TransientSubChild)

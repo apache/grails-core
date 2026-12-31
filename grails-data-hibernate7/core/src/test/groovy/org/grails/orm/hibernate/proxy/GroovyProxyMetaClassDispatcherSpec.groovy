@@ -24,6 +24,15 @@ import spock.lang.Specification
 
 class GroovyProxyMetaClassDispatcherSpec extends Specification {
 
+    void 'generated overrides fall back only for a null result from Hibernate'() {
+        given:
+        def assigned = GroovySystem.metaClassRegistry.getMetaClass(Integer)
+
+        expect:
+        GroovyProxyMetaClassDispatcher.resolve(null, String).theClass == String
+        GroovyProxyMetaClassDispatcher.resolve(assigned, String).is(assigned)
+    }
+
     void "answers the persistent class MetaClass while the proxy has no interceptor"() {
         given:
         def dispatcher = new GroovyProxyMetaClassDispatcher(String)

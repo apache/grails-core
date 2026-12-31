@@ -23,12 +23,14 @@ import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
 import groovy.lang.GroovyObject;
 
+import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 
 import grails.config.Settings;
@@ -110,20 +112,69 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
 
     private void methodStrategy(Map<String, MethodHandle> methodNames) {
 
-        Class superClass = getClazz();
         MethodHandles.Lookup lookup = MethodHandles.lookup();
-        while (superClass != Object.class && superClass != GroovyObject.class) {
-            for (Method method : superClass.getMethods()) {
-                if (Modifier.isPublic(method.getModifiers()) && method.getAnnotation(Action.class) != null) {
+        // An action of a superclass replaces one of the same name: a superclass method that is overridden still runs the
+        // override, and a static action answers with the version of the uppermost class that declares it
+        for (Class<?> type = getClazz(); type != null && type != Object.class && type != GroovyObject.class; type = type.getSuperclass()) {
+            for (Method method : declaredMethods(type)) {
+                if (isAction(method)) {
                     methodNames.put(method.getName(), actionHandle(lookup, method));
                 }
             }
-            superClass = superClass.getSuperclass();
+            for (Class<?> iface : type.getInterfaces()) {
+                addDefaultMethodActions(methodNames, lookup, type, iface);
+            }
         }
 
-        if (!isActionMethod(defaultActionName) && methodNames.size() == 1 && !isReadableProperty("scaffold")) {
+        if (methodNames.size() == 1 && !isActionMethod(defaultActionName) && !isReadableProperty("scaffold")) {
             defaultActionName = methodNames.keySet().iterator().next();
         }
+    }
+
+    /**
+     * The methods a class declares itself, or only its public ones, which every action is, when the types of the others
+     * cannot be resolved: a private helper may refer to an optional dependency that is absent.
+     */
+    private static Method[] declaredMethods(Class<?> type) {
+        try {
+            return type.getDeclaredMethods();
+        }
+        catch (LinkageError e) {
+            return Arrays.stream(type.getMethods())
+                    .filter(method -> method.getDeclaringClass() == type)
+                    .toArray(Method[]::new);
+        }
+    }
+
+    /**
+     * Adds the actions a class inherits from the default methods of an interface and of the interfaces that one extends.
+     * They are read for every controller, from the interface that declares them, because a class reloading agent can move
+     * an annotation without replacing the interface. Neither a cache kept for the interface nor
+     * {@link Class#getMethods()} of an interface that extends it would notice. {@link Class#getDeclaredMethods()} would,
+     * but it also resolves the types of private methods, which an absent optional dependency may have to provide.
+     */
+    private static void addDefaultMethodActions(Map<String, MethodHandle> methodNames, MethodHandles.Lookup lookup,
+            Class<?> type, Class<?> iface) {
+        if (iface == GroovyObject.class) {
+            return;
+        }
+        for (Method method : iface.getMethods()) {
+            if (method.getDeclaringClass() == iface && method.isDefault() && isAction(method) &&
+                    method.equals(ClassUtils.getMethodIfAvailable(type, method.getName(), method.getParameterTypes()))) {
+                methodNames.put(method.getName(), actionHandle(lookup, method));
+            }
+        }
+        for (Class<?> parent : iface.getInterfaces()) {
+            addDefaultMethodActions(methodNames, lookup, type, parent);
+        }
+    }
+
+    private static boolean isAction(Method method) {
+        // An action is invoked without arguments, which a single varargs parameter accepts too.
+        // Command object actions also have a generated zero-argument entry point.
+        boolean callable = method.getParameterCount() == 0 || (method.isVarArgs() && method.getParameterCount() == 1);
+        return callable && Modifier.isPublic(method.getModifiers()) &&
+                !method.isSynthetic() && !method.isBridge() && method.isAnnotationPresent(Action.class);
     }
 
     /**

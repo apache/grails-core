@@ -26,7 +26,9 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.aot.AotDetector
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
+import org.springframework.util.ClassUtils
 
+import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor.StartupScans
 import grails.boot.config.tools.ClassPathScanner
 import grails.config.Config
 import grails.core.GrailsApplication
@@ -80,14 +82,28 @@ class GrailsAutoConfiguration implements GrailsApplicationClass, ApplicationCont
             return written
         }
 
-        if (limitScanningToApplication()) {
-            return ApplicationArtefactScanner.scanApplicationClasses(getClass(), packageNames())
-        }
-
-        Collection<Class> classes = new HashSet()
-        classes.addAll(new ClassPathScanner().scan(new PathMatchingResourcePatternResolver(applicationContext), packageNames()))
-        classes.addAll(ApplicationArtefactScanner.loadTransformedClasses(getClass().classLoader))
+        Class<?> source = ClassUtils.getUserClass(getClass())
+        boolean limited = limitScanningToApplication()
+        Collection<String> names = packageNames()
+        Collection<Class> classes = new LinkedHashSet<>(scannedClasses(source, limited, names))
+        // Never shared between calls: a class can be transformed after the class path was scanned
+        classes.addAll(ApplicationArtefactScanner.loadTransformedClasses(source.classLoader))
         return classes
+    }
+
+    private Collection<Class> scannedClasses(Class<?> source, boolean limited, Collection<String> names) {
+        if (applicationContext instanceof ConfigurableApplicationContext) {
+            def scans = ((ConfigurableApplicationContext) applicationContext).beanFactory.getSingleton(StartupScans.name)
+            if (scans instanceof StartupScans) {
+                return scans.scan(source, limited, names, () -> scanClasses(source, limited, names))
+            }
+        }
+        return scanClasses(source, limited, names)
+    }
+
+    private Collection<Class> scanClasses(Class<?> source, boolean limited, Collection<String> names) {
+        def scanner = new ClassPathScanner()
+        return limited ? scanner.scan(source, names) : scanner.scan(new PathMatchingResourcePatternResolver(applicationContext), names)
     }
 
     /**

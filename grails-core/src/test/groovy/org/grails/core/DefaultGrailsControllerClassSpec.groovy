@@ -18,9 +18,15 @@
  */
 package org.grails.core
 
+import java.lang.instrument.ClassDefinition
+
 import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.web.Action
+import net.bytebuddy.agent.ByteBuddyAgent
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
+import org.codehaus.groovy.reflection.ClassInfo
 import spock.lang.Specification
 
 /**
@@ -80,6 +86,23 @@ class DefaultGrailsControllerClassSpec extends Specification {
 
         where:
         configScopeValue << [SINGLETON, SESSION]
+    }
+
+    void "conventions a controller does not declare are looked up without creating its metaclass"() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(ConventionFreeController)
+
+        expect:
+        controllerClass.namespace == null
+        controllerClass.defaultAction == 'index'
+        !controllerClass.hasProperty('lazyInit')
+        !controllerClass.isReadableProperty('scaffold')
+        controllerClass.getPropertyValue('lazyInit') == null
+        ClassInfo.getClassInfo(ConventionFreeController).metaClassForClass == null
+
+        and: 'a declared one is still found, static or not'
+        controllerClass.hasProperty('message')
+        new DefaultGrailsControllerClass(PrototypeController).hasProperty('scope')
     }
 
     void "an action that fails throws its own exception from a #description"() {
@@ -142,6 +165,250 @@ class DefaultGrailsControllerClassSpec extends Specification {
         controllerClass.actions == ['overridden', 'inherited'] as Set
         controllerClass.invoke(controller, 'overridden') == 'overridden by the subclass'
         controllerClass.invoke(controller, 'inherited') == 'inherited from the superclass'
+    }
+
+    void 'the static action of the uppermost class wins and inherited default and trait actions remain callable'() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(MixedActionsController)
+        def controller = new MixedActionsController()
+
+        expect:
+        controllerClass.actions == ['model', 'fromInterface', 'fromTrait', 'inherited', 'overridden'] as Set
+        controllerClass.invoke(controller, 'model') == 'parent'
+        controllerClass.invoke(controller, 'fromInterface') == 'default'
+        controllerClass.invoke(controller, 'fromTrait') == 'trait'
+        controllerClass.invoke(controller, 'overridden') == 'overridden by the subclass'
+    }
+
+    void 'an action with a single varargs parameter is invoked without arguments'() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(controller)
+
+        expect:
+        controllerClass.actions == actions as Set
+        controllerClass.defaultAction == defaultAction
+        controllerClass.invoke(controller.newInstance(), 'export') == expected
+
+        where:
+        controller                  | actions                   | defaultAction || expected
+        VarargsController           | ['export']                | 'export'      || 'exported []'
+        VarargsChildController      | ['export', 'other']       | 'index'       || 'child exported []'
+        InterfaceVarargsController  | ['export']                | 'export'      || 'default export of 0'
+    }
+
+    void 'a method annotated as an action that cannot be called without arguments is not an action'() {
+        expect:
+        new DefaultGrailsControllerClass(UncallableActionsController).actions == ['index'] as Set
+    }
+
+    void 'a protected default action is still the default next to a single public action'() {
+        given:
+        def controllerClass = new DefaultGrailsControllerClass(ProtectedDefaultController)
+
+        expect:
+        controllerClass.actions == ['save'] as Set
+        controllerClass.defaultAction == 'index'
+    }
+
+    void 'the actions of an interface redefined in place are read again when the controller #description'() {
+        given: 'an interface that only declares export as an action'
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def before = reportClasses('export', implemented)
+        def reports = loader.defineClass('Reports', before.Reports)
+        loader.defineClass('ExtendedReports', before.ExtendedReports)
+        def reportController = loader.defineClass('ReportController', before.ReportController)
+
+        expect:
+        assertOnlyAction(reportController, 'export')
+
+        when: 'the annotation moves to print, as a class reloading agent would have it'
+        ByteBuddyAgent.install().redefineClasses(new ClassDefinition(reports, reportClasses('print', implemented).Reports))
+
+        then: 'the controller that was already described has the new action'
+        assertOnlyAction(reportController, 'print')
+
+        and: 'so has a controller that is loaded afterwards'
+        assertOnlyAction(loader.defineClass('FreshReportController', before.FreshReportController), 'print')
+
+        where:
+        description                               | implemented
+        'implements it'                           | 'Reports'
+        'implements an interface that extends it' | 'ExtendedReports'
+    }
+
+    void 'an interface action is found next to a private method that needs an absent class when the controller #description'() {
+        given: 'a class loader that does not have the optional dependency'
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def classes = compile("""
+            class OptionalDependency {}
+
+            interface Exports {
+                @grails.web.Action
+                default String export() { 'export result' }
+
+                private OptionalDependency convert(OptionalDependency dependency) { dependency }
+            }
+
+            interface ExtendedExports extends Exports {}
+
+            class ExportController implements $implemented {}
+        """)
+        def exports = loader.defineClass('Exports', classes.Exports)
+        loader.defineClass('ExtendedExports', classes.ExtendedExports)
+        def exportController = loader.defineClass('ExportController', classes.ExportController)
+
+        when: 'the types of the private method are resolved'
+        exports.getDeclaredMethods()
+
+        then: 'the optional dependency is missing'
+        def error = thrown(NoClassDefFoundError)
+        error.message == 'OptionalDependency'
+
+        and: 'the public action works without it'
+        assertOnlyAction(exportController, 'export')
+
+        where:
+        description                               | implemented
+        'implements it'                           | 'Exports'
+        'implements an interface that extends it' | 'ExtendedExports'
+    }
+
+    void 'actions are found below a superclass with a private method that needs an absent class #description'() {
+        given: 'a class loader that does not have the optional dependency'
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def classes = compile('''
+            class OptionalDependency {}
+
+            abstract class HelperController {
+                @grails.web.Action
+                String index() { 'declared by the superclass' }
+
+                @grails.web.Action
+                String inherited() { 'inherited result' }
+
+                private OptionalDependency convert(OptionalDependency dependency) { dependency }
+            }
+
+            class OptionalController extends HelperController {
+                static namespace = 'admin'
+                static scope = 'prototype'
+
+                @Override
+                @grails.web.Action
+                String index() { 'index result' }
+            }
+        ''')
+        def superclass = loader.defineClass('HelperController', classes.HelperController)
+        def controller = loader.defineClass('OptionalController', classes.OptionalController)
+
+        when: 'the types of the private method are resolved'
+        superclass.getDeclaredMethods()
+
+        then: 'the optional dependency is missing'
+        def error = thrown(NoClassDefFoundError)
+        error.message == 'OptionalDependency'
+
+        when: 'the controller is described'
+        assert ClassInfo.getClassInfo(controller).metaClassForClass == null
+        if (initialized) {
+            GroovySystem.metaClassRegistry.getMetaClass(controller)
+        }
+        def controllerClass = new DefaultGrailsControllerClass(controller)
+
+        then: 'its conventions and actions work without the dependency'
+        controllerClass.namespace == 'admin'
+        controllerClass.scope == 'prototype'
+        controllerClass.defaultAction == 'index'
+        controllerClass.actions == ['index', 'inherited'] as Set
+        controllerClass.invoke(controller.newInstance(), null) == 'index result'
+        controllerClass.invoke(controller.newInstance(), 'index') == 'index result'
+        controllerClass.invoke(controller.newInstance(), 'inherited') == 'inherited result'
+
+        where:
+        description                   | initialized
+        'before there is a metaclass' | false
+        'once there is a metaclass'   | true
+    }
+
+    private static void assertOnlyAction(Class<?> controller, String action) {
+        def controllerClass = new DefaultGrailsControllerClass(controller)
+        assert controllerClass.actions == [action] as Set
+        assert controllerClass.defaultAction == action
+        assert controllerClass.invoke(controller.newInstance(), null) == "$action result"
+        assert controllerClass.invoke(controller.newInstance(), action) == "$action result"
+    }
+
+    private static Map<String, byte[]> reportClasses(String action, String implemented) {
+        compile("""
+            interface Reports {
+                ${action == 'export' ? '@grails.web.Action' : ''}
+                default String export() { 'export result' }
+
+                ${action == 'print' ? '@grails.web.Action' : ''}
+                default String print() { 'print result' }
+            }
+
+            interface ExtendedReports extends Reports {}
+
+            class ReportController implements $implemented {}
+
+            class FreshReportController implements $implemented {}
+        """)
+    }
+
+    private static Map<String, byte[]> compile(String source) {
+        def unit = new CompilationUnit()
+        unit.addSource('Source.groovy', source)
+        unit.compile(Phases.CLASS_GENERATION)
+        unit.classes.collectEntries { [it.name, it.bytes] }
+    }
+
+    static class VarargsController {
+        @Action
+        String export(String... formats) { "exported $formats" }
+    }
+
+    static class VarargsChildController extends VarargsController {
+        @Override
+        @Action
+        String export(String... formats) { "child exported $formats" }
+
+        @Action
+        String other() { 'other' }
+    }
+
+    static class InterfaceVarargsController implements VarargsActionProvider {}
+
+    static class UncallableActionsController {
+        @Action
+        String index() { 'index' }
+
+        @Action
+        String show(String id) { id }
+
+        @Action
+        String list(Integer max, String... formats) { formats }
+    }
+
+    static class ProtectedDefaultController {
+        @Action
+        protected String index() { 'index' }
+
+        @Action
+        String save() { 'save' }
+    }
+
+    static class StaticActionsController extends OverridingController {
+        @Action
+        static String model() { 'parent' }
+
+        @Action
+        protected String hidden() { 'hidden' }
+    }
+
+    static class MixedActionsController extends StaticActionsController implements DefaultActionProvider, TraitActionProvider {
+        @Action
+        static String model() { 'child' }
     }
 
     class NotSpecifiedController {
@@ -207,4 +474,17 @@ class DefaultGrailsControllerClassSpec extends Specification {
             'overridden by the subclass'
         }
     }
+}
+
+trait TraitActionProvider {
+    @Action
+    String fromTrait() { 'trait' }
+}
+
+class ConventionFreeController {
+
+    String message
+
+    @Action
+    def index() {}
 }

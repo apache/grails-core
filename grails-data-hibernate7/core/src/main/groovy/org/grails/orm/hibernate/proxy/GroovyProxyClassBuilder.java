@@ -18,16 +18,30 @@
  */
 package org.grails.orm.hibernate.proxy;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+
 import groovy.lang.GroovyObject;
 import groovy.lang.MetaClass;
 
 import net.bytebuddy.TypeCache;
+import net.bytebuddy.description.method.MethodDescription;
+import net.bytebuddy.description.modifier.Visibility;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
+import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.implementation.MethodDelegation;
+import net.bytebuddy.implementation.bytecode.constant.ClassConstant;
+import net.bytebuddy.implementation.bytecode.member.MethodInvocation;
+import net.bytebuddy.implementation.bytecode.member.MethodReturn;
+import net.bytebuddy.implementation.bytecode.member.MethodVariableAccess;
 import org.hibernate.HibernateException;
 import org.hibernate.bytecode.internal.bytebuddy.ByteBuddyState;
 import org.hibernate.proxy.ProxyConfiguration;
 import org.hibernate.proxy.pojo.bytebuddy.ByteBuddyProxyHelper;
+
+import org.springframework.util.ClassUtils;
 
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.returns;
@@ -79,15 +93,67 @@ public final class GroovyProxyClassBuilder {
             return byteBuddyState.loadProxy(
                     persistentClass,
                     new TypeCache.SimpleKey(hibernateProxyClass, GroovyProxyMetaClassDispatcher.class),
-                    byteBuddy -> byteBuddy
-                            .subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
-                            // declared again so Class#getInterfaces() still shows HibernateProxy on the wrapper
-                            .implement(hibernateProxyClass.getInterfaces())
-                            .method(named("getMetaClass").and(returns(MetaClass.class)))
-                            .intercept(MethodDelegation.to(new GroovyProxyMetaClassDispatcher(persistentClass))));
+                    byteBuddy -> {
+                        if (hasMetaClassOverload(hibernateProxyClass)) {
+                            // Every overload needs the fallback, whatever its signature
+                            return byteBuddy.subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
+                                    .implement(hibernateProxyClass.getInterfaces())
+                                    .method(named("getMetaClass").and(returns(MetaClass.class)))
+                                    .intercept(MethodDelegation.to(new GroovyProxyMetaClassDispatcher(persistentClass)));
+                        }
+                        var wrapper = byteBuddy.with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
+                                .subclass(hibernateProxyClass, ConstructorStrategy.Default.IMITATE_SUPER_CLASS_OPENING)
+                                // declared again so Class#getInterfaces() still shows HibernateProxy on the wrapper
+                                .implement(hibernateProxyClass.getInterfaces());
+                        // An interface-only Hibernate proxy need not extend the Groovy entity.
+                        Method getter = ClassUtils.getMethodIfAvailable(hibernateProxyClass, "getMetaClass");
+                        if (getter == null || getter.getReturnType() != MetaClass.class || Modifier.isFinal(getter.getModifiers())) {
+                            return wrapper;
+                        }
+                        return wrapper.defineMethod("getMetaClass", MetaClass.class, Visibility.PUBLIC)
+                                .intercept(metaClassOverride(persistentClass, hibernateProxyClass, getter));
+                    });
         }
         catch (RuntimeException e) {
             throw new HibernateException("Unable to generate Groovy proxy for " + entityName, e);
+        }
+    }
+
+    private static boolean hasMetaClassOverload(Class<?> proxyClass) {
+        for (Class<?> type = proxyClass; type != null && type != Object.class; type = type.getSuperclass()) {
+            if (declaresMetaClassOverload(type.getDeclaredMethods())) {
+                return true;
+            }
+        }
+        // the default methods of interfaces
+        return declaresMetaClassOverload(proxyClass.getMethods());
+    }
+
+    private static boolean declaresMetaClassOverload(Method[] methods) {
+        for (Method method : methods) {
+            if ("getMetaClass".equals(method.getName()) && method.getParameterCount() > 0 && method.getReturnType() == MetaClass.class &&
+                    (method.getModifiers() & (Modifier.STATIC | Modifier.FINAL | Modifier.PRIVATE)) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Emit resolve(super.getMetaClass(), Entity.class) directly. Neither the inherited method
+    // graph nor a generated @SuperCall helper class is needed for this one known signature.
+    private static Implementation metaClassOverride(Class<?> persistentClass, Class<?> proxyClass, Method getter) {
+        try {
+            var resolve = new MethodDescription.ForLoadedMethod(
+                    GroovyProxyMetaClassDispatcher.class.getMethod("resolve", MetaClass.class, Class.class));
+            return new Implementation.Simple(
+                    MethodVariableAccess.loadThis(),
+                    MethodInvocation.invoke(new MethodDescription.ForLoadedMethod(getter)).special(TypeDescription.ForLoadedType.of(proxyClass)),
+                    ClassConstant.of(TypeDescription.ForLoadedType.of(persistentClass)),
+                    MethodInvocation.invoke(resolve),
+                    MethodReturn.REFERENCE);
+        }
+        catch (NoSuchMethodException e) {
+            throw new HibernateException("Missing Groovy proxy method for " + persistentClass.getName(), e);
         }
     }
 }

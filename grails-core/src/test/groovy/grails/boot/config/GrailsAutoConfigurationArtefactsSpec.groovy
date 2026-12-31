@@ -60,6 +60,16 @@ class GrailsAutoConfigurationArtefactsSpec extends Specification {
             application().classes() == [String, Integer]
     }
 
+    void 'written artefacts take precedence even if an earlier configuration instance scanned the context'() {
+        given:
+            SpringProperties.setProperty(AotDetector.AOT_ENABLED, 'true')
+            application().classes()
+            written()
+
+        expect:
+            application().classes().empty
+    }
+
     void 'nothing written down leaves them to be found the usual ways'() {
         given:
             SpringProperties.setProperty(AotDetector.AOT_ENABLED, 'true')
