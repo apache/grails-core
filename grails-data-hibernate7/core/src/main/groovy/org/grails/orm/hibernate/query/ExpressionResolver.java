@@ -309,13 +309,15 @@ public class ExpressionResolver {
             Path<?> path = getPath(joinTracker.getRoot(), def.path());
             boolean elementCollection = path != null && path.getModel() instanceof PluralAttribute<?, ?, ?> attribute &&
                     attribute.getPersistentAttributeType() == PersistentAttributeType.ELEMENT_COLLECTION;
-            boolean sharesPath = !elementCollection && def.equals(aliasRegistry.getAssociationAlias(def.path()));
+            boolean sharesPath = !elementCollection && def.equals(aliasRegistry.getAssociationAlias(def.path())) &&
+                    !joinTracker.isClaimedByOther(def.path(), alias);
             From<?, ?> join = sharesPath ? joinTracker.getOwnJoin(def.path()) : null;
             if (join == null) {
                 join = joinPath(def.path(), sharesPath ? planned(def.path(), def.joinType()) : def.joinType());
             }
             if (sharesPath) {
                 joinTracker.addJoin(def.path(), join);
+                joinTracker.claim(def.path(), alias);
             }
             aliased = join;
         }

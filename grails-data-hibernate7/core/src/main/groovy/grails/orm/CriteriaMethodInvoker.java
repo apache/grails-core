@@ -313,7 +313,12 @@ public class CriteriaMethodInvoker {
                             // the queried class
                             hibernateQuery.getDetachedCriteria().projections(callable);
                         } else {
-                            invokeClosureNode(callable);
+                            builder.setInProjections(true);
+                            try {
+                                invokeClosureNode(callable);
+                            } finally {
+                                builder.setInProjections(false);
+                            }
                         }
                         return name;
                     }
@@ -417,6 +422,11 @@ public class CriteriaMethodInvoker {
                                 new DetachedAssociationCriteria<>(associationClass, association, alias);
                         hibernateQuery.setDetachedCriteria(associationCriteria);
                         blockPath = path;
+                        // inside projections { } a block names the association that the projections in it are of
+                        boolean projecting = builder.isInProjections();
+                        if (projecting) {
+                            builder.pushProjectionPath(name);
+                        }
                         try {
                             if (elements) {
                                 restrictElements(hibernateQuery, name, callable);
@@ -424,6 +434,9 @@ public class CriteriaMethodInvoker {
                                 invokeClosureNode(callable);
                             }
                         } finally {
+                            if (projecting) {
+                                builder.popProjectionPath();
+                            }
                             hibernateQuery.setDetachedCriteria(oldDetachedCriteria);
                             blockPath = enclosingPath;
                         }
