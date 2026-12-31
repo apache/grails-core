@@ -36,4 +36,39 @@ class DbmCreateChangelogSpec extends ScriptDatabaseMigrationCommandSpec {
             error.message.contains('--dataSource')
             !new File(changeLogLocation, 'changes.xml').exists()
     }
+
+    def "a named dataSource uses its own changelog location"() {
+        given:
+            def namedLocation = new File(changeLogLocation, 'reporting')
+            config.mergeMap(['grails.plugin.databasemigration.reporting.changelogLocation': namedLocation.canonicalPath], true)
+
+        when:
+            command.handle(getExecutionContext('changes.xml', '--dataSource=reporting'))
+
+        then:
+            new File(namedLocation, 'changes.xml').exists()
+            !new File(changeLogLocation, 'changes.xml').exists()
+    }
+
+    def "bare force replaces an existing changelog but empty force preserves its bytes"() {
+        given:
+            def file = new File(changeLogLocation, 'changes.xml')
+            def original = '<databaseChangeLog><!-- existing migrations --></databaseChangeLog>'.bytes
+            file.bytes = original
+
+        when:
+            command.handle(getExecutionContext(file.name, '--force='))
+
+        then:
+            def error = thrown(DatabaseMigrationException)
+            error.message.contains('--force')
+            file.bytes == original
+
+        when:
+            command.handle(getExecutionContext(file.name, '--force'))
+
+        then:
+            file.text.contains('databaseChangeLog')
+            file.bytes != original
+    }
 }

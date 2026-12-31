@@ -19,6 +19,7 @@
 package org.grails.plugins.databasemigration.command
 
 import grails.dev.commands.ApplicationCommand
+import org.grails.plugins.databasemigration.DatabaseMigrationException
 
 class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpec {
 
@@ -41,6 +42,19 @@ class DbmUpdateCommandSpec extends ApplicationContextDatabaseMigrationCommandSpe
         and:
             def authors = sql.rows('SELECT name FROM author').collect { it.name }
             authors as Set == ['Mary', 'Amelia'] as Set
+    }
+
+    def "an explicitly empty context selector runs no changesets"() {
+        given:
+            command.changeLogFile << CHANGE_LOG_CONTENT
+
+        when:
+            command.handle(getExecutionContext('--contexts='))
+
+        then:
+            def error = thrown(DatabaseMigrationException)
+            error.message.contains('--contexts')
+            !sql.rows("SELECT table_name FROM information_schema.tables WHERE table_schema = 'PUBLIC'")
     }
 
     def "updates database to current version with contexts"() {

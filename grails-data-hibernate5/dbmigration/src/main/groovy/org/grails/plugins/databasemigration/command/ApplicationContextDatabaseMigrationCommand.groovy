@@ -57,10 +57,7 @@ trait ApplicationContextDatabaseMigrationCommand implements DatabaseMigrationCom
     }
 
     void setExecutionContext(ExecutionContext executionContext) {
-        this.commandLine = executionContext.commandLine
-        this.contexts = optionValue('contexts')
-        this.defaultSchema = optionValue('defaultSchema')
-        this.dataSource = resolveDataSourceOption()
+        initializeOptions(executionContext.commandLine)
     }
 
     abstract void handle()

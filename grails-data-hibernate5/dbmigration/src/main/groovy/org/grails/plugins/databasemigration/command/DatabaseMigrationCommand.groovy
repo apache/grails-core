@@ -99,12 +99,20 @@ trait DatabaseMigrationCommand {
         commandLine.optionValue(name)?.toString()
     }
 
-    String resolveDataSourceOption() {
-        String value = optionValue('dataSource')
+    void initializeOptions(CommandLine commandLine) {
+        this.commandLine = commandLine
+        requireNonEmptyOption('force')
+        setContexts(requireNonEmptyOption('contexts'))
+        defaultSchema = optionValue('defaultSchema')
+        dataSource = requireNonEmptyOption('dataSource') ?: DEFAULT_DATASOURCE_NAME
+    }
+
+    private String requireNonEmptyOption(String name) {
+        String value = optionValue(name)
         if (value == '') {
-            throw new DatabaseMigrationException('The --dataSource option must not be empty')
+            throw new DatabaseMigrationException("The --${name} option must not be empty")
         }
-        return value == null ? DEFAULT_DATASOURCE_NAME : value
+        return value
     }
 
     boolean hasOption(String name) {

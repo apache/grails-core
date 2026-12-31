@@ -42,10 +42,7 @@ trait ScriptDatabaseMigrationCommand implements DatabaseMigrationCommand {
         this.executionContext = executionContext
         setConfig(executionContext.config)
 
-        this.commandLine = executionContext.commandLine
-        this.contexts = optionValue('contexts')
-        this.defaultSchema = optionValue('defaultSchema')
-        this.dataSource = resolveDataSourceOption()
+        initializeOptions(executionContext.commandLine)
 
         configureLiquibase()
         handle()

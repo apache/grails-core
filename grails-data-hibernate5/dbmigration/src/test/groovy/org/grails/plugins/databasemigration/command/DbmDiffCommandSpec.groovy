@@ -120,6 +120,26 @@ databaseChangeLog = \\{
 '''.replaceAll(/\s/,"")
     }
 
+    def "bare force replaces an existing diff but empty force preserves it"() {
+        given:
+            def file = new File(changeLogLocation, 'diff.groovy')
+            file.text = 'existing changelog'
+
+        when:
+            command.handle(getExecutionContext('other', file.name, '--force='))
+
+        then:
+            def error = thrown(DatabaseMigrationException)
+            error.message.contains('--force')
+            file.text == 'existing changelog'
+
+        when:
+            command.handle(getExecutionContext('other', file.name, '--force'))
+
+        then:
+            file.text.contains('createTable')
+    }
+
     def "an error occurs if the otherEnv parameter is not specified"() {
         when:
             command.handle(getExecutionContext())
