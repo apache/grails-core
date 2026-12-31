@@ -135,7 +135,15 @@ class MongoDbDataStoreSpringInitializer extends AbstractDatastoreInitializer {
             mongoMappingContext(mongoDatastore: 'getMappingContext')
 
             if (!secondaryDatastore) {
-                registerAlias('mongoMappingContext', 'grailsDomainClassMappingContext')
+                // A Grails bean builder answers registerAlias on a context of its own, which its beans
+                // are copied from but its aliases are not, so the alias goes in its configuration,
+                // which is registered with its beans
+                if (delegate.hasProperty('springConfig')) {
+                    delegate.springConfig.addAlias('grailsDomainClassMappingContext', 'mongoMappingContext')
+                }
+                else {
+                    registerAlias('mongoMappingContext', 'grailsDomainClassMappingContext')
+                }
             }
 
             mongoTransactionManager(mongoDatastore: 'getTransactionManager')

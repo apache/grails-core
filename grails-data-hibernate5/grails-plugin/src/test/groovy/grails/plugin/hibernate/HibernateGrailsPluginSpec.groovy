@@ -42,7 +42,13 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.AnnotationConfigUtils
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.ConfigurationClassPostProcessor
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
 import spock.lang.Specification
@@ -117,6 +123,47 @@ class HibernateGrailsPluginSpec extends Specification {
         (grailsPlugin.instance as HibernateGrailsPlugin).dataSourceNames == [ConnectionSource.DEFAULT, 'books'] as Set
     }
 
+    void "a #beanName bean of an additional data source registered before the plugin's, as a doWithSpring bean is, is kept"() {
+        given: "the bean another plugin or the application provides under the name"
+        def provided = Stub(type)
+        applicationContext.registerBeanDefinition(beanName, new RootBeanDefinition(type, { provided }))
+
+        when:
+        register(hibernatePlugin(config("hibernateGrailsPluginSpecKeeps${beanName.capitalize()}",
+                ['dataSources.books.url': "jdbc:h2:mem:hibernateGrailsPluginSpecBooksOf${beanName.capitalize()};LOCK_TIMEOUT=10000".toString()])))
+        applicationContext.refresh()
+
+        then: "the context starts, and the name is the provided bean"
+        applicationContext.getBean(beanName).is(provided)
+
+        and: "the other bean of the data source is the datastore's"
+        def datastore = applicationContext.getBean(HibernateDatastore).getDatastoreForConnection('books')
+        applicationContext.getBean(otherBeanName).is(datastore."$otherProperty")
+
+        where:
+        beanName                   | type                       | otherBeanName              | otherProperty
+        'sessionFactory_books'     | SessionFactory             | 'transactionManager_books' | 'transactionManager'
+        'transactionManager_books' | PlatformTransactionManager | 'sessionFactory_books'     | 'sessionFactory'
+    }
+
+    void "the transaction manager of an additional data source that a @Bean method of the application declares is kept"() {
+        given: "a configuration class of the application that declares the transaction manager of the books data source"
+        applicationContext.registerBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME,
+                new RootBeanDefinition(ConfigurationClassPostProcessor))
+        applicationContext.registerBeanDefinition('booksTransactionManagerConfiguration', new RootBeanDefinition(BooksTransactionManagerConfiguration))
+
+        when:
+        register(hibernatePlugin(config('hibernateGrailsPluginSpecApplicationBean',
+                ['dataSources.books.url': 'jdbc:h2:mem:hibernateGrailsPluginSpecApplicationBeanBooks;LOCK_TIMEOUT=10000'])))
+        applicationContext.refresh()
+
+        then: "the context starts, and the name is the application's bean"
+        applicationContext.getBean('transactionManager_books').is(applicationContext.getBean(BooksTransactionManagerConfiguration).transactionManager)
+
+        and: "the session factory of the data source is the datastore's"
+        applicationContext.getBean('sessionFactory_books').is(applicationContext.getBean(HibernateDatastore).getDatastoreForConnection('books').sessionFactory)
+    }
+
     void "a #beanName bean registered before the plugin's, as a doWithSpring bean is, is kept"() {
         given: "the bean another plugin or the application provides under one of the names"
         applicationContext.registerBeanDefinition(beanName, new RootBeanDefinition(type, { provided }))
@@ -187,6 +234,18 @@ class HibernateGrailsPluginSpec extends Specification {
         BeanRegistrar registrar = grailsPlugin.beanRegistrar
         new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
                 .register(registrar)
+    }
+}
+
+@Configuration
+class BooksTransactionManagerConfiguration {
+
+    final PlatformTransactionManager transactionManager =
+            new DataSourceTransactionManager(new DriverManagerDataSource('jdbc:h2:mem:booksTransactionManagerConfiguration'))
+
+    @Bean('transactionManager_books')
+    PlatformTransactionManager booksTransactionManager() {
+        transactionManager
     }
 }
 

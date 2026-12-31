@@ -436,10 +436,21 @@ abstract class AbstractDatastoreInitializer implements ResourceLoaderAware {
         }
     }
 
+    /**
+     * Whether the name is already in use, so a datastore leaves it rather than making it an alias of a bean of its
+     * own: the registry has a bean definition, a singleton or an alias under it, or the bean builder the
+     * definitions are described with defines a bean of the name. An alias counts, so of two datastores the one
+     * that registers its beans first keeps a name such as {@code transactionManager}.
+     *
+     * @param builder the bean builder or bean definition reader the definitions are described with
+     * @param registry the registry the definitions are registered with
+     * @param beanName the name
+     * @return whether the name is in use
+     */
     @CompileDynamic
     @SuppressWarnings('GrMethodMayBeStatic')
     protected boolean containsRegisteredBean(Object builder, BeanDefinitionRegistry registry, String beanName) {
-        registry.containsBeanDefinition(beanName) || (builder.hasProperty('springConfig') && builder.springConfig.containsBean(beanName))
+        registry.isBeanNameInUse(beanName) || (builder.hasProperty('springConfig') && builder.springConfig.containsBean(beanName))
     }
 
     /**

@@ -21,6 +21,7 @@ package org.grails.testing
 import org.springframework.beans.factory.support.BeanDefinitionOverrideException
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.support.StaticMessageSource
 import spock.lang.Specification
 import spock.util.environment.RestoreSystemProperties
 
@@ -61,19 +62,33 @@ class GrailsApplicationBuilderContextOverridingSpec extends Specification {
         !beanFactory.isAllowCircularReferences()
     }
 
-    void "disabling bean definition overriding is honored and the strict context rejects Grails' duplicate bean registrations"() {
-        given: "bean definition overriding is disabled, which Grails enables by default because its own bootstrap re-registers beans"
+    void "with bean definition overriding disabled the context starts, as it registers no bean twice"() {
+        given:
         System.setProperty('spring.main.allow-bean-definition-overriding', 'false')
 
         when:
         context = buildContext()
 
+        then:
+        context.active
+        !((DefaultListableBeanFactory) context.beanFactory).isAllowBeanDefinitionOverriding()
+    }
+
+    void "disabling bean definition overriding is honored and the strict context rejects a bean the test defines twice"() {
+        given: "bean definition overriding is disabled, and the test's doWithSpring defines a bean the context already has"
+        System.setProperty('spring.main.allow-bean-definition-overriding', 'false')
+
+        when:
+        context = buildContext { ->
+            messageSource(StaticMessageSource)
+        }
+
         then: "the stricter bean factory rejects the duplicate registration, proving the setting was applied"
         thrown(BeanDefinitionOverrideException)
     }
 
-    private static ConfigurableApplicationContext buildContext() {
-        def builder = new GrailsApplicationBuilder().build()
+    private static ConfigurableApplicationContext buildContext(Closure doWithSpring = null) {
+        def builder = new GrailsApplicationBuilder(doWithSpring: doWithSpring).build()
         return (ConfigurableApplicationContext) builder.grailsApplication.mainContext
     }
 }

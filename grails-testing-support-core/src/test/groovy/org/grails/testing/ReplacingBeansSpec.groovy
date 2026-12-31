@@ -106,9 +106,9 @@ class NestedComponentOverHarnessDefaultSpec extends Specification implements Gra
         }
     }
 
-    void 'a component class nested in the test\'s configuration class does not replace a bean the harness provides, as in Grails 8'() {
+    void 'a component class nested in the test\'s configuration class is kept, and the harness registers no bean of its own under its name'() {
         expect:
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource').getClass() == ComponentsConfiguration.NestedMessageSource
     }
 }
 

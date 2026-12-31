@@ -321,6 +321,35 @@ class AbstractDatastoreInitializerSpec extends Specification {
         registry.getBeanDefinition('transactionManager').beanClassName == Object.name
     }
 
+    void 'getAdditionalBeansConfiguration keeps a transactionManager that is already #registeredAs'() {
+        given: 'the transaction manager of the datastore that registered its beans first, as another datastore leaves it'
+        def registry = new DefaultListableBeanFactory()
+        def provided = new Object()
+        register(registry, provided)
+        def initializer = new TestDatastoreInitializer()
+
+        when:
+        def beanDefinitions = initializer.getAdditionalBeansConfiguration(registry, 'foo')
+        AbstractDatastoreInitializer.GroovyBeanReaderInit.registerBeans(registry, beanDefinitions)
+
+        then: 'the name is not made an alias of this datastore\'s transaction manager, and is still the first one'
+        registry.getAliases('fooTransactionManager').length == 0
+        registry.getBean('transactionManager').is(provided)
+
+        and: 'the datastore\'s own transaction manager is registered all the same'
+        registry.containsBeanDefinition('fooTransactionManager')
+
+        where:
+        registeredAs  | register
+        'an alias'    | { DefaultListableBeanFactory beanFactory, Object bean ->
+            beanFactory.registerBeanDefinition('firstTransactionManager', new RootBeanDefinition(Object, { bean }))
+            beanFactory.registerAlias('firstTransactionManager', 'transactionManager')
+        }
+        'a singleton' | { DefaultListableBeanFactory beanFactory, Object bean ->
+            beanFactory.registerSingleton('transactionManager', bean)
+        }
+    }
+
     void 'GrailsBeanBuilderInit registers beans via grails.spring.BeanBuilder when used directly'() {
         given:
         def registry = new DefaultListableBeanFactory()
