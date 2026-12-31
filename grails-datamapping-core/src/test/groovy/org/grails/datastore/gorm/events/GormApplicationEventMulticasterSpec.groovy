@@ -494,7 +494,7 @@ class GormApplicationEventMulticasterSpec extends Specification {
         parent.registerAlias('grandparentFactoryListener', 'aliasedGrandparentListener')
         parent.refresh()
 
-        context.parent = parent
+        context.beanFactory.parentBeanFactory = parent
         def used = startWith(GormApplicationEventMulticaster)
         used.addApplicationListenerBean('aliasedGrandparentListener')
 
@@ -534,7 +534,7 @@ class GormApplicationEventMulticasterSpec extends Specification {
         parent.registerAlias('grandparentScopedListener', 'aliasedScopedListener')
         parent.refresh()
 
-        context.parent = parent
+        context.beanFactory.parentBeanFactory = parent
         def used = startWith(GormApplicationEventMulticaster)
         used.addApplicationListenerBean('aliasedScopedListener')
         RequestContextHolder.resetRequestAttributes()
