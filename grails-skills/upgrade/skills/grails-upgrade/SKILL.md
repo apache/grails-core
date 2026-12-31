@@ -133,7 +133,7 @@ Grails 10 evaluates the `constraints` block of a class that is not a domain clas
 
 - `validate()` of a class that implements `Validateable` still evaluates the block on each call. Domain classes evaluated it once before Grails 10 too.
 - The block is still evaluated on each lookup with a replaced constraints evaluator, including a subclass of the default one, with a custom constraint or a `validator`, with a value that can change such as `max: new Date()`, and while development reloading is enabled.
-- A plugin can register a custom constraint at any time: the next lookup evaluates the block again.
+- A plugin can register a custom constraint after an earlier lookup: the next lookup evaluates the block again.
 - Search `constraints` blocks for values read from elsewhere, such as `name maxSize: Limits.maximum`. The first value stays in force. Use a `validator`, which runs on each validation:
 
   ```groovy
