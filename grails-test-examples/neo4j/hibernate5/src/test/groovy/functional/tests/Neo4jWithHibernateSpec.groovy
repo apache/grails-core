@@ -20,42 +20,19 @@
 package functional.tests
 
 
-import grails.plugins.GrailsPlugin
-import grails.plugins.GrailsPluginManager
-import org.grails.datastore.gorm.neo4j.Neo4jGrailsPlugin
-import org.grails.plugins.MockGrailsPluginManager
 import org.grails.testing.GrailsUnitTest
-import spock.lang.PendingFeature
 import spock.lang.Specification
 
 class Neo4jWithHibernateSpec extends Specification implements GrailsUnitTest {
 
+    // The plugins register their beans as in an application: GORM for Hibernate first, then GORM for
+    // Neo4j, which finds it and leaves the default names to it
     @Override
     Set<String> getIncludePlugins() {
-        ["domainClass"]
+        ["domainClass", "hibernate", "neo4j"]
     }
 
-    @PendingFeature(reason = "hasHibernatePlugin()'s manager.allPlugins.any { plugin.name ==~ /hibernate\\d*/ } " +
-            "check does not detect a plugin registered via MockGrailsPluginManager#registerMockPlugin the way " +
-            "this test expects, so secondaryDatastore never becomes true and the two mapping contexts collapse " +
-            "into one alias as if no Hibernate plugin were present. Pre-existing gap in this example app's own " +
-            "test, unrelated to the monorepo migration; needs a real MockGrailsPluginManager/GrailsPlugin " +
-            "investigation to fix properly.")
     void "test that both grailsDomainClassMappingContext and neo4jMappingContext are same when using Neo4j with Hibernate"() {
-
-        setup:
-        GrailsPluginManager pluginManager = new MockGrailsPluginManager(grailsApplication)
-        GrailsPlugin hibernate = Mock(GrailsPlugin)
-        hibernate.getName() >> "hibernate"
-        hibernate.getPluginClass() >> Neo4jGrailsPlugin
-        pluginManager.registerMockPlugin(hibernate)
-
-        Neo4jGrailsPlugin neo4jGrailsPlugin = new Neo4jGrailsPlugin()
-        neo4jGrailsPlugin.grailsApplication = grailsApplication
-        neo4jGrailsPlugin.applicationContext = applicationContext
-        neo4jGrailsPlugin.pluginManager = pluginManager
-        this.defineBeans(neo4jGrailsPlugin)
-
         expect:
         applicationContext.containsBean("grailsDomainClassMappingContext")
         applicationContext.containsBean("neo4jMappingContext")

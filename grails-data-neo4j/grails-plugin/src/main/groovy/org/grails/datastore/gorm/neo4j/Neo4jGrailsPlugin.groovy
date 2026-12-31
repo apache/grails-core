@@ -41,9 +41,12 @@ import org.grails.datastore.gorm.neo4j.converters.OffsetTimeToLongConverter
 import org.grails.datastore.gorm.neo4j.converters.PeriodToStringConverter
 import org.grails.datastore.gorm.neo4j.converters.StringToPeriodConverter
 import org.grails.datastore.gorm.neo4j.converters.ZonedDateTimeToLongConverter
+import org.grails.datastore.gorm.plugin.support.BeanDefinitionsSupport
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.core.env.Environment
 import org.springframework.core.env.PropertyResolver
 
 class Neo4jGrailsPlugin extends Plugin {
@@ -72,13 +75,24 @@ class Neo4jGrailsPlugin extends Plugin {
             'grails-app/views/error.gsp'
     ]
 
+    /**
+     * Registers the beans {@link Neo4jDataStoreSpringInitializer} defines. Their definitions use
+     * factory methods and autowiring, which a {@code BeanRegistry} cannot express, so they are
+     * registered as the bean definitions the initializer describes, under every name the context does
+     * not already have: a bean a plugin or the application provides under one of them is kept, and so
+     * is the bean GORM for Hibernate, which loads first, registered under a name both define.
+     */
     @Override
     @CompileStatic
-    Closure doWithSpring() {
-        ConfigSupport.prepareConfig(config, (ConfigurableApplicationContext) applicationContext)
-        def initializer = new Neo4jDataStoreSpringInitializer((PropertyResolver) config, grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE).collect() { GrailsClass cls -> cls.clazz })
-        initializer.setSecondaryDatastore(hasHibernatePlugin())
-        return initializer.getBeanDefinitions((BeanDefinitionRegistry)applicationContext)
+    BeanRegistrar beanRegistrar() {
+        return { BeanRegistry registry, Environment environment ->
+            ConfigSupport.prepareConfig(config, applicationContext)
+            def initializer = new Neo4jDataStoreSpringInitializer((PropertyResolver) config, grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE).collect() { GrailsClass cls -> cls.clazz })
+            initializer.setSecondaryDatastore(hasHibernatePlugin())
+            BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
+            BeanDefinitionsSupport.registerMissing(definitionRegistry,
+                    initializer.getBeanDefinitions(definitionRegistry), grailsApplication.classLoader)
+        }
     }
 
     @CompileStatic
