@@ -27,8 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import jakarta.persistence.FetchType;
 import jakarta.persistence.criteria.AbstractQuery;
@@ -83,7 +81,8 @@ public class JpaCriteriaQueryCreator<T> {
     private JpaQueryContext parentContext;
     private JpaQueryContext context;
     private boolean distinctInMemory;
-    private final Set<String> deferredCollectionFetches = new HashSet<>();
+    // the collections that the list loads after the query; the set is created with the first one
+    private Set<String> deferredCollectionFetches = Collections.emptySet();
     // whether the list that a count is made for fetches a collection, so that Hibernate lists each instance once
     private boolean listsInstancesOnce;
     private boolean pagedByInstance;
@@ -135,6 +134,14 @@ public class JpaCriteriaQueryCreator<T> {
      */
     public Map<ParameterExpression<?>, Object> getParameterValues() {
         return context != null ? context.getParameterValues() : Collections.emptyMap();
+    }
+
+    /**
+     * Returns the parameter values to bind to the query that was just built, without creating a map for a query that
+     * has none. Unlike {@link #getParameterValues()}, the map may not show a value that is recorded later.
+     */
+    Map<ParameterExpression<?>, Object> getParameterValuesToBind() {
+        return context != null && context.hasParameterValues() ? context.getParameterValues() : Collections.emptyMap();
     }
 
     /**
@@ -202,10 +209,10 @@ public class JpaCriteriaQueryCreator<T> {
 
         context = aliasRegistrar.createContext(parentContext, root);
 
-        applyRequestedJoins(cq, root, projectionList.stream().noneMatch(p -> !(p instanceof Query.DistinctProjection)),
+        applyRequestedJoins(cq, root, allDistinct(projectionList),
                 isEntityCount() && (hibernateQuery == null || !hibernateQuery.isListSelectingProperties()));
 
-        new JpaProjectionAdapter(criteriaBuilder, context, entity).adapt(projections, (AbstractQuery<?>) cq);
+        selectProjections((AbstractQuery<?>) cq, projectionList);
         assignGroupBy(cq, context);
 
         // the criteria come first, so that an order reuses the join the criteria have for an association
@@ -244,19 +251,49 @@ public class JpaCriteriaQueryCreator<T> {
      */
     private void applyRequestedJoins(AbstractQuery<?> query, Root<?> root, boolean entitySelect, boolean countsList) {
         requestedJoinRestrictions.clear();
-        deferredCollectionFetches.clear();
+        deferredCollectionFetches = Collections.emptySet();
         listsInstancesOnce = false;
         pagedByInstance = false;
+        // most queries request no fetch, and have no joins, bags, aliases or graphs to work out
+        Map<String, JoinType> requested = requestedFetches();
+        if (!requested.isEmpty()) {
+            applyRequestedFetches(query, root, entitySelect, countsList, requested);
+        }
+        applyJunctionInnerJoins(requested);
+    }
+
+    /**
+     * The join type of each path that the query requests a fetch for, in the order they were requested.
+     */
+    private Map<String, JoinType> requestedFetches() {
+        // only the query and its criteria query blocks request a fetch, see collectRequestedFetches
+        if (detachedCriteria.getFetchStrategies().isEmpty() &&
+                (hibernateQuery == null || !hibernateQuery.hasCriteriaQueryBlocks())) {
+            return Collections.emptyMap();
+        }
         // a fetch mode that is requested after a join type replaces it, so the fetch strategies say what is joined
         Map<String, JoinType> requested = new LinkedHashMap<>();
         collectRequestedFetches(detachedCriteria, "", requested);
+        return requested;
+    }
+
+    /**
+     * Applies the requested fetches of a query that has at least one, see {@link #applyRequestedJoins}.
+     */
+    private void applyRequestedFetches(AbstractQuery<?> query, Root<?> root, boolean entitySelect, boolean countsList,
+            Map<String, JoinType> requested) {
         // a path that names no association is left alone below, so it neither joins a collection nor fetches a bag
-        List<String> associationPaths = requested.keySet().stream()
-                .filter(path -> firstCollection(path.split("\\.", -1)) != NOT_AN_ASSOCIATION_PATH)
-                .toList();
+        List<String> associationPaths = new ArrayList<>(requested.size());
         Set<String> joinedCollections = new HashSet<>();
-        associationPaths.forEach(path -> collectCollectionPaths(path, joinedCollections));
-        long bags = associationPaths.stream().flatMap(path -> bagsOnPath(path).stream()).distinct().count();
+        Set<String> requestedBags = new HashSet<>();
+        for (String path : requested.keySet()) {
+            if (firstCollection(path.split("\\.", -1)) != NOT_AN_ASSOCIATION_PATH) {
+                associationPaths.add(path);
+                collectCollectionPaths(path, joinedCollections);
+                requestedBags.addAll(bagsOnPath(path));
+            }
+        }
+        int bags = requestedBags.size();
         Map<String, String> aliasPaths = new HashMap<>();
         if (hibernateQuery != null) {
             hibernateQuery.getAliases().forEach(alias -> aliasPaths.put(alias.alias(), pathFromRoot(alias.path(), "", aliasPaths)));
@@ -306,20 +343,20 @@ public class JpaCriteriaQueryCreator<T> {
         // shares the join of the association, whose type a later join or alias replaces, so the plan is asked for it
         Set<String> independentRightJoins = new HashSet<>();
         collectIndependentRightJoins(detachedCriteria, "", new HashMap<>(), new HashSet<>(), independentRightJoins);
-        boolean deferForRightJoin = bags < 2 && (Stream.concat(requested.entrySet().stream(),
-                replaced.entrySet().stream()).anyMatch(entry ->
-                entry.getValue() == JoinType.RIGHT && firstCollection(entry.getKey().split("\\.", -1)) == -1) ||
-                aliasJoinTypes.keySet().stream().anyMatch(alias -> firstCollection(alias.split("\\.", -1)) == -1 &&
-                        context.getJoinTracker().plannedType(alias) == JoinType.RIGHT) ||
-                independentRightJoins.stream().anyMatch(alias -> firstCollection(alias.split("\\.", -1)) == -1));
+        boolean deferForRightJoin = bags < 2 && (rightJoinsToOne(requested) || rightJoinsToOne(replaced) ||
+                plansRightJoinToOne(aliasJoinTypes.keySet()) || anyToOne(independentRightJoins));
         // the paths that join or the fetch argument fetch, which an alias of the path does not replace, as on 8.0.x
         Set<String> joinedPaths = hibernateQuery != null ? hibernateQuery.getFetchJoinPaths() : Collections.emptySet();
         Set<String> fetchArgumentPaths = hibernateQuery != null ? hibernateQuery.getFetchArgumentPaths() : Collections.emptySet();
         // the join of an alias that the query declares fetches nothing, see below, so the bag of such an alias is not
         // fetched together with a bag that the query fetches, but its join repeats the elements of that bag
-        long fetchedBags = associationPaths.stream()
-                .filter(path -> !aliasJoinTypes.containsKey(path) || joinedPaths.contains(path))
-                .flatMap(path -> bagsOnPath(path).stream()).distinct().count();
+        Set<String> fetchedBagPaths = new HashSet<>();
+        for (String path : associationPaths) {
+            if (!aliasJoinTypes.containsKey(path) || joinedPaths.contains(path)) {
+                fetchedBagPaths.addAll(bagsOnPath(path));
+            }
+        }
+        int fetchedBags = fetchedBagPaths.size();
         // an association block of a criteria query that is not inside a junction or another block fetches its
         // association, so the bag of such a block is fetched together with a bag that join or the fetch argument
         // fetches, which Hibernate refuses for two bags. A block of a detached criteria or a where query fetches nothing
@@ -333,7 +370,10 @@ public class JpaCriteriaQueryCreator<T> {
         blockPaths.retainAll(associationPaths);
         // the path of an alias that fetches nothing is not fetched by a block either
         blockPaths.removeIf(path -> aliasJoinTypes.containsKey(path) && !joinedPaths.contains(path));
-        Set<String> blockBags = blockPaths.stream().flatMap(path -> bagsOnPath(path).stream()).collect(Collectors.toSet());
+        Set<String> blockBags = new HashSet<>();
+        for (String path : blockPaths) {
+            blockBags.addAll(bagsOnPath(path));
+        }
         // the collections that the criteria of the query join, with an association block, an alias or a property of a
         // collection: the pages of the list go through the rows of those joins
         Set<String> criteriaJoinedCollections = new HashSet<>();
@@ -343,9 +383,14 @@ public class JpaCriteriaQueryCreator<T> {
         Set<String> criteriaCollections = new HashSet<>(criteriaJoinedCollections);
         criteriaCollections.removeAll(joinedCollections);
         boolean criteriaQuery = hibernateQuery != null && hibernateQuery.isRowForEachElement();
-        long bagsOutsideBlocks = associationPaths.stream()
-                .filter(path -> !blockPaths.contains(path))
-                .flatMap(path -> bagsOnPath(path).stream()).filter(bag -> !blockBags.contains(bag)).distinct().count();
+        Set<String> bagPathsOutsideBlocks = new HashSet<>();
+        for (String path : associationPaths) {
+            if (!blockPaths.contains(path)) {
+                bagPathsOutsideBlocks.addAll(bagsOnPath(path));
+            }
+        }
+        bagPathsOutsideBlocks.removeAll(blockBags);
+        int bagsOutsideBlocks = bagPathsOutsideBlocks.size();
         // An alias joins its path with its own join type, or with the join type that the query requests for the path
         // after the alias, so when the join of the alias has the requested join type, the fetch of the path joins it
         // with a left join, which keeps the rows of the alias's join. A second right join would leave out the
@@ -375,9 +420,11 @@ public class JpaCriteriaQueryCreator<T> {
                 }
             }
         });
-        Set<String> graphBags = new HashSet<>();
-        Set<String> graphCollections = new HashSet<>();
-        if (hibernateQuery != null) {
+        // only a hint names an entity graph
+        boolean hinted = hibernateQuery != null && hibernateQuery.hasHints();
+        Set<String> graphBags = hinted ? new HashSet<>() : Collections.emptySet();
+        Set<String> graphCollections = hinted ? new HashSet<>() : Collections.emptySet();
+        if (hinted) {
             hibernateQuery.collectEntityGraphCollections(graphCollections, graphBags);
         }
         Map<String, Fetch<?, ?>> fetches = new HashMap<>();
@@ -407,8 +454,7 @@ public class JpaCriteriaQueryCreator<T> {
             }
             List<String> bagsOfPath = bagsOnPath(path);
             String bag = bagsOfPath.isEmpty() ? null : bagsOfPath.get(0);
-            boolean multiplied = bag != null &&
-                    joinedCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag));
+            boolean multiplied = bag != null && containsOtherThan(joinedCollections, bag);
             // The collection of an association block stays with the query when only a sort joins another collection,
             // as on 8.0.x: Hibernate then pages through the instances, and the total counts them
             boolean blockSortedByOther = blockPaths.contains(path) && collection >= 0 &&
@@ -422,16 +468,15 @@ public class JpaCriteriaQueryCreator<T> {
             String fetchedCollection = collection >= 0 ? String.join(".", Arrays.copyOf(tokens, collection + 1)) : null;
             // A cursor returns a row of the query as it reads it, so it fetches the collection with the query, as
             // on 8.0.x, and returns an instance once
-            boolean sortedThroughElements = !scrolled && collection >= 0 && sortedPaths.stream().anyMatch(sortedPath ->
-                    sortedPath.startsWith(fetchedCollection + '.') && !path.equals(sortedPath) && !path.startsWith(sortedPath + '.'));
+            boolean sortedThroughElements = !scrolled && collection >= 0 &&
+                    sortsThroughElements(sortedPaths, fetchedCollection, path);
             // but a cursor leaves a collection that join requests without a join type or with an inner join, also on a
             // longer path through it, to be read when the sort joins an association of its elements, as GORM for
             // Hibernate 5 does, whose sort would leave elements out of it; a left join still fetches it with the query
             JoinType topLevelJoinType = detachedCriteria.getJoinTypes().get(path);
             if (scrolled && collection >= 0 && detachedCriteria.getFetchStrategies().get(path) == FetchType.EAGER &&
                     (topLevelJoinType == null || topLevelJoinType == JoinType.INNER) &&
-                    sortedPaths.stream().anyMatch(sortedPath -> sortedPath.startsWith(fetchedCollection + '.') &&
-                            !path.equals(sortedPath) && !path.startsWith(sortedPath + '.'))) {
+                    sortsThroughElements(sortedPaths, fetchedCollection, path)) {
                 return;
             }
             boolean deferred = deferForRightJoin && collection >= 0 || bags == 1 && multiplied && !blockSortedByOther ||
@@ -449,7 +494,7 @@ public class JpaCriteriaQueryCreator<T> {
             // holds each element once for each row of the join of the criteria, as on 8.0.x
             boolean fetchedAsOn80x = joinedPaths.contains(path) && !fetchArgumentPaths.contains(path);
             boolean deferredNextToCriteria = criteriaQuery && !scrolled && !deferred && !deferredNextToAlias && bag != null &&
-                    bags == 1 && (criteriaCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(bag)) ||
+                    bags == 1 && (containsOtherThan(criteriaCollections, bag) ||
                     criteriaJoinedCollections.contains(bag) && !blockBags.contains(bag) && !fetchedAsOn80x);
             // The count of a query whose criteria join a collection counts the rows of the joins that its criteria make,
             // which the pages go through, as on 8.0.x: it leaves the collection of a block to the join of the block,
@@ -481,13 +526,13 @@ public class JpaCriteriaQueryCreator<T> {
             // a List that Hibernate maps as a bag is a bag next to a graph as well
             String mappedBag = graphCollections.isEmpty() ? null : firstMappedBag(path);
             boolean deferredNextToGraph = collection >= 0 && (
-                    mappedBag != null && graphCollections.stream().anyMatch(graphCollection -> !graphCollection.equals(mappedBag)) ||
-                    graphBags.stream().anyMatch(graphBag -> !graphBag.equals(fetchedCollection)));
+                    mappedBag != null && containsOtherThan(graphCollections, mappedBag) ||
+                    containsOtherThan(graphBags, fetchedCollection));
             // and so is such a List that the single instance of findWhere fetches next to another collection, see
             // setSingleInstance
             String singleInstanceBag = singleInstance && bag == null && collection >= 0 ? firstMappedBag(path) : null;
             boolean deferredForSingleInstance = singleInstanceBag != null &&
-                    joinedCollections.stream().anyMatch(collectionPath -> !collectionPath.equals(singleInstanceBag));
+                    containsOtherThan(joinedCollections, singleInstanceBag);
             deferredNextToBlock |= deferredNextToCriteria || deferredNextToGraph || deferredForSingleInstance;
             if (countsList && (deferredNextToBlock || deferredNextToAlias) && goesThrough(sortedPaths, path)) {
                 // the pages of a list sorted by the bag go through the rows of its join, so the total counts those
@@ -505,6 +550,9 @@ public class JpaCriteriaQueryCreator<T> {
             }
             if (entitySelect) {
                 if (deferred || deferredNextToAlias || deferredNextToBlock) {
+                    if (deferredCollectionFetches.isEmpty()) {
+                        deferredCollectionFetches = new HashSet<>();
+                    }
                     deferredCollectionFetches.add(path);
                     return;
                 }
@@ -519,18 +567,84 @@ public class JpaCriteriaQueryCreator<T> {
                 listsInstancesOnce |= countsList && collection >= 0;
             }
         });
-        // an inner join that join requests for a to-one association inside and, or and not fetches nothing, and
-        // still decides which instances the query has, as on 8.0.x, unless a later fetch mode or join type of the
-        // association took its place
-        if (hibernateQuery != null) {
-            Map<String, JoinType> superseded = detachedCriteria.getSupersededJoinTypes();
-            for (String path : hibernateQuery.getJunctionInnerJoins()) {
-                if (superseded.get(path) == JoinType.INNER && !requested.containsKey(path) && path.indexOf('.') < 0 &&
-                        entity.getPropertyByName(path) instanceof ToOne<?> toOne && !(toOne instanceof Embedded)) {
-                    context.resolveAssociation(path);
-                }
+    }
+
+    /**
+     * An inner join that join requests for a to-one association inside and, or and not fetches nothing, and still
+     * decides which instances the query has, as on 8.0.x, unless a later fetch mode or join type of the association
+     * took its place.
+     */
+    private void applyJunctionInnerJoins(Map<String, JoinType> requested) {
+        if (hibernateQuery == null) {
+            return;
+        }
+        Set<String> junctionInnerJoins = hibernateQuery.getJunctionInnerJoins();
+        if (junctionInnerJoins.isEmpty()) {
+            return;
+        }
+        Map<String, JoinType> superseded = detachedCriteria.getSupersededJoinTypes();
+        for (String path : junctionInnerJoins) {
+            if (superseded.get(path) == JoinType.INNER && !requested.containsKey(path) && path.indexOf('.') < 0 &&
+                    entity.getPropertyByName(path) instanceof ToOne<?> toOne && !(toOne instanceof Embedded)) {
+                context.resolveAssociation(path);
             }
         }
+    }
+
+    /**
+     * Whether a path of associations to a single instance is requested with a right join.
+     */
+    private boolean rightJoinsToOne(Map<String, JoinType> joinTypes) {
+        for (Map.Entry<String, JoinType> entry : joinTypes.entrySet()) {
+            if (entry.getValue() == JoinType.RIGHT && isToOnePath(entry.getKey())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean plansRightJoinToOne(Set<String> paths) {
+        for (String path : paths) {
+            if (isToOnePath(path) && context.getJoinTracker().plannedType(path) == JoinType.RIGHT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean anyToOne(Set<String> paths) {
+        for (String path : paths) {
+            if (isToOnePath(path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isToOnePath(String path) {
+        return firstCollection(path.split("\\.", -1)) == -1;
+    }
+
+    private static boolean containsOtherThan(Set<String> paths, String path) {
+        for (String other : paths) {
+            if (!other.equals(path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a sort joins an association of the elements of a collection that the fetch of the path does not join.
+     */
+    private static boolean sortsThroughElements(Set<String> sortedPaths, String fetchedCollection, String path) {
+        for (String sortedPath : sortedPaths) {
+            if (sortedPath.startsWith(fetchedCollection + '.') && !path.equals(sortedPath) &&
+                    !path.startsWith(sortedPath + '.')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final int NOT_AN_ASSOCIATION_PATH = -2;
@@ -539,10 +653,11 @@ public class JpaCriteriaQueryCreator<T> {
      * The orders of the query. A count also has the orders that it cleared, which still join what they sort by.
      */
     private List<Query.Order> sortOrders(boolean counting) {
-        List<Query.Order> orders = new ArrayList<>(detachedCriteria.getOrders());
-        if (counting && hibernateQuery != null) {
-            orders.addAll(hibernateQuery.getClearedOrders());
+        if (!counting || hibernateQuery == null || hibernateQuery.getClearedOrders().isEmpty()) {
+            return detachedCriteria.getOrders();
         }
+        List<Query.Order> orders = new ArrayList<>(detachedCriteria.getOrders());
+        orders.addAll(hibernateQuery.getClearedOrders());
         return orders;
     }
 
@@ -998,7 +1113,7 @@ public class JpaCriteriaQueryCreator<T> {
         // that counts a list of distinct entities joins what that list fetches, so that it counts what the list returns
         applyRequestedJoins(subquery, root, false, counted && isDistinctEntities());
 
-        new JpaProjectionAdapter(criteriaBuilder, context, entity).adapt(projections, (AbstractQuery<?>) subquery);
+        selectProjections((AbstractQuery<?>) subquery, projectionList);
 
         assignGroupBy(subquery, context);
 
@@ -1012,17 +1127,28 @@ public class JpaCriteriaQueryCreator<T> {
         return projections.getProjectionList();
     }
 
-    private JpaCriteriaQuery<?> createCriteriaQuery(List<Query.Projection> projections) {
-        List<Query.Projection> expressionProjections = projections.stream()
-                .filter(p -> !(p instanceof Query.DistinctProjection) && !(p instanceof SqlGroupProjection))
-                .toList();
+    private void selectProjections(AbstractQuery<?> query, List<Query.Projection> projectionList) {
+        if (projectionList.isEmpty()) {
+            JpaProjectionAdapter.selectRoot(context, query);
+        } else {
+            new JpaProjectionAdapter(criteriaBuilder, context, entity).adapt(projections, query);
+        }
+    }
 
-        if (expressionProjections.size() > 1) {
-            return (JpaCriteriaQuery<?>) criteriaBuilder.createTupleQuery();
-        } else if (expressionProjections.isEmpty()) {
+    private JpaCriteriaQuery<?> createCriteriaQuery(List<Query.Projection> projections) {
+        Query.Projection first = null;
+        for (Query.Projection projection : projections) {
+            if (!(projection instanceof Query.DistinctProjection) && !(projection instanceof SqlGroupProjection)) {
+                if (first != null) {
+                    return (JpaCriteriaQuery<?>) criteriaBuilder.createTupleQuery();
+                }
+                first = projection;
+            }
+        }
+
+        if (first == null) {
             return (JpaCriteriaQuery<?>) criteriaBuilder.createQuery(entity.getJavaClass());
         } else {
-            var first = expressionProjections.get(0);
             if (first instanceof Query.CountProjection || first instanceof Query.CountDistinctProjection) {
                 return (JpaCriteriaQuery<?>) criteriaBuilder.createQuery(Long.class);
             } else if (first instanceof Query.AvgProjection) {
@@ -1041,6 +1167,9 @@ public class JpaCriteriaQueryCreator<T> {
     }
 
     private void assignGroupBy(AbstractQuery<?> query, JpaQueryContext context) {
+        if (!hasGroupProjection()) {
+            return;
+        }
         var translator = new JpaProjectionTranslator(criteriaBuilder, context, entity);
         var groupByExpressions = projections.getProjectionList().stream()
                 .map(projection -> {
@@ -1064,6 +1193,15 @@ public class JpaCriteriaQueryCreator<T> {
         if (groupByExpressions.length > 0) {
             query.groupBy(groupByExpressions);
         }
+    }
+
+    private boolean hasGroupProjection() {
+        for (Query.Projection projection : projections.getProjectionList()) {
+            if (projection instanceof Query.GroupPropertyProjection || projection instanceof SqlGroupProjection) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1095,7 +1233,12 @@ public class JpaCriteriaQueryCreator<T> {
 
     @SuppressWarnings("unchecked")
     private void assignOrderBy(CriteriaQuery<?> cq, JpaQueryContext context, boolean countOnly) {
-        List<Query.Order> orders = sortOrders(countOnly);
+        // a handler can change the orders of the criteria, so the query is ordered by those it had before the handlers
+        // ran; a count runs no handler, and the copy of an empty list allocates nothing
+        List<Query.Order> orders = countOnly ? sortOrders(true) : List.copyOf(sortOrders(false));
+        if (orders.isEmpty() && !countOnly) {
+            return;
+        }
         boolean distinctEntities = isDistinctEntities();
         List<jakarta.persistence.criteria.Order> jpaOrders = new ArrayList<>();
         for (Query.Order order : orders) {
@@ -1205,7 +1348,16 @@ public class JpaCriteriaQueryCreator<T> {
      */
     private boolean isDistinctEntities() {
         List<Query.Projection> projectionList = projections.getProjectionList();
-        return !projectionList.isEmpty() && projectionList.stream().allMatch(Query.DistinctProjection.class::isInstance);
+        return !projectionList.isEmpty() && allDistinct(projectionList);
+    }
+
+    private static boolean allDistinct(List<Query.Projection> projectionList) {
+        for (Query.Projection projection : projectionList) {
+            if (!(projection instanceof Query.DistinctProjection)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1271,9 +1423,12 @@ public class JpaCriteriaQueryCreator<T> {
      */
     private boolean isCountOnly() {
         List<Query.Projection> projectionList = projections.getProjectionList();
-        return !projectionList.isEmpty() && projectionList.stream()
-                .allMatch(projection -> projection instanceof Query.CountProjection ||
-                        projection instanceof Query.CountDistinctProjection);
+        for (Query.Projection projection : projectionList) {
+            if (!(projection instanceof Query.CountProjection || projection instanceof Query.CountDistinctProjection)) {
+                return false;
+            }
+        }
+        return !projectionList.isEmpty();
     }
 
     /**
