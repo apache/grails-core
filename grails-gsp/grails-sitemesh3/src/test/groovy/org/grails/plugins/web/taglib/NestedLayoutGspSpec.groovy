@@ -73,8 +73,8 @@ class NestedLayoutGspSpec extends Specification implements TagLibUnitTest<Render
     void 'a tag that changes what it wraps changes #property for the outer layout'() {
         expect:
         read(property, layout) == expected
-        read(property, layout, true) == expected
         !reused
+        read(property, layout, true) == expected
 
         where:
         property     | expected        | layout
@@ -102,20 +102,46 @@ class NestedLayoutGspSpec extends Specification implements TagLibUnitTest<Render
         reused
 
         where:
-        property                       | expected  | metas
-        'meta.author'                  | 'First'   | '<meta name="author" content="First"><meta name="Author" content="Second">'
-        'meta.author'                  | 'First'   | '<meta name="Author" content="Second"><meta name="author" content="First">'
-        'meta.Author'                  | 'Second'  | '<meta name="author" content="First"><meta name="Author" content="Second">'
-        'meta.author'                  | 'missing' | '<meta name="Author" content="Second">'
-        'meta.author'                  | 'Second'  | '<meta name="author" content="First"><meta name="author" content="Second">'
-        'meta.author'                  | 'missing' | '<meta name="author" content="First"><meta name="author">'
-        'meta.a&amp;b'                 | 'Book'    | '<meta name="a&b" content="Book">'
-        'meta.a&b'                     | 'missing' | '<meta name="a&b" content="Book">'
-        'meta.DC.title'                | 'missing' | '<meta name="DC.title" content="Book">'
-        'meta.twitter:card'            | 'Book'    | '<meta name="twitter:card" content="Book"/>'
-        'meta.http-equiv.Content-Type' | 'Book'    | '<meta http-equiv="Content-Type" content="Book">'
-        'meta.http-equiv.content-type' | 'missing' | '<meta http-equiv="Content-Type" content="Book">'
-        'meta.http-equiv.Content-Type' | 'missing' | '<meta http-equiv="content-type" content="Book">'
+        property                       | expected    | metas
+        'meta.author'                  | 'First'     | '<meta name="author" content="First"><meta name="Author" content="Second">'
+        'meta.author'                  | 'First'     | '<meta name="Author" content="Second"><meta name="author" content="First">'
+        'meta.Author'                  | 'Second'    | '<meta name="author" content="First"><meta name="Author" content="Second">'
+        'meta.author'                  | 'missing'   | '<meta name="Author" content="Second">'
+        'meta.Author'                  | 'A &amp; B' | '<meta name="Author" content="A & B">'
+        'meta.author'                  | 'missing'   | '<meta name="Author" content="A & B">'
+        'meta.author'                  | 'Second'    | '<meta name="author" content="First"><meta name="author" content="Second">'
+        'meta.author'                  | 'missing'   | '<meta name="author" content="First"><meta name="author">'
+        'meta.a&amp;b'                 | 'Book'      | '<meta name="a&b" content="Book">'
+        'meta.a&b'                     | 'missing'   | '<meta name="a&b" content="Book">'
+        'meta.DC.title'                | 'missing'   | '<meta name="DC.title" content="Book">'
+        'meta.twitter:card'            | 'Book'      | '<meta name="twitter:card" content="Book"/>'
+        'meta.http-equiv.Content-Type' | 'Book'      | '<meta http-equiv="Content-Type" content="Book">'
+        'meta.http-equiv.content-type' | 'missing'   | '<meta http-equiv="Content-Type" content="Book">'
+        'meta.http-equiv.Content-Type' | 'missing'   | '<meta http-equiv="content-type" content="Book">'
+    }
+
+    void 'forwarding the head of a reused layout keeps the meta names and values from its markup'() {
+        given:
+        layouts.inner = '<head><meta name="Author" content="A & B"></head><body>inner</body>'
+        layouts.middle = "<g:applyLayout name=\"outer\" parse=\"${parse}\">" +
+                '<head><g:layoutHead/></head><body><g:layoutBody/></body></g:applyLayout>'
+        layouts.outer = "<body>[<g:pageProperty name=\"${property}\" default=\"missing\"/>]</body>"
+
+        when:
+        String output = applyTemplate(CAPTURE +
+                '<g:applyLayout name="middle"><g:applyLayout name="inner"><body>page</body></g:applyLayout></g:applyLayout>')
+
+        then:
+        output == "<body>[${expected}]</body>"
+        decorated.middle instanceof Sitemesh3CapturedPage
+        (decorated.outer instanceof Sitemesh3CapturedPage) == !parse
+
+        where:
+        property      | parse || expected
+        'meta.Author' | false || 'A &amp; B'
+        'meta.Author' | true  || 'A &amp; B'
+        'meta.author' | false || 'missing'
+        'meta.author' | true  || 'missing'
     }
 
     void 'a tag that SiteMesh skips supplies no #property: #layout'() {

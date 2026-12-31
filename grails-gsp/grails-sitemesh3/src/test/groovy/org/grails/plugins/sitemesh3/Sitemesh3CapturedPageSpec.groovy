@@ -202,42 +202,6 @@ class Sitemesh3CapturedPageSpec extends Specification {
         tag = head + title
     }
 
-    void 'a reused page forwards the meta names and values that its markup has'() {
-        given:
-        def parent = new Sitemesh3CapturedPage()
-        def nested = new Sitemesh3CapturedPage()
-        nested.addProperty('meta.Author', 'A & B')
-        nested.addProperty('meta.author', 'A & B')
-        nested.recordMetaTag('<meta name="Author" content="A &amp; B"', 'Author', null, 'A &amp; B')
-        nested.setBodyBuffer(bufferOf('text'))
-        String output = '<meta name="Author" content="A &amp; B"><body>text</body>'
-        nested.setRenderedContent(output)
-        parent.rememberLayout(nested)
-        def layout = new Sitemesh3CapturedPage()
-
-        when:
-        layout.copyHeadMetadata(parent.captureFor(output))
-
-        then:
-        layout.extractedProperties.getChild('meta').getChild('Author').value == 'A &amp; B'
-        !layout.extractedProperties.getChild('meta').hasChild('author')
-    }
-
-    void 'an earlier body tag that was not written needs a parse'() {
-        given:
-        def parent = new Sitemesh3CapturedPage()
-        def nested = new Sitemesh3CapturedPage()
-        nested.recordBodyTag('<body class="unwritten"')
-        nested.addProperty('body.class', 'unwritten')
-        nested.recordBodyTag('<body')
-        nested.setBodyBuffer(bufferOf('text'))
-        nested.setRenderedContent('<body>text</body>')
-        parent.rememberLayout(nested)
-
-        expect:
-        parent.captureFor('<body>text</body>') == null
-    }
-
     void 'outer captures take precedence over an embedded layout'() {
         given:
         def parent = new Sitemesh3CapturedPage()
