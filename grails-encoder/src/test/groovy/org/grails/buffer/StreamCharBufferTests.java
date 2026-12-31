@@ -728,6 +728,51 @@ public class StreamCharBufferTests {
     }
 
     @Test
+    public void appendableOverflowingConnectedDestinationDoesNotFlush() throws IOException {
+        for (int growPercent : new int[] {100, 0}) {
+            for (boolean encodedDestination : new boolean[] {false, true}) {
+                // Case 1: 1-char prefix + 4096-char char[] source overflowing 4096-char destination
+                StringWriter target1 = new StringWriter();
+                BufferedWriter buffered1 = new BufferedWriter(target1);
+                Writer encodingWriter1 = new EncodedAppenderWriter(new WriterEncodedAppender(buffered1), new HTMLEncoder(), null);
+                StreamCharBuffer destination1 = new StreamCharBuffer(4096, growPercent, 4096);
+                destination1.connectTo(encodingWriter1);
+                GrailsPrintWriter writer1 = new GrailsPrintWriter(
+                        encodedDestination ? destination1.getWriterForEncoder(null, null) : destination1.getWriter());
+                writer1.write("P");
+
+                StreamCharBuffer part1 = new StreamCharBuffer();
+                part1.setPreferSubChunkWhenWritingToOtherBuffer(true);
+                part1.getWriter().write(("A".repeat(4095) + "&").toCharArray());
+                ((Appendable) writer1).append(part1);
+                assertEquals("", target1.toString());
+                writer1.flush();
+                assertEquals("P" + "A".repeat(4095) + "&amp;", target1.toString());
+
+                // Case 2: 3500-char prefix + 600-char char[] source overflowing 4096-char destination
+                StringWriter target2 = new StringWriter();
+                BufferedWriter buffered2 = new BufferedWriter(target2);
+                Writer encodingWriter2 = new EncodedAppenderWriter(new WriterEncodedAppender(buffered2), new HTMLEncoder(), null);
+                StreamCharBuffer destination2 = new StreamCharBuffer(4096, growPercent, 4096);
+                destination2.connectTo(encodingWriter2);
+                GrailsPrintWriter writer2 = new GrailsPrintWriter(
+                        encodedDestination ? destination2.getWriterForEncoder(null, null) : destination2.getWriter());
+                for (int i = 0; i < 7; i++) {
+                    writer2.write("P".repeat(500));
+                }
+
+                StreamCharBuffer part2 = new StreamCharBuffer();
+                part2.setPreferSubChunkWhenWritingToOtherBuffer(true);
+                part2.getWriter().write(("A".repeat(599) + "&").toCharArray());
+                ((Appendable) writer2).append(part2);
+                assertEquals("", target2.toString());
+                writer2.flush();
+                assertEquals("P".repeat(3500) + "A".repeat(599) + "&amp;", target2.toString());
+            }
+        }
+    }
+
+    @Test
     public void appendableEncodesAgainWhenTheDestinationIgnoresEncodingStates() throws IOException {
         HTMLEncoder html = new HTMLEncoder();
         for (boolean allowSubBuffers : new boolean[] {true, false}) {

@@ -93,6 +93,84 @@ class CapturedBufferResponseSpec extends Specification {
         response.contentAsString == 'P' + ('A' * 1024) + '&amp;'
     }
 
+    void 'appending a 4096-char captured buffer after a 1-char prefix does not commit the response'() {
+        given:
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        response.bufferSize = 65536
+        StreamCharBuffer destination = new StreamCharBuffer(4096)
+        destination.connectTo(
+                new EncodedAppenderWriter(new WriterEncodedAppender(response.writer), new HTMLEncoder(), null))
+        GrailsPrintWriter writer = new GrailsPrintWriter(
+                encodedDestination ? destination.getWriterForEncoder(null, null) : destination.writer)
+        writer.write('P')
+
+        StreamCharBuffer part = new StreamCharBuffer()
+        part.writer.write((('A' * 4095) + '&').toCharArray())
+        part.preferSubChunkWhenWritingToOtherBuffer = true
+
+        when:
+        appendTo(writer, part)
+
+        then:
+        !response.committed
+
+        when: 'the response buffer can still be reset before flushing'
+        response.resetBuffer()
+
+        then:
+        !response.committed
+
+        when:
+        writer.flush()
+
+        then:
+        response.committed
+        response.contentAsString == 'P' + ('A' * 4095) + '&amp;'
+
+        where:
+        encodedDestination << [false, true]
+    }
+
+    void 'appending a 600-char captured buffer after a 3500-char prefix does not commit the response'() {
+        given:
+        MockHttpServletResponse response = new MockHttpServletResponse()
+        response.bufferSize = 65536
+        StreamCharBuffer destination = new StreamCharBuffer(4096)
+        destination.connectTo(
+                new EncodedAppenderWriter(new WriterEncodedAppender(response.writer), new HTMLEncoder(), null))
+        GrailsPrintWriter writer = new GrailsPrintWriter(
+                encodedDestination ? destination.getWriterForEncoder(null, null) : destination.writer)
+        7.times {
+            writer.write('P' * 500)
+        }
+
+        StreamCharBuffer part = new StreamCharBuffer()
+        part.writer.write((('A' * 599) + '&').toCharArray())
+        part.preferSubChunkWhenWritingToOtherBuffer = true
+
+        when:
+        appendTo(writer, part)
+
+        then:
+        !response.committed
+
+        when: 'the response buffer can still be reset before flushing'
+        response.resetBuffer()
+
+        then:
+        !response.committed
+
+        when:
+        writer.flush()
+
+        then:
+        response.committed
+        response.contentAsString == ('P' * 3500) + ('A' * 599) + '&amp;'
+
+        where:
+        encodedDestination << [false, true]
+    }
+
     /** Uses the Appendable contract like a layout engine, instead of the overload for buffers. */
     @CompileStatic
     private static void appendTo(Appendable target, CharSequence content) {

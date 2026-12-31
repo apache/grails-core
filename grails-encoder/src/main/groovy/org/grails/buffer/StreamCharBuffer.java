@@ -1087,7 +1087,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     private int appendCharBufferChunk(EncodingState encodingState, boolean flushInConnected, boolean allocate) throws IOException {
         int spaceLeft = 0;
-        if (flushInConnected && isConnectedMode()) {
+        if (flushInConnected && isConnectedMode() && !deferConnectedWrite) {
             flushToConnected(false);
             if (!isChunkSizeResizeable()) {
                 allocBuffer.reuseBuffer(encodingState);
@@ -1250,7 +1250,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
 
         private final int getDirectChunkMinSize() {
-            if (!isConnectedMode()) {
+            if (!isConnectedMode() || deferConnectedWrite) {
                 return -1;
             }
             if (writeDirectlyToConnectedMinSize >= 0) {
