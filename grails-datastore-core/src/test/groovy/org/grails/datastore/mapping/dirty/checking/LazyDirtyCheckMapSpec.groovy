@@ -20,76 +20,100 @@ package org.grails.datastore.mapping.dirty.checking
 
 import spock.lang.Specification
 
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
+import org.grails.datastore.mapping.reflect.EntityReflector
+
+/**
+ * The map that holds the changes of a tracked instance is created when it is first needed, which the state of the
+ * instance does not show.
+ */
 class LazyDirtyCheckMapSpec extends Specification {
 
-    def 'a map without changes behaves as an empty map'() {
-        given:
-        def map = new LazyDirtyCheckMap()
+    EntityReflector reflector = new KeyValueMappingContext('test').addPersistentEntity(LazilyTrackedItem).reflector
+    LazilyTrackedItem item = new LazilyTrackedItem(name: 'foo')
 
-        expect:
-        map.isEmpty()
-        map.size() == 0
-        !map.containsKey('name')
-        !map.containsValue('foo')
-        map.get('name') == null
-        map.remove('name') == null
-        map.equals([:])
-        [:].equals(map)
-        map.hashCode() == [:].hashCode()
-        map.toString() == '{}'
-
-        when:
-        map.clear()
-
-        then:
-        map.isEmpty()
+    def setup() {
+        item.trackChanges()
     }
 
-    def 'a map with changes behaves as the map of them, in the order they were made'() {
+    def 'the state of an instance without changes behaves as an empty map'() {
         given:
-        def map = new LazyDirtyCheckMap()
+        def state = reflector.getDirtyCheckingState(item)
+
+        expect:
+        state.isEmpty()
+        state.size() == 0
+        !state.containsKey('name')
+        !state.containsValue('foo')
+        state.get('name') == null
+        state.remove('name') == null
+        state.equals([:])
+        [:].equals(state)
+        state.hashCode() == [:].hashCode()
+        state.toString() == '{}'
 
         when:
-        map.put('name', 'foo')
-        map.putAll([age: null])
+        state.clear()
+
+        then:
+        state.isEmpty()
+        !item.hasChanged()
+    }
+
+    def 'the state of an instance with changes behaves as the map of them, in the order they were made'() {
+        given:
+        def state = reflector.getDirtyCheckingState(item)
+
+        when:
+        item.markDirty('name', 'bar')
+        item.markDirty('age', 5)
         def expected = [name: 'foo', age: null]
 
         then:
-        map.size() == 2
-        !map.isEmpty()
-        map.containsKey('age')
-        map.containsValue('foo')
-        map.get('name') == 'foo'
-        map.keySet() as List == ['name', 'age']
-        map.values() as List == ['foo', null]
-        map.equals(expected)
-        expected.equals(map)
-        map.hashCode() == expected.hashCode()
-        map.toString() == '{name=foo, age=null}'
+        state.size() == 2
+        !state.isEmpty()
+        state.containsKey('age')
+        state.containsValue('foo')
+        state.get('name') == 'foo'
+        state.keySet() as List == ['name', 'age']
+        state.values() as List == ['foo', null]
+        state.equals(expected)
+        expected.equals(state)
+        state.hashCode() == expected.hashCode()
+        state.toString() == '{name=foo, age=null}'
 
         when:
-        def removed = map.remove('name')
+        def removed = state.remove('name')
 
         then:
         removed == 'foo'
-        map.keySet() as List == ['age']
+        item.listDirtyPropertyNames() == ['age']
 
         when:
-        map.clear()
+        state.clear()
 
         then:
-        map.isEmpty()
+        !item.hasChanged()
+    }
+
+    def 'changes added to the state are changes of the instance'() {
+        when:
+        reflector.getDirtyCheckingState(item).putAll([name: 'original', age: null])
+
+        then:
+        item.listDirtyPropertyNames() == ['name', 'age']
+        item.getOriginalValue('name') == 'original'
     }
 
     def 'views taken before the first change show it'() {
         given:
-        def map = new LazyDirtyCheckMap()
-        def keys = map.keySet()
-        def values = map.values()
-        def entries = map.entrySet()
+        def state = reflector.getDirtyCheckingState(item)
+        def keys = state.keySet()
+        def values = state.values()
+        def entries = state.entrySet()
 
         when:
-        map.put('name', 'foo')
+        item.markDirty('name')
 
         then:
         keys == ['name'] as Set
@@ -97,18 +121,28 @@ class LazyDirtyCheckMapSpec extends Specification {
         entries*.key == ['name']
     }
 
-    def 'a map can be serialized'() {
+    def 'the state can be serialized, with changes of #changes'() {
         given:
-        def map = new LazyDirtyCheckMap()
-        map.put('name', 'foo')
+        changes.each { item.markDirty(it) }
+        def state = reflector.getDirtyCheckingState(item)
         def bytes = new ByteArrayOutputStream()
 
         when:
-        new ObjectOutputStream(bytes).writeObject(map)
-        def copy = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject()
+        new ObjectOutputStream(bytes).withCloseable { it.writeObject(state) }
+        def copy = new ByteArrayInputStream(bytes.toByteArray())
+                .withObjectInputStream(LazyDirtyCheckMapSpec.classLoader) { it.readObject() as Map }
 
         then:
-        copy instanceof LazyDirtyCheckMap
-        copy.equals(map)
+        copy.equals(state)
+        copy.keySet() as List == changes
+
+        where:
+        changes << [[], ['name']]
     }
+}
+
+class LazilyTrackedItem implements DirtyCheckable {
+    Long id
+    String name
+    Integer age
 }

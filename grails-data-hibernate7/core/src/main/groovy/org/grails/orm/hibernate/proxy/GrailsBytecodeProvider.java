@@ -18,6 +18,10 @@
  */
 package org.grails.orm.hibernate.proxy;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Member;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Collection;
 import java.util.Map;
 
@@ -45,7 +49,8 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Entities are instantiated, and their properties read and written, through the classes Hibernate's own ByteBuddy
  * provider generates, and failures are reported as Hibernate reports them with reflection. Where no such class can be
- * generated, or a property has an accessor that is not one of Hibernate's own, Hibernate uses reflection.
+ * generated, or it could not access a property, or a property has an accessor that is not one of Hibernate's own,
+ * Hibernate uses reflection.
  *
  * @since 8.0
  */
@@ -100,7 +105,7 @@ public class GrailsBytecodeProvider implements BytecodeProvider, java.io.Seriali
     public ReflectionOptimizer getReflectionOptimizer(Class<?> clazz, Map<String, PropertyAccess> propertyAccessMap) {
         try {
             Collection<PropertyAccess> accesses = propertyAccessMap.values();
-            if (!accesses.stream().allMatch(GrailsBytecodeProvider::hasStandardAccessors)) {
+            if (!accesses.stream().allMatch(access -> hasStandardAccessors(access) && isAccessibleTo(clazz, access))) {
                 return null;
             }
             ReflectionOptimizer optimizer = optimizerProvider().getReflectionOptimizer(clazz, propertyAccessMap);
@@ -126,6 +131,44 @@ public class GrailsBytecodeProvider implements BytecodeProvider, java.io.Seriali
         return getter != null && setter != null &&
                 (getter.getClass() == GetterMethodImpl.class || getter.getClass() == GetterFieldImpl.class) &&
                 (setter.getClass() == SetterMethodImpl.class || setter.getClass() == SetterFieldImpl.class);
+    }
+
+    /**
+     * The generated class is a class of its own in the package of the entity. It converts each value to the type of
+     * the property and calls a public accessor on the class that declares it, so both have to be accessible in that
+     * package, or it fails with an {@link IllegalAccessError} once it is used. Accessors that are not public need no
+     * check, as Hibernate calls those of a superclass through a class it generates in the package of the superclass.
+     */
+    private static boolean isAccessibleTo(Class<?> entityType, PropertyAccess access) {
+        if (access.getClass() == PropertyAccessEmbeddedImpl.class) {
+            return true;
+        }
+        Getter getter = access.getGetter();
+        Setter setter = access.getSetter();
+        Member writer = setter instanceof SetterFieldImpl fieldSetter ? fieldSetter.getField() : setter.getMethod();
+        Class<?> writtenType = writer instanceof Method method ?
+                method.getParameterTypes()[0] : ((Field) writer).getType();
+        return isAccessibleTo(entityType, getter.getReturnTypeClass()) && isAccessibleTo(entityType, writtenType) &&
+                isOwnerAccessibleTo(entityType, getter.getMember()) && isOwnerAccessibleTo(entityType, writer);
+    }
+
+    private static boolean isOwnerAccessibleTo(Class<?> entityType, Member member) {
+        return !Modifier.isPublic(member.getModifiers()) || isAccessibleTo(entityType, member.getDeclaringClass());
+    }
+
+    /**
+     * Whether the JVM lets a class in the package of the entity use the type. Unlike the compiler, it does not look at
+     * the classes a nested type is declared in.
+     */
+    private static boolean isAccessibleTo(Class<?> entityType, Class<?> type) {
+        Class<?> elementType = type;
+        while (elementType.isArray()) {
+            elementType = elementType.getComponentType();
+        }
+        // Packages of the same name are different ones for the JVM if their classes have different class loaders
+        return Modifier.isPublic(elementType.getModifiers()) ||
+                elementType.getClassLoader() == entityType.getClassLoader() &&
+                elementType.getPackageName().equals(entityType.getPackageName());
     }
 
     @Override

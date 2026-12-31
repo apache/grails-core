@@ -35,6 +35,8 @@ import spock.lang.Specification
 
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.engine.EntityAccess
+import org.grails.datastore.mapping.engine.event.earlier.AbstractPersistenceEvent as EarlierPersistenceEvent
+import org.grails.datastore.mapping.engine.event.earlier.PostLoadEvent as EarlierPostLoadEvent
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -200,18 +202,38 @@ class PersistenceLoadEventSpec extends Specification {
         ObjectStreamClass.lookup(AbstractPersistenceEvent).serialVersionUID == 299172175376368427L
     }
 
-    def 'an event without excluded listeners is written with an empty list, as earlier releases read it unchecked'() {
+    def 'an earlier release reads an event #description'() {
         given:
         def keyValueContext = new KeyValueMappingContext('test')
         def event = new PostLoadEvent(Stub(Datastore) { getMappingContext() >> keyValueContext }, 'loaded')
-        def field = AbstractPersistenceEvent.getDeclaredField('excludedListenerNames')
-        field.accessible = true
+        excluded.each { event.addExcludedListenerName(it) }
 
         when:
-        def restored = roundTrip(event)
+        def restored = new EarlierReleaseInputStream(serialize(event)).withCloseable { it.readObject() }
 
-        then: 'the field, which is read back as it was written, is not null'
-        field.get(restored) == []
+        then:
+        restored instanceof EarlierPostLoadEvent
+        ['first', 'second'].findAll { restored.isListenerExcluded(it) } == excluded
+
+        when:
+        restored.addExcludedListenerName('added')
+
+        then:
+        restored.isListenerExcluded('added')
+
+        where:
+        excluded  | description
+        []        | 'without excluded listeners'
+        ['first'] | 'with an excluded listener'
+    }
+
+    def 'a listener can be excluded from an event read back without any'() {
+        given:
+        def keyValueContext = new KeyValueMappingContext('test')
+        def restored = roundTrip(
+                new PostLoadEvent(Stub(Datastore) { getMappingContext() >> keyValueContext }, 'loaded'))
+
+        expect:
         !restored.isListenerExcluded('excluded')
 
         when:
@@ -270,11 +292,33 @@ class PersistenceLoadEventSpec extends Specification {
     }
 
     private static AbstractPersistenceEvent roundTrip(AbstractPersistenceEvent event) {
-        def bytes = new ByteArrayOutputStream()
-        new ObjectOutputStream(bytes).withCloseable { it.writeObject(event) }
-        new ByteArrayInputStream(bytes.toByteArray()).withObjectInputStream(PersistenceLoadEventSpec.classLoader) {
+        serialize(event).withObjectInputStream(PersistenceLoadEventSpec.classLoader) {
             it.readObject() as AbstractPersistenceEvent
         }
+    }
+
+    private static InputStream serialize(AbstractPersistenceEvent event) {
+        def bytes = new ByteArrayOutputStream()
+        new ObjectOutputStream(bytes).withCloseable { it.writeObject(event) }
+        new ByteArrayInputStream(bytes.toByteArray())
+    }
+}
+
+/** Reads events into the classes an earlier release has for them. */
+class EarlierReleaseInputStream extends ObjectInputStream {
+
+    private static final Map<String, Class<?>> EARLIER = [
+            (AbstractPersistenceEvent.name): EarlierPersistenceEvent,
+            (PostLoadEvent.name)           : EarlierPostLoadEvent
+    ]
+
+    EarlierReleaseInputStream(InputStream input) {
+        super(input)
+    }
+
+    @Override
+    protected Class<?> resolveClass(ObjectStreamClass description) {
+        EARLIER[description.name] ?: Class.forName(description.name, false, EarlierReleaseInputStream.classLoader)
     }
 }
 
