@@ -18,17 +18,29 @@
  */
 package org.grails.plugins.web.mime
 
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.function.Supplier
 
+import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.beans.factory.support.AutowireCandidateQualifier
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.http.MediaType
+import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import org.springframework.web.accept.ContentNegotiationManager
+import org.springframework.web.accept.FixedContentNegotiationStrategy
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext
 import org.springframework.web.context.support.GenericWebApplicationContext
 import org.springframework.web.servlet.LocaleResolver
@@ -125,8 +137,291 @@ class MimeTypesConfigurationSpec extends Specification {
         def mimeUtility = Stub(ObjectProvider) { getObject() >> new DefaultMimeUtility(custom) }
 
         expect:
-        MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(mimeUtility, new DefaultGrailsApplication(), Stub(ObjectProvider))
+        MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(mimeUtility, new DefaultGrailsApplication(), Stub(ObjectProvider),
+                new DefaultListableBeanFactory())
                 .contentNegotiationStrategy.configuredMimeTypes as List == custom as List
+    }
+
+    void 'a configurer created without a bean factory asks the provider for the MVC manager for each request'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def utility = Stub(ObjectProvider) { getObject() >> new DefaultMimeUtility(MimeType.createDefaults()) }
+        def managers = Mock(ObjectProvider)
+
+        when:
+        GrailsMimeTypesWebMvcConfigurer configurer =
+                MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, managers)
+        def strategy = configurer.contentNegotiationStrategy
+
+        then:
+        0 * managers._
+
+        when:
+        def results = (1..2).collect { strategy.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension }
+
+        then:
+        2 * managers.getIfAvailable() >>> [
+                new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON)),
+                new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        ]
+        results == [['json'], ['xml']]
+    }
+
+    void 'each configurer looks up its own MVC manager lazily and observes manager updates'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def utility = Stub(ObjectProvider) { getObject() >> new DefaultMimeUtility(MimeType.createDefaults()) }
+        def json = Mock(ObjectProvider)
+        def xml = Mock(ObjectProvider)
+
+        when:
+        def first = MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, json, new DefaultListableBeanFactory()).contentNegotiationStrategy
+        def second = MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, xml, new DefaultListableBeanFactory()).contentNegotiationStrategy
+
+        then:
+        0 * json._
+        0 * xml._
+
+        when:
+        def results = [first, second, first, second].collect {
+            it.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension
+        }
+
+        then:
+        2 * json.getIfAvailable() >>> [
+                new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON)),
+                new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.TEXT_HTML))
+        ]
+        2 * xml.getIfAvailable() >> new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        results == [['json'], ['xml'], ['html'], ['xml']]
+    }
+
+    void 'replacing the mvcContentNegotiationManager bean takes effect on the next request without querying ObjectProvider'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def context = new GenericWebApplicationContext(new MockServletContext())
+        application.setApplicationContext(context)
+        context.registerBean('grailsApplication', GrailsApplication, { application } as Supplier<GrailsApplication>)
+        context.registerBean(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER,
+                ContentNegotiationManager, {
+                    new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON))
+                } as Supplier<ContentNegotiationManager>)
+        new AnnotatedBeanDefinitionReader(context).register(MimeTypesConfiguration)
+        context.refresh()
+
+        and:
+        def strategy = context.getBean(GrailsMimeTypesWebMvcConfigurer).contentNegotiationStrategy
+        def utility = Stub(ObjectProvider) { getObject() >> new DefaultMimeUtility(MimeType.createDefaults()) }
+        def unusedProvider = Mock(ObjectProvider)
+        def directStrategy = MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(utility, application, unusedProvider, context.beanFactory)
+                .contentNegotiationStrategy
+        def request = new MockHttpServletRequest()
+        request.addHeader('Accept', 'text/html')
+
+        when:
+        def initialStrategyResult = strategy.resolveAcceptedMimeTypes(request)*.extension
+        def initialDirectResult = directStrategy.resolveAcceptedMimeTypes(request)*.extension
+
+        then:
+        initialStrategyResult == ['json']
+        initialDirectResult == ['json']
+        0 * unusedProvider._
+
+        when: 'the mvcContentNegotiationManager bean definition is replaced'
+        context.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER,
+                new RootBeanDefinition(ContentNegotiationManager, {
+                    new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+                } as Supplier<ContentNegotiationManager>))
+        def replacedStrategyResult = strategy.resolveAcceptedMimeTypes(request)*.extension
+        def replacedDirectResult = directStrategy.resolveAcceptedMimeTypes(request)*.extension
+
+        then:
+        replacedStrategyResult == ['xml']
+        replacedDirectResult == ['xml']
+        0 * unusedProvider._
+
+        cleanup:
+        context.close()
+    }
+
+    void 'a child context negotiates with #expected where the root manager is JSON and its own is #own'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def root = negotiationContext(application)
+        application.setApplicationContext(root)
+        root.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER,
+                managerDefinition(MediaType.APPLICATION_JSON))
+        root.refresh()
+
+        and:
+        def child = negotiationContext(application)
+        child.parent = root
+        if (own != null) {
+            child.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER,
+                    managerDefinition(own))
+        }
+        child.refresh()
+
+        expect:
+        negotiatedFormats(child) == [expected]
+        negotiatedFormats(root) == ['json']
+
+        when: 'the child replaces its manager'
+        child.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER,
+                managerDefinition(MediaType.TEXT_HTML))
+
+        then:
+        negotiatedFormats(child) == ['html']
+        negotiatedFormats(root) == ['json']
+
+        when: 'the child no longer has one'
+        child.removeBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER)
+
+        then:
+        negotiatedFormats(child) == ['json']
+
+        cleanup:
+        child?.close()
+        root?.close()
+
+        where:
+        own                       || expected
+        MediaType.APPLICATION_XML || 'xml'
+        null                      || 'json'
+    }
+
+    void 'a primary manager with the MVC qualifier is preferred to the manager of that name'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def context = negotiationContext(application)
+        application.setApplicationContext(context)
+        new AnnotatedBeanDefinitionReader(context).register(NamedAndPrimaryManagerConfiguration)
+        context.refresh()
+
+        expect:
+        negotiatedFormats(context) == ['xml']
+
+        when: 'the primary manager is removed'
+        context.removeBeanDefinition('primaryManager')
+
+        then:
+        negotiatedFormats(context) == ['json']
+
+        when: 'another primary manager is registered while the application runs'
+        def primary = managerDefinition(MediaType.TEXT_HTML)
+        primary.primary = true
+        primary.addQualifier(new AutowireCandidateQualifier(Qualifier,
+                GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER))
+        context.registerBeanDefinition('anotherPrimaryManager', primary)
+
+        then:
+        negotiatedFormats(context) == ['html']
+
+        cleanup:
+        context?.close()
+    }
+
+    void 'a manager Spring does not inject for the MVC qualifier is not negotiated with, being #reason'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def context = negotiationContext(application)
+        application.setApplicationContext(context)
+        def definition = managerDefinition(MediaType.APPLICATION_JSON)
+        customizer.call(definition)
+        context.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER, definition)
+        context.refresh()
+
+        expect: 'the Accept header is read'
+        negotiatedFormats(context) == ['html']
+
+        cleanup:
+        context?.close()
+
+        where:
+        reason                    | customizer
+        'no autowire candidate'   | { RootBeanDefinition it -> it.autowireCandidate = false }
+        'qualified as another'    | { RootBeanDefinition it -> it.addQualifier(new AutowireCandidateQualifier(Qualifier, 'other')) }
+        'in a scope not active'   | { RootBeanDefinition it -> it.scope = 'request' }
+        'named by an attribute'   | { RootBeanDefinition it -> it.setAttribute('value', 'other') }
+        'a null of a FactoryBean' | { RootBeanDefinition it ->
+            it.instanceSupplier = null
+            it.beanClass = NullManagerFactoryBean
+        }
+    }
+
+    private static GenericWebApplicationContext negotiationContext(GrailsApplication application) {
+        def context = new GenericWebApplicationContext(new MockServletContext())
+        context.registerBean('grailsApplication', GrailsApplication, { application } as Supplier<GrailsApplication>)
+        new AnnotatedBeanDefinitionReader(context).register(MimeTypesConfiguration)
+        return context
+    }
+
+    private static RootBeanDefinition managerDefinition(MediaType mediaType) {
+        new RootBeanDefinition(ContentNegotiationManager, {
+            new ContentNegotiationManager(new FixedContentNegotiationStrategy(mediaType))
+        } as Supplier<ContentNegotiationManager>)
+    }
+
+    private static List<String> negotiatedFormats(ApplicationContext context) {
+        def request = new MockHttpServletRequest()
+        request.addHeader('Accept', 'text/html')
+        context.getBean(GrailsMimeTypesWebMvcConfigurer).contentNegotiationStrategy
+                .resolveAcceptedMimeTypes(request)*.extension
+    }
+
+    void 'concurrent negotiation while a lazy bean holds the Spring singleton lock does not deadlock'() {
+        given:
+        def application = new DefaultGrailsApplication()
+        application.config['grails.mime.negotiation.spring'] = true
+        def context = new GenericWebApplicationContext(new MockServletContext())
+        application.setApplicationContext(context)
+        context.registerBean('grailsApplication', GrailsApplication, { application } as Supplier<GrailsApplication>)
+        def managerDefinition = new RootBeanDefinition(ContentNegotiationManager, {
+            new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON))
+        } as Supplier<ContentNegotiationManager>)
+        managerDefinition.lazyInit = true
+        context.registerBeanDefinition(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER, managerDefinition)
+        new AnnotatedBeanDefinitionReader(context).register(MimeTypesConfiguration)
+
+        def lazyBeanHoldingLock = new CountDownLatch(1)
+        def concurrentCallerReady = new CountDownLatch(1)
+        def lazyBeanDefinition = new RootBeanDefinition(List, {
+            lazyBeanHoldingLock.countDown()
+            assert concurrentCallerReady.await(5, TimeUnit.SECONDS)
+            def lazyStrategy = context.getBean(GrailsMimeTypesWebMvcConfigurer).contentNegotiationStrategy
+            lazyStrategy.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension
+        } as Supplier<List>)
+        lazyBeanDefinition.lazyInit = true
+        context.registerBeanDefinition('lazyNegotiatingBean', lazyBeanDefinition)
+        context.refresh()
+
+        and:
+        def strategy = context.getBean(GrailsMimeTypesWebMvcConfigurer).contentNegotiationStrategy
+        def executor = Executors.newFixedThreadPool(2)
+
+        when:
+        def fromLazyBean = executor.submit({
+            context.getBean('lazyNegotiatingBean', List)
+        } as Callable<List<String>>)
+        def fromConcurrentRequest = executor.submit({
+            assert lazyBeanHoldingLock.await(5, TimeUnit.SECONDS)
+            concurrentCallerReady.countDown()
+            strategy.resolveAcceptedMimeTypes(new MockHttpServletRequest())*.extension
+        } as Callable<List<String>>)
+
+        then:
+        fromLazyBean.get(10, TimeUnit.SECONDS) == ['json']
+        fromConcurrentRequest.get(10, TimeUnit.SECONDS) == ['json']
+
+        cleanup:
+        executor.shutdownNow()
+        context.close()
     }
 
     void 'a MIME type provider that needs #infrastructure does not close a startup cycle'() {
@@ -287,5 +582,34 @@ class MimeTypesConfigurationSpec extends Specification {
         application.setApplicationContext(bb.createApplicationContext())
         MimeTypesConfiguration mimeTypesConfiguration = application.mainContext.getBean(MimeTypesConfiguration)
         return mimeTypesConfiguration.mimeTypes()
+    }
+
+    static class NullManagerFactoryBean implements FactoryBean<ContentNegotiationManager> {
+
+        @Override
+        ContentNegotiationManager getObject() {
+            null
+        }
+
+        @Override
+        Class<?> getObjectType() {
+            ContentNegotiationManager
+        }
+    }
+
+    @Configuration
+    static class NamedAndPrimaryManagerConfiguration {
+
+        @Bean(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER)
+        ContentNegotiationManager namedManager() {
+            new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_JSON))
+        }
+
+        @Bean
+        @Primary
+        @Qualifier(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER)
+        ContentNegotiationManager primaryManager() {
+            new ContentNegotiationManager(new FixedContentNegotiationStrategy(MediaType.APPLICATION_XML))
+        }
     }
 }

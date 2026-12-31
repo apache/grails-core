@@ -99,6 +99,44 @@ class ActionReturnValuesSpec extends AbstractUrlMappingsSpec {
         context?.close()
     }
 
+    void 'action metadata is shared by instances but the handler binds the current controller'() {
+        given:
+        def first = new ReturnValuesController()
+        def second = new ReturnValuesController()
+        def values = new ActionReturnValues(context)
+
+        expect:
+        values.isBody([:], first, 'body', webRequest)
+        !values.isBody([:], first, 'model', webRequest)
+        values.isBody(ResponseEntity.ok('done'), second, 'model', webRequest)
+        !values.isBody([:], second, 'model', webRequest)
+        !values.isBody(ResponseEntity.ok('done'), second, 'missing', webRequest)
+        ActionReturnValues.handlerMethod(first, 'missing') == null
+        ActionReturnValues.handlerMethod(first, 'body').bean.is(first)
+        ActionReturnValues.handlerMethod(second, 'body').bean.is(second)
+        ActionReturnValues.handlerMethod(first, 'body').method.is(ActionReturnValues.handlerMethod(second, 'body').method)
+    }
+
+    void 'reloading the same controller name picks up its new response annotations'() {
+        given:
+        def original = new GroovyClassLoader(getClass().classLoader)
+        def reloaded = new GroovyClassLoader(getClass().classLoader)
+        def before = original.parseClass('class BooksController { def list() { [:] } }').getDeclaredConstructor().newInstance()
+        def after = reloaded.parseClass('class BooksController { @org.springframework.web.bind.annotation.ResponseBody def list() { [:] } }')
+                .getDeclaredConstructor().newInstance()
+        def values = new ActionReturnValues(context)
+
+        expect:
+        !values.isBody([:], before, 'list', webRequest)
+        values.isBody([:], after, 'list', webRequest)
+        !values.isBody([:], before, 'list', webRequest)
+        ActionReturnValues.handlerMethod(after, 'list').method.declaringClass == after.getClass()
+
+        cleanup:
+        original.close()
+        reloaded.close()
+    }
+
     void 'without grails.controllers.responseBody, the Grails 9 default, an action annotated @ResponseBody renders its view, as before'() {
         given:
         def withoutSetting = mvcContext([:])

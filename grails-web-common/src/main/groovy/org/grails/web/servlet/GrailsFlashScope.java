@@ -18,11 +18,17 @@
  */
 package org.grails.web.servlet;
 
+import java.io.IOException;
+import java.io.ObjectOutputStream;
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -45,9 +51,13 @@ import org.grails.web.util.GrailsApplicationAttributes;
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class GrailsFlashScope implements FlashScope {
 
+    @Serial
     private static final long serialVersionUID = 1457772347769500476L;
-    private Map current = new ConcurrentHashMap();
-    private Map next = new ConcurrentHashMap();
+    // Keep the serialized field names and types. A null map represents an unused scope.
+    // The monitor of this object only guards these references. The maps are changed without it: a function passed to
+    // flash.now.compute() holds a lock of that map while it may call back into this scope, which takes the monitor.
+    private volatile Map current;
+    private volatile Map next;
     public static final String ERRORS_PREFIX = "org.codehaus.groovy.grails.ERRORS_";
     private static final String ERRORS_PROPERTY = "errors";
 
@@ -61,15 +71,61 @@ public class GrailsFlashScope implements FlashScope {
         this.registerWithSession = registerWithSession;
     }
 
-    public void next() {
-        current.clear();
-        current = new ConcurrentHashMap(next);
-        next.clear();
-        reassociateObjectsWithErrors(current);
+    @Serial
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        Map currentMap;
+        Map nextMap;
+        synchronized (this) {
+            // Read together, so that a concurrent next() cannot move the pending entries out of both
+            currentMap = current;
+            nextMap = next;
+        }
+        // Older nodes call clear() on both maps unconditionally when advancing the flash.
+        ObjectOutputStream.PutField fields = out.putFields();
+        fields.put("registerWithSession", registerWithSession);
+        fields.put("current", Objects.requireNonNullElseGet(currentMap, ConcurrentHashMap::new));
+        fields.put("next", Objects.requireNonNullElseGet(nextMap, ConcurrentHashMap::new));
+        out.writeFields();
     }
 
-    public Map getNow() {
+    public void next() {
+        Map previousCurrent;
+        Map advanced = null;
+        synchronized (this) {
+            previousCurrent = current;
+            if (next != null && !next.isEmpty()) {
+                // The map itself advances, so that a concurrent put() that already chose it is not lost
+                advanced = next;
+                next = null;
+            }
+            current = advanced;
+        }
+        if (previousCurrent != null) {
+            // Callers can keep a reference to flash.now
+            previousCurrent.clear();
+        }
+        if (advanced != null) {
+            // Calls the setErrors() of the stored objects, which can take locks of their own.
+            reassociateObjectsWithErrors(advanced);
+        }
+    }
+
+    public synchronized Map getNow() {
+        // flash.now exposes the writable map itself, including to callers that keep a reference.
+        if (current == null) {
+            current = new ConcurrentHashMap();
+        }
         return current;
+    }
+
+    private Map currentOrEmpty() {
+        Map map = current;
+        return map != null ? map : Collections.emptyMap();
+    }
+
+    private Map nextOrEmpty() {
+        Map map = next;
+        return map != null ? map : Collections.emptyMap();
     }
 
     private void reassociateObjectsWithErrors(Map scope) {
@@ -102,12 +158,20 @@ public class GrailsFlashScope implements FlashScope {
     }
 
     public int size() {
-        return current.size() + next.size();
+        return currentOrEmpty().size() + nextOrEmpty().size();
     }
 
     public void clear() {
-        current.clear();
-        next.clear();
+        Map currentMap;
+        synchronized (this) {
+            currentMap = current;
+            // Dropped rather than cleared, so that a concurrent put() cannot leave a value without its errors
+            next = null;
+        }
+        if (currentMap != null) {
+            // Stays the current map, as callers can keep a reference to flash.now
+            currentMap.clear();
+        }
     }
 
     public boolean isEmpty() {
@@ -115,17 +179,22 @@ public class GrailsFlashScope implements FlashScope {
     }
 
     public boolean containsKey(Object key) {
-        return (current.containsKey(key) || next.containsKey(key));
+        Objects.requireNonNull(key);
+        return currentOrEmpty().containsKey(key) || nextOrEmpty().containsKey(key);
     }
 
     public boolean containsValue(Object value) {
-        return (current.containsValue(value) || next.containsValue(value));
+        Objects.requireNonNull(value);
+        return currentOrEmpty().containsValue(value) || nextOrEmpty().containsValue(value);
     }
 
     public Collection<Object> values() {
+        if (isEmpty()) {
+            return new ArrayList<>();
+        }
         Collection c = new ArrayList();
-        c.addAll(current.values());
-        c.addAll(next.values());
+        c.addAll(currentOrEmpty().values());
+        c.addAll(nextOrEmpty().values());
         return c;
     }
 
@@ -136,51 +205,67 @@ public class GrailsFlashScope implements FlashScope {
     }
 
     public Set<Map.Entry<String, Object>> entrySet() {
+        if (isEmpty()) {
+            return new HashSet<>();
+        }
         Set entrySet = new HashSet();
-        entrySet.addAll(current.entrySet());
-        entrySet.addAll(next.entrySet());
+        entrySet.addAll(currentOrEmpty().entrySet());
+        entrySet.addAll(nextOrEmpty().entrySet());
         return entrySet;
     }
 
     public Set<String> keySet() {
+        if (isEmpty()) {
+            return new HashSet<>();
+        }
         Set keySet = new HashSet();
-        keySet.addAll(current.keySet());
-        keySet.addAll(next.keySet());
+        keySet.addAll(currentOrEmpty().keySet());
+        keySet.addAll(nextOrEmpty().keySet());
         return keySet;
     }
 
     public Object get(Object key) {
-        if (next.containsKey(key)) {
-            return next.get(key);
+        Objects.requireNonNull(key);
+        Object value = nextOrEmpty().get(key);
+        if (value != null) {
+            return value;
         }
         if ("now".equals(key)) {
             return getNow();
         }
-        return current.get(key);
+        return currentOrEmpty().get(key);
     }
 
     public Object remove(Object key) {
-        if (current.containsKey(key)) {
-            return current.remove(key);
-        }
-
-        return next.remove(key);
+        Objects.requireNonNull(key);
+        Object removed = currentOrEmpty().remove(key);
+        return removed != null ? removed : nextOrEmpty().remove(key);
     }
 
     public Object put(String key, Object value) {
-        // create the session if it doesn't exist
         registerWithSessionIfNecessary();
-
-        if (current.containsKey(key)) {
-            current.remove(key);
+        Objects.requireNonNull(key);
+        // Calls the getErrors() of the stored objects, which can take locks of their own. The errors are
+        // added to the same map as the value, so that a concurrent next() advances both or neither.
+        Map errors = new HashMap();
+        storeErrorsIfPossible(errors, value);
+        Map currentMap;
+        Map nextMap;
+        synchronized (this) {
+            if (next == null && value != null) {
+                next = new ConcurrentHashMap();
+            }
+            currentMap = currentOrEmpty();
+            nextMap = nextOrEmpty();
         }
-        storeErrorsIfPossible(next, value);
-
+        currentMap.remove(key);
         if (value == null) {
-            return next.remove(key);
+            return nextMap.remove(key);
         }
-
-        return next.put(key, value);
+        if (!errors.isEmpty()) {
+            nextMap.putAll(errors);
+        }
+        return nextMap.put(key, value);
     }
 
     private void storeErrorsIfPossible(Map scope, Object value) {

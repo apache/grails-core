@@ -76,12 +76,14 @@ class GrailsContentNegotiationStrategy {
     /** The formats a type with the structured syntax suffix of RFC 6839 of their name is a document of. */
     private static final Set<String> SUFFIX_FORMATS = Set.of('json', 'xml')
 
+    private static final List<ContentNegotiationStrategy> HEADER_ONLY = List.<ContentNegotiationStrategy>of(new HeaderContentNegotiationStrategy())
+
     private final MimeType[] mimeTypes
     private final boolean useAcceptHeader
     private final boolean useAcceptHeaderXhr
     private final List<Pattern> disableForUserAgents
     private final boolean springNegotiation
-    private final Supplier<ContentNegotiationManager> contentNegotiationManager
+    private final Supplier<ContentNegotiationManager> managerSupplier
 
     /** The media type of each configured MIME type, in its place, or {@code null} for one Spring cannot read. */
     private final MediaType[] mediaTypes
@@ -94,8 +96,8 @@ class GrailsContentNegotiationStrategy {
      * @param mimeTypes the MIME types the formats are resolved against
      * @param config the application's configuration
      * @param contentNegotiationManager supplies Spring MVC's content negotiation manager, which, with
-     *        {@code grails.mime.negotiation.spring}, the formats are resolved with; asked for each request, since the
-     *        strategy is created before it; or {@code null}, or one that supplies none, for one that reads the
+     *        {@code grails.mime.negotiation.spring}, the formats are resolved with; asked for each request, since
+     *        the strategy is created before it; or {@code null}, or one that supplies none, for one that reads the
      *        {@code Accept} header alone, as Spring MVC's default does
      * @since 9.0
      */
@@ -111,7 +113,7 @@ class GrailsContentNegotiationStrategy {
         this.disableForUserAgents = disabledUserAgentPatterns(config)
         this.springNegotiation = config.getProperty(Settings.MIME_NEGOTIATION_SPRING, Boolean,
                 Boolean.valueOf(Settings.MIME_NEGOTIATION_SPRING_DEFAULT))
-        this.contentNegotiationManager = contentNegotiationManager
+        this.managerSupplier = contentNegotiationManager
         this.mediaTypes = mimeTypes.collect { MimeType mimeType -> mediaTypeOf(mimeType) } as MediaType[]
     }
 
@@ -227,7 +229,7 @@ class GrailsContentNegotiationStrategy {
             return [unread] as MimeType[]
         }
         MimeType configured = configuredFor(contentType)
-        return [configured != null ? withParameters(configured, contentType) : SpringMediaTypeAdapter.toMimeType(contentType)] as MimeType[]
+        return [configured != null ? withParameters(configured.name, configured.extension, contentType) : SpringMediaTypeAdapter.toMimeType(contentType)] as MimeType[]
     }
 
     /**
@@ -274,7 +276,7 @@ class GrailsContentNegotiationStrategy {
      */
     List<MediaType> springMediaTypesOf(String format) {
         MediaType mediaType = format != null ?
-                contentNegotiationManager?.get()?.mediaTypeMappings?.get(format.toLowerCase(Locale.ENGLISH)) : null
+                negotiationManager()?.mediaTypeMappings?.get(format.toLowerCase(Locale.ENGLISH)) : null
         return mediaType != null ? [mediaType] : null
     }
 
@@ -285,7 +287,7 @@ class GrailsContentNegotiationStrategy {
      */
     List<MediaType> getConfiguredMediaTypes() {
         List<MediaType> configured = mediaTypes.findAll { it } as List<MediaType>
-        Map<String, MediaType> springMappings = contentNegotiationManager?.get()?.mediaTypeMappings
+        Map<String, MediaType> springMappings = negotiationManager()?.mediaTypeMappings
         if (springMappings) {
             configured.addAll(springMappings.values())
         }
@@ -377,6 +379,10 @@ class GrailsContentNegotiationStrategy {
         return new GrailsContentNegotiationStrategy(mimeTypes, config ?: new PropertySourcesConfig(), manager)
     }
 
+    private ContentNegotiationManager negotiationManager() {
+        return managerSupplier != null ? managerSupplier.get() : null
+    }
+
     /**
      * The media types Spring MVC's content negotiation manager resolves for a request, in its order, without the format
      * the request names, which Grails resolves on its own, also where Spring MVC's parameter negotiation reads it, and with its {@code Accept} header ignored where the
@@ -386,16 +392,18 @@ class GrailsContentNegotiationStrategy {
      * {@code Accept} header Spring cannot read
      */
     private List<MediaType> requestedMediaTypes(HttpServletRequest request) {
-        ContentNegotiationManager manager = contentNegotiationManager?.get()
-        List<ContentNegotiationStrategy> strategies = manager != null ? manager.strategies :
-                [new HeaderContentNegotiationStrategy()] as List<ContentNegotiationStrategy>
+        ContentNegotiationManager manager = negotiationManager()
+        List<ContentNegotiationStrategy> strategies = manager != null ? manager.strategies : HEADER_ONLY
         boolean acceptHeaderIgnored = ignoresAcceptHeader(request)
-        ServletWebRequest webRequest = new ServletWebRequest(request)
+        ServletWebRequest webRequest = null
         try {
             for (ContentNegotiationStrategy strategy in strategies) {
                 if (strategy instanceof GrailsFormatContentNegotiationStrategy || readsFormatParameter(strategy) ||
                         (acceptHeaderIgnored && strategy instanceof HeaderContentNegotiationStrategy)) {
                     continue
+                }
+                if (webRequest == null) {
+                    webRequest = new ServletWebRequest(request)
                 }
                 List<MediaType> resolved = strategy.resolveMediaTypes(webRequest)
                 if (resolved != ContentNegotiationStrategy.MEDIA_TYPE_ALL_LIST) {
@@ -426,6 +434,9 @@ class GrailsContentNegotiationStrategy {
      * @since 9.0
      */
     List<MediaType> preferringSuffixedXml(List<MediaType> mediaTypes) {
+        if (mediaTypes.size() < 2) {
+            return mediaTypes
+        }
         boolean problemXmlAsXml = !mimeTypes.any { MimeType configured ->
             configured?.name?.equalsIgnoreCase(MediaType.APPLICATION_PROBLEM_XML_VALUE)
         }
@@ -465,23 +476,29 @@ class GrailsContentNegotiationStrategy {
      * has a type compatible with it.
      */
     private MimeType[] acceptedMimeTypes(List<MediaType> requested) {
-        Set<MimeType> listed = Collections.newSetFromMap(new IdentityHashMap<MimeType, Boolean>())
-        Set<String> wildcards = []
-        List<MimeType> resolved = []
+        MimeType[] resolved = new MimeType[requested.size()]
+        int count = 0
+        // A single requested type needs neither deduplication nor a temporary result list.
+        Set<MimeType> listed = requested.size() > 1 ? Collections.newSetFromMap(new IdentityHashMap<MimeType, Boolean>()) : null
+        Set<String> wildcards = null
         for (MediaType mediaType in requested) {
             MimeType configured = configuredFor(mediaType)
             if (configured != null) {
-                if (listed.add(configured)) {
-                    resolved << withParameters(configured, mediaType)
+                if (listed == null || listed.add(configured)) {
+                    resolved[count++] = withParameters(configured.name, configured.extension, mediaType)
                 }
-                continue
             }
-            String name = "${mediaType.type}/${mediaType.subtype}"
-            if (!mediaType.isConcrete() && compatibleWithConfigured(mediaType) && wildcards.add(name)) {
-                resolved << withParameters(new MimeType(name, ALL_FORMAT), mediaType)
+            else if (!mediaType.isConcrete() && compatibleWithConfigured(mediaType)) {
+                String name = mediaType.type + '/' + mediaType.subtype
+                if (wildcards == null) {
+                    wildcards = new HashSet<>()
+                }
+                if (wildcards.add(name)) {
+                    resolved[count++] = withParameters(name, ALL_FORMAT, mediaType)
+                }
             }
         }
-        return resolved as MimeType[]
+        return count == resolved.length ? resolved : Arrays.copyOf(resolved, count)
     }
 
     /**
@@ -527,11 +544,21 @@ class GrailsContentNegotiationStrategy {
      * @return the type, or {@code null} where no configured type stands for it
      */
     private MimeType configuredFor(MediaType mediaType) {
-        String name = "${mediaType.type}/${mediaType.subtype}"
-        List<MimeType> named = mimeTypes.findAll { MimeType configured -> configured.name?.equalsIgnoreCase(name) } as List<MimeType>
-        if (named) {
-            String version = mediaType.getParameter('v')
-            return (version ? named.find { MimeType configured -> configured.version == version } : null) ?: named.first()
+        String name = mediaType.type + '/' + mediaType.subtype
+        String version = mediaType.getParameter('v')
+        MimeType first = null
+        for (MimeType configured : mimeTypes) {
+            if (configured.name?.equalsIgnoreCase(name)) {
+                if (!version || configured.version == version) {
+                    return configured
+                }
+                if (first == null) {
+                    first = configured
+                }
+            }
+        }
+        if (first != null) {
+            return first
         }
         String format = mediaType.isConcrete() ? mediaType.subtypeSuffix?.toLowerCase(Locale.ROOT) : null
         if (format != null && SUFFIX_FORMATS.contains(format)) {
@@ -544,10 +571,12 @@ class GrailsContentNegotiationStrategy {
     }
 
     /** A configured MIME type with the parameters of the media type it is resolved for, as Grails reads them. */
-    private static MimeType withParameters(MimeType configured, MediaType mediaType) {
-        Map<String, String> parameters = [:]
-        mediaType.parameters.each { String name, String value -> parameters.put(name.toLowerCase(Locale.ROOT), value) }
-        return new MimeType(configured.name, configured.extension, parameters)
+    private static MimeType withParameters(String name, String extension, MediaType mediaType) {
+        MimeType resolved = new MimeType(name, extension, Collections.emptyMap())
+        for (Map.Entry<String, String> parameter : mediaType.parameters.entrySet()) {
+            resolved.parameters.put(parameter.key.toLowerCase(Locale.ROOT), parameter.value)
+        }
+        return resolved
     }
 
     /** The media type of a configured MIME type, without the quality Grails gives every MIME type. */

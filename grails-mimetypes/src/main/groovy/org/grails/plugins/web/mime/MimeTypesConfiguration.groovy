@@ -23,8 +23,12 @@ import java.util.function.Supplier
 import groovy.transform.CompileStatic
 import groovy.transform.TypeCheckingMode
 
+import org.springframework.beans.factory.BeanFactoryUtils
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
+import org.springframework.beans.factory.support.AbstractBeanDefinition
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
@@ -153,18 +157,62 @@ class MimeTypesConfiguration {
     static GrailsMimeTypesWebMvcConfigurer grailsMimeTypesWebMvcConfigurer(
             ObjectProvider<MimeUtility> mimeUtility, GrailsApplication grailsApplication,
             @Qualifier(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER)
-                    ObjectProvider<ContentNegotiationManager> contentNegotiationManager) {
+                    ObjectProvider<ContentNegotiationManager> contentNegotiationManager,
+            ConfigurableListableBeanFactory beanFactory) {
         // A user agent that is not a regular expression is reported as the application starts, rather than by every
         // request, which builds the strategy once it is first asked for
         GrailsContentNegotiationStrategy.disabledUserAgentPatterns(grailsApplication.config)
         // The MIME types request.format and response.format resolve against as well
-        Supplier<ContentNegotiationManager> manager = () -> contentNegotiationManager.getIfAvailable()
+        Supplier<ContentNegotiationManager> manager = () ->
+                isOnlyContentNegotiationManager(beanFactory) ?
+                        beanFactory.getBean(GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER, ContentNegotiationManager) :
+                        contentNegotiationManager.getIfAvailable()
         Supplier<GrailsContentNegotiationStrategy> strategy = () ->
                 new GrailsContentNegotiationStrategy(mimeUtility.getObject().knownMimeTypes as MimeType[],
                         grailsApplication.config, manager)
         Supplier<MimeType[]> formats = () ->
                 configuredMimeTypes(grailsApplication.config, declaredMimeTypes(grailsApplication.config))
         return new GrailsMimeTypesWebMvcConfigurer(strategy, formats)
+    }
+
+    /**
+     * Creates the configurer without a bean factory, for callers of the signature that preceded the one Spring calls.
+     * Spring MVC's content negotiation manager is always asked of the provider.
+     *
+     * @param mimeUtility provides the application's {@code MimeUtility}
+     * @param grailsApplication the application
+     * @param contentNegotiationManager provides Spring MVC's content negotiation manager
+     * @return the configurer
+     */
+    static GrailsMimeTypesWebMvcConfigurer grailsMimeTypesWebMvcConfigurer(
+            ObjectProvider<MimeUtility> mimeUtility, GrailsApplication grailsApplication,
+            ObjectProvider<ContentNegotiationManager> contentNegotiationManager) {
+        return grailsMimeTypesWebMvcConfigurer(mimeUtility, grailsApplication, contentNegotiationManager, null)
+    }
+
+    /**
+     * Whether Spring MVC's content negotiation manager can be looked up by its name. The provider evaluates the
+     * qualifier each time it is asked, which is costly for every request, and can only choose the bean of that name where
+     * the context the configurer belongs to declares it, as a singleton that is an autowire candidate and has neither
+     * qualifiers nor attributes, which Spring matches the qualifier against as well, and neither that context nor its
+     * ancestors have another manager. Anything else, such as a primary manager with the qualifier, the manager of a
+     * parent context or one a {@code FactoryBean} creates, which can be {@code null}, is left to the provider. Asked for
+     * each request, as beans can be registered and replaced while the application runs; Spring caches the names by type
+     * until then.
+     */
+    private static boolean isOnlyContentNegotiationManager(ConfigurableListableBeanFactory beanFactory) {
+        String name = GrailsContentNegotiationStrategy.MVC_CONTENT_NEGOTIATION_MANAGER
+        if (beanFactory == null || !beanFactory.isConfigurationFrozen() || !beanFactory.containsBeanDefinition(name) ||
+                beanFactory.isFactoryBean(name)) {
+            return false
+        }
+        String[] names = BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory, ContentNegotiationManager)
+        if (names.length != 1 || names[0] != name) {
+            return false
+        }
+        BeanDefinition definition = beanFactory.getMergedBeanDefinition(name)
+        return definition.isSingleton() && definition.isAutowireCandidate() && definition.attributeNames().length == 0 &&
+                definition instanceof AbstractBeanDefinition && ((AbstractBeanDefinition) definition).qualifiers.isEmpty()
     }
 
     /**
