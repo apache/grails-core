@@ -60,7 +60,7 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     /**
      * What the build of a project recorded in its {@link BuildSettings#COMPILE_STATIC_OPTIONS_FILE}.
      *
-     * @param project the directory of the project
+     * @param project the canonical directory of the project
      * @param classesDirectory the directory the classes of the project were loaded from, or null where that is not
      * known: the build directory is one of those above it
      * @return the options, empty for a project that recorded none, as one built with an earlier version of Grails
@@ -78,8 +78,9 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
         buildDirectories << new File(project, 'build')
 
         for (File buildDirectory in buildDirectories) {
-            Properties options = load(new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE), project)
-            if (options != null) {
+            Properties options = load(buildDirectory)
+            // the build directory of another project can be found from this one too
+            if (projectOf(options) == project) {
                 return options
             }
         }
@@ -87,22 +88,40 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     }
 
     /**
-     * The options in a file, or null where there is no such file or it is about another project, whose build directory
-     * can be found from this one too.
+     * The project whose build recorded that it compiles its Groovy classes to a directory.
+     *
+     * @param classesDirectory a directory classes were loaded from
+     * @return the directory of the project, or null where no build recorded that
      */
-    private static Properties load(File file, File project) {
-        if (!file.file) {
-            return null
+    static File projectCompiledTo(File classesDirectory) {
+        for (File directory = classesDirectory; directory != null; directory = directory.parentFile) {
+            Properties options = load(directory)
+            String recorded = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+            if (recorded && new File(recorded) == classesDirectory) {
+                return projectOf(options)
+            }
         }
-        try {
-            Properties options = new Properties()
-            file.withReader('UTF-8') { Reader reader -> options.load(reader) }
-            String owner = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
-            return owner && new File(owner).canonicalFile == project.canonicalFile ? options : null
+        null
+    }
+
+    private static File projectOf(Properties options) {
+        String project = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
+        project ? new File(project).canonicalFile : null
+    }
+
+    private static Properties load(File buildDirectory) {
+        File file = new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE)
+        Properties options = new Properties()
+        if (file.file) {
+            try {
+                file.withReader('UTF-8') { Reader reader -> options.load(reader) }
+                projectOf(options)
+            }
+            catch (IOException | IllegalArgumentException e) {
+                log.warn('Ignoring the compileStatic options in [{}], which cannot be read: {}', file, e.message)
+                return new Properties()
+            }
         }
-        catch (IOException | IllegalArgumentException e) {
-            log.warn('Ignoring the compileStatic options in [{}], which cannot be read: {}', file, e.message)
-            return null
-        }
+        options
     }
 }

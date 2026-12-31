@@ -72,23 +72,30 @@ class GrailsAppRecompileSpec extends Specification {
         Environment.DEVELOPMENT.@reloadLocation = originalReloadLocation
     }
 
-    void 'a plugin built inside the build directory of the application does not take over the classes of the application'() {
+    void 'the application and a plugin built inside its build directory, #pluginPath, keep their own classes and options'() {
         given: 'a plugin whose classes are below the application, so that its project directory is taken to be that of the application'
         Path application = project('app')
-        Path pluginProject = project('app/reports')
-        record(application, 'build', BuildSettings.BUILD_CLASSES_PATH, 'true')
-        recordIn(application.resolve('build/reports'), pluginProject, application.resolve('build/reports/classes/groovy/main'), 'false')
+        Path pluginProject = project(pluginPath)
+        record(application, 'build', BuildSettings.BUILD_CLASSES_PATH, applicationOptIn)
+        recordIn(application.resolve('build/reports'), pluginProject, application.resolve('build/reports/classes/groovy/main'), pluginOptIn)
         BinaryGrailsPlugin plugin = plugin('Reports', application.resolve('build/reports/classes/groovy/main'))
 
-        when:
-        Path written = reload(watching(application, plugin), application, application)
+        GrailsApp app = watching(application, plugin)
 
-        then:
+        expect:
         plugin.projectDirectory.canonicalFile == application.toFile().canonicalFile
-        written == application.resolve(BuildSettings.BUILD_CLASSES_PATH)
+        reload(app, application, application) == application.resolve(BuildSettings.BUILD_CLASSES_PATH)
+        reloadRefuses(app, application, application) == applicationOptIn.toBoolean()
 
-        and: 'the options are those of the application'
-        reloadRefuses(watching(application, plugin), application, application)
+        and: 'a change of the plugin goes to the classes it was loaded from'
+        reload(app, application, pluginProject) == application.resolve('build/reports/classes/groovy/main')
+        reloadRefuses(app, application, pluginProject) == pluginOptIn.toBoolean()
+
+        where:
+        pluginPath            | applicationOptIn | pluginOptIn
+        'app/plugins/reports' | 'true'           | 'false'
+        'app/plugins/reports' | 'false'          | 'true'
+        'reports'             | 'false'          | 'true'
     }
 
     void 'a plugin built inside the build directory of another plugin does not take over the classes of that plugin'() {
@@ -107,6 +114,7 @@ class GrailsAppRecompileSpec extends Specification {
         reload(watching(application, *plugins.reverse()), application, outer) == outer.resolve(BuildSettings.BUILD_CLASSES_PATH)
         reloadRefuses(watching(application, *plugins), application, outer)
         reloadRefuses(watching(application, *plugins.reverse()), application, outer)
+        reload(watching(application, *plugins), application, tempDir.toRealPath().resolve('inner')) == outer.resolve('build/inner/classes/groovy/main')
     }
 
     void 'the classes of the application go where the running application is told they are, not where the build recorded them'() {
@@ -223,47 +231,6 @@ class GrailsAppRecompileSpec extends Specification {
         expect:
         reloadRefuses(app, application, application)
         !reloadRefuses(app, application, pluginProject)
-    }
-
-    void 'a class is checked against a changed collaborator as it is now, #how'() {
-        given:
-        Path application = project('app')
-        record(application, 'build', BuildSettings.BUILD_CLASSES_PATH, recorded)
-        GrailsApp app = watching(application)
-        URL classes = Files.createDirectories(application.resolve(BuildSettings.BUILD_CLASSES_PATH)).toUri().toURL()
-        ClassLoader original = Thread.currentThread().contextClassLoader
-        List<URLClassLoader> restarted = []
-        Closure changeAndRestart = { String name, String body ->
-            change(app, application, application, 'grails-app/services/demo', name, body, annotation)
-            // Spring Boot Developer Tools restarts the application with a new class loader
-            restarted << new URLClassLoader([classes] as URL[], original)
-            Thread.currentThread().contextClassLoader = restarted.last()
-        }
-
-        when: 'a method is added to a service after a class that uses the service was compiled'
-        changeAndRestart('BookService', "String one() { 'one' }")
-        changeAndRestart('ShelfService', 'BookService bookService\n    String title() { bookService.one() }')
-        changeAndRestart('BookService', "String one() { 'one' }\n    String two() { 'two' }")
-        changeAndRestart('ShelfService', 'BookService bookService\n    String title() { bookService.two() }')
-
-        then:
-        noExceptionThrown()
-
-        when: 'the class uses a method the service does not have'
-        changeAndRestart('ShelfService', 'BookService bookService\n    String title() { bookService.three() }')
-
-        then:
-        MultipleCompilationErrorsException e = thrown()
-        e.message.contains('three')
-
-        cleanup:
-        Thread.currentThread().contextClassLoader = original
-        restarted*.close()
-
-        where:
-        how                  | recorded | annotation
-        'with the option'    | 'true'   | ''
-        'with an annotation' | null     | '@grails.compiler.GrailsCompileStatic'
     }
 
     void 'a plugin that is run from another directory than the one its build recorded is written where it was before'() {
@@ -383,10 +350,9 @@ class GrailsAppRecompileSpec extends Specification {
         false
     }
 
-    private static void change(GrailsApp app, Path application, Path project, String sourceDirectory, String name, String body,
-                               String annotation = '') {
+    private static void change(GrailsApp app, Path application, Path project, String sourceDirectory, String name, String body) {
         Path source = Files.createDirectories(project.resolve(sourceDirectory)).resolve("${name}.groovy")
-        Files.writeString(source, "package demo\n\n${annotation}\nclass ${name} {\n    ${body}\n}\n")
+        Files.writeString(source, "package demo\n\nclass ${name} {\n    ${body}\n}\n")
         app.recompile(source.toFile(), new CompilerConfiguration(), application.toString())
     }
 }

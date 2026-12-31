@@ -27,6 +27,8 @@ import groovy.util.logging.Slf4j
 import org.codehaus.groovy.control.CompilationFailedException
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
+import org.codehaus.groovy.control.MultipleCompilationErrorsException
+import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.context.ApplicationPidFileWriter
@@ -267,7 +269,6 @@ class GrailsApp extends SpringApplication {
             directoryWatcher = new DirectoryWatcher()
 
             Queue<File> changedFiles = new ConcurrentLinkedQueue<>()
-            Queue<File> newFiles = new ConcurrentLinkedQueue<>()
 
             directoryWatcher.addListener(new FileExtensionFileChangeListener(['groovy', 'java']) {
                 @Override
@@ -278,12 +279,6 @@ class GrailsApp extends SpringApplication {
                 @Override
                 void onNew(File file, List<String> extensions) {
                     changedFiles << file.canonicalFile
-                    // For some bizarre reason Windows fires onNew events even for files that have
-                    // just been modified and not created
-                    if (System.getProperty('os.name').toLowerCase().indexOf('windows') != -1) {
-                        return
-                    }
-                    newFiles << file.canonicalFile
                 }
             })
 
@@ -299,8 +294,11 @@ class GrailsApp extends SpringApplication {
                     BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) plugin
                     def pluginDirectory = binaryGrailsPlugin.projectDirectory
                     if (pluginDirectory != null) {
+                        File loadedFrom = new UrlResource(IOUtils.findRootResource(plugin.pluginClass)).getFile()
+                        // the plugin has it from the directory above its classes, which can be that of another project
+                        pluginDirectory = ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) ?: pluginDirectory
                         watchBaseDirectories << pluginDirectory
-                        watchedPlugins[pluginDirectory] = new UrlResource(IOUtils.findRootResource(plugin.pluginClass)).getFile()
+                        watchedPlugins[pluginDirectory] = loadedFrom
                     }
                 }
             }
@@ -350,6 +348,7 @@ class GrailsApp extends SpringApplication {
             Thread.start {
                 CompilerConfiguration compilerConfig = new CompilerConfiguration()
                 compilerConfig.setTargetDirectory(new File(location, BuildSettings.BUILD_CLASSES_PATH))
+                List<File> refused = []
 
                 while (isDevelopmentModeActive()) {
                     for (File redefined in redefinedClasses.redefined()) {
@@ -360,38 +359,24 @@ class GrailsApp extends SpringApplication {
                     // Workaround for some IDE / OS combos - 2 events (new + update) for the same file
                     def uniqueChangedFiles = changedFiles as Set<File>
 
-                    def i = uniqueChangedFiles.size()
-                    try {
-                        if (i > 1) {
-                            changedFiles.clear()
-                            for (f in uniqueChangedFiles) {
-                                recompile(f, compilerConfig, location)
-                                if (newFiles.contains(f)) {
-                                    newFiles.remove(f)
-                                }
-                                redefinedClasses.tell(f) { pluginManager.informOfFileChange(f) }
+                    if (uniqueChangedFiles) {
+                        changedFiles.clear()
+                        // Groovy files within the 'conf' directory are not compiled
+                        String confPath = "${File.separator}grails-app${File.separator}conf${File.separator}"
+                        List<File> changed = uniqueChangedFiles.findAll { File file -> !file.path.contains(confPath) }.toList()
+                        List<File> retried = []
+                        if (changed) {
+                            // what was refused may compile now that another class has changed
+                            retried = refused.findAll { File file -> !(file in changed) && file.exists() }
+                            refused = recompile(changed, retried, compilerConfig, location)
+                        }
+                        List<File> reloaded = (uniqueChangedFiles + retried - refused).toList()
+                        for (File file in reloaded) {
+                            redefinedClasses.tell(file) { pluginManager.informOfFileChange(file) }
+                            if (reloaded.size() > 1) {
                                 sleep(1000)
                             }
-                        } else if (i == 1) {
-                            changedFiles.clear()
-                            def changedFile = uniqueChangedFiles[0]
-                            changedFile = changedFile.canonicalFile
-                            // Groovy files within the 'conf' directory are not compiled
-                            String confPath = "${File.separator}grails-app${File.separator}conf${File.separator}"
-                            if (changedFile.path.contains(confPath)) {
-                                pluginManager.informOfFileChange(changedFile)
-                            } else {
-                                recompile(changedFile, compilerConfig, location)
-                                if (newFiles.contains(changedFile)) {
-                                    newFiles.remove(changedFile)
-                                }
-                                redefinedClasses.tell(changedFile) { pluginManager.informOfFileChange(changedFile) }
-                            }
                         }
-
-                        newFiles.clear()
-                    } catch (CompilationFailedException cfe) {
-                        log.error("Compilation Error: $cfe.message", cfe)
                     }
 
                     sleep(1000)
@@ -413,24 +398,94 @@ class GrailsApp extends SpringApplication {
         }
     }
 
+    /**
+     * Compiles files that changed, whichever order they were saved in. The Groovy files of one project are compiled
+     * together, and the plugins before the application that uses them. Files that do not compile are left out, so that
+     * they do not hold back the others, and are tried again as long as others that they may need did compile.
+     *
+     * @param changedFiles the files that changed
+     * @param refusedBefore files that did not compile when they changed, which was logged then
+     * @return the files that do not compile
+     */
+    private List<File> recompile(List<File> changedFiles, List<File> refusedBefore, CompilerConfiguration compilerConfig, String location) {
+        File application = new File(location).canonicalFile
+        changedFiles.each { File changedFile -> println("File $changedFile changed, recompiling...") }
+        List<File> pending = changedFiles + refusedBefore
+        while (pending) {
+            Map<File, CompilationFailedException> refused = [:]
+            Map<File, List<File>> projects = pending.groupBy { File file -> findProject(file, application) }
+            projects.sort { Map.Entry<File, List<File>> project -> project.key == application ? 1 : 0 }.each { File project, List<File> files ->
+                refused.putAll(recompile(files, compilerConfig, project))
+            }
+            if (refused.size() == pending.size()) {
+                refused.subMap(changedFiles.intersect(pending)).values().toSet().each { CompilationFailedException e -> log.error("Compilation Error: $e.message", e) }
+                return pending
+            }
+            pending = refused.keySet().toList()
+        }
+        pending
+    }
+
     protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
-        File project = findProject(changedFile, new File(location).canonicalFile)
+        println("File $changedFile changed, recompiling...")
+        Map<File, CompilationFailedException> refused = recompile([changedFile], compilerConfig, findProject(changedFile, new File(location).canonicalFile))
+        if (refused) {
+            throw refused[changedFile]
+        }
+    }
+
+    private Map<File, CompilationFailedException> recompile(List<File> changedFiles, CompilerConfiguration compilerConfig, File project) {
         File loadedFrom = watchedPlugins[project]
         Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
-        // the classes path is that of the application: a plugin built elsewhere is written to where it was loaded from,
-        // provided its build compiled it there, since the classes of another project can be taken for this one's
-        String recorded = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
-        boolean compiledThere = loadedFrom != null && recorded && new File(recorded) == loadedFrom
+        // the classes path is that of the application: a plugin built elsewhere is written to where its build put it
+        boolean compiledThere = loadedFrom != null && ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) == project
         compilerConfig.setTargetDirectory(compiledThere ? loadedFrom : new File(project, BuildSettings.BUILD_CLASSES_PATH))
-        println("File $changedFile changed, recompiling...")
-        if (changedFile.name.endsWith('.java')) {
-            if (JavaCompiler.isAvailable()) {
-                JavaCompiler.recompile(compilerConfig, changedFile)
-            } else {
-                log.error('Cannot recompile [{}], the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).', changedFile.name)
+
+        Map<Boolean, List<File>> byLanguage = changedFiles.groupBy { File changedFile -> changedFile.name.endsWith('.java') }
+        List<File> javaFiles = byLanguage[true] ?: []
+        if (javaFiles && !JavaCompiler.isAvailable()) {
+            log.error("Cannot recompile ${javaFiles*.name}, the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).")
+            javaFiles = []
+        }
+        List<File> withErrors = javaFiles.findAll { File javaFile -> !JavaCompiler.recompile(compilerConfig, javaFile) }
+        Map<File, CompilationFailedException> refused = compileTogether(byLanguage[false] ?: [], new ProjectCompilerConfiguration(compilerConfig, options))
+        // either language can use what changed in the other
+        withErrors.each { File javaFile -> JavaCompiler.recompile(compilerConfig, javaFile) }
+        refused
+    }
+
+    /**
+     * Compiles Groovy files together, without those that have errors.
+     *
+     * @return the files that do not compile, with the reason
+     */
+    private Map<File, CompilationFailedException> compileTogether(List<File> files, CompilerConfiguration compilerConfig) {
+        Map<File, CompilationFailedException> refused = [:]
+        if (!files) {
+            return refused
+        }
+        try {
+            compileGroovyFiles(compilerConfig, files as File[])
+        } catch (CompilationFailedException e) {
+            if (files.size() == 1) {
+                refused[files[0]] = e
+                return refused
             }
-        } else {
-            compileGroovyFile(new ProjectCompilerConfiguration(compilerConfig, options), changedFile)
+            files.findAll { File file -> hasError(e, file) }.each { File file -> refused[file] = e }
+            if (!refused) {
+                // not every error says which file it is in
+                files.each { File file -> refused.putAll(compileTogether([file], compilerConfig)) }
+            }
+            if (refused) {
+                refused.putAll(compileTogether(files - refused.keySet(), compilerConfig))
+            }
+        }
+        refused
+    }
+
+    private static boolean hasError(CompilationFailedException failure, File file) {
+        failure instanceof MultipleCompilationErrorsException && failure.errorCollector.errors.any { Object error ->
+            error instanceof SyntaxErrorMessage && error.cause.sourceLocator && new File(error.cause.sourceLocator) == file
         }
     }
 
@@ -461,18 +516,19 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
+        compileGroovyFiles(compilerConfig, changedFile)
+    }
+
+    private void compileGroovyFiles(CompilerConfiguration compilerConfig, File... changedFiles) {
         ClassInjector[] classInjectors = GrailsAwareInjectionOperation.getClassInjectors()
         for (ClassInjector classInjector in classInjectors) {
             if (classInjector instanceof AbstractGrailsArtefactTransformer) {
                 ((AbstractGrailsArtefactTransformer) classInjector).clearCachedState()
             }
         }
-        // only one change, just to a simple recompile and propagate the change
-        // Groovy keeps what it read of a class file for as long as the JVM runs, so a statically compiled class would be
-        // checked against its collaborators as they were before they changed: have it ask the class loader instead
-        compilerConfig.optimizationOptions.put('asmResolving', false)
-        def unit = new CompilationUnit(compilerConfig)
-        unit.addSource(changedFile)
+        def classLoader = new ReloadingGroovyClassLoader(Thread.currentThread().contextClassLoader, compilerConfig)
+        def unit = new CompilationUnit(compilerConfig, null, classLoader)
+        unit.addSources(changedFiles)
         unit.compile()
     }
 
@@ -543,5 +599,28 @@ class GrailsApp extends SpringApplication {
      */
     static ConfigurableApplicationContext run(Class<?>[] sources, String[] args) {
         new GrailsApp(sources).run(args)
+    }
+
+    /**
+     * Has the compiler read the class files of an application as they are now. Groovy keeps what it read of a class file
+     * by its URL for as long as the JVM runs, and the class loader of the application keeps the class it loaded, so a
+     * class would be checked against its collaborators as they were before they changed.
+     */
+    @CompileStatic
+    private static class ReloadingGroovyClassLoader extends GroovyClassLoader {
+
+        ReloadingGroovyClassLoader(ClassLoader parent, CompilerConfiguration compilerConfig) {
+            super(parent, compilerConfig)
+        }
+
+        @Override
+        URL getResource(String name) {
+            URL resource = super.getResource(name)
+            if (resource?.protocol != 'file' || !name.endsWith('.class')) {
+                return resource
+            }
+            // a fragment makes it another URL, of the same file
+            new URL(resource, "#${new File(resource.toURI()).lastModified()}")
+        }
     }
 }
