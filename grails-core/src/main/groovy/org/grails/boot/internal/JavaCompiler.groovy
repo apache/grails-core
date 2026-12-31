@@ -18,8 +18,12 @@
  */
 package org.grails.boot.internal
 
-import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
 
+import javax.tools.Diagnostic
+import javax.tools.DiagnosticCollector
+import javax.tools.JavaFileObject
+import javax.tools.StandardJavaFileManager
 import javax.tools.ToolProvider
 
 import groovy.transform.CompileStatic
@@ -37,14 +41,86 @@ import org.springframework.util.ClassUtils
 class JavaCompiler {
 
     static boolean isAvailable() {
-        ClassUtils.isPresent('javax.tools.JavaCompiler', JavaCompiler.classLoader)
+        ClassUtils.isPresent('javax.tools.JavaCompiler', JavaCompiler.classLoader) &&
+                ToolProvider.getSystemJavaCompiler() != null
     }
 
     static boolean recompile(CompilerConfiguration config, File... files) {
-        // compile java source
+        if (!files) {
+            return true
+        }
         javax.tools.JavaCompiler compiler = ToolProvider.getSystemJavaCompiler()
-        def sfm = compiler.getStandardFileManager(null, null, Charset.forName('UTF-8'))
-        def compileTask = compiler.getTask(null, null, null, ['-d', config.targetDirectory.absolutePath], null, sfm.getJavaFileObjects(files))
-        compileTask.call()
+        if (compiler == null) {
+            return false
+        }
+        if (config.targetDirectory != null) {
+            config.targetDirectory.mkdirs()
+        }
+        compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8).withCloseable { StandardJavaFileManager sfm ->
+            List<String> options = buildOptions(config)
+            javax.tools.JavaCompiler.CompilationTask compileTask = compiler.getTask(
+                    null, sfm, null, options, null, sfm.getJavaFileObjects(files))
+            Boolean.TRUE == compileTask.call()
+        }
+    }
+
+    /**
+     * Compiles Java source files and returns structured diagnostics instead of printing them to stderr.
+     */
+    static CompilationResult compile(CompilerConfiguration config, File... files) {
+        if (!files) {
+            return new CompilationResult(true, Collections.<Diagnostic<? extends JavaFileObject>>emptyList())
+        }
+        javax.tools.JavaCompiler compiler = ToolProvider.getSystemJavaCompiler()
+        if (compiler == null) {
+            return new CompilationResult(false, Collections.<Diagnostic<? extends JavaFileObject>>emptyList())
+        }
+        if (config.targetDirectory != null) {
+            config.targetDirectory.mkdirs()
+        }
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>()
+        compiler.getStandardFileManager(diagnostics, null, StandardCharsets.UTF_8).withCloseable { StandardJavaFileManager sfm ->
+            List<String> options = buildOptions(config)
+            javax.tools.JavaCompiler.CompilationTask compileTask = compiler.getTask(
+                    null, sfm, diagnostics, options, null, sfm.getJavaFileObjects(files))
+            boolean ok = Boolean.TRUE == compileTask.call()
+            new CompilationResult(ok, Collections.unmodifiableList(new ArrayList<>(diagnostics.diagnostics)))
+        }
+    }
+
+    private static List<String> buildOptions(CompilerConfiguration config) {
+        List<String> options = []
+        if (config.targetDirectory != null) {
+            options.add('-d')
+            options.add(config.targetDirectory.absolutePath)
+        }
+        Set<String> classpathEntries = new LinkedHashSet<>()
+        if (config.targetDirectory != null) {
+            classpathEntries.add(config.targetDirectory.absolutePath)
+        }
+        if (config.classpath) {
+            classpathEntries.addAll(config.classpath)
+        }
+        String systemClasspath = System.getProperty('java.class.path')
+        if (systemClasspath) {
+            classpathEntries.add(systemClasspath)
+        }
+        if (classpathEntries) {
+            options.add('-classpath')
+            options.add(classpathEntries.join(File.pathSeparator))
+        }
+        options
+    }
+
+    @CompileStatic
+    static class CompilationResult {
+
+        final boolean success
+        final List<Diagnostic<? extends JavaFileObject>> diagnostics
+
+        CompilationResult(boolean success, List<Diagnostic<? extends JavaFileObject>> diagnostics) {
+            this.success = success
+            this.diagnostics = diagnostics
+        }
     }
 }

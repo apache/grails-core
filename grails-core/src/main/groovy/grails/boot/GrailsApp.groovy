@@ -19,8 +19,14 @@
 
 package grails.boot
 
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.stream.Stream
+import java.util.zip.CRC32
+
+import javax.tools.Diagnostic
+import javax.tools.JavaFileObject
 
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
@@ -412,13 +418,13 @@ class GrailsApp extends SpringApplication {
         changedFiles.each { File changedFile -> println("File $changedFile changed, recompiling...") }
         List<File> pending = changedFiles + refusedBefore
         while (pending) {
-            Map<File, CompilationFailedException> refused = [:]
+            Map<File, Object> refused = new LinkedHashMap<>()
             Map<File, List<File>> projects = pending.groupBy { File file -> findProject(file, application) }
             projects.sort { Map.Entry<File, List<File>> project -> project.key == application ? 1 : 0 }.each { File project, List<File> files ->
                 refused.putAll(recompile(files, compilerConfig, project))
             }
             if (refused.size() == pending.size()) {
-                refused.subMap(changedFiles.intersect(pending)).values().toSet().each { CompilationFailedException e -> log.error("Compilation Error: $e.message", e) }
+                logCompilationFailures(refused.subMap(changedFiles.intersect(pending)).values())
                 return pending
             }
             pending = refused.keySet().toList()
@@ -426,32 +432,161 @@ class GrailsApp extends SpringApplication {
         pending
     }
 
-    protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
-        println("File $changedFile changed, recompiling...")
-        Map<File, CompilationFailedException> refused = recompile([changedFile], compilerConfig, findProject(changedFile, new File(location).canonicalFile))
-        if (refused) {
-            throw refused[changedFile]
+    private static void logCompilationFailures(Collection<Object> failures) {
+        failures.toSet().each { Object failure ->
+            if (failure instanceof CompilationFailedException) {
+                CompilationFailedException e = (CompilationFailedException) failure
+                log.error("Compilation Error: $e.message", e)
+            } else if (failure != null) {
+                log.error("Compilation Error: $failure")
+            }
         }
     }
 
-    private Map<File, CompilationFailedException> recompile(List<File> changedFiles, CompilerConfiguration compilerConfig, File project) {
+    protected void recompile(File changedFile, CompilerConfiguration compilerConfig, String location) {
+        File canonical = changedFile.canonicalFile
+        println("File $canonical changed, recompiling...")
+        Map<File, Object> refused = recompile([canonical], compilerConfig, findProject(canonical, new File(location).canonicalFile))
+        if (refused) {
+            Object failure = refused[canonical]
+            if (failure instanceof CompilationFailedException) {
+                throw (CompilationFailedException) failure
+            }
+            if (failure != null) {
+                log.error("Compilation Error: $failure")
+            }
+        }
+    }
+
+    private Map<File, Object> recompile(List<File> changedFiles, CompilerConfiguration compilerConfig, File project) {
         File loadedFrom = watchedPlugins[project]
         Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
         // the classes path is that of the application: a plugin built elsewhere is written to where its build put it
         boolean compiledThere = loadedFrom != null && ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) == project
-        compilerConfig.setTargetDirectory(compiledThere ? loadedFrom : new File(project, BuildSettings.BUILD_CLASSES_PATH))
+        File targetDirectory = compiledThere ? loadedFrom : new File(project, BuildSettings.BUILD_CLASSES_PATH)
+        compilerConfig.setTargetDirectory(targetDirectory)
 
         Map<Boolean, List<File>> byLanguage = changedFiles.groupBy { File changedFile -> changedFile.name.endsWith('.java') }
         List<File> javaFiles = byLanguage[true] ?: []
+        List<File> groovyFiles = byLanguage[false] ?: []
+        Map<File, Object> refused = new LinkedHashMap<>()
+
         if (javaFiles && !JavaCompiler.isAvailable()) {
-            log.error("Cannot recompile ${javaFiles*.name}, the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs).")
+            String message = "Cannot recompile ${javaFiles*.name}, the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs)."
+            javaFiles.each { File javaFile -> refused[javaFile] = message }
             javaFiles = []
         }
-        List<File> withErrors = javaFiles.findAll { File javaFile -> !JavaCompiler.recompile(compilerConfig, javaFile) }
-        Map<File, CompilationFailedException> refused = compileTogether(byLanguage[false] ?: [], new ProjectCompilerConfiguration(compilerConfig, options))
-        // either language can use what changed in the other
-        withErrors.each { File javaFile -> JavaCompiler.recompile(compilerConfig, javaFile) }
+
+        if (!groovyFiles) {
+            refused.putAll(compileJavaTogether(javaFiles, compilerConfig))
+            return refused
+        }
+
+        if (!javaFiles) {
+            refused.putAll(compileTogether(groovyFiles, new ProjectCompilerConfiguration(compilerConfig, options), [targetDirectory]))
+            return refused
+        }
+
+        // Stage the preliminary Java pass in a temporary directory so Groovy sees new or changed Java signatures
+        // without leaving stale Java bytecode in the real target directory, then recompile every Java file against
+        // the final Groovy class files.
+        Path stagedJavaDir = Files.createTempDirectory('grails-java-recompile')
+        try {
+            CompilerConfiguration stagedJavaConfig = new CompilerConfiguration(compilerConfig)
+            stagedJavaConfig.setTargetDirectory(stagedJavaDir.toFile())
+            List<String> stagedClasspath = [targetDirectory.absolutePath]
+            if (compilerConfig.classpath) {
+                stagedClasspath.addAll(compilerConfig.classpath)
+            }
+            stagedJavaConfig.setClasspathList(stagedClasspath)
+
+            Map<File, String> pass1JavaRefused = compileJavaTogether(javaFiles, stagedJavaConfig)
+            Map<File, CompilationFailedException> groovyRefused = compileTogether(
+                    groovyFiles, new ProjectCompilerConfiguration(compilerConfig, options), [stagedJavaDir.toFile(), targetDirectory])
+            Map<File, String> finalJavaRefused = compileJavaTogether(javaFiles, compilerConfig)
+
+            boolean javaNewlyCompiled = pass1JavaRefused.keySet().any { File javaFile -> !finalJavaRefused.containsKey(javaFile) }
+            if (javaNewlyCompiled) {
+                List<File> compiledGroovy = groovyFiles.findAll { File file -> !groovyRefused.containsKey(file) }
+                if (compiledGroovy) {
+                    groovyRefused.putAll(compileTogether(
+                            compiledGroovy, new ProjectCompilerConfiguration(compilerConfig, options), [targetDirectory]))
+                }
+            }
+
+            refused.putAll(groovyRefused)
+            refused.putAll(finalJavaRefused)
+        }
+        finally {
+            deleteRecursively(stagedJavaDir)
+        }
         refused
+    }
+
+    /**
+     * Compiles Java files together, isolating any that have errors so they do not hold back valid ones.
+     *
+     * @return the Java files that did not compile, with their formatted diagnostics
+     */
+    private Map<File, String> compileJavaTogether(List<File> files, CompilerConfiguration compilerConfig) {
+        Map<File, String> refused = new LinkedHashMap<>()
+        if (!files) {
+            return refused
+        }
+        JavaCompiler.CompilationResult result = JavaCompiler.compile(compilerConfig, files as File[])
+        if (result.success) {
+            return refused
+        }
+        String fallbackMessage = formatJavaErrors(result.diagnostics)
+        if (files.size() == 1) {
+            refused[files[0]] = fallbackMessage
+            return refused
+        }
+        Map<File, List<Diagnostic<? extends JavaFileObject>>> errorsByFile = [:].withDefault { [] }
+        for (Diagnostic<? extends JavaFileObject> diagnostic : result.diagnostics) {
+            if (diagnostic.kind == Diagnostic.Kind.ERROR && diagnostic.source?.toUri()?.scheme == 'file') {
+                File sourceFile = new File(diagnostic.source.toUri()).canonicalFile
+                errorsByFile[sourceFile].add(diagnostic)
+            }
+        }
+        files.findAll { File file -> errorsByFile.containsKey(file.canonicalFile) }.each { File file ->
+            refused[file] = formatJavaErrors(errorsByFile[file.canonicalFile])
+        }
+        if (!refused) {
+            files.each { File file -> refused.putAll(compileJavaTogether([file], compilerConfig)) }
+        }
+        if (refused) {
+            refused.putAll(compileJavaTogether(files - refused.keySet(), compilerConfig))
+        }
+        refused
+    }
+
+    private static String formatJavaErrors(List<Diagnostic<? extends JavaFileObject>> diagnostics) {
+        List<Diagnostic<? extends JavaFileObject>> errors = diagnostics.findAll { Diagnostic<? extends JavaFileObject> d ->
+            d.kind == Diagnostic.Kind.ERROR
+        }
+        List<Diagnostic<? extends JavaFileObject>> relevant = errors ?: diagnostics
+        if (!relevant) {
+            return 'Java compilation failed'
+        }
+        relevant.collect { Diagnostic<? extends JavaFileObject> d ->
+            String source = d.source != null ? "${d.source.name}:${d.lineNumber}: " : ''
+            "${source}${d.getMessage(Locale.default)}".toString()
+        }.join('\n')
+    }
+
+    private static void deleteRecursively(Path directory) {
+        if (directory == null || !Files.exists(directory)) {
+            return
+        }
+        try {
+            Files.walk(directory).withCloseable { Stream<Path> paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Path path -> Files.deleteIfExists(path) }
+            }
+        }
+        catch (IOException e) {
+            log.debug('Could not delete temporary Java compilation directory [{}]: {}', directory, e.message)
+        }
     }
 
     /**
@@ -459,13 +594,14 @@ class GrailsApp extends SpringApplication {
      *
      * @return the files that do not compile, with the reason
      */
-    private Map<File, CompilationFailedException> compileTogether(List<File> files, CompilerConfiguration compilerConfig) {
+    private Map<File, CompilationFailedException> compileTogether(List<File> files, CompilerConfiguration compilerConfig,
+            List<File> classDirectories = []) {
         Map<File, CompilationFailedException> refused = [:]
         if (!files) {
             return refused
         }
         try {
-            compileGroovyFiles(compilerConfig, files as File[])
+            compileGroovyFiles(compilerConfig, classDirectories, files as File[])
         } catch (CompilationFailedException e) {
             if (files.size() == 1) {
                 refused[files[0]] = e
@@ -474,10 +610,10 @@ class GrailsApp extends SpringApplication {
             files.findAll { File file -> hasError(e, file) }.each { File file -> refused[file] = e }
             if (!refused) {
                 // not every error says which file it is in
-                files.each { File file -> refused.putAll(compileTogether([file], compilerConfig)) }
+                files.each { File file -> refused.putAll(compileTogether([file], compilerConfig, classDirectories)) }
             }
             if (refused) {
-                refused.putAll(compileTogether(files - refused.keySet(), compilerConfig))
+                refused.putAll(compileTogether(files - refused.keySet(), compilerConfig, classDirectories))
             }
         }
         refused
@@ -485,7 +621,7 @@ class GrailsApp extends SpringApplication {
 
     private static boolean hasError(CompilationFailedException failure, File file) {
         failure instanceof MultipleCompilationErrorsException && failure.errorCollector.errors.any { Object error ->
-            error instanceof SyntaxErrorMessage && error.cause.sourceLocator && new File(error.cause.sourceLocator) == file
+            error instanceof SyntaxErrorMessage && error.cause.sourceLocator && new File(error.cause.sourceLocator).canonicalFile == file.canonicalFile
         }
     }
 
@@ -516,17 +652,18 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
-        compileGroovyFiles(compilerConfig, changedFile)
+        List<File> classDirectories = compilerConfig.targetDirectory != null ? [compilerConfig.targetDirectory] : []
+        compileGroovyFiles(compilerConfig, classDirectories, changedFile)
     }
 
-    private void compileGroovyFiles(CompilerConfiguration compilerConfig, File... changedFiles) {
+    private void compileGroovyFiles(CompilerConfiguration compilerConfig, List<File> classDirectories, File... changedFiles) {
         ClassInjector[] classInjectors = GrailsAwareInjectionOperation.getClassInjectors()
         for (ClassInjector classInjector in classInjectors) {
             if (classInjector instanceof AbstractGrailsArtefactTransformer) {
                 ((AbstractGrailsArtefactTransformer) classInjector).clearCachedState()
             }
         }
-        def classLoader = new ReloadingGroovyClassLoader(Thread.currentThread().contextClassLoader, compilerConfig)
+        def classLoader = new ReloadingGroovyClassLoader(Thread.currentThread().contextClassLoader, compilerConfig, classDirectories)
         def unit = new CompilationUnit(compilerConfig, null, classLoader)
         unit.addSources(changedFiles)
         unit.compile()
@@ -609,18 +746,45 @@ class GrailsApp extends SpringApplication {
     @CompileStatic
     private static class ReloadingGroovyClassLoader extends GroovyClassLoader {
 
-        ReloadingGroovyClassLoader(ClassLoader parent, CompilerConfiguration compilerConfig) {
+        private final List<File> classDirectories
+
+        ReloadingGroovyClassLoader(ClassLoader parent, CompilerConfiguration compilerConfig, List<File> classDirectories = []) {
             super(parent, compilerConfig)
+            this.classDirectories = classDirectories
         }
 
         @Override
         URL getResource(String name) {
+            if (name != null && name.endsWith('.class')) {
+                String relative = name.startsWith('/') ? name.substring(1) : name
+                for (File directory in classDirectories) {
+                    if (directory == null) {
+                        continue
+                    }
+                    Path base = directory.toPath().normalize()
+                    Path candidate = base.resolve(relative).normalize()
+                    if (candidate.startsWith(base) && Files.isRegularFile(candidate)) {
+                        return versionedFileUrl(candidate.toFile())
+                    }
+                }
+            }
             URL resource = super.getResource(name)
-            if (resource?.protocol != 'file' || !name.endsWith('.class')) {
+            if (resource?.protocol != 'file' || name == null || !name.endsWith('.class')) {
                 return resource
             }
+            versionedFileUrl(new File(resource.toURI()))
+        }
+
+        private static URL versionedFileUrl(File file) {
+            CRC32 crc = new CRC32()
+            try {
+                crc.update(Files.readAllBytes(file.toPath()))
+            }
+            catch (IOException ignored) {
+                return new URL(file.toURI().toURL(), "#${file.lastModified()}")
+            }
             // a fragment makes it another URL, of the same file
-            new URL(resource, "#${new File(resource.toURI()).lastModified()}")
+            new URL(file.toURI().toURL(), "#${crc.value}-${file.length()}")
         }
     }
 }

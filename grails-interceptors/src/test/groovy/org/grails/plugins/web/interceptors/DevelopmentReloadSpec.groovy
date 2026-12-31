@@ -18,9 +18,13 @@
  */
 package org.grails.plugins.web.interceptors
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+
+import javax.tools.StandardJavaFileManager
+import javax.tools.ToolProvider
 
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.control.CompilationUnit
@@ -85,6 +89,10 @@ class DevelopmentReloadSpec extends Specification {
         sources << write(service('Retyped'), 'String one() { "one" }\n    int count() { 1 }')
         sources << write(service('RetypedCaller'), calling('Retyped', 'one'))
         sources << write('src/main/groovy/demo/Greeting.groovy', 'String one() { "one" }')
+        sources << write('src/main/groovy/demo/OrderFirst.groovy', 'String one() { "one" }')
+        sources << write('src/main/groovy/demo/OrderSecond.groovy', 'String one() { "one" }')
+        sources << write('src/main/groovy/demo/Counter.groovy', 'int count() { 1 }')
+        sources << write('src/main/groovy/demo/JavaLaterTarget.groovy', 'String one() { "one" }')
         sources << write('grails-app/services/demo/ReverseService.groovy', 'ReverseInterceptor used\n    def run() { used.toString() }')
         sources << write('grails-app/controllers/demo/ReverseInterceptor.groovy', 'boolean before() { true }')
         CompilerConfiguration configuration = new CompilerConfiguration()
@@ -93,13 +101,18 @@ class DevelopmentReloadSpec extends Specification {
         unit.addSources(sources as File[])
         unit.compile()
 
+        File callerJava = write('src/main/groovy/demo/Caller.java', 'public long run() { return 0L; }', 'public ')
+        File javaHelper = write('src/main/groovy/demo/JavaHelper.java', 'public int count() { return 1; }', 'public ')
+        compileJava(classes, callerJava, javaHelper)
+
+        List<String> initialClasses = sources*.name*.replace('.groovy', '') + ['Caller', 'JavaHelper']
         process = new ProcessBuilder(
                 Path.of(System.getProperty('java.home'), 'bin', 'java').toString(),
                 "-D${Environment.KEY}=development".toString(),
                 "-D${Environment.RELOAD_LOCATION}=${application}".toString(),
                 "-D${BuildSettings.PROJECT_CLASSES_DIR}=build/classes/groovy/main".toString(),
                 '-cp', [classes.toString(), System.getProperty('java.class.path')].join(File.pathSeparator),
-                ReloadedApplication.name, *sources*.name*.replace('.groovy', '')
+                ReloadedApplication.name, *initialClasses
         ).directory(application.toFile()).redirectErrorStream(true).redirectOutput(log).start()
         eventually { assert log.text.contains('WATCHING') }
     }
@@ -147,6 +160,75 @@ class DevelopmentReloadSpec extends Specification {
         then:
         eventually { assert application.resolve('build/classes/groovy/main/demo/Greeter.class').toFile().exists() }
         run('Greeter') == 'two'
+    }
+
+    void 'a Java caller of a newly added Groovy method compiles in either event order: #order'() {
+        when:
+        if (order == 'groovy-first') {
+            write("src/main/groovy/demo/${target}.groovy", 'String one() { "one" }\n    String two() { "two" }')
+            write("src/main/groovy/demo/${caller}.java", "public String run() { return new ${target}().two(); }", 'public ')
+        } else {
+            write("src/main/groovy/demo/${caller}.java", "public String run() { return new ${target}().two(); }", 'public ')
+            write("src/main/groovy/demo/${target}.groovy", 'String one() { "one" }\n    String two() { "two" }')
+        }
+
+        then:
+        eventually {
+            assert log.text.contains("RELOADED ${target}")
+            assert log.text.contains("RELOADED ${caller}")
+        }
+        run(caller) == 'two'
+
+        where:
+        order          | target        | caller
+        'groovy-first' | 'OrderFirst'  | 'OrderFirstCaller'
+        'java-first'   | 'OrderSecond' | 'OrderSecondCaller'
+    }
+
+    void 'a Java caller saved together with a Groovy return type change compiles against the final Groovy signature'() {
+        when: 'Counter widens int to long while Caller accepts either return type'
+        write('src/main/groovy/demo/Counter.groovy', 'long count() { 2L }')
+        write('src/main/groovy/demo/Caller.java', 'public long run() { return new Counter().count(); }', 'public ')
+
+        then: 'both reload and invoking Caller against the final Counter bytecode succeeds without NoSuchMethodError'
+        eventually {
+            assert log.text.contains('RELOADED Counter')
+            assert log.text.contains('RELOADED Caller')
+        }
+        run('Caller') == '2'
+    }
+
+    void 'a failing Java class is not reported reloaded and retries once its Groovy collaborator compiles'() {
+        when: 'a Java caller references a Groovy method that does not exist yet'
+        write('src/main/groovy/demo/JavaLaterCaller.java', 'public String run() { return new JavaLaterTarget().added(); }', 'public ')
+
+        then: 'the failure is logged and no reload notification is published'
+        eventually { assert log.text.contains('JavaLaterCaller.java') }
+        !log.text.contains('RELOADED JavaLaterCaller')
+        !application.resolve('build/classes/groovy/main/demo/JavaLaterCaller.class').toFile().exists()
+
+        when: 'the Groovy collaborator adds the method'
+        write('src/main/groovy/demo/JavaLaterTarget.groovy', 'String one() { "one" }\n    String added() { "ready" }')
+
+        then: 'the pending Java caller is retried, compiled, and reported reloaded'
+        eventually {
+            assert log.text.contains('RELOADED JavaLaterTarget')
+            assert log.text.contains('RELOADED JavaLaterCaller')
+        }
+        run('JavaLaterCaller') == 'ready'
+    }
+
+    void 'a Groovy class saved together with a changed Java return type compiles against the new Java signature'() {
+        when:
+        write('src/main/groovy/demo/JavaHelper.java', 'public long count() { return 5L; }', 'public ')
+        write('grails-app/services/demo/JavaHelperConsumerService.groovy', 'long run() { new JavaHelper().count() }')
+
+        then:
+        eventually {
+            assert log.text.contains('RELOADED JavaHelper')
+            assert log.text.contains('RELOADED JavaHelperConsumerService')
+        }
+        run('JavaHelperConsumerService') == '5'
     }
 
     void 'a method removed from a service is refused in an interceptor saved afterwards'() {
@@ -247,6 +329,14 @@ class DevelopmentReloadSpec extends Specification {
         "${name}Service service = new ${name}Service()\n    boolean before() { true }\n    def run() { service.${method}() }"
     }
 
+    private static void compileJava(Path classes, File... files) {
+        javax.tools.JavaCompiler compiler = ToolProvider.systemJavaCompiler
+        compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8).withCloseable { StandardJavaFileManager sfm ->
+            List<String> options = ['-d', classes.toString(), '-classpath', [classes.toString(), System.getProperty('java.class.path')].join(File.pathSeparator)]
+            assert compiler.getTask(null, sfm, null, options, null, sfm.getJavaFileObjects(files)).call()
+        }
+    }
+
     private File write(String path, String body, String modifier = '') {
         Path source = application.resolve(path)
         Files.createDirectories(source.parent)
@@ -312,10 +402,17 @@ class ReloadedApplication extends GrailsAutoConfiguration {
 class ReloadObserverGrailsPlugin extends Plugin {
 
     def version = '1.0'
-    def watchedResources = ['file:./grails-app/services/**/*Service.groovy', 'file:./grails-app/controllers/**/*Interceptor.groovy']
+    def watchedResources = [
+            'file:./grails-app/services/**/*Service.groovy',
+            'file:./grails-app/controllers/**/*Interceptor.groovy',
+            'file:./src/main/groovy/demo/*.groovy',
+            'file:./src/main/groovy/demo/*.java'
+    ]
 
     @Override
     void onChange(Map<String, Object> event) {
-        println "RELOADED ${event.source.simpleName}"
+        Object source = event.source
+        String name = source instanceof Class ? ((Class<?>) source).simpleName : source?.toString()
+        println "RELOADED ${name}"
     }
 }
