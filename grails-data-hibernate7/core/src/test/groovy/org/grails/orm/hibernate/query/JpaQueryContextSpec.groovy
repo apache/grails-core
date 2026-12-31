@@ -227,6 +227,67 @@ class JpaQueryContextSpec extends Specification {
         cloned.getRoot() == root
     }
 
+    def "test a clone records parameters and selection aliases in the maps of its context"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+        def cloned = context.clone()
+        def parameter = Mock(ParameterExpression)
+        def selection = Mock(Expression)
+
+        when:
+        cloned.bindParameter(parameter, 'a')
+        cloned.registerSelectionAlias('total', selection)
+
+        then:
+        context.getParameterValues() == [(parameter): 'a']
+        context.getSelectionAlias('total').is(selection)
+    }
+
+    def "test a context without parameters or selection aliases has none"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+
+        expect:
+        context.getParameterValues().isEmpty()
+        context.getSelectionAlias('total') == null
+    }
+
+    def "test parameter values that were returned while there were none show a value a subquery records later"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+        def parameter = Mock(ParameterExpression)
+
+        when:
+        def values = context.getParameterValues()
+
+        then:
+        values.isEmpty()
+
+        when:
+        JpaQueryContext.forSubquery(context, null).bindParameter(parameter, 'abc')
+
+        then:
+        values[parameter] == 'abc'
+    }
+
+    def "test a context has parameter values once one is bound, also through its subqueries"() {
+        given:
+        def context = new JpaQueryContext(Mock(From))
+        def subContext = JpaQueryContext.forSubquery(context, null)
+        def parameter = Mock(ParameterExpression)
+
+        expect:
+        context.getParameterValues().isEmpty()
+        subContext.getParameterValues().isEmpty()
+
+        when:
+        subContext.bindParameter(parameter, 'abc')
+
+        then:
+        context.getParameterValues() == [(parameter): 'abc']
+        subContext.getParameterValues() == [(parameter): 'abc']
+    }
+
     def "test parameter values are recorded in order"() {
         given:
         def context = new JpaQueryContext(Mock(From))

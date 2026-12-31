@@ -19,6 +19,7 @@
 package org.grails.orm.hibernate.query;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import jakarta.persistence.criteria.From;
@@ -107,16 +108,20 @@ final class QueryAliasRegistrar {
      * @return the aliases created explicitly: those held by the query, then those among the criteria
      */
     List<HibernateAlias> explicitAliases() {
-        List<HibernateAlias> aliases = new ArrayList<>();
-        if (hibernateQuery != null) {
-            aliases.addAll(hibernateQuery.getAliases());
+        // most queries declare no alias, and share the empty list
+        List<HibernateAlias> aliases = null;
+        if (hibernateQuery != null && !hibernateQuery.getAliases().isEmpty()) {
+            aliases = new ArrayList<>(hibernateQuery.getAliases());
         }
         for (Query.Criterion criterion : detachedCriteria.getCriteria()) {
             if (criterion instanceof HibernateAlias alias) {
+                if (aliases == null) {
+                    aliases = new ArrayList<>();
+                }
                 aliases.add(alias);
             }
         }
-        return aliases;
+        return aliases != null ? aliases : Collections.emptyList();
     }
 
     /**
@@ -143,6 +148,9 @@ final class QueryAliasRegistrar {
      * @param context the context to register the aliases in
      */
     void discover(List<Query.Criterion> criteria, JpaQueryContext context) {
+        if (criteria == null || criteria.isEmpty()) {
+            return;
+        }
         CriteriaVisitor.walk(criteria, new CriteriaVisitor() {
             @Override
             public void alias(HibernateAlias alias) {

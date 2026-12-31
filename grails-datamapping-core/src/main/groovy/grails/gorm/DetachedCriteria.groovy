@@ -19,10 +19,14 @@
 
 package grails.gorm
 
+import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
 import jakarta.persistence.criteria.JoinType
+
+import org.codehaus.groovy.runtime.GroovyCategorySupport
+import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.grails.datastore.gorm.GormRegistry
 import org.grails.datastore.gorm.GormStaticApi
@@ -116,8 +120,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      * @return A single entity
      */
     T get(Map args = Collections.emptyMap(), @DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (T) withPopulatedQuery(args, (Closure) additionalCriteria) { Query query ->
-            query.singleResult()
+        (T) resolveStaticApi().withDatastoreSession { Session session ->
+            createPopulatedQuery(session, args, (Closure) additionalCriteria).singleResult()
         }
     }
 
@@ -136,7 +140,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      * @return A list of matching instances
      */
     List<T> list(Map args = Collections.emptyMap(), @DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (List)withPopulatedQuery(args, (Closure) additionalCriteria) { Query query ->
+        (List) resolveStaticApi().withDatastoreSession { Session session ->
+            Query query = createPopulatedQuery(session, args, (Closure) additionalCriteria)
             if (args?.max) {
                 return new PagedResultList<T>(query)
             }
@@ -514,8 +519,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      * @return The count
      */
     Number count(Map args = Collections.emptyMap(), @DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (Number) withPopulatedQuery(args, (Closure) additionalCriteria) { Query query ->
-            query.countResults()
+        (Number) resolveStaticApi().withDatastoreSession { Session session ->
+            createPopulatedQuery(session, args, (Closure) additionalCriteria).countResults()
         }
     }
 
@@ -544,7 +549,8 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
      */
 
     boolean asBoolean(@DelegatesTo(value = DetachedCriteria, strategy = Closure.DELEGATE_FIRST) Closure additionalCriteria = null) {
-        (Boolean) withPopulatedQuery(Collections.emptyMap(), (Closure) additionalCriteria) { Query query ->
+        (Boolean) resolveStaticApi().withDatastoreSession { Session session ->
+            Query query = createPopulatedQuery(session, Collections.emptyMap(), (Closure) additionalCriteria)
             query.projections().count()
             ((Number)query.singleResult()) > 0
         }
@@ -735,43 +741,72 @@ class DetachedCriteria<T> extends AbstractDetachedCriteria<T> implements GormOpe
         return new DetachedCriteria(targetClass).build((Closure) queryClosure)
     }
 
-    private withPopulatedQuery(Map args, Closure additionalCriteria, Closure callable)  {
+    private GormStaticApi resolveStaticApi() {
+        GormRegistry.instance.findStaticApi(targetClass, connectionName)
+    }
 
-        GormStaticApi staticApi = GormRegistry.instance.findStaticApi(targetClass, connectionName)
-        staticApi.withDatastoreSession { Session session ->
-            applyLazyCriteria()
-            Query query
-            // the alias of the queried class, where the query is given one, so that a sort key can start with it
-            String rootAlias = null
-            if (alias && (session instanceof QueryAliasAwareSession)) {
-                query = session.createQuery(targetClass, alias)
-                rootAlias = alias
-            }
-            else {
-                query = session.createQuery(targetClass)
-            }
-
-            if (defaultMax != null) {
-                query.max(defaultMax)
-            }
-            if (defaultOffset != null) {
-                query.offset(defaultOffset)
-            }
-            DynamicFinder.applyDetachedCriteria(query, this)
-
-            if (query instanceof QueryArgumentsAware) {
-                ((QueryArgumentsAware) query).arguments = args
-            }
-
-            if (additionalCriteria != null) {
-                def additionalDetached = new DetachedCriteria(targetClass).build((Closure) additionalCriteria)
-                DynamicFinder.applyDetachedCriteria(query, additionalDetached)
-            }
-
-            DynamicFinder.populateArgumentsForCriteria(targetClass, query, args, rootAlias)
-
-            return callable.call(query)
+    private Query createPopulatedQuery(Session session, Map args, Closure additionalCriteria) {
+        applyLazyCriteria()
+        boolean direct = usesDirectQueryMetadata()
+        Class queriedClass = direct ? this.targetClass : resolveTargetClass()
+        Integer max = direct ? this.defaultMax : resolveDefaultMax()
+        Integer offset = direct ? this.defaultOffset : resolveDefaultOffset()
+        Query query
+        // the alias of the queried class, where the query is given one, so that a sort key can start with it
+        String rootAlias = null
+        if (alias && (session instanceof QueryAliasAwareSession)) {
+            query = session.createQuery(queriedClass, alias)
+            rootAlias = alias
         }
+        else {
+            query = session.createQuery(queriedClass)
+        }
+
+        if (max != null) {
+            query.max(max)
+        }
+        if (offset != null) {
+            query.offset(offset)
+        }
+        DynamicFinder.applyDetachedCriteria(query, this)
+
+        if (query instanceof QueryArgumentsAware) {
+            ((QueryArgumentsAware) query).arguments = args
+        }
+
+        if (additionalCriteria != null) {
+            def additionalDetached = new DetachedCriteria(queriedClass).build((Closure) additionalCriteria)
+            DynamicFinder.applyDetachedCriteria(query, additionalDetached)
+        }
+
+        DynamicFinder.populateArgumentsForCriteria(queriedClass, query, args, rootAlias)
+
+        return query
+    }
+
+    /**
+     * Whether the target class, default max and default offset can only come from the fields. A subclass, a changed
+     * meta class or an active category can supply a getter for them, which only a dynamic property read finds.
+     */
+    private boolean usesDirectQueryMetadata() {
+        // getMetaClass() is compiled to the Groovy extension method, which wraps the meta class in a HandleMetaClass
+        getClass() === DetachedCriteria && InvokerHelper.getMetaClass(this).getClass() === MetaClassImpl &&
+                !GroovyCategorySupport.hasCategoryInCurrentThread()
+    }
+
+    @CompileDynamic
+    private Class resolveTargetClass() {
+        this.targetClass
+    }
+
+    @CompileDynamic
+    private Integer resolveDefaultMax() {
+        this.defaultMax
+    }
+
+    @CompileDynamic
+    private Integer resolveDefaultOffset() {
+        this.defaultOffset
     }
 
     protected void applyLazyCriteria() {

@@ -46,7 +46,8 @@ public class ExpressionResolver {
     private final AliasRegistry aliasRegistry;
     private final JoinTracker joinTracker;
     // the joins that a count made for collections that only a sort uses, which the list reads through their path
-    private final Set<From<?, ?>> sortCollectionJoins = Collections.newSetFromMap(new IdentityHashMap<>());
+    // the set is created with the first such join
+    private Set<From<?, ?>> sortCollectionJoins = Collections.emptySet();
 
     public ExpressionResolver(AliasRegistry aliasRegistry, JoinTracker joinTracker) {
         this.aliasRegistry = aliasRegistry;
@@ -209,6 +210,9 @@ public class ExpressionResolver {
                 if (model.isCollection()) {
                     // a sort by a collection leaves out the instances whose collection is empty, as with Hibernate 5
                     join = from.join(tokens[i], JoinType.INNER);
+                    if (sortCollectionJoins.isEmpty()) {
+                        sortCollectionJoins = Collections.newSetFromMap(new IdentityHashMap<>());
+                    }
                     sortCollectionJoins.add(join);
                     afterCollection = true;
                 } else {
