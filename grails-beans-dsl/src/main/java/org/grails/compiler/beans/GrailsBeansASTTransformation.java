@@ -2916,8 +2916,13 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return memberType;
         }
         GenericsType[] methodParams = method != null ? method.getGenericsTypes() : null;
-        boolean hasExplicitCallGenerics = methodParams != null && methodParams.length > 0 &&
-                callGenerics != null && callGenerics.length == methodParams.length;
+        boolean hasCallGenerics = callGenerics != null && callGenerics.length > 0;
+        if (hasCallGenerics && methodParams != null && methodParams.length > 0 &&
+                methodParams.length != callGenerics.length) {
+            return null;
+        }
+        boolean hasExplicitCallGenerics = hasCallGenerics &&
+                methodParams != null && methodParams.length == callGenerics.length;
         boolean hasUnresolvedMember = GenericsUtils.hasUnresolvedGenerics(memberType);
         if (!hasUnresolvedMember && !hasExplicitCallGenerics) {
             return memberType;
@@ -2963,6 +2968,15 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 for (GenericsType methodParam : methodParams) {
                     boundSpec.remove(methodParam.getName());
                 }
+                ClassNode[] explicitArgs = new ClassNode[methodParams.length];
+                if (hasExplicitCallGenerics) {
+                    for (int i = 0; i < methodParams.length; i++) {
+                        explicitArgs[i] = resolveExplicitMethodTypeArgument(callGenerics[i]);
+                        if (explicitArgs[i] != null) {
+                            boundSpec.put(methodParams[i].getName(), explicitArgs[i]);
+                        }
+                    }
+                }
                 for (int i = 0; i < methodParams.length; i++) {
                     GenericsType methodParam = methodParams[i];
                     ClassNode[] upperBounds = methodParam.getUpperBounds();
@@ -2980,8 +2994,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                             primaryBound = resolvedUpperBounds.get(0);
                         }
                     }
-                    ClassNode explicitArg = hasExplicitCallGenerics ?
-                            resolveExplicitMethodTypeArgument(callGenerics[i]) : null;
+                    ClassNode explicitArg = explicitArgs[i];
                     if (explicitArg != null) {
                         for (ClassNode resolvedUpperBound : resolvedUpperBounds) {
                             if (!ClassHelper.isObjectType(resolvedUpperBound) &&

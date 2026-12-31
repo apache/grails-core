@@ -7745,6 +7745,12 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('explicitGenericOverloadBoundFilter', ServiceApi).autowireByName() {
                         new GenericServiceFactory().<OtherServiceImpl>createByBound('key')
                     }
+                    bean('explicitGenericCountMismatchFilter', ServiceApi).autowireByName() {
+                        new GenericServiceFactory().<ConcreteServiceImpl>createByCount('key')
+                    }
+                    bean('explicitGenericForwardBoundFilter', ServiceApi).autowireByName() {
+                        new GenericServiceFactory().<OtherServiceImpl, ConcreteServiceImpl>createByForwardBound('key')
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7849,6 +7855,10 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 <T> T wrap() { new GenericMakerHolder<ServiceMaker>(maker: new ServiceMaker()) as T }
                 <T extends ServiceApi> ConcreteServiceImpl createByBound(String key) { new ConcreteServiceImpl() }
                 <T extends Number> T createByBound(Integer key) { null }
+                <T extends ServiceApi> T createByCount(String key) { new ConcreteServiceImpl() as T }
+                <A, B> OtherServiceImpl createByCount(Integer key) { new OtherServiceImpl() }
+                <A extends ServiceApi, B extends ServiceApi> ConcreteServiceImpl createByForwardBound(String key) { new ConcreteServiceImpl() }
+                <T extends U, U extends ServiceApi> T createByForwardBound(Integer key) { null }
             }
         '''
 
@@ -7892,6 +7902,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('explicitGenericNestedHolderArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('explicitGenericSelfMethodArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('explicitGenericOverloadBoundFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericCountMismatchFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericForwardBoundFilter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 
