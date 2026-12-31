@@ -54,7 +54,7 @@ class AbstractSessionPendingOperationsSpec extends Specification {
     }
     private final TestSession session = new TestSession(Stub(Datastore), Stub(MappingContext), persister)
 
-    void 'read-only flush, clear and disconnect never request a writable pending cache'() {
+    void 'read-only flush, clear and disconnect leave no pending operations'() {
         expect:
         !session.hasPendingOperations()
         !session.isPendingAlready('absent')
@@ -70,9 +70,6 @@ class AbstractSessionPendingOperationsSpec extends Specification {
 
         then:
         !session.hasPendingOperations()
-        session.pendingInsertsForFlush().is(Collections.emptyMap())
-        session.pendingUpdatesForFlush().is(Collections.emptyMap())
-        session.pendingDeletesForFlush().is(Collections.emptyMap())
     }
 
     void 'a subclass can clean up every protected collection before the first lookup'() {
@@ -82,9 +79,6 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         then:
         noExceptionThrown()
         !session.hasPendingOperations()
-        session.pendingInsertsForFlush().is(Collections.emptyMap())
-        session.pendingUpdatesForFlush().is(Collections.emptyMap())
-        session.pendingDeletesForFlush().is(Collections.emptyMap())
 
         when: 'the session is used after the cleanup'
         session.cacheEntry(entity, 1L, 'entry')
@@ -98,7 +92,7 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         session.getSessionProperty('key') == 'property'
     }
 
-    void 'each kind of pending operation opens only its own cache and flushes once'() {
+    void 'each kind of pending operation is recorded only under its own kind and flushes once'() {
         given:
         def operation = Mock(operationType) {
             getEntity() >> entity
@@ -111,9 +105,9 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         session."${method}"(operation)
 
         then:
-        session.pendingInsertsForFlush().is(Collections.emptyMap()) == (kind != 'insert')
-        session.pendingUpdatesForFlush().is(Collections.emptyMap()) == (kind != 'update')
-        session.pendingDeletesForFlush().is(Collections.emptyMap()) == (kind != 'delete')
+        session.getPendingInserts().isEmpty() == (kind != 'insert')
+        session.getPendingUpdates().isEmpty() == (kind != 'update')
+        session.getPendingDeletes().isEmpty() == (kind != 'delete')
         session.hasPendingOperations()
         session.isPendingAlready('saved')
 
@@ -125,9 +119,6 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         1 * operation.run()
         !session.hasPendingOperations()
         !session.isPendingAlready('saved')
-        session.pendingInsertsForFlush().is(Collections.emptyMap()) == (kind != 'insert')
-        session.pendingUpdatesForFlush().is(Collections.emptyMap()) == (kind != 'update')
-        session.pendingDeletesForFlush().is(Collections.emptyMap()) == (kind != 'delete')
 
         where:
         operationType | method             | kind
@@ -151,9 +142,9 @@ class AbstractSessionPendingOperationsSpec extends Specification {
 
         then:
         customSession.hasPendingOperations()
-        customSession.pendingInsertsForFlush().is(customSession.customInserts)
-        customSession.pendingUpdatesForFlush().is(Collections.emptyMap())
-        customSession.pendingDeletesForFlush().is(Collections.emptyMap())
+        customSession.getPendingInserts().get(entity).toList() == [insert]
+        customSession.getPendingUpdates().isEmpty()
+        customSession.getPendingDeletes().isEmpty()
 
         when:
         customSession.flush()
@@ -271,7 +262,7 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         'delete' | PendingDelete | PendingInsert | 'addPendingInsert'
     }
 
-    void 'only the overridden hook is given a live map, also when the override is inherited'() {
+    void 'an inherited flush hook override runs only when work is pending and flushes what it enqueues'() {
         given:
         def hookSession = new InheritedAuditingUpdatesSession(Stub(Datastore), Stub(MappingContext), persister)
         def insert = Mock(PendingInsert) {
@@ -291,9 +282,9 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         when: 'nothing is pending'
         hookSession.flush()
 
-        then: 'the hook does not run and no map is created'
+        then: 'the hook does not run'
         0 * audit.run()
-        hookSession.pendingUpdatesForFlush().is(Collections.emptyMap())
+        !hookSession.hasPendingOperations()
 
         when:
         hookSession.addPendingInsert(insert)
@@ -302,8 +293,7 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         then:
         1 * insert.run()
         1 * audit.run()
-        !hookSession.pendingUpdatesForFlush().is(Collections.emptyMap())
-        hookSession.pendingDeletesForFlush().is(Collections.emptyMap())
+        !hookSession.hasPendingOperations()
     }
 
     void 'concurrent first pending inserts across threads never lose entries'() {
@@ -344,7 +334,7 @@ class AbstractSessionPendingOperationsSpec extends Specification {
                 start.countDown()
                 futures.each { it.get(5, TimeUnit.SECONDS) }
 
-                assert sharedSession.pendingInsertsForFlush().get(entity).size() == threads
+                assert sharedSession.getPendingInserts().get(entity).size() == threads
                 (0..<threads).each { int idx ->
                     assert sharedSession.isPendingAlready("item-${round}-${idx}".toString())
                 }

@@ -1429,6 +1429,35 @@ class GormStaticApiSpec extends Specification {
         books?.close()
     }
 
+    void "withSession dispatches through an inConnectionScope intercepted by a GroovyInterceptable api"() {
+        given: "a different book on each connection"
+        def books = new SimpleMapDatastore(['secondary'], GormStaticApiConnectionBook)
+        GormStaticApiConnectionBook.withTransaction {
+            new GormStaticApiConnectionBook(title: 'main').save(flush: true)
+        }
+        GormStaticApiConnectionBook.secondary.withTransaction {
+            new GormStaticApiConnectionBook(title: 'other').secondary.save(flush: true)
+        }
+        def api = new InterceptingGormStaticApi(GormStaticApiConnectionBook, books)
+
+        expect:
+        api.withSession { GormStaticApiConnectionBook.list()*.title } == ['other']
+        GormStaticApiConnectionBook.list()*.title == ['main']
+
+        cleanup:
+        books?.close()
+    }
+
+    void "withSession on a stock default-qualified api leaves out the connection scope unless one encloses it"() {
+        given: "a callback that reports whether it was called through inConnectionScope"
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def scoped = { new Throwable().stackTrace.any { it.methodName == 'inConnectionScope' } }
+
+        expect:
+        !api.withSession(scoped)
+        GormRegistry.withConnectionScope(GormStaticApiThing, 'secondary') { api.withSession(scoped) }
+    }
+
     interface MultipleConnectionSourceDatastoreForTest extends Datastore, MultipleConnectionSourceCapableDatastore {}
     interface MultiTenantDatastoreForTest extends Datastore, MultiTenantCapableDatastore {}
 }
@@ -1533,6 +1562,24 @@ class InheritedSecondaryScopedGormStaticApi<D> extends SecondaryScopedGormStatic
 
     InheritedSecondaryScopedGormStaticApi(Class<D> persistentClass, Datastore datastore) {
         super(persistentClass, datastore)
+    }
+}
+
+/**
+ * A static api of the default connection that intercepts its own method calls to replace {@code inConnectionScope}.
+ */
+class InterceptingGormStaticApi<D> extends GormStaticApi<D> implements GroovyInterceptable {
+
+    InterceptingGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore, [])
+    }
+
+    @Override
+    Object invokeMethod(String name, Object args) {
+        if (name == 'inConnectionScope') {
+            return GormRegistry.withConnectionScope(GormStaticApiConnectionBook, 'secondary', (Closure) ((Object[]) args)[0])
+        }
+        return metaClass.invokeMethod(this, name, args)
     }
 }
 

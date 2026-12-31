@@ -24,6 +24,7 @@ import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 import org.codehaus.groovy.runtime.GroovyCategorySupport
+import org.codehaus.groovy.runtime.InvokerHelper
 import org.codehaus.groovy.runtime.ScriptBytecodeAdapter
 
 import jakarta.persistence.FlushModeType
@@ -1096,8 +1097,10 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
      */
     @CompileStatic
     private boolean usesDefaultConnectionScope() {
+        // InvokerHelper, as a statically compiled getMetaClass() call always answers a HandleMetaClass wrapper
         !ConnectionScopeOverride.INSTANCE.get(getClass()) &&
-                getMetaClass().getClass() == MetaClassImpl &&
+                InvokerHelper.getMetaClass(this).getClass() == MetaClassImpl &&
+                !(this instanceof GroovyInterceptable) &&
                 !GroovyCategorySupport.hasCategoryInCurrentThread()
     }
 
