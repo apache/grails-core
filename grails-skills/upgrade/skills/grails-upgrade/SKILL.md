@@ -710,6 +710,13 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
   }
   ```
 
+## Unit Tests With `@Import` Cannot Declare `@Bean` Methods
+
+Unit tests implementing `GrailsUnitTest` (and the testing traits that extend it, such as `ServiceUnitTest`, `ControllerUnitTest` and `DataTest`) now honor Spring's `@Import` annotation on the test class, its superclasses, its implemented traits and interfaces, and annotations meta-annotated with `@Import`. Because Spring reads an importing test class as a configuration source, a unit test with `@Import` can no longer declare `@Bean` methods on the test class itself, on any superclass it extends, or on any interface or trait it implements. In Grails 8 and Grails 9.0.0-M1, `@Import` on a unit test was ignored and such a test started without error; it now fails at context startup with `IllegalStateException: A test that has @Import cannot declare @Bean methods`. Tests without `@Import` are unaffected.
+
+- Search unit tests for `@Import` (or annotations meta-annotated with `@Import`) on test classes, base test classes and testing traits that also declare `@Bean` methods.
+- Move those `@Bean` methods into a static nested `@Configuration` class or into the test's `beans` block, or remove `@Import` if it is unused.
+
 # After the Upgrade
 
 ## Verification Checklist
@@ -760,6 +767,7 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - [ ] Domain classes saved through a data source other than the default one are checked for auditor properties, given timestamps and, with Neo4j, events that were expected to be left alone
 - [ ] Code that uses JLine compiles against JLine 4, and no build file declares `org.jline:jline-terminal-jna` or `org.jline:jline-terminal-jansi`
 - [ ] Commands that read an option followed by an empty argument, or quoted arguments with spaces at their ends, expect the Grails 9 values, and no command works around a value cut at its second `=`
+- [ ] No `GrailsUnitTest` carrying `@Import` declares `@Bean` methods directly on the test class, a superclass, an interface or a trait; move them to a static nested `@Configuration` class or a `beans` block
 - [ ] The full test suite passes on Groovy 6
 
 ## Pitfalls to Avoid
