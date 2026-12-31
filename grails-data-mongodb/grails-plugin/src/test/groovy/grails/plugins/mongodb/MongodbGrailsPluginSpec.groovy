@@ -109,15 +109,28 @@ class MongodbGrailsPluginSpec extends Specification {
         applicationContext.getAliases('mongoTransactionManager').contains('transactionManager')
     }
 
-    void "the domain mapping context alias the initializer gives the bean builder does not reach the context, as from doWithSpring"() {
-        given: 'no GORM for Hibernate, which is when the initializer asks for the alias'
+    void "beanRegistrar aliases the mongo mapping context as the default grailsDomainClassMappingContext bean"() {
+        given: 'no GORM for Hibernate, so MongoDB is the primary datastore'
         withPlugins()
 
         when:
         register()
 
-        then: 'the initializer registers it on the bean builder rather than on the registry, and the builder keeps it'
+        then:
+        applicationContext.isAlias('grailsDomainClassMappingContext')
+        applicationContext.getAliases('mongoMappingContext') as List == ['grailsDomainClassMappingContext']
+    }
+
+    void "with GORM for Hibernate the mongo mapping context is not aliased as the default one"() {
+        given: 'GORM for Hibernate, whose mapping context is the default one, though it has not registered it yet'
+        withPlugins('hibernate')
+
+        when:
+        register()
+
+        then:
         !applicationContext.containsBean('grailsDomainClassMappingContext')
+        applicationContext.getAliases('mongoMappingContext').length == 0
     }
 
     void "with GORM for Hibernate the beans it registered first are kept and none of them is aliased"() {
@@ -151,10 +164,12 @@ class MongodbGrailsPluginSpec extends Specification {
 
         then:
         applicationContext.getBeanDefinition(beanName).is(provided)
+        !applicationContext.isAlias(beanName)
         applicationContext.containsBeanDefinition('mongoDatastore') || beanName == 'mongoDatastore'
 
         where:
-        beanName << ['mongoDatastore', 'mongoTransactionManager', 'mongo', 'grailsDatastoreEventPublisher']
+        beanName << ['mongoDatastore', 'mongoTransactionManager', 'mongo', 'grailsDatastoreEventPublisher',
+                     'grailsDomainClassMappingContext']
     }
 
     private void withPlugins(String... names) {

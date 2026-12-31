@@ -23,7 +23,9 @@ import com.mongodb.client.MongoClient
 import grails.testing.mixin.integration.Integration
 
 import grails.validation.ValidationException
+import org.grails.datastore.mapping.mongo.config.MongoMappingContext
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.ApplicationContext
 import spock.lang.Specification
 
 /**
@@ -34,6 +36,16 @@ class BookSpec extends Specification {
 
     @Autowired
     MongoClient mongoClient
+
+    @Autowired
+    ApplicationContext applicationContext
+
+    void "the domain mapping context of the application is the one of GORM for MongoDB"() {
+        expect: 'the default name is an alias of the MongoDB mapping context, which the default mapping context gave way to'
+        applicationContext.isAlias('grailsDomainClassMappingContext')
+        applicationContext.getBean('grailsDomainClassMappingContext').is(applicationContext.getBean('mongoMappingContext'))
+        applicationContext.getBean('grailsDomainClassMappingContext') instanceof MongoMappingContext
+    }
 
     void "Test low-level API extensions"() {
 
