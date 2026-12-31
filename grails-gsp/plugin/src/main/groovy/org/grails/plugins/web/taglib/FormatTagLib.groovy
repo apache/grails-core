@@ -23,13 +23,11 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 
-import groovy.transform.CompileStatic
-
 import org.springframework.context.MessageSource
-import org.springframework.context.NoSuchMessageException
 import org.springframework.util.StringUtils
 
 import grails.artefact.TagLibrary
+import grails.compiler.GrailsCompileStatic
 import grails.gsp.TagLib
 import org.grails.encoder.CodecLookup
 import org.grails.encoder.Encoder
@@ -46,6 +44,7 @@ import org.grails.web.servlet.mvc.GrailsWebRequest
  *
  * @since 0.6
  */
+@GrailsCompileStatic
 @TagLib
 class FormatTagLib implements TagLibrary {
 
@@ -55,26 +54,12 @@ class FormatTagLib implements TagLibrary {
     CodecLookup codecLookup
     GrailsTagDateHelper grailsTagDateHelper
 
-    @CompileStatic
-    private String messageHelper(String code, Object defaultMessage = null, List args = null, Locale locale = null) {
-        if (locale == null) {
-            locale = GrailsWebRequest.lookup().getLocale()
+    private String messageHelper(String code, String defaultCode, String fallback, Locale locale) {
+        String message = messageSource.getMessage(code, null, null, locale)
+        if (message == null) {
+            message = messageSource.getMessage(defaultCode, null, null, locale)
         }
-        def message
-        try {
-            message = messageSource.getMessage(code, args == null ? null : args.toArray(), locale)
-        }
-        catch (NoSuchMessageException e) {
-            if (defaultMessage != null) {
-                if (defaultMessage instanceof Closure) {
-                    message = defaultMessage()
-                }
-                else {
-                    message = defaultMessage as String
-                }
-            }
-        }
-        return message
+        return message != null ? message : fallback
     }
 
     /**
@@ -105,7 +90,7 @@ class FormatTagLib implements TagLibrary {
         }
 
         if (!(b instanceof Boolean)) {
-            b = Boolean.valueOf(b)
+            b = Boolean.valueOf(b.toString())
         }
 
         def locale = resolveLocale(attrs.locale)
@@ -113,13 +98,13 @@ class FormatTagLib implements TagLibrary {
             if (attrs.containsKey('true')) {
                 return attrs['true']
             }
-            return messageHelper('boolean.true', { messageHelper('default.boolean.true', 'True', null, locale) }, null, locale)
+            return messageHelper('boolean.true', 'default.boolean.true', 'True', locale)
         }
 
         if (attrs.containsKey('false')) {
             return attrs['false']
         }
-        return messageHelper('boolean.false', { messageHelper('default.boolean.false', 'False', null, locale) }, null, locale)
+        return messageHelper('boolean.false', 'default.boolean.false', 'False', locale)
     }
 
     /**
@@ -171,20 +156,20 @@ class FormatTagLib implements TagLibrary {
             timeStyle = attrs.timeStyle.toString().toUpperCase()
         }
         String type = attrs.type?.toString()?.toUpperCase()
-        def formatName = attrs.formatName
+        String formatName = attrs.formatName
         String format = attrs.format
         def timeZone = grailsTagDateHelper.getTimeZone(attrs.timeZone)
 
         def dateFormat
         if (!type) {
             if (!format && formatName) {
-                format = messageHelper(formatName, null, null, locale)
+                format = messageSource.getMessage(formatName, null, null, locale)
                 if (!format) {
                     throwTagError("Attribute [formatName] of Tag [formatDate] specifies a format key [$formatName] that does not exist within a message bundle!")
                 }
             }
             else if (!format) {
-                format = messageHelper('date.format', { messageHelper('default.date.format', 'yyyy-MM-dd HH:mm:ss z', null, locale) }, null, locale)
+                format = messageHelper('date.format', 'default.date.format', 'yyyy-MM-dd HH:mm:ss z', locale)
             }
 
             dateFormat = grailsTagDateHelper.getFormatFromPattern(format, timeZone, locale)
@@ -238,20 +223,20 @@ class FormatTagLib implements TagLibrary {
         def number = attrs.number
         if (number == null) return
 
-        def formatName = attrs.formatName
-        def format = attrs.format
+        String formatName = attrs.formatName
+        String format = attrs.format
         def type = attrs.type
         def locale = resolveLocale(attrs.locale)
 
         if (type == null) {
             if (!format && formatName) {
-                format = messageHelper(formatName, null, null, locale)
+                format = messageSource.getMessage(formatName, null, null, locale)
                 if (!format) {
                     throwTagError("Attribute [formatName] of Tag [formatNumber] specifies a format key [$formatName] that does not exist within a message bundle!")
                 }
             }
             else if (!format) {
-                format = messageHelper('number.format', { messageHelper('default.number.format', '0', null, locale) }, null, locale)
+                format = messageHelper('number.format', 'default.number.format', '0', locale)
             }
         }
 
@@ -263,13 +248,13 @@ class FormatTagLib implements TagLibrary {
         }
         else {
             if (type == 'currency') {
-                decimalFormat = NumberFormat.getCurrencyInstance(locale)
+                decimalFormat = (DecimalFormat) NumberFormat.getCurrencyInstance(locale)
             }
             else if (type == 'number') {
-                decimalFormat = NumberFormat.getNumberInstance(locale)
+                decimalFormat = (DecimalFormat) NumberFormat.getNumberInstance(locale)
             }
             else if (type == 'percent') {
-                decimalFormat = NumberFormat.getPercentInstance(locale)
+                decimalFormat = (DecimalFormat) NumberFormat.getPercentInstance(locale)
             }
             else {
                 throwTagError('Attribute [type] of Tag [formatNumber] specifies an unknown type. Known types are currency, number and percent.')
@@ -277,50 +262,54 @@ class FormatTagLib implements TagLibrary {
         }
 
         if (attrs.nan) {
-            dcfs.naN = attrs.nan
+            dcfs.naN = attrs.nan.toString()
             decimalFormat.decimalFormatSymbols = dcfs
         }
 
         // ensure formatting accuracy
-        decimalFormat.setParseBigDecimal(true)
+        decimalFormat.parseBigDecimal = true
 
         if (attrs.currencyCode != null) {
             Currency currency = Currency.getInstance(attrs.currencyCode as String)
-            decimalFormat.setCurrency(currency)
+            decimalFormat.currency = currency
         }
         if (attrs.currencySymbol != null) {
-            dcfs = decimalFormat.getDecimalFormatSymbols()
-            dcfs.setCurrencySymbol(attrs.currencySymbol as String)
-            decimalFormat.setDecimalFormatSymbols(dcfs)
+            dcfs = decimalFormat.decimalFormatSymbols
+            dcfs.currencySymbol = attrs.currencySymbol as String
+            decimalFormat.decimalFormatSymbols = dcfs
         }
         if (attrs.groupingUsed != null) {
             if (attrs.groupingUsed instanceof Boolean) {
-                decimalFormat.setGroupingUsed(attrs.groupingUsed)
+                decimalFormat.groupingUsed = (Boolean) attrs.groupingUsed
             }
             else {
                 // accept true, y, 1, yes
-                decimalFormat.setGroupingUsed(attrs.groupingUsed.toString().toBoolean() ||
-                    attrs.groupingUsed.toString() == 'yes')
+                decimalFormat.groupingUsed = attrs.groupingUsed.toString().toBoolean() ||
+                    attrs.groupingUsed.toString() == 'yes'
             }
         }
         if (attrs.maxIntegerDigits != null) {
-            decimalFormat.setMaximumIntegerDigits(attrs.maxIntegerDigits as Integer)
+            decimalFormat.maximumIntegerDigits = attrs.maxIntegerDigits as Integer
         }
         if (attrs.minIntegerDigits != null) {
-            decimalFormat.setMinimumIntegerDigits(attrs.minIntegerDigits as Integer)
+            decimalFormat.minimumIntegerDigits = attrs.minIntegerDigits as Integer
         }
         if (attrs.maxFractionDigits != null) {
-            decimalFormat.setMaximumFractionDigits(attrs.maxFractionDigits as Integer)
+            decimalFormat.maximumFractionDigits = attrs.maxFractionDigits as Integer
         }
         if (attrs.minFractionDigits != null) {
-            decimalFormat.setMinimumFractionDigits(attrs.minFractionDigits as Integer)
+            decimalFormat.minimumFractionDigits = attrs.minFractionDigits as Integer
         }
         if (attrs.roundingMode != null) {
             def roundingMode = attrs.roundingMode
-            if (!(roundingMode instanceof RoundingMode)) {
-                roundingMode = RoundingMode.valueOf(roundingMode)
+            if (roundingMode instanceof Integer || roundingMode instanceof Short || roundingMode instanceof Byte) {
+                // the legacy BigDecimal.ROUND_* constants
+                roundingMode = RoundingMode.valueOf(((Number) roundingMode).intValue())
             }
-            decimalFormat.setRoundingMode(roundingMode)
+            else if (!(roundingMode instanceof RoundingMode)) {
+                roundingMode = RoundingMode.valueOf(roundingMode.toString())
+            }
+            decimalFormat.roundingMode = (RoundingMode) roundingMode
         }
 
         if (!(number instanceof Number)) {
@@ -338,7 +327,6 @@ class FormatTagLib implements TagLibrary {
         return formatted
     }
 
-    @CompileStatic
     static Locale resolveLocale(Object localeAttr) {
         Locale locale
         if (localeAttr instanceof Locale) {

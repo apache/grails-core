@@ -37,6 +37,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue
 class FormatTagLibTests extends AbstractGrailsTagTests {
 
     @Test
+    void testMissingNamedFormatIsATagError() {
+        assertThrows(GrailsTagException) {
+            applyTemplate('<g:formatNumber number="42" formatName="missing.number"/>')
+        }
+        assertThrows(GrailsTagException) {
+            applyTemplate('<g:formatDate formatName="missing.date"/>')
+        }
+    }
+
+    @Test
     void testFormatBoolean() {
         messageSource.addMessage("default.boolean.true",request.locale, "Yeah!")
         messageSource.addMessage("default.boolean.false",request.locale, "Noooo!")

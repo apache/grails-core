@@ -78,11 +78,14 @@ class TagLibraryIndexAgreementSpec extends Specification {
 
         where:
         tag           | declaringClass
-        'message'     | ValidationTagLib
-        'fieldValue'  | ValidationTagLib
-        'link'        | ApplicationTagLib
-        'set'         | ApplicationTagLib
-        'formatDate'  | FormatTagLib
+        'message'       | ValidationTagLib
+        'fieldValue'    | ValidationTagLib
+        'link'          | ApplicationTagLib
+        'set'           | ApplicationTagLib
+        'formatDate'    | FormatTagLib
+        'formatBoolean' | FormatTagLib
+        'formatNumber'  | FormatTagLib
+        'encodeAs'      | FormatTagLib
     }
 
     void 'index and runtime agree on tags decided by annotation or parameter type'() {

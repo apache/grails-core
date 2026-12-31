@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.context.MessageSource;
-import org.springframework.context.NoSuchMessageException;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
@@ -79,13 +78,7 @@ public final class ValidationErrorEntries {
         if (messageSource == null) {
             return error.getDefaultMessage();
         }
-        try {
-            // Resolves the error's codes, and substitutes the arguments into whichever message
-            // wins -- including the default message, which is a template until this runs.
-            return messageSource.getMessage(error, LocaleContextHolder.getLocale());
-        }
-        catch (NoSuchMessageException ignored) {
-            return error.getDefaultMessage();
-        }
+        String message = ErrorMessages.resolve(messageSource, error, LocaleContextHolder.getLocale());
+        return message != null ? message : error.getDefaultMessage();
     }
 }
