@@ -30,6 +30,7 @@ import reactor.core.scheduler.Scheduler
 import reactor.core.scheduler.Schedulers
 
 import grails.async.Promise
+import grails.async.PromiseList
 import grails.async.PromiseMap
 import grails.async.decorator.PromiseDecorator
 import grails.async.factory.AbstractPromiseFactory
@@ -89,10 +90,14 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
 
     @Override
     <T> Promise<List<T>> createPromise(List<Closure<T>> closures, List<PromiseDecorator> decorators) {
-        List<Promise<T>> tasks = (closures ?: Collections.<Closure<T>>emptyList()).collect { Closure<T> task ->
-            createPromise(task, decorators)
+        if (closures == null) {
+            return new BoundPromise<List<T>>(Collections.<T>emptyList())
         }
-        new ReactorPromise<List<T>>(this, values(tasks))
+        PromiseList<T> tasks = new PromiseList<>()
+        for (Closure<T> task : closures) {
+            tasks.add(createPromise(task, decorators))
+        }
+        tasks
     }
 
     @Override

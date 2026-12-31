@@ -23,7 +23,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.function.Consumer
 
 import groovy.transform.AutoFinal
 import groovy.transform.CompileStatic
@@ -70,7 +69,7 @@ class ReactorPromise<T> implements Promise<T> {
         this.result = Mono.fromFuture(future, true)
         this.subscription = subscribe(Mono.fromCallable {
             started = true
-            future.isCancelled() ? NULL_VALUE : wrap(callable.call())
+            future.isCancelled() ? NULL_VALUE : outcome { callable.call() }
         }.subscribeOn(scheduler))
     }
 
@@ -81,8 +80,32 @@ class ReactorPromise<T> implements Promise<T> {
     }
 
     private Disposable subscribe(Mono<?> source) {
-        source.subscribe({ Object value -> future.complete(value) },
-                { Throwable failure -> future.completeExceptionally(failure) })
+        source.subscribe({ Object value ->
+            value instanceof Failure ? future.completeExceptionally(((Failure) value).cause) : future.complete(value)
+        }, { Throwable failure -> future.completeExceptionally(failure) })
+    }
+
+    /**
+     * Runs the code of the application and returns what it produced, a failure as a {@link Failure}. Reactor
+     * rethrows an error it considers fatal to the JVM, such as a {@link LinkageError}, on the thread that runs
+     * the operator instead of signalling it, which would leave the promise without a result for ever.
+     */
+    private static Object outcome(Closure<?> code) {
+        try {
+            return wrap(code.call())
+        }
+        catch (Throwable failure) {
+            return new Failure(failure)
+        }
+    }
+
+    private static final class Failure {
+
+        final Throwable cause
+
+        Failure(Throwable cause) {
+            this.cause = cause
+        }
     }
 
     /**
@@ -103,16 +126,25 @@ class ReactorPromise<T> implements Promise<T> {
     Promise<T> onComplete(Closure<T> callable) {
         Closure<T> decoratedCallable = promiseFactory.applyDecorators(callable, null)
         return new ReactorPromise<T>(promiseFactory, result.map { Object value ->
-            wrap(decoratedCallable.call(unwrap(value)))
+            outcome { decoratedCallable.call(unwrap(value)) }
         })
     }
 
     @Override
     Promise<T> onError(Closure<T> callable) {
         Closure<T> decoratedCallable = promiseFactory.applyDecorators(callable, null)
-        return new ReactorPromise<T>(promiseFactory, result.doOnError({ Throwable failure ->
-            decoratedCallable.call(failure)
-        } as Consumer<Throwable>))
+        return new ReactorPromise<T>(promiseFactory, result.onErrorResume { Throwable failure ->
+            try {
+                decoratedCallable.call(failure)
+            }
+            catch (Throwable callbackFailure) {
+                if (!callbackFailure.is(failure)) {
+                    callbackFailure.addSuppressed(failure)
+                }
+                return Mono.<Object>just(new Failure(callbackFailure))
+            }
+            return Mono.<Object>error(failure)
+        })
     }
 
     @Override

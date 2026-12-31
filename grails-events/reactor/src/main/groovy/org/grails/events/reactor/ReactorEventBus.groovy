@@ -22,7 +22,9 @@ package org.grails.events.reactor
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Consumer
 
 import groovy.transform.AutoFinal
@@ -38,6 +40,7 @@ import reactor.core.scheduler.Schedulers
 import reactor.util.retry.Retry
 
 import grails.events.Event
+import grails.events.subscriber.Subjects
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
 import org.grails.events.bus.AbstractEventBus
@@ -97,6 +100,12 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
     }
 
     @Override
+    synchronized Subjects unsubscribeAll(CharSequence event) {
+        // A subscription is in the registry before its Reactor subscription exists, so keep out of its construction
+        return super.unsubscribeAll(event)
+    }
+
+    @Override
     protected Callable buildNotificationCallable(Event event, Collection<Subscription> eventSubscriptions, Closure reply) {
         return {
             channels.get(event.id)?.emit(new Notification(event, reply))
@@ -117,23 +126,44 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
 
     private static class Channel {
         final Sinks.Many<Notification> sink = Sinks.unsafe().many().multicast().directBestEffort()
-        private final Queue<Notification> pending = new ArrayDeque<>()
-        private boolean emitting
+        private final Queue<Notification> pending = new ConcurrentLinkedQueue<>()
+        private final AtomicInteger publishers = new AtomicInteger()
+        private volatile Thread emitter
 
-        synchronized void emit(Notification signal) {
-            pending.add(signal)
-            // An immediate scheduler can publish again before the multicast reaches its last listener.
-            if (emitting) {
+        /**
+         * Emits the signals of concurrent publishers one at a time, as the sink requires, without holding a lock
+         * while the subscribers are called: a publisher that arrives while another emits leaves its signal for
+         * that one. A subscriber called on the emitting thread that publishes again emits at once, so that
+         * signal reaches the subscribers of that moment; the subscriber that published receives it once it
+         * returns, since a subscriber is called with one event at a time.
+         */
+        void emit(Notification signal) {
+            Thread current = Thread.currentThread()
+            if (emitter.is(current)) {
+                sink.tryEmitNext(signal)
                 return
             }
-            emitting = true
+            pending.add(signal)
+            if (publishers.getAndIncrement() != 0) {
+                return
+            }
+            int handled = 1
             try {
-                while (!pending.empty) {
-                    sink.tryEmitNext(pending.remove())
+                while (handled != 0) {
+                    emitter = current
+                    Notification next
+                    while ((next = pending.poll()) != null) {
+                        sink.tryEmitNext(next)
+                    }
+                    emitter = null
+                    handled = publishers.addAndGet(-handled)
                 }
             }
-            finally {
-                emitting = false
+            catch (Throwable failure) {
+                // Leave the channel usable: the next publisher emits what is still pending
+                emitter = null
+                publishers.set(0)
+                throw failure
             }
         }
     }
@@ -147,6 +177,11 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
         Retry retry = Retry.backoff(Long.MAX_VALUE, Duration.ofMillis(10))
                 .maxBackoff(Duration.ofSeconds(1))
                 .filter { Throwable error -> error instanceof RejectedExecutionException && !scheduler.disposed }
+                .doBeforeRetry { Retry.RetrySignal attempt ->
+                    if (attempt.totalRetries() == 0L) {
+                        log.warn('The scheduler rejected the delivery of an event [{}]; retrying until it is accepted', key)
+                    }
+                }
         channel.sink.asFlux().onBackpressureBuffer().concatMap { Notification signal ->
             Mono.just(signal).publishOn(scheduler).retryWhen(retry)
         }
@@ -175,17 +210,7 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
         }
 
         void deliverTo(Subscription listener) {
-            Object result
-            try {
-                result = listener.buildTrigger(event).proceed()
-            }
-            catch (Throwable failure) {
-                if (!reply?.parameterTypes || !reply.parameterTypes[0].isInstance(failure)) {
-                    throw failure
-                }
-                result = failure
-            }
-            reply?.call(result)
+            listener.buildTrigger(event, reply).proceed()
         }
     }
 

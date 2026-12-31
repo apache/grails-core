@@ -29,7 +29,7 @@ Grails integrates https://projectreactor.io[Project Reactor] at three points. Th
 runtimeOnly 'org.apache.grails.async:grails-async-reactor'
 ----
 
-A task starts when its promise is created and runs once, however many callbacks are chained to it. Tasks run on link:{reactordocs}/reactor/core/scheduler/Schedulers.html#boundedElastic()[Schedulers.boundedElastic()], the scheduler Reactor provides for work that may block, so a task can call GORM or another blocking API. Like every service-loaded factory, it does not use Boot's `applicationTaskExecutor`; the size of the scheduler is set with Reactor's `reactor.schedulers.defaultBoundedElasticSize` and `reactor.schedulers.defaultBoundedElasticQueueSize` system properties.
+A task starts when its promise is created and runs once, however many callbacks are chained to it. Tasks run on link:{reactordocs}/reactor/core/scheduler/Schedulers.html#boundedElastic()[Schedulers.boundedElastic()], the scheduler Reactor provides for work that may block, so a task can call GORM or another blocking API. Like every service-loaded factory, it does not use Boot's `applicationTaskExecutor`; the size of the scheduler is set with Reactor's `reactor.schedulers.defaultBoundedElasticSize` and `reactor.schedulers.defaultBoundedElasticQueueSize` system properties. The scheduler has a limited number of threads, so a task that waits for the result of another task holds a thread while it waits; chain the tasks with `then`, or wait for them with `Promises.waitAll` outside a task.
 
 The factory keeps to the following contract:
 
@@ -52,7 +52,7 @@ Add only one promise factory module to an application: the first `PromiseFactory
 runtimeOnly 'org.apache.grails.events:grails-events-reactor'
 ----
 
-Subscribers are called on `Schedulers.boundedElastic()`, off the publishing thread. Each subscriber receives the events of an id one at a time, in the order they were published, and events published from several threads at once are all delivered. A subscriber that is slower than the publishers queues the events it has not handled yet, without a bound. If the scheduler temporarily rejects delivery, the bus retries that event before delivering the next one. A subscriber that throws stays subscribed and receives the events that follow; the failure goes to the reply of a `sendAndReceive` that accepts a `Throwable`, and is logged otherwise.
+Subscribers are called on `Schedulers.boundedElastic()`, off the publishing thread. Each subscriber receives the events of an id one at a time, in the order they were published, and events published from several threads at once are all delivered. A subscriber that is slower than the publishers queues the events it has not handled yet, without a bound. If the scheduler rejects delivery, the bus logs a warning and retries that event until the scheduler accepts it, before delivering the next one. A subscriber that throws stays subscribed and receives the events that follow. As with the default event bus, only a closure subscriber replies to `sendAndReceive`: its return value goes to the reply, and so does its failure when the reply accepts a `Throwable`; any other failure is logged.
 
 See <<events,Events>>.
 

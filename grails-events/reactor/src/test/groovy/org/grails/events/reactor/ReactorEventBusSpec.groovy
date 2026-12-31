@@ -18,7 +18,9 @@
  */
 package org.grails.events.reactor
 
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -29,8 +31,10 @@ import grails.events.Event
 import grails.events.bus.EventBus
 import grails.events.bus.EventBusBuilder
 import grails.events.subscriber.EventSubscriber
+import grails.events.subscriber.MethodSubscriber
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
+import org.grails.events.bus.SynchronousEventBus
 import org.grails.events.bus.spring.EventBusFactoryBean
 
 class ReactorEventBusSpec extends Specification {
@@ -261,66 +265,199 @@ class ReactorEventBusSpec extends Specification {
             (0..<publishers).every { received[it] == (0..<eventsEach).toList() }
     }
 
-    void 'nested publication reaches both subscribers in order across interpolated and plain ids'() {
+    void 'interpolated and plain ids name the same event'() {
         given:
             def bus = new ReactorEventBus(Schedulers.immediate())
             String id = 'test'
             def first = []
             def second = []
-            def subscription = bus.on("${id}") { value ->
-                first << value
-                if (value == 1) {
-                    bus.notify(id, 2)
-                }
-            }
+            def subscription = bus.on("${id}") { first << it }
 
         when:
             bus.notify(id, 0)
             bus.on(id) { second << it }
-            bus.notify(id, 1)
+            bus.notify("${id}", 1)
             bus.unsubscribeAll(id)
 
         then:
-            first == [0, 1, 2]
-            second == [1, 2]
+            first == [0, 1]
+            second == [1]
             subscription.cancelled
     }
 
-    void 'functional subscribers reply once on success and failure and keep listening'() {
+    void 'a subscriber of the #type that publishes again on the publishing thread delivers at once'() {
+        given:
+            def first = []
+            def second = []
+            bus.on('test') { value ->
+                first << value
+                if (value == 1) {
+                    bus.notify('test', 2)
+                }
+            }
+            bus.on('test') { second << it }
+
+        when:
+            bus.notify('test', 1)
+
+        then:
+            first == [1, 2]
+            second == [2, 1]
+
+        where:
+            type              | bus
+            'synchronous bus' | new SynchronousEventBus()
+            'Reactor bus'     | new ReactorEventBus(Schedulers.immediate())
+    }
+
+    void 'a request published from a subscriber does not reach a subscriber registered after it'() {
         given:
             def bus = new ReactorEventBus(Schedulers.immediate())
             def replies = []
-            def failure = new IllegalArgumentException()
+            def replacement = []
+            bus.on('test') { value ->
+                if (value == 1) {
+                    bus.sendAndReceive('test', 2) { replies << it }
+                    bus.unsubscribeAll('test')
+                    bus.on('test') { replacement << it; 'replacement' }
+                }
+                "original $value"
+            }
+
+        when:
+            bus.sendAndReceive('test', 1) { replies << it }
+            bus.notify('test', 3)
+
+        then:
+            !replies.contains('replacement')
+            replacement == [3]
+    }
+
+    void 'only closure subscribers of the #type reply to a request'() {
+        given:
+            def replies = []
+            def called = []
+            def listeners = new TypedListeners()
+            bus.subscribe('test', { called << 'subscriber'; 'subscriber' } as Subscriber)
+            bus.subscribe('test', { Event event -> called << 'event'; 'event' } as EventSubscriber)
+            bus.subscribe('test', new MethodSubscriber(listeners, TypedListeners.getMethod('onInteger', Integer)))
+            bus.subscribe('test', new MethodSubscriber(listeners, TypedListeners.getMethod('onThrowable', Throwable)))
+            bus.on('test') { "closure $it" }
+
+        when:
+            bus.sendAndReceive('test', 42) { replies << it }
+
+        then:
+            replies == ['closure 42']
+            called == ['subscriber', 'event']
+            listeners.called == ['integer']
+
+        where:
+            type              | bus
+            'synchronous bus' | new SynchronousEventBus()
+            'Reactor bus'     | new ReactorEventBus(Schedulers.immediate())
+    }
+
+    void 'a functional subscriber that throws keeps listening'() {
+        given:
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            def received = []
             bus.subscribe('test', { String value ->
                 if (value == 'bad') {
-                    throw failure
+                    throw new IllegalArgumentException()
                 }
-                value.toUpperCase()
+                received << value
             } as Subscriber)
 
         when:
-            bus.sendAndReceive('test', 'bad') { Throwable error -> replies << error }
-            bus.sendAndReceive('test', 'ok') { replies << it }
+            bus.notify('test', 'bad')
+            bus.notify('test', 'ok')
 
         then:
-            replies == [failure, 'OK']
+            received == ['ok']
     }
 
-    void 'a failing reply is called only once and does not disconnect the event subscriber'() {
+    void 'a failing reply is called only once and does not disconnect the subscriber'() {
         given:
             def bus = new ReactorEventBus(Schedulers.immediate())
             def replies = []
-            bus.subscribe('test', { Event event -> event.data } as EventSubscriber)
+            bus.on('test') { it }
 
         when:
-            bus.sendAndReceive('test', 'one') {
-                replies << it
+            bus.sendAndReceive('test', 'one') { String value ->
+                replies << value
                 throw new IllegalStateException()
             }
             bus.sendAndReceive('test', 'two') { replies << it }
 
         then:
             replies == ['one', 'two']
+    }
+
+    void 'subscribers called on the publishing thread can publish to the event of each other at once'() {
+        given: 'two events whose subscribers publish to the other event while both are being delivered'
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            def both = new CyclicBarrier(2)
+            def received = new LinkedBlockingQueue<String>()
+            ['one': 'two', 'two': 'one'].each { String id, String other ->
+                bus.on(id) { String value ->
+                    if (value == 'root') {
+                        both.await(30, TimeUnit.SECONDS)
+                        bus.notify(other, "from $id".toString())
+                    }
+                    else {
+                        received.add(value)
+                    }
+                }
+            }
+
+        when:
+            List<Thread> threads = ['one', 'two'].collect { String id -> Thread.start { bus.notify(id, 'root') } }
+            List<String> followUps = [received.poll(30, TimeUnit.SECONDS), received.poll(30, TimeUnit.SECONDS)]
+            threads*.join(30000)
+
+        then:
+            followUps.toSet() == ['from one', 'from two'].toSet()
+            threads.every { !it.alive }
+
+        cleanup:
+            threads*.interrupt()
+    }
+
+    void 'subscribing while every subscription of the event is cancelled fails neither side'() {
+        given:
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            def failures = new ConcurrentLinkedQueue<Throwable>()
+            int rounds = 5000
+            def start = new CountDownLatch(1)
+            Closure<Thread> repeat = { Closure action ->
+                Thread.start {
+                    start.await()
+                    try {
+                        rounds.times { action() }
+                    }
+                    catch (Throwable failure) {
+                        failures.add(failure)
+                    }
+                }
+            }
+
+        when:
+            List<Thread> threads = [
+                    repeat { bus.on('test') { it } },
+                    repeat { bus.subscribe('test', { it } as Subscriber) },
+                    repeat { bus.unsubscribeAll('test') }
+            ]
+            start.countDown()
+            threads*.join(60000)
+            def received = []
+            bus.unsubscribeAll('test')
+            bus.on('test') { received << it }
+            bus.notify('test', 1)
+
+        then:
+            failures.empty
+            received == [1]
     }
 
     void 'a full scheduler retries the rejected event and keeps the subscription'() {
@@ -368,6 +505,32 @@ class ReactorEventBusSpec extends Specification {
             second.cancelled
     }
 
+    void 'a closed bus is inactive, takes no subscriber and ignores what is published'() {
+        given:
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            def received = []
+            def subscription = bus.on('test') { received << it }
+            boolean activeBefore = bus.active
+
+        when:
+            bus.close()
+            bus.close()
+            bus.notify('test', 1)
+            bus.unsubscribeAll('test')
+
+        then:
+            activeBefore
+            !bus.active
+            subscription.cancelled
+            received.empty
+
+        when:
+            bus.on('test') { }
+
+        then:
+            thrown(IllegalStateException)
+    }
+
     void 'close cancels queued delivery and leaves the supplied scheduler usable'() {
         given:
             def scheduler = Schedulers.newSingle('queued')
@@ -391,5 +554,20 @@ class ReactorEventBusSpec extends Specification {
         cleanup:
             release.countDown()
             scheduler.dispose()
+    }
+
+    static class TypedListeners {
+
+        final List<String> called = []
+
+        String onInteger(Integer value) {
+            called << 'integer'
+            'integer'
+        }
+
+        String onThrowable(Throwable failure) {
+            called << 'throwable'
+            'throwable'
+        }
     }
 }

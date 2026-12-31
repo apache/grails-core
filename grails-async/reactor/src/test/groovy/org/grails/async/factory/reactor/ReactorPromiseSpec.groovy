@@ -19,6 +19,7 @@
 package org.grails.async.factory.reactor
 
 import grails.async.Promise
+import grails.async.PromiseList
 import grails.async.Promises
 import grails.async.decorator.PromiseDecorator
 import grails.async.decorator.PromiseDecoratorLookupStrategy
@@ -302,6 +303,83 @@ class ReactorPromiseSpec extends Specification {
 
         cleanup:
             scheduler.dispose()
+    }
+
+    void 'a batch of closures given as #form is a promise list that takes more tasks and is not cancelled as a whole'() {
+        given:
+            def batch = batchOf({ 1 }, { 2 })
+
+        when:
+            batch << { 3 }
+            boolean cancelled = batch.cancel(false)
+
+        then:
+            batch instanceof PromiseList
+            !cancelled
+            batch.get(30, TimeUnit.SECONDS) == [1, 2, 3]
+
+        where:
+            form        | batchOf
+            'a list'    | { Closure first, Closure second -> Promises.tasks([first, second]) }
+            'arguments' | { Closure first, Closure second -> Promises.createPromise(first, second) }
+    }
+
+    void 'an error Reactor treats as fatal, thrown by #source, fails the promise instead of leaving it unresolved'() {
+        given:
+            def failure = new NoClassDefFoundError('missing')
+
+        when:
+            promise(failure).get(30, TimeUnit.SECONDS)
+
+        then:
+            NoClassDefFoundError e = thrown()
+            e.is(failure)
+
+        where:
+            source              | promise
+            'a task'            | { Throwable error -> Promises.createPromise { throw error } }
+            'a then callback'   | { Throwable error -> Promises.createPromise { 1 }.then { throw error } }
+            'an error callback' | { Throwable error -> Promises.createPromise { throw new IllegalStateException() }.onError { throw error } }
+    }
+
+    void 'a failing error callback fails the promise with its own failure and keeps the original as suppressed'() {
+        given:
+            def original = new IllegalStateException('task')
+            def later = new IllegalArgumentException('callback')
+
+        when:
+            Promises.createPromise { throw original }.onError { throw later }.get(30, TimeUnit.SECONDS)
+
+        then:
+            IllegalArgumentException e = thrown()
+            e.is(later)
+            e.suppressed.toList() == [original]
+    }
+
+    void 'waitAll fails when the list takes longer than the timeout, although each promise takes less'() {
+        given:
+            def release = new CountDownLatch(1)
+            List<Promise<Integer>> tasks = [Promises.createPromise { 1 }, Promises.createPromise { release.await(); 2 }]
+
+        when:
+            Promises.waitAll(tasks, 200, TimeUnit.MILLISECONDS)
+
+        then:
+            thrown(TimeoutException)
+
+        cleanup:
+            release.countDown()
+    }
+
+    void 'a promise that has completed cannot be cancelled'() {
+        given:
+            Promise<Integer> promise = Promises.createPromise { 1 }
+            promise.get(30, TimeUnit.SECONDS)
+
+        expect:
+            !promise.cancel(true)
+            !promise.cancelled
+            promise.get() == 1
     }
 
     void 'waitAll passes only the remaining timeout to subsequent promises'() {
