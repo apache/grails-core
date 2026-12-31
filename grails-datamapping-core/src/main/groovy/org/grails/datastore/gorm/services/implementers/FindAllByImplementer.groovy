@@ -62,6 +62,7 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
 
     static final List<String> HANDLED_PREFIXES = ['listBy', 'findBy', 'findAllBy']
     public static final int POSITION = -100
+    private static final Object REQUIRED_ARGUMENTS = new Object()
 
     // position before FindAllImplementer
     @Override
@@ -122,7 +123,8 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             // add a method that invokes list()
             String methodPrefix = getDynamicFinderPrefix()
             String finderCallName = "${methodPrefix}${matchSpec.queryExpression}"
-            ArgumentListExpression argList = buildArgs(parameters, abstractMethodNode, matchSpec.requiredArguments)
+            body.putNodeMetaData(REQUIRED_ARGUMENTS, matchSpec.requiredArguments)
+            ArgumentListExpression argList = buildArgs(parameters, abstractMethodNode, body)
             Expression findCall = callX(findStaticApiForConnectionId(domainClassNode, newMethodNode), finderCallName, argList)
             if (isArray || ClassHelper.isNumberType(returnType)) {
                 // handle array cast
@@ -135,13 +137,13 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
 
     }
 
-    protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode abstractMethodNode, int requiredArguments) {
+    protected ArgumentListExpression buildArgs(Parameter[] parameters, MethodNode abstractMethodNode, BlockStatement body) {
         ArgumentListExpression argList = args(parameters)
         AnnotationNode joinAnn = findAnnotation(abstractMethodNode, Join)
         if (joinAnn != null) {
             def joinMap = mapX((joinAnn.getMember('value').text): constX('join'))
             def fetchOptions = mapX(fetch: joinMap)
-            if (parameters.length > requiredArguments && parameters[-1].type == MAP_TYPE) {
+            if (hasTrailingOptions(parameters, body)) {
                 def options = elvisX(varX(parameters[-1]), mapX([:]))
                 argList.expressions.set(parameters.length - 1, plusX(options, fetchOptions))
             } else {
@@ -149,6 +151,12 @@ class FindAllByImplementer extends AbstractArrayOrIterableResultImplementer impl
             }
         }
         argList
+    }
+
+    private static boolean hasTrailingOptions(Parameter[] parameters, BlockStatement body) {
+        // The get(id) shortcut has no match spec: its only parameter is an operand.
+        Integer requiredArguments = body.getNodeMetaData(REQUIRED_ARGUMENTS)
+        return requiredArguments != null && parameters.length > requiredArguments && parameters[-1].type == MAP_TYPE
     }
 
     protected Statement buildReturnStatement(ClassNode domainClass, MethodNode abstractMethodNode, MethodNode newMethodNode, Expression queryExpression) {
