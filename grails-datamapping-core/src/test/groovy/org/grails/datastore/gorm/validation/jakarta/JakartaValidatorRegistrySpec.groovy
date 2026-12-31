@@ -60,6 +60,7 @@ import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingConte
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.types.Basic
 import org.grails.datastore.mapping.validation.ValidationErrors
+import spock.lang.PendingFeature
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -81,7 +82,9 @@ class JakartaValidatorRegistrySpec extends Specification {
                 NormalizedRack, NormalizedSlot, TraitedParcel, DirectParcel, TraitedLetter, DirectLetter, TraitedStamp, TraitedCrate,
                 AccessedGetterDefault, AccessedGetterTrim, AccessedTransientTrim, AccessedTransientDefault,
                 AccessedTransientGetter, AccessedTransientMixed, AccessedTransientPlain, AccessedTransientOnly,
-                ErroredBook, ErroredChapter, PlainErroredBook, PlainErroredChapter, DescribedAccount, PlainDescribedAccount)
+                ErroredBook, ErroredChapter, PlainErroredBook, PlainErroredChapter, DescribedAccount, PlainDescribedAccount,
+                BoundedOther, PlainBoundedOther, BoundedGrouped, PlainBoundedGrouped, BoundedShort, PlainBoundedShort,
+                BoundedFloat, PlainBoundedFloat)
         mappingContext.initialize()
         registry = new JakartaValidatorRegistry(mappingContext, new ConnectionSourceSettings())
         mappingContext.validatorRegistry = registry
@@ -518,6 +521,93 @@ class JakartaValidatorRegistrySpec extends Specification {
 
         where:
         type << [DescribedAccount, PlainDescribedAccount]
+    }
+
+    /**
+     * A {@code min} or a {@code max} of the block next to a {@code range} whose endpoints are of another numeric type
+     * cannot be read from a constrained property, whether its class is annotated or not: {@code getMin()} and
+     * {@code getMax()} compare the bound with the endpoint of the range. The description of an annotated property
+     * converts the endpoints where they can be converted, see the bounds of a stock above. What is left reads the
+     * same on a class without annotations:
+     *
+     * <pre>
+     * property                                              | block                        | reading
+     * Long quantity, another property annotated             | min: 2L, range: 0..10        | min throws
+     * Long quantity of a class without annotations          | min: 2L, range: 0..10        | min throws
+     * Long amount, an annotation of another group only      | max: 8L, range: 0..10        | max throws
+     * Long amount of a class without annotations            | max: 8L, range: 0..10        | max throws
+     * &#64;NotNull Short small, which a range cannot hold       | min: (short) 2, range: 0..10 | min throws
+     * Short small of a class without annotations            | min: (short) 2, range: 0..10 | min throws
+     * &#64;NotNull Float factor, which a range cannot hold      | max: 8f, range: 0..10        | max throws
+     * Float factor of a class without annotations           | max: 8f, range: 0..10        | max throws
+     * </pre>
+     */
+    @PendingFeature(reason = 'getMin() and getMax() of a constrained property compare a bound of the block with an endpoint of its range of another numeric type, for every domain class')
+    @Unroll
+    void "the #property of a #type.simpleName, bounded next to a range of another numeric type, reads between #min and #max"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+
+        when:
+        ConstrainedProperty constrained = ((ConstrainedEntity) validator).constrainedProperties[property]
+
+        then:
+        constrained.min == min
+        constrained.max == max
+
+        where:
+        type                | property   || min | max
+        BoundedOther        | 'quantity' || 2L  | 10L
+        PlainBoundedOther   | 'quantity' || 2L  | 10L
+        BoundedGrouped      | 'amount'   || 0L  | 8L
+        PlainBoundedGrouped | 'amount'   || 0L  | 8L
+        BoundedShort        | 'small'    || 2   | 10
+        PlainBoundedShort   | 'small'    || 2   | 10
+        BoundedFloat        | 'factor'   || 0f  | 8f
+        PlainBoundedFloat   | 'factor'   || 0f  | 8f
+    }
+
+    @Unroll
+    void "a #type.simpleName with the #property #value, bounded next to a range of another numeric type, violates #codes"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object bounded = type.newInstance(name: 'name')
+        bounded[property] = value
+        Errors errors = new ValidationErrors(bounded)
+
+        when:
+        validator.validate(bounded, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.getFieldErrors(property)*.code == codes
+
+        where:
+        type                | property   | value      || codes
+        BoundedOther        | 'quantity' | 1L         || ['min.notmet']
+        BoundedOther        | 'quantity' | 5L         || []
+        BoundedOther        | 'quantity' | 11L        || ['range.toobig']
+        PlainBoundedOther   | 'quantity' | 1L         || ['min.notmet']
+        PlainBoundedOther   | 'quantity' | 5L         || []
+        PlainBoundedOther   | 'quantity' | 11L        || ['range.toobig']
+        BoundedGrouped      | 'amount'   | 9L         || ['max.exceeded']
+        BoundedGrouped      | 'amount'   | 5L         || []
+        BoundedGrouped      | 'amount'   | -1L        || ['range.toosmall']
+        PlainBoundedGrouped | 'amount'   | 9L         || ['max.exceeded']
+        PlainBoundedGrouped | 'amount'   | 5L         || []
+        PlainBoundedGrouped | 'amount'   | -1L        || ['range.toosmall']
+        BoundedShort        | 'small'    | (short) 1  || ['min.notmet']
+        BoundedShort        | 'small'    | (short) 5  || []
+        BoundedShort        | 'small'    | (short) 11 || ['range.toobig']
+        PlainBoundedShort   | 'small'    | (short) 1  || ['min.notmet']
+        PlainBoundedShort   | 'small'    | (short) 5  || []
+        PlainBoundedShort   | 'small'    | (short) 11 || ['range.toobig']
+        BoundedFloat        | 'factor'   | 9f         || ['max.exceeded']
+        BoundedFloat        | 'factor'   | 5f         || []
+        BoundedFloat        | 'factor'   | -1f        || ['range.toosmall']
+        PlainBoundedFloat   | 'factor'   | 9f         || ['max.exceeded']
+        PlainBoundedFloat   | 'factor'   | 5f         || []
+        PlainBoundedFloat   | 'factor'   | -1f        || ['range.toosmall']
     }
 
     /**
@@ -1896,6 +1986,97 @@ class PlainDescribedAccount {
 
     static constraints = {
         passwordConfirm minSize: 8
+    }
+}
+
+/**
+ * Bounds of the block next to a range of another numeric type, on a property the annotations of the class do not
+ * describe, and on a class without annotations
+ */
+@Entity
+class BoundedOther {
+    @NotNull
+    String name
+    Long quantity
+
+    static constraints = {
+        quantity min: 2L, range: 0..10
+    }
+}
+
+@Entity
+class PlainBoundedOther {
+    String name
+    Long quantity
+
+    static constraints = {
+        quantity min: 2L, range: 0..10
+    }
+}
+
+@Entity
+class BoundedGrouped {
+    @NotNull(groups = OnPublish)
+    String name
+    Long amount
+
+    static constraints = {
+        amount max: 8L, range: 0..10
+    }
+}
+
+@Entity
+class PlainBoundedGrouped {
+    String name
+    Long amount
+
+    static constraints = {
+        amount max: 8L, range: 0..10
+    }
+}
+
+/**
+ * Bounds of the block next to a range of a type a Groovy range cannot hold the endpoints of
+ */
+@Entity
+class BoundedShort {
+    String name
+    @NotNull
+    Short small
+
+    static constraints = {
+        small min: (short) 2, range: 0..10
+    }
+}
+
+@Entity
+class PlainBoundedShort {
+    String name
+    Short small
+
+    static constraints = {
+        small min: (short) 2, range: 0..10
+    }
+}
+
+@Entity
+class BoundedFloat {
+    String name
+    @NotNull
+    Float factor
+
+    static constraints = {
+        factor max: 8f, range: 0..10
+    }
+}
+
+@Entity
+class PlainBoundedFloat {
+    String name
+    Float factor
+
+    static constraints = {
+        factor max: 8f, range: 0..10
     }
 }
 
