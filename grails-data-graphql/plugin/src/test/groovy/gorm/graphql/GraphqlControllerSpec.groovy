@@ -295,7 +295,6 @@ class GraphqlControllerSpec extends Specification implements ControllerUnitTest<
         'application/json;v=1.0'                   | 'q'
         'application/json; charset=UTF-8; v=1.0'   | 'q'
         'application/problem+json'                 | 'q'
-        'application/graphql, application/json'    | 'q'
         null                                       | 'q'
         'application/graphql'                      | '{"query":"q"}'
         'Application/GraphQL; charset=UTF-8'       | '{"query":"q"}'
@@ -314,7 +313,7 @@ class GraphqlControllerSpec extends Specification implements ControllerUnitTest<
 
         where:
         contentType << ['text/plain', 'text/json', 'application/hal+json', 'application/jsonp', 'application/graphqlx',
-                        'application/x-www-form-urlencoded']
+                        'application/x-www-form-urlencoded', 'application/graphql, application/json']
     }
 
     @Unroll
