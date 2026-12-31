@@ -20,6 +20,7 @@ package org.grails.datastore.gorm.mongodb.embedded;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -79,7 +80,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     private static final String UNRESOLVED_CATALOG_PREFIX = "could not resolve package for ";
 
-    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://[^\\s\"<>}]+");
+    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://\\S+");
 
     private static final Pattern FALLBACK_URL_USERINFO = Pattern.compile("(?i)(https?://)[^/\\s]+@");
 
@@ -142,27 +143,34 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
      * {@link IllegalStateException}s that {@link EmbeddedMongoInitializer} propagates unchanged.
      */
     private static RuntimeException translateStartFailure(RuntimeException failure, String versionName) {
+        boolean redactCause = containsSensitiveUrl(failure);
         ExactVersionPackageResolver.UnresolvedPackageException unresolved = unresolvedPackage(failure);
         if (unresolved != null) {
             String resolvedVersion = unresolved.distribution().version().asInDownloadPath();
             String versionLabel = versionName.equals(resolvedVersion) ?
                     versionName :
                     versionName + " (" + resolvedVersion + ")";
-            return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionLabel +
+            String message = EmbeddedMongoInitializer.VERSION + "=" + versionLabel +
                     ": no MongoDB package could be resolved for platform " +
-                    unresolved.distribution().platform() + ".", failure);
+                    unresolved.distribution().platform() + ".";
+            return redactCause ?
+                    new IllegalStateException(message) :
+                    new IllegalStateException(message, failure);
         }
         String unresolvedCatalog = unresolvedCatalogPackage(failure);
         if (unresolvedCatalog != null) {
-            return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
-                    ": no MongoDB package could be resolved for " + unresolvedCatalog + ".", failure);
+            String message = EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    ": no MongoDB package could be resolved for " + unresolvedCatalog + ".";
+            return redactCause ?
+                    new IllegalStateException(message) :
+                    new IllegalStateException(message, failure);
         }
         String failedDownload = failedDownload(failure);
         if (failedDownload != null) {
             String message = EmbeddedMongoInitializer.VERSION + "=" + versionName +
                     " could not be downloaded. Either MongoDB does not offer it for this platform or its " +
                     "download server cannot be reached: " + failedDownload;
-            return containsSensitiveUrl(failure) ?
+            return redactCause ?
                     new IllegalStateException(message) :
                     new IllegalStateException(message, failure);
         }
@@ -219,14 +227,40 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
                 return sanitized;
             }
             if (archiveTransitionFallback == null &&
+                    !hasFileSystemException(failure) &&
                     message.startsWith("rollback after error on transition to State(Archive)")) {
                 Matcher urlMatcher = HTTP_URL.matcher(message);
                 if (urlMatcher.find()) {
-                    archiveTransitionFallback = "could not download " + sanitizeUrlToken(urlMatcher.group());
+                    archiveTransitionFallback = "could not download " +
+                            stripTrailingWrapperPunctuation(sanitizeUrlToken(urlMatcher.group()));
                 }
             }
         }
         return archiveTransitionFallback;
+    }
+
+    private static boolean hasFileSystemException(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof FileSystemException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripTrailingWrapperPunctuation(String token) {
+        int end = token.length();
+        while (end > 0) {
+            char last = token.charAt(end - 1);
+            if (last == '}' || last == ')' || last == ',') {
+                end--;
+            }
+            else {
+                break;
+            }
+        }
+        return token.substring(0, end);
     }
 
     private static boolean containsSensitiveUrl(Throwable failure) {
