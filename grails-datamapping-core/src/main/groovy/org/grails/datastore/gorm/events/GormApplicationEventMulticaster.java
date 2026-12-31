@@ -37,6 +37,7 @@ import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationListener;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.GenericApplicationListener;
 import org.springframework.context.event.SimpleApplicationEventMulticaster;
 import org.springframework.context.event.SmartApplicationListener;
@@ -234,7 +235,7 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
     private boolean mayCreateListener(BeanFactory factory, String listenerBeanName, ResolvableType eventType) {
         // Walk the hierarchy ourselves so parent lookups still pass allowFactoryBeanInit = false;
         // AbstractBeanFactory.getType(name, false) delegates to parent.getType(name), which allows eager init.
-        BeanFactory targetFactory = factory;
+        BeanFactory targetFactory = unwrapBeanFactory(factory);
         String targetBeanName = listenerBeanName;
         while (targetFactory instanceof HierarchicalBeanFactory hierarchical &&
                 !hierarchical.containsLocalBean(targetBeanName)) {
@@ -242,8 +243,11 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
             if (parent == null) {
                 break;
             }
+            if (!(targetFactory instanceof SimpleAliasRegistry)) {
+                return true;
+            }
             targetBeanName = originalBeanName(targetFactory, targetBeanName);
-            targetFactory = parent;
+            targetFactory = unwrapBeanFactory(parent);
         }
 
         // Check the type before isSingleton(): calling isSingleton() on an unresolved FactoryBean initializes it,
@@ -284,6 +288,17 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
         }
         return !ScopedProxyUtils.isScopedTarget(canonicalName) &&
                 factory.containsBean(ScopedProxyUtils.getTargetBeanName(canonicalName));
+    }
+
+    private static BeanFactory unwrapBeanFactory(BeanFactory factory) {
+        if (factory instanceof ConfigurableApplicationContext configurableContext) {
+            try {
+                return configurableContext.getBeanFactory();
+            } catch (IllegalStateException ex) {
+                return factory;
+            }
+        }
+        return factory;
     }
 
     private static String canonicalBeanName(BeanFactory factory, String beanName) {

@@ -39,6 +39,7 @@ import org.springframework.context.event.EventListener
 import org.springframework.context.event.GenericApplicationListener
 import org.springframework.context.event.SimpleApplicationEventMulticaster
 import org.springframework.context.event.SmartApplicationListener
+import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.ResolvableType
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.web.context.request.RequestContextHolder
@@ -470,6 +471,90 @@ class GormApplicationEventMulticasterSpec extends Specification {
 
         cleanup:
         RequestContextHolder.resetRequestAttributes()
+
+        where:
+        proxyKind | proxyTargetClass
+        'JDK'     | false
+        'CGLIB'   | true
+    }
+
+    void "a parent-context alias to a grandparent untyped FactoryBean does not eagerly construct during hasListener"() {
+        given:
+        def grandparent = new GenericApplicationContext()
+        def factoryInitialized = 0
+        def factoryDef = new RootBeanDefinition(UntypedSingletonListenerFactory, {
+            factoryInitialized++
+            new UntypedSingletonListenerFactory(newListener)
+        } as Supplier)
+        factoryDef.lazyInit = true
+        grandparent.registerBeanDefinition('grandparentFactoryListener', factoryDef)
+        grandparent.refresh()
+
+        def parent = new GenericApplicationContext(grandparent)
+        parent.registerAlias('grandparentFactoryListener', 'aliasedGrandparentListener')
+        parent.refresh()
+
+        context.parent = parent
+        def used = startWith(GormApplicationEventMulticaster)
+        used.addApplicationListenerBean('aliasedGrandparentListener')
+
+        expect: 'hasListener resolves the intermediate context alias without initializing the factory or product'
+        used.hasListener(event, { false })
+        factoryInitialized == 0
+        constructed == 0
+
+        when: 'the event is published'
+        used.multicastEvent(event)
+
+        then: 'factory and singleton product are constructed once and receive the event'
+        factoryInitialized == 1
+        constructed == 1
+        delivered == 1
+
+        cleanup:
+        parent.close()
+        grandparent.close()
+    }
+
+    void "a parent-context alias to a grandparent request-scoped #proxyKind proxy does not resolve during hasListener"() {
+        given:
+        def grandparent = new GenericApplicationContext()
+        grandparent.beanFactory.registerScope('request', new RequestScope())
+        grandparent.refresh()
+        def targetDef = new RootBeanDefinition(GenericPayloadListener, {
+            constructed++
+            new GenericPayloadListener(onDelivery)
+        } as Supplier)
+        targetDef.scope = 'request'
+        def proxyHolder = ScopedProxyUtils.createScopedProxy(
+                new BeanDefinitionHolder(targetDef, 'grandparentScopedListener'), grandparent, proxyTargetClass)
+        grandparent.registerBeanDefinition(proxyHolder.beanName, proxyHolder.beanDefinition)
+
+        def parent = new GenericApplicationContext(grandparent)
+        parent.registerAlias('grandparentScopedListener', 'aliasedScopedListener')
+        parent.refresh()
+
+        context.parent = parent
+        def used = startWith(GormApplicationEventMulticaster)
+        used.addApplicationListenerBean('aliasedScopedListener')
+        RequestContextHolder.resetRequestAttributes()
+
+        expect: 'hasListener resolves the intermediate context alias without throwing ScopeNotActiveException'
+        used.hasListener(event, { false })
+        constructed == 0
+
+        when: 'an event is published within an active request scope'
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()))
+        used.multicastEvent(event)
+
+        then:
+        constructed == 1
+        delivered == 1
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+        parent.close()
+        grandparent.close()
 
         where:
         proxyKind | proxyTargetClass
