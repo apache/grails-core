@@ -1311,6 +1311,38 @@ extensionClasses=testing.ext.CustomTestExtensions
             MultipleCompilationErrorsException badVarargsErr = thrown(MultipleCompilationErrorsException)
             badVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
 
+        when: "a beans closure passes incompatible CastExpression arguments in fixed and varargs positions"
+            File castFixedSpec = new File(tempDir, 'src/test/groovy/RejectedCastFixedExtensionSpec.groovy')
+            castFixedSpec.text = '''
+                class RejectedCastFixedExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extSam((Integer) 1, { dependency = ref('other') })
+                    }
+                }
+            '''
+            CompilationUnit castFixedUnit = unitTestCompilation(castFixedSpec, extLoader)
+            castFixedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible cast in a fixed position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException castFixedErr = thrown(MultipleCompilationErrorsException)
+            castFixedErr.message.contains('extSam(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible CastExpression in a varargs position"
+            File castVarargsSpec = new File(tempDir, 'src/test/groovy/RejectedCastVarargsExtensionSpec.groovy')
+            castVarargsSpec.text = '''
+                class RejectedCastVarargsExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extVarargs(String, (Integer) 123)
+                    }
+                }
+            '''
+            CompilationUnit castVarargsUnit = unitTestCompilation(castVarargsSpec, extLoader)
+            castVarargsUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible cast in a varargs position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException castVarargsErr = thrown(MultipleCompilationErrorsException)
+            castVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
+
         cleanup:
             StaticTypeCheckingSupport.clearExtensionMethodCache(extLoader)
             extLoader?.close()

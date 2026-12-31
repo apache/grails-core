@@ -45,6 +45,7 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
+import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
@@ -594,16 +595,17 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return null
         }
         MethodCallExpression call = (MethodCallExpression) ((ExpressionStatement) statement).expression
-        if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS ||
-                hasEnclosingMethod(classNode, call, source)) {
+        if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS) {
             return null
         }
         List<Expression> arguments = positionalArguments(call)
-        if (beanType(arguments) != null) {
-            return call
-        }
         Expression last = arguments ? arguments[-1] : null
-        last instanceof ClosureExpression && looksUpBean((ClosureExpression) last) ? call : null
+        boolean beanBuilderShape = beanType(arguments) != null ||
+                (last instanceof ClosureExpression && looksUpBean((ClosureExpression) last))
+        if (!beanBuilderShape || hasEnclosingMethod(classNode, call, source)) {
+            return null
+        }
+        call
     }
 
     private static boolean hasEnclosingMethod(ClassNode classNode, MethodCallExpression call, SourceUnit source) {
@@ -762,6 +764,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return arg.type
         }
         if (arg instanceof ConstructorCallExpression) {
+            return arg.type
+        }
+        if (arg instanceof CastExpression) {
             return arg.type
         }
         null
