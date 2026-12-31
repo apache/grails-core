@@ -58,34 +58,67 @@ trait JsonView extends GrailsView {
      */
     StreamingJsonBuilder json
 
-    Collection<ParentInfo> parentData = []
+    Collection<ParentInfo> parentData = new ArrayList<>(0)
+
     /**
      * Overrides the default helper with new methods specific to JSON building
      */
-    private GrailsJsonViewHelper viewHelper = new DefaultGrailsJsonViewHelper(this)
+    private GrailsJsonViewHelper viewHelper
 
     /**
      * @return The default view helper
      */
     @Override
     GrailsJsonViewHelper getG() {
-        return viewHelper
+        return defaultViewHelper()
     }
 
     /**
-     * The HAL view helper
+     * The helper that the other helpers of the view build on, even if the view overrides {@link #getG()}, which may
+     * itself use one of them
      */
-    HalViewHelper hal = new DefaultHalViewHelper(this, viewHelper)
+    private GrailsJsonViewHelper defaultViewHelper() {
+        if (this.viewHelper == null) {
+            this.viewHelper = new DefaultGrailsJsonViewHelper(this)
+        }
+        return this.viewHelper
+    }
 
     /**
-     * The JSON API view helper
+     * The HAL view helper, created on first use unless it was set, possibly to null
      */
-    JsonApiViewHelper jsonapi = new DefaultJsonApiViewHelper(this, viewHelper)
+    HalViewHelper hal = JsonViewDefaults.UNSET_HAL
+
+    HalViewHelper getHal() {
+        if (this.hal.is(JsonViewDefaults.UNSET_HAL)) {
+            this.hal = new DefaultHalViewHelper(this, defaultViewHelper())
+        }
+        return this.hal
+    }
 
     /**
-     * The template namespace
+     * The JSON API view helper, created on first use unless it was set, possibly to null
      */
-    TemplateRenderer tmpl = new TemplateRenderer(viewHelper)
+    JsonApiViewHelper jsonapi = JsonViewDefaults.UNSET_JSONAPI
+
+    JsonApiViewHelper getJsonapi() {
+        if (this.jsonapi.is(JsonViewDefaults.UNSET_JSONAPI)) {
+            this.jsonapi = new DefaultJsonApiViewHelper(this, defaultViewHelper())
+        }
+        return this.jsonapi
+    }
+
+    /**
+     * The template namespace, created on first use unless it was set, possibly to null
+     */
+    TemplateRenderer tmpl = JsonViewDefaults.UNSET_TMPL
+
+    TemplateRenderer getTmpl() {
+        if (this.tmpl.is(JsonViewDefaults.UNSET_TMPL)) {
+            this.tmpl = new TemplateRenderer(defaultViewHelper())
+        }
+        return this.tmpl
+    }
 
     void setGenerator(JsonGenerator jsonGenerator) {
         this.generator = jsonGenerator

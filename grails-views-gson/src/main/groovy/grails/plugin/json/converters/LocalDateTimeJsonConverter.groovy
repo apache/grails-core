@@ -35,7 +35,7 @@ class LocalDateTimeJsonConverter implements JsonGenerator.Converter {
 
     @Override
     boolean handles(Class<?> type) {
-        LocalDateTime == type
+        type.is(LocalDateTime)
     }
 
     @Override

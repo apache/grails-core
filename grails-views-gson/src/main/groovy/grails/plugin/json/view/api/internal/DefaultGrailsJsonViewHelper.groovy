@@ -42,6 +42,7 @@ import grails.views.api.GrailsView
 import grails.views.api.internal.DefaultGrailsViewHelper
 import grails.views.resolve.TemplateResolverUtils
 import grails.views.utils.ViewUtils
+import org.apache.grails.views.gson.internal.LeanJsonGenerator
 import org.grails.buffer.FastStringWriter
 import org.grails.core.util.IncludeExcludeSupport
 import org.grails.datastore.gorm.GormValidateable
@@ -104,7 +105,7 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
 
     @Override
     void inline(Object object, Map arguments = Collections.emptyMap(), @DelegatesTo(StreamingJsonBuilder.StreamingJsonDelegate) Closure customizer = null) {
-        def jsonDelegate = new StreamingJsonBuilder.StreamingJsonDelegate(view.out, true)
+        def jsonDelegate = new StreamingJsonBuilder.StreamingJsonDelegate(view.out, true, LeanJsonGenerator.DEFAULT)
         inline(object, arguments, customizer, jsonDelegate)
     }
 
@@ -201,7 +202,7 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
                     if (entity != null) {
 
                         if (inline) {
-                            def jsonDelegate = new StreamingJsonBuilder.StreamingJsonDelegate(out, first)
+                            def jsonDelegate = new StreamingJsonBuilder.StreamingJsonDelegate(out, first, LeanJsonGenerator.DEFAULT)
                             if (beforeClosure != null) {
                                 beforeClosure.setDelegate(jsonDelegate)
                                 beforeClosure.call()
@@ -230,7 +231,7 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
 
                     } else {
                         if (inline) {
-                            StreamingJsonBuilder.StreamingJsonDelegate jsonDelegate = new StreamingJsonBuilder.StreamingJsonDelegate(out, first)
+                            StreamingJsonBuilder.StreamingJsonDelegate jsonDelegate = new StreamingJsonBuilder.StreamingJsonDelegate(out, first, LeanJsonGenerator.DEFAULT)
                             if (beforeClosure != null) {
                                 beforeClosure.setDelegate(jsonDelegate)
                                 beforeClosure.call(object)
@@ -317,7 +318,7 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
                     if (entryRendered) {
                         out.append(JsonOutput.COMMA)
                     }
-                    out.append(JsonOutput.toJson(key))
+                    out.append(LeanJsonGenerator.DEFAULT.toJson(key))
                     out.append(JsonOutput.COLON)
                     def value = entry.value
                     if (value instanceof Iterable) {
@@ -399,8 +400,8 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
             for (PropertyDescriptor desc in descriptors) {
                 def readMethod = desc.readMethod
                 if (readMethod != null && desc.writeMethod != null) {
-                    def propertyName = desc.name
-                    String qualified = "${path}${propertyName}"
+                    String propertyName = desc.name
+                    String qualified = path.concat(propertyName)
                     if (includeExcludeSupport.shouldInclude(incs, excs, qualified)) {
                         def value = cpf.getPropertyValue(object, desc.name)
                         if (value != null) {
@@ -436,7 +437,7 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
                                         }
                                         else {
                                             out.append(JsonOutput.OPEN_BRACE)
-                                            processSimple(new StreamingJsonBuilder.StreamingJsonDelegate(out, true), o, processedObjects, incs, excs, "${path}${propertyName}.", renderNulls)
+                                            processSimple(new StreamingJsonBuilder.StreamingJsonDelegate(out, true, LeanJsonGenerator.DEFAULT), o, processedObjects, incs, excs, "${path}${propertyName}.", renderNulls)
                                             out.append(JsonOutput.CLOSE_BRACE)
                                         }
                                     })
@@ -504,8 +505,8 @@ class DefaultGrailsJsonViewHelper extends DefaultJsonViewHelper implements Grail
         renderEntityId(jsonDelegate, processedObjects, incs, excs, path, isDeep, renderNulls, expandProperties, getValidIdProperties(entity, object, incs, excs, path))
 
         for (prop in entity.persistentProperties) {
-            def propertyName = prop.name
-            String qualified = "${path}${propertyName}"
+            String propertyName = prop.name
+            String qualified = path.concat(propertyName)
 
             if (!includeExcludeSupport.shouldInclude(incs, excs, qualified)) {
                 continue

@@ -53,7 +53,14 @@ trait HttpView extends View {
     }
 
     /**
-     * The parameters
+     * The parameters, created on first use unless they were set, possibly to null
      */
-    Parameters params = new EmptyParameters()
+    Parameters params = HttpViewDefaults.UNSET_PARAMS
+
+    Parameters getParams() {
+        if (this.params.is(HttpViewDefaults.UNSET_PARAMS)) {
+            this.params = new EmptyParameters()
+        }
+        return this.params
+    }
 }

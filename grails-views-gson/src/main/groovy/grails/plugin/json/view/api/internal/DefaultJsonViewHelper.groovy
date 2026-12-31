@@ -58,6 +58,11 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
     public static final List<String> DEFAULT_GORM_EXCLUDES = DEFAULT_VALIDATEABLE_EXCLUDES + ['version', 'attached', 'dirty']
 
     /**
+     * Marks an include and exclude support that was neither used nor set yet, since null can be set. Never exposed.
+     */
+    private static final IncludeExcludeSupport<String> UNINITIALIZED_SUPPORT = new IncludeExcludeSupport<String>()
+
+    /**
      * The expand parameter
      */
     String EXPAND = 'expand'
@@ -79,9 +84,37 @@ class DefaultJsonViewHelper extends DefaultGrailsViewHelper {
         }
     }
 
-    IncludeExcludeSupport<String> simpleIncludeExcludeSupport = new DefaultJsonViewIncludeExcludeSupport(null, DEFAULT_EXCLUDES)
-    IncludeExcludeSupport<String> validateableIncludeExcludeSupport = new DefaultJsonViewIncludeExcludeSupport(null, DEFAULT_VALIDATEABLE_EXCLUDES)
-    IncludeExcludeSupport<String> includeExcludeSupport = new DefaultJsonViewIncludeExcludeSupport(null, DEFAULT_GORM_EXCLUDES)
+    IncludeExcludeSupport<String> simpleIncludeExcludeSupport = UNINITIALIZED_SUPPORT
+    IncludeExcludeSupport<String> validateableIncludeExcludeSupport = UNINITIALIZED_SUPPORT
+    IncludeExcludeSupport<String> includeExcludeSupport = UNINITIALIZED_SUPPORT
+
+    IncludeExcludeSupport<String> getSimpleIncludeExcludeSupport() {
+        if (this.simpleIncludeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {
+            this.simpleIncludeExcludeSupport = createIncludeExcludeSupport(DEFAULT_EXCLUDES)
+        }
+        return this.simpleIncludeExcludeSupport
+    }
+
+    IncludeExcludeSupport<String> getValidateableIncludeExcludeSupport() {
+        if (this.validateableIncludeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {
+            this.validateableIncludeExcludeSupport = createIncludeExcludeSupport(DEFAULT_VALIDATEABLE_EXCLUDES)
+        }
+        return this.validateableIncludeExcludeSupport
+    }
+
+    IncludeExcludeSupport<String> getIncludeExcludeSupport() {
+        if (this.includeExcludeSupport.is(UNINITIALIZED_SUPPORT)) {
+            this.includeExcludeSupport = createIncludeExcludeSupport(DEFAULT_GORM_EXCLUDES)
+        }
+        return this.includeExcludeSupport
+    }
+
+    /**
+     * The excludes are copied, so that adding to those of one view does not change those of others
+     */
+    private static IncludeExcludeSupport<String> createIncludeExcludeSupport(List<String> defaultExcludes) {
+        new DefaultJsonViewIncludeExcludeSupport(null, new ArrayList<String>(defaultExcludes))
+    }
 
     List<String> getIncludes(Map arguments) {
         ViewUtils.getStringListFromMap(IncludeExcludeSupport.INCLUDES_PROPERTY, arguments, null)

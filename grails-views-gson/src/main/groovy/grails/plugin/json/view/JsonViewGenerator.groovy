@@ -19,7 +19,6 @@
 
 package grails.plugin.json.view
 
-import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAccessor
@@ -27,11 +26,12 @@ import java.time.temporal.TemporalAmount
 
 import javax.xml.datatype.XMLGregorianCalendar
 
-import groovy.json.DefaultJsonGenerator
 import groovy.json.JsonGenerator
 import groovy.transform.CompileStatic
 import org.apache.groovy.json.internal.CharBuf
 
+import org.apache.grails.views.gson.internal.DateFormatter
+import org.apache.grails.views.gson.internal.LeanJsonGenerator
 import org.grails.web.json.JsonDateFormat
 
 /**
@@ -44,13 +44,16 @@ import org.grails.web.json.JsonDateFormat
  * @since 8.0
  */
 @CompileStatic
-class JsonViewGenerator extends DefaultJsonGenerator {
+class JsonViewGenerator extends LeanJsonGenerator {
+
+    private final DateFormatter keyFormatter
 
     /**
      * @param options the generator options
      */
     JsonViewGenerator(JsonGenerator.Options options) {
         super(options)
+        this.keyFormatter = new DateFormatter(dateFormat, dateLocale, timezone)
     }
 
     /**
@@ -77,10 +80,10 @@ class JsonViewGenerator extends DefaultJsonGenerator {
      */
     String formatMapKey(Object key) {
         if (key instanceof Date) {
-            return formatDate((Date) key)
+            return keyFormatter.format((Date) key)
         }
         if (key instanceof Calendar) {
-            return formatDate(((Calendar) key).time)
+            return keyFormatter.format(((Calendar) key).time)
         }
         JsonDateFormat.formatKey(key)
     }
@@ -120,11 +123,5 @@ class JsonViewGenerator extends DefaultJsonGenerator {
             }
         }
         false
-    }
-
-    private String formatDate(Date date) {
-        SimpleDateFormat formatter = new SimpleDateFormat(dateFormat, dateLocale)
-        formatter.timeZone = timezone
-        formatter.format(date)
     }
 }

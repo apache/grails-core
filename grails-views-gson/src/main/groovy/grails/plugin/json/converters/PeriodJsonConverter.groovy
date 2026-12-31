@@ -34,7 +34,7 @@ class PeriodJsonConverter implements JsonGenerator.Converter {
 
     @Override
     boolean handles(Class<?> type) {
-        Period == type
+        type.is(Period)
     }
 
     @Override

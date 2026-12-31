@@ -93,19 +93,19 @@ abstract class JsonViewWritableScript extends AbstractWritableScript implements 
                 json.call(callable)
             }
         }
-        return json as StreamingJsonBuilder
+        return json
     }
 
     StreamingJsonBuilder json(Iterable iterable) {
         this.root = iterable
         json.call(iterable.asList())
-        return json as StreamingJsonBuilder
+        return json
     }
 
     StreamingJsonBuilder json(Map map) {
         this.root = map
         json.call(map)
-        return json as StreamingJsonBuilder
+        return json
     }
 
     /**
@@ -117,7 +117,7 @@ abstract class JsonViewWritableScript extends AbstractWritableScript implements 
      */
     StreamingJsonBuilder json(groovy.json.JsonOutput.JsonUnescaped unescaped) {
         print(unescaped.text)
-        return json as StreamingJsonBuilder
+        return json
     }
 
     /**
@@ -153,12 +153,12 @@ abstract class JsonViewWritableScript extends AbstractWritableScript implements 
             writable.setInline(inline)
             writable.writeTo(out)
         }
-        return json as StreamingJsonBuilder
+        return json
     }
 
     StreamingJsonBuilder json(Iterable iterable, @DelegatesTo(value = StreamingJsonBuilder.StreamingJsonDelegate, strategy = Closure.DELEGATE_FIRST) Closure callable) {
         json.call(iterable.asList(), callable)
-        return json as StreamingJsonBuilder
+        return json
     }
 
     StreamingJsonBuilder json(Object...args) {
@@ -177,7 +177,7 @@ abstract class JsonViewWritableScript extends AbstractWritableScript implements 
         else {
             json.call(args)
         }
-        return json as StreamingJsonBuilder
+        return json
     }
 
     private GrailsView prepareParentWritable(GrailsViewTemplate parentTemplate, Map parentModel) {
