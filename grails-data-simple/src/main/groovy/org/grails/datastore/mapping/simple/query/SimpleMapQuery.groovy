@@ -181,23 +181,13 @@ class SimpleMapQuery extends Query {
         return sortedResults[from..to]
     }
 
-    /** Set while evaluating a block that holds another block: it reads associations by name, as before. */
+    /** Set while evaluating a block that holds another block: it reads associations by name and compares in eq and ne, as before. */
     private boolean blockHoldsBlocks
-
-    /** Set while evaluating a block inside another block: its matches are not traced back to the owners. */
-    private boolean insideNestedBlock
 
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
             Query.Junction queryCriteria = aq.criteria
-            boolean outer = insideNestedBlock
-            insideNestedBlock = true
-            try {
-                return executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
-            }
-            finally {
-                insideNestedBlock = outer
-            }
+            return executeAssociationSubQuery(datastore[getFamily(association.associatedEntity)], association.associatedEntity, queryCriteria, aq.association)
         },
 
         (FunctionCallingCriterion): { allEntities, Association association, FunctionCallingCriterion fcc ->
@@ -342,12 +332,13 @@ class SimpleMapQuery extends Query {
      * without an identifier, such as a persistent collection, which the proxy factory takes for a proxy, and every
      * value of a property that the entity a block is on embeds.
      *
-     * Every value is returned as it is, so eq and ne compare as before, in a block inside another block and in a
-     * block on an association that is not to one entity: each criterion of such a block is answered for any element
-     * of the collection, so the criteria of a query can be met by different elements.
+     * In a block that holds another block, the inner block included, and in a block on a to-many association, every
+     * value is returned as it is, so eq and ne compare as before: the matches of an inner block are not traced back
+     * to the owners, and each criterion of a block on a to-many association is answered for any element of the
+     * collection.
      */
     private identifierIfEntity(Association association, String propertyName, value) {
-        if (insideNestedBlock || !(association instanceof ToOne)) {
+        if (blockHoldsBlocks || !(association instanceof ToOne)) {
             return value
         }
         if (association.associatedEntity.getPropertyByName(propertyName) instanceof Embedded) {
