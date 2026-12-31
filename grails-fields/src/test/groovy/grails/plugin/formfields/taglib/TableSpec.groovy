@@ -125,6 +125,28 @@ class TableSpec extends AbstractFormFieldsTagLibSpec implements TagLibUnitTest<F
 		table.tbody.tr.collect { it.td[1].text() } == ['Homer Simpson', 'Bart Simpson', 'Marge Simpson']
 	}
 
+    void 'table tag renders nothing for a null domain class when the mapping contexts are #mappingContexts'() {
+        given:
+        def originalMappingContexts = tagLib.mappingContexts
+        tagLib.mappingContexts = mappingContexts
+
+        expect:
+        applyTemplate('<f:table collection="${[]}" domainClass="${null}"/>') == ''
+        applyTemplate('<f:table collection="${people}" domainClass="${null}"/>', [people: personList]) == ''
+
+        cleanup:
+        tagLib.mappingContexts = originalMappingContexts
+
+        where:
+        mappingContexts << [null, []]
+    }
+
+    void 'table tag renders nothing for a null domain class when there are mapping contexts'() {
+        expect:
+        tagLib.mappingContexts
+        applyTemplate('<f:table collection="${people}" domainClass="${null}"/>', [people: personList]) == ''
+    }
+
 	@Issue('https://github.com/grails3-plugins/fields/issues/3')
 	void "table tag allows to specify the properties to be shown"() {
 		when:

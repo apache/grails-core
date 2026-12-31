@@ -18,8 +18,10 @@
  */
 package grails.plugin.formfields
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
+
 import groovy.transform.CompileStatic
-import groovy.transform.Memoized
 import groovy.util.logging.Slf4j
 
 import org.springframework.beans.factory.annotation.Autowired
@@ -47,6 +49,24 @@ class FormFieldsTemplateService {
     public static final String DISABLE_LOOKUP_CACHE = 'grails.plugin.fields.disableLookupCache'
     private static final String THEMES_FOLDER = '_themes'
 
+    private static final Map<String, String> NO_TEMPLATE = Collections.emptyMap()
+
+    /**
+     * The name of each class in a template path, followed by those of its superclasses and interfaces in the order they
+     * are searched. A {@link ClassValue} holds the names on the class itself, so a reloaded class is not retained.
+     */
+    private static final ClassValue<List<String>> TYPE_NAMES = new ClassValue<List<String>>() {
+
+        @Override
+        protected List<String> computeValue(Class<?> type) {
+            return toTypeNames(type, BeanPropertyAccessorImpl.getSuperclassesAndInterfaces(type))
+        }
+    }
+
+    private final ConcurrentMap<TemplateLookup, Map<String, String>> templates = new ConcurrentHashMap<>()
+    private final ConcurrentMap<String, String> templateNames = new ConcurrentHashMap<>()
+    private volatile String resolvedWidgetPrefix
+
     @Autowired
     GrailsApplication grailsApplication
 
@@ -57,19 +77,45 @@ class FormFieldsTemplateService {
     GrailsPluginManager pluginManager
 
     String getWidgetPrefix() {
-        return shouldCache ? widgetPrefixCached : widgetPrefixNotCached
+        if (!shouldCache) {
+            return resolveWidgetPrefix()
+        }
+        String prefix = resolvedWidgetPrefix
+        if (prefix == null) {
+            prefix = resolveWidgetPrefix()
+            resolvedWidgetPrefix = prefix
+        }
+        return prefix
     }
 
     String getTemplateFor(String property) {
-        shouldCache ? getTemplateForCached(property) : getTemplateForNotCached(property)
+        // The cache holds neither a null key nor a null value
+        if (!shouldCache || property == null) {
+            return resolveTemplateName(property)
+        }
+        String name = templateNames.get(property)
+        if (name == null) {
+            name = resolveTemplateName(property)
+            if (name != null) {
+                templateNames.put(property, name)
+            }
+        }
+        return name
     }
 
     Map findTemplate(BeanPropertyAccessor propertyAccessor, String templateName, String templatesFolder, String theme = null) {
-        // Build candidate paths before caching so memoization keys on lookup-relevant
-        // strings rather than request-scoped BeanPropertyAccessor instances, which retain
-        // root beans and property values and would otherwise leak per request.
-        List<String> candidatePaths = resolveCandidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, theme)
-        shouldCache ? findTemplateCached(candidatePaths) : findTemplateNotCached(candidatePaths)
+        TemplateLookup lookup = templateLookup(propertyAccessor, templateName, templatesFolder, theme)
+        if (!shouldCache) {
+            return findFirstTemplate(resolveCandidateTemplatePaths(lookup))
+        }
+
+        // The candidate paths are only built the first time, from nothing but the lookup they are cached for
+        Map<String, String> template = templates.get(lookup)
+        if (template == null) {
+            template = findFirstTemplate(resolveCandidateTemplatePaths(lookup))
+            templates.put(lookup, template ?: NO_TEMPLATE)
+        }
+        return template ?: null
     }
 
     static String toPropertyNameFormat(Class type) {
@@ -80,7 +126,17 @@ class FormFieldsTemplateService {
         return propertyNameFormat
     }
 
-    private List<String> candidateTemplatePaths(BeanPropertyAccessor propertyAccessor, String controllerNamespace, String controllerName, String actionName, String templateName, String templatesFolder, String themeFolder) {
+    private List<String> candidateTemplatePaths(TemplateLookup lookup, String themeFolder) {
+        String controllerNamespace = lookup.controllerNamespace()
+        String controllerName = lookup.controllerName()
+        String actionName = lookup.actionName()
+        String templateName = lookup.templateName()
+        String templatesFolder = lookup.templatesFolder()
+        String propertyName = lookup.propertyName()
+        List<String> beanTypeNames = lookup.beanTypeNames()
+        List<String> propertyTypeNames = lookup.propertyTypeNames()
+        String propertyTypeName = propertyTypeNames ? propertyTypeNames.first() : null
+
         List<String> templateResolveOrder = []
 
         // if we have a widget look in `grails-app/views/_fields/<templateFolder>/_field.gsp`
@@ -91,55 +147,49 @@ class FormFieldsTemplateService {
         // if there is a controller namespace for the current request any template in its views directory takes priority
         if (controllerNamespace) {
             // first try action-specific templates
-            templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, actionName, propertyAccessor.propertyName, themeFolder, templateName)
-            if (propertyAccessor.propertyType) templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, actionName, themeFolder, toPropertyNameFormat(propertyAccessor.propertyType), templateName)
+            templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, actionName, propertyName, themeFolder, templateName)
+            if (propertyTypeName) templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, actionName, themeFolder, propertyTypeName, templateName)
             templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, actionName, themeFolder, templateName)
 
             // then general templates for the controller
-            templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, propertyAccessor.propertyName, themeFolder, templateName)
-            if (propertyAccessor.propertyType) templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, themeFolder, toPropertyNameFormat(propertyAccessor.propertyType), templateName)
+            templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, propertyName, themeFolder, templateName)
+            if (propertyTypeName) templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, themeFolder, propertyTypeName, templateName)
             templateResolveOrder << appendPiecesForUri('/', controllerNamespace, controllerName, themeFolder, templateName)
         }
 
         // if there is a controller for the current request any template in its views directory takes priority
         if (controllerName) {
             // first try action-specific templates
-            templateResolveOrder << appendPiecesForUri('/', controllerName, actionName, propertyAccessor.propertyName, themeFolder, templateName)
-            if (propertyAccessor.propertyType) templateResolveOrder << appendPiecesForUri('/', controllerName, actionName, themeFolder, toPropertyNameFormat(propertyAccessor.propertyType), templateName)
+            templateResolveOrder << appendPiecesForUri('/', controllerName, actionName, propertyName, themeFolder, templateName)
+            if (propertyTypeName) templateResolveOrder << appendPiecesForUri('/', controllerName, actionName, themeFolder, propertyTypeName, templateName)
             templateResolveOrder << appendPiecesForUri('/', controllerName, actionName, themeFolder, templateName)
 
             // then general templates for the controller
-            templateResolveOrder << appendPiecesForUri('/', controllerName, propertyAccessor.propertyName, themeFolder, templateName)
-            if (propertyAccessor.propertyType) templateResolveOrder << appendPiecesForUri('/', controllerName, themeFolder, toPropertyNameFormat(propertyAccessor.propertyType), templateName)
+            templateResolveOrder << appendPiecesForUri('/', controllerName, propertyName, themeFolder, templateName)
+            if (propertyTypeName) templateResolveOrder << appendPiecesForUri('/', controllerName, themeFolder, propertyTypeName, templateName)
             templateResolveOrder << appendPiecesForUri('/', controllerName, themeFolder, templateName)
         }
 
         // if we have a bean type look in `grails-app/views/_fields/<beanType>/<propertyName>/_field.gsp` and equivalent for superclasses
-        if (propertyAccessor.beanType) {
-            templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, toPropertyNameFormat(propertyAccessor.beanType), propertyAccessor.propertyName, templateName)
-            for (superclass in propertyAccessor.beanSuperclasses) {
-                templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, toPropertyNameFormat(superclass), propertyAccessor.propertyName, templateName)
-            }
+        for (String beanTypeName : beanTypeNames) {
+            templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, beanTypeName, propertyName, templateName)
         }
 
         // if this is an association property look in `grails-app/views/_fields/<associationType>/_field.gsp`
-        String associationPath = getAssociationPath(propertyAccessor)
+        String associationPath = lookup.associationPath()
         if (associationPath) {
             templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, associationPath, templateName)
         }
 
         // if we have a domain constraint widget look in `grails-app/views/_fields/<widget>/_field.gsp`
-        String widget = getWidget(propertyAccessor.constraints, propertyAccessor.propertyType)
+        String widget = lookup.widget()
         if (widget) {
             templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, widget, templateName)
         }
 
         // if we have a property type look in `grails-app/views/_fields/<propertyType>/_field.gsp` and equivalent for superclasses
-        if (propertyAccessor.propertyType) {
-            templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, toPropertyNameFormat(propertyAccessor.propertyType), templateName)
-            for (propertySuperClass in propertyAccessor.propertyTypeSuperclasses) {
-                templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, toPropertyNameFormat(propertySuperClass), templateName)
-            }
+        for (String typeName : propertyTypeNames) {
+            templateResolveOrder << appendPiecesForUri('/_fields', themeFolder, typeName, templateName)
         }
 
         // if nothing else is found fall back to a default (even this may not exist for f:input)
@@ -169,40 +219,68 @@ class FormFieldsTemplateService {
         return widget
     }
 
-    @Memoized
-    private String getWidgetPrefixCached() {
-        widgetPrefixNotCached
-    }
-
-    private String getWidgetPrefixNotCached() {
+    private String resolveWidgetPrefix() {
         return grailsApplication?.config?.getProperty(SETTING_WIDGET_PREFIX, 'widget-')
     }
 
-    @Memoized
-    private String getTemplateForCached(String templateProperty) {
-        getTemplateForNotCached(templateProperty)
-    }
-
-    private String getTemplateForNotCached(String templateProperty) {
+    private String resolveTemplateName(String templateProperty) {
         grailsApplication?.config?.getProperty("grails.plugin.fields.$templateProperty", templateProperty) ?: templateProperty
     }
 
-    private List<String> resolveCandidateTemplatePaths(BeanPropertyAccessor propertyAccessor, String controllerNamespace, String controllerName, String actionName, String templateName, String templatesFolder, String themeName) {
-        if (themeName) {
-            // if theme is specified, first resolve all theme paths and then all the default paths
-            String themeFolder = THEMES_FOLDER + '/' + themeName
-            return candidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, themeFolder) +
-                    candidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, null)
+    private TemplateLookup templateLookup(BeanPropertyAccessor propertyAccessor, String templateName, String templatesFolder, String theme) {
+        GrailsWebRequest webRequest = grailsWebRequest
+        String controllerNamespace = webRequest?.controllerNamespace
+        String controllerName = webRequest?.controllerName
+        Class beanType = propertyAccessor.beanType
+        Class propertyType = propertyAccessor.propertyType
+
+        // Only the paths of a controller and of a bean type have the name of the property in them. Without either, each
+        // name would be cached separately for the same paths.
+        String propertyName = controllerNamespace || controllerName || beanType != null ? propertyAccessor.propertyName : null
+
+        boolean builtInAccessor = usesBuiltInSuperclasses(propertyAccessor)
+        List<String> beanTypeNames = beanType == null
+                ? Collections.<String> emptyList()
+                : (builtInAccessor ? TYPE_NAMES.get(beanType) : toTypeNames(beanType, propertyAccessor.beanSuperclasses))
+        List<String> propertyTypeNames = propertyType == null
+                ? Collections.<String> emptyList()
+                : (builtInAccessor ? TYPE_NAMES.get(propertyType) : toTypeNames(propertyType, propertyAccessor.propertyTypeSuperclasses))
+
+        return new TemplateLookup(controllerNamespace, controllerName, webRequest?.actionName, templateName, templatesFolder, theme,
+                beanTypeNames, propertyName, propertyTypeNames,
+                getAssociationPath(propertyAccessor), getWidget(propertyAccessor.constraints, propertyType))
+    }
+
+    private static boolean usesBuiltInSuperclasses(BeanPropertyAccessor propertyAccessor) {
+        Class<?> accessorClass = propertyAccessor.getClass()
+        return accessorClass == BeanPropertyAccessorImpl ||
+                accessorClass == DelegatingBeanPropertyAccessorImpl ||
+                accessorClass == PropertyPathAccessor
+    }
+
+    private static List<String> toTypeNames(Class<?> type, List<Class> superclasses) {
+        if (!superclasses) {
+            return List.of(toPropertyNameFormat(type))
         }
-        return candidateTemplatePaths(propertyAccessor, controllerNamespace, controllerName, actionName, templateName, templatesFolder, null)
+        List<String> names = new ArrayList<>(superclasses.size() + 1)
+        names.add(toPropertyNameFormat(type))
+        for (Class superclass : superclasses) {
+            if (superclass != null) {
+                names.add(toPropertyNameFormat(superclass))
+            }
+        }
+        return List.copyOf(names)
     }
 
-    @Memoized
-    private Map<String, String> findTemplateCached(List<String> candidatePaths) {
-        findTemplateNotCached(candidatePaths)
+    private List<String> resolveCandidateTemplatePaths(TemplateLookup lookup) {
+        if (lookup.theme()) {
+            // if theme is specified, first resolve all theme paths and then all the default paths
+            return candidateTemplatePaths(lookup, THEMES_FOLDER + '/' + lookup.theme()) + candidateTemplatePaths(lookup, null)
+        }
+        return candidateTemplatePaths(lookup, null)
     }
 
-    private Map<String, String> findTemplateNotCached(List<String> candidatePaths) {
+    private Map<String, String> findFirstTemplate(List<String> candidatePaths) {
         candidatePaths.findResult { String path ->
             log.debug('looking for template with path {}', path)
             def source = groovyPageLocator.findTemplateByPath(path)
@@ -235,20 +313,19 @@ class FormFieldsTemplateService {
         }
     }
 
-    private static String getControllerNamespace() {
-        return grailsWebRequest?.getControllerNamespace()
-    }
-
-    private static String getControllerName() {
-        grailsWebRequest?.controllerName
-    }
-
-    private static String getActionName() {
-        grailsWebRequest?.actionName
-    }
-
     private static GrailsWebRequest getGrailsWebRequest() {
         RequestContextHolder.requestAttributes as GrailsWebRequest
     }
+
+    /**
+     * Everything the candidate paths of a template are built from. The cache of the service holds it for as long as the
+     * service lives, so it is made of names alone: neither the accessor, which retains the root bean and the property
+     * value, nor a class, which retains its class loader after a reload.
+     */
+    private static record TemplateLookup(
+        String controllerNamespace, String controllerName, String actionName,
+        String templateName, String templatesFolder, String theme,
+        List<String> beanTypeNames, String propertyName, List<String> propertyTypeNames,
+        String associationPath, String widget) { }
 
 }

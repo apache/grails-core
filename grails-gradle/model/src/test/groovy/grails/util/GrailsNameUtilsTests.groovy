@@ -63,6 +63,31 @@ class GrailsNameUtilsTests {
     }
 
     @Test
+    void testGetPropertyNameRepresentationKeepsAcronymsAndDropsSpaces() {
+        assertEquals("URL", GrailsNameUtils.getPropertyNameRepresentation("java.net.URL"))
+        assertEquals("myClass", GrailsNameUtils.getPropertyNameRepresentation("My Class"))
+        assertEquals("a", GrailsNameUtils.getPropertyNameRepresentation("A"))
+        assertEquals("_name", GrailsNameUtils.getPropertyNameRepresentation("_name"))
+        assertEquals("", GrailsNameUtils.getPropertyNameRepresentation(""))
+    }
+
+    @Test
+    void testGetPropertyNameRepresentationOfNamesOutsideAscii() {
+        assertEquals("\u00e9tat", GrailsNameUtils.getPropertyNameRepresentation("com.example.\u00c9tat"))
+        assertEquals("i\u0307stanbul", GrailsNameUtils.getPropertyNameRepresentation("\u0130stanbul"))
+    }
+
+    @Test
+    void testGetPropertyNameRepresentationOfClass() {
+        2.times {
+            assertEquals("grailsNameUtilsTests", GrailsNameUtils.getPropertyNameRepresentation(GrailsNameUtilsTests))
+            assertEquals("URL", GrailsNameUtils.getPropertyNameRepresentation(URL))
+            assertEquals("map\$Entry", GrailsNameUtils.getPropertyNameRepresentation(Map.Entry))
+            assertEquals("int", GrailsNameUtils.getPropertyNameRepresentation(int))
+        }
+    }
+
+    @Test
     void testGetNaturalName() {
         assertEquals("First Name", GrailsNameUtils.getNaturalName("firstName"))
         assertEquals("URL", GrailsNameUtils.getNaturalName("URL"))

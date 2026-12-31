@@ -29,10 +29,11 @@ import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 
-import groovy.transform.CompileStatic
+import groovy.transform.CompileDynamic
 import groovy.util.logging.Slf4j
 import groovy.xml.MarkupBuilder
 import groovy.xml.MarkupBuilderHelper
+import org.codehaus.groovy.runtime.InvokerHelper
 
 import jakarta.servlet.http.HttpServletRequest
 
@@ -42,13 +43,13 @@ import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.EnvironmentAware
 import org.springframework.context.MessageSource
-import org.springframework.context.MessageSourceResolvable
 import org.springframework.context.NoSuchMessageException
 import org.springframework.core.env.Environment
+import org.springframework.validation.FieldError
 import org.springframework.web.servlet.LocaleResolver
 
+import grails.compiler.GrailsCompileStatic
 import grails.gorm.validation.DisplayType
-import grails.util.GrailsStringUtils
 import org.grails.buffer.FastStringWriter
 import org.grails.datastore.mapping.model.MappingContext
 import org.grails.datastore.mapping.model.PersistentEntity
@@ -64,18 +65,24 @@ import org.grails.encoder.CodecLookup
 import org.grails.gsp.GroovyPage
 import org.grails.scaffolding.model.DomainModelService
 import org.grails.scaffolding.model.property.Constrained
+import org.grails.scaffolding.model.property.DomainProperty
 import org.grails.scaffolding.model.property.DomainPropertyFactory
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 import static FormFieldsTemplateService.toPropertyNameFormat
 
 @Slf4j
+@GrailsCompileStatic
 class FormFieldsTagLib implements EnvironmentAware {
 
     static final namespace = 'f'
 
     static final String STACK_PAGE_SCOPE_VARIABLE = 'f:with:stack'
     private static final List<String> DECIMAL_TYPES = ['double', 'float', 'bigdecimal']
+    private static final List<Class<?>> DATE_TYPES = [
+            Date, Calendar, java.sql.Date, java.sql.Time, java.sql.Timestamp,
+            LocalDate, LocalDateTime, Instant, ZonedDateTime, OffsetDateTime
+    ].asImmutable() as List<Class<?>>
 
     private static final String THEME_ATTR = 'theme'
     private static final String WIDGET_ATTR = 'widget'
@@ -153,19 +160,23 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (!pageScope.hasVariable(STACK_PAGE_SCOPE_VARIABLE)) {
             pageScope.setVariable(STACK_PAGE_SCOPE_VARIABLE, new BeanAndPrefixStack())
         }
-        pageScope.variables[STACK_PAGE_SCOPE_VARIABLE]
+        (BeanAndPrefixStack) pageScope.variables.get(STACK_PAGE_SCOPE_VARIABLE)
     }
 
     /**
      * @attr bean REQUIRED Name of the source bean in the GSP model.
      * @attr prefix Prefix to add to input element names.
      */
-    def with = { attrs, body ->
+    def with = { Map attrs, Closure body ->
+        renderWith(attrs, body)
+    }
+
+    private void renderWith(Map attrs, Closure body) {
         if (!attrs[BEAN_ATTR]) throwTagError("Tag [with] is missing required attribute [$BEAN_ATTR]")
         BeanAndPrefix beanPrefix = resolveBeanAndPrefix(attrs[BEAN_ATTR], attrs.prefix, attrs)
         try {
             beanStack.push(beanPrefix)
-            out << body()
+            out << body.call()
         } finally {
             beanStack.pop()
         }
@@ -177,16 +188,20 @@ class FormFieldsTagLib implements EnvironmentAware {
      * @attr except A comma-separated list of properties to exclude from the generated list of input fields
      * @attr prefix Prefix to add to input element names.
      */
-    def all = { attrs ->
+    def all = { Map attrs ->
+        renderAll(attrs)
+    }
+
+    private void renderAll(Map attrs) {
         if (!attrs[BEAN_ATTR]) throwTagError("Tag [all] is missing required attribute [$BEAN_ATTR]")
         BeanAndPrefix beanPrefix = resolveBeanAndPrefix(attrs[BEAN_ATTR], attrs.prefix, attrs)
         try {
             beanStack.push(beanPrefix)
-            def bean = resolveBean(attrs[BEAN_ATTR])
-            def prefix = resolvePrefix(attrs.prefix)
-            def domainClass = resolveDomainClass(bean)
+            Object bean = resolveBean(attrs[BEAN_ATTR])
+            String prefix = resolvePrefix(attrs.prefix)
+            PersistentEntity domainClass = resolveDomainClass(bean)
             if (domainClass) {
-                for (property in resolvePersistentProperties(domainClass, attrs)) {
+                for (DomainProperty property : resolvePersistentProperties(domainClass, attrs)) {
                     out << field([bean: bean, property: property.name, prefix: prefix])
                 }
             } else {
@@ -220,50 +235,49 @@ class FormFieldsTagLib implements EnvironmentAware {
      * @attr invalidClass class added to wrapper that if property is invalid. (default: error) Also available for widget.
      * @attr requiredClass class added to wrapper when property is required. (default: required) Also available for widget.
      */
-    def field = { attrs, body ->
-        attrs = beanStack.innerAttributes + attrs
+    def field = { Map attrs, Closure body ->
+        renderField(attrs, body)
+    }
+
+    private void renderField(Map tagAttrs, Closure body) {
+        Map attrs = beanStack.innerAttributes + tagAttrs
         if (attrs.containsKey(BEAN_ATTR) && !attrs[BEAN_ATTR]) throwTagError("Tag [field] requires a non-null value for attribute [$BEAN_ATTR]")
         if (!attrs[PROPERTY_ATTR]) throwTagError("Tag [field] is missing required attribute [$PROPERTY_ATTR]")
 
-        def bean = resolveBean(attrs.remove(BEAN_ATTR))
-        String property = attrs.remove(PROPERTY_ATTR)
-        String templatesFolder = attrs.remove(TEMPLATES_ATTR)
-        String fieldFolder = attrs.remove(WRAPPER_ATTR)
-        String widgetFolder = attrs.remove(WIDGET_ATTR)
-        String theme = attrs.remove(THEME_ATTR)
+        Object bean = resolveBean(attrs.remove(BEAN_ATTR))
+        String property = removeText(attrs, PROPERTY_ATTR)
+        String templatesFolder = removeText(attrs, TEMPLATES_ATTR)
+        String fieldFolder = removeText(attrs, WRAPPER_ATTR)
+        String widgetFolder = removeText(attrs, WIDGET_ATTR)
+        String theme = removeText(attrs, THEME_ATTR)
 
         BeanPropertyAccessor propertyAccessor = resolveProperty(bean, property)
         if (propertyAccessor.domainProperty instanceof Embedded) {
-            renderEmbeddedProperties(bean, propertyAccessor, attrs + [templates: templatesFolder, field: fieldFolder, input: widgetFolder, theme: theme])
+            Map<String, Object> folders = [templates: templatesFolder, field: fieldFolder, input: widgetFolder, theme: theme]
+            renderEmbeddedProperties(bean, propertyAccessor, attrs + folders)
         } else {
             Map model = buildModel(propertyAccessor, attrs)
             Map wrapperAttrs = [:]
             Map widgetAttrs = [:]
-
-            String prefixAttribute = formFieldsTemplateService.getWidgetPrefix() ?: 'widget-'
-            attrs.each { k, v ->
-                if (k?.startsWith(prefixAttribute)) {
-                    widgetAttrs[k.replace(prefixAttribute, '')] = v
-                } else {
-                    wrapperAttrs[k] = v
-                }
-            }
+            splitAttributes(attrs, widgetAttrs, wrapperAttrs)
 
             List widgetClasses = [widgetAttrs['class'] ?: '']
-            String cssClass = widgetAttrs.remove('invalidClass')
+            String cssClass = removeText(widgetAttrs, 'invalidClass')
             if (cssClass && model.invalid) {
                 widgetClasses << cssClass
             }
-            cssClass = widgetAttrs.remove('requiredClass')
+            cssClass = removeText(widgetAttrs, 'requiredClass')
             if (cssClass && model.required) {
                 widgetClasses << cssClass
             }
-            widgetAttrs['class'] = widgetClasses.join(' ').trim()
-            if (widgetAttrs['class'].isEmpty()) {
+            String widgetClass = widgetClasses.join(' ').trim()
+            if (widgetClass.isEmpty()) {
                 widgetAttrs.remove('class')
+            } else {
+                widgetAttrs['class'] = widgetClass
             }
             if (hasBody(body)) {
-                model.widget = body(model + [attrs: widgetAttrs] + widgetAttrs)?.encodeAsRaw()
+                model.widget = raw(body.call(templateModel(model, widgetAttrs)))
             } else {
                 model.widget = renderWidget(propertyAccessor, model, widgetAttrs, widgetFolder ?: templatesFolder, theme)
             }
@@ -271,12 +285,13 @@ class FormFieldsTagLib implements EnvironmentAware {
             String templateName = formFieldsTemplateService.getTemplateFor('wrapper')
             Map template = formFieldsTemplateService.findTemplate(propertyAccessor, templateName, fieldFolder ?: templatesFolder, theme)
             if (template) {
-                out << render(template: template.path, plugin: template.plugin, model: model + [attrs: wrapperAttrs] + wrapperAttrs)
+                out << renderTemplate(template, model, wrapperAttrs)
             } else {
                 out << renderDefaultField(model, wrapperAttrs)
             }
         }
     }
+
     /**
      * Renders a collection of beans in a table
      *
@@ -292,27 +307,30 @@ class FormFieldsTagLib implements EnvironmentAware {
      * @attr theme Theme name
      * @attr template OPTIONAL The template used when rendering the collection
      */
-    def table = { attrs, body ->
-        def collection = resolveBean(attrs.remove('collection'))
-        PersistentEntity domainClass
+    def table = { Map attrs, Closure body ->
+        renderTable(attrs)
+    }
+
+    private void renderTable(Map attrs) {
+        Object collection = resolveBean(attrs.remove('collection'))
+        PersistentEntity domainClass = null
         if (attrs.containsKey('domainClass')) {
-            domainClass = resolveDomainClass((String) attrs.remove('domainClass'))
-        } else {
-            domainClass = (collection instanceof Collection) && collection ? resolveDomainClass(collection.iterator().next()) : null
+            domainClass = resolveDomainClass(removeText(attrs, 'domainClass'))
+        } else if (collection instanceof Collection && collection) {
+            domainClass = resolveDomainClass(((Collection) collection).iterator().next())
         }
 
         if (domainClass) {
-            List<BeanPropertyAccessor> properties = resolveProperties(domainClass, attrs)
-
-            List<Map> columnProperties = properties.collect { propertyAccessor ->
-                buildColumnModel(propertyAccessor, attrs)
+            List<Map> columnProperties = []
+            for (BeanPropertyAccessor propertyAccessor : resolveProperties(domainClass, attrs)) {
+                columnProperties << buildColumnModel(propertyAccessor, attrs)
             }
 
-            String displayStyle = attrs.remove(DISPLAY_STYLE)
-            String theme = attrs.remove(THEME_ATTR)
-            String template = attrs.remove('template') ?: 'table'
+            String displayStyle = removeText(attrs, DISPLAY_STYLE)
+            String theme = removeText(attrs, THEME_ATTR)
+            String template = removeText(attrs, 'template') ?: 'table'
 
-            out << render(
+            out << g.render(
                 template: "/templates/_fields/$template",
                 model: attrs + [domainClass: domainClass,
                         domainProperties: columnProperties,
@@ -329,16 +347,20 @@ class FormFieldsTagLib implements EnvironmentAware {
      * against the specified bean or the bean in the current scope.
      * @attr theme Theme name
      */
-    def widget = { attrs ->
-        def bean = resolveBean(attrs.remove(BEAN_ATTR))
+    def widget = { Map attrs ->
+        renderWidgetTag(attrs)
+    }
+
+    private void renderWidgetTag(Map tagAttrs) {
+        Object bean = resolveBean(tagAttrs.remove(BEAN_ATTR))
         if (!bean) throwTagError("Tag [input] is missing required attribute [$BEAN_ATTR]")
-        if (!attrs.property) throwTagError('Tag [input] is missing required attribute [property]')
+        if (!tagAttrs[PROPERTY_ATTR]) throwTagError('Tag [input] is missing required attribute [property]')
 
-        attrs = getPrefixedAttributes(beanStack.innerAttributes) + attrs
+        Map attrs = getPrefixedAttributes(beanStack.innerAttributes) + tagAttrs
 
-        String property = attrs.remove(PROPERTY_ATTR)
-        String widgetFolder = attrs.remove(WIDGET_ATTR)
-        String theme = attrs.remove(THEME_ATTR)
+        String property = removeText(attrs, PROPERTY_ATTR)
+        String widgetFolder = removeText(attrs, WIDGET_ATTR)
+        String theme = removeText(attrs, THEME_ATTR)
 
         BeanPropertyAccessor propertyAccessor = resolveProperty(bean, property)
         Map model = buildModel(propertyAccessor, attrs)
@@ -352,21 +374,22 @@ class FormFieldsTagLib implements EnvironmentAware {
      * against the specified bean or the bean in the current scope.
      * @attr theme Theme name
      */
-    def displayWidget = { attrs ->
-        def bean = resolveBean(attrs.remove(BEAN_ATTR))
+    def displayWidget = { Map attrs ->
+        renderDisplayWidgetTag(attrs)
+    }
+
+    private void renderDisplayWidgetTag(Map tagAttrs) {
+        Object bean = resolveBean(tagAttrs.remove(BEAN_ATTR))
         if (!bean) throwTagError("Tag [displayWidget] is missing required attribute [$BEAN_ATTR]")
-        if (!attrs[PROPERTY_ATTR]) throwTagError('Tag [displayWidget] is missing required attribute [property]')
+        if (!tagAttrs[PROPERTY_ATTR]) throwTagError('Tag [displayWidget] is missing required attribute [property]')
 
-        attrs = getPrefixedAttributes(beanStack.innerAttributes) + attrs
+        Map attrs = getPrefixedAttributes(beanStack.innerAttributes) + tagAttrs
 
-        String property = attrs.remove(PROPERTY_ATTR)
-        String widgetFolder = attrs.remove(WIDGET_ATTR)
-        String theme = attrs.remove(THEME_ATTR)
+        String property = removeText(attrs, PROPERTY_ATTR)
+        String widgetFolder = removeText(attrs, WIDGET_ATTR)
+        String theme = removeText(attrs, THEME_ATTR)
 
-        BeanPropertyAccessor propertyAccessor = resolveProperty(bean, property)
-        Map model = buildModel(propertyAccessor, attrs, 'HTML')
-
-        out << renderDisplayWidget(propertyAccessor, model, attrs, widgetFolder, theme)
+        out << renderPropertyDisplay(resolveProperty(bean, property), attrs, 'HTML', widgetFolder, theme)
     }
 
     /**
@@ -377,79 +400,125 @@ class FormFieldsTagLib implements EnvironmentAware {
      * @attr theme Theme name
      * @attr template OPTIONAL The template used when rendering the domainClass
      */
-    def display = { attrs, body ->
-        attrs = beanStack.innerAttributes + attrs
-        def bean = resolveBean(attrs.remove(BEAN_ATTR))
+    def display = { Map attrs, Closure body ->
+        renderDisplay(attrs, body)
+    }
+
+    private void renderDisplay(Map tagAttrs, Closure body) {
+        Map attrs = beanStack.innerAttributes + tagAttrs
+        Object bean = resolveBean(attrs.remove(BEAN_ATTR))
         if (!bean) throwTagError("Tag [display] is missing required attribute [$BEAN_ATTR]")
 
-        String property = attrs.remove(PROPERTY_ATTR)
-        String templatesFolder = attrs.remove(TEMPLATES_ATTR)
-        String theme = attrs.remove(THEME_ATTR)        
+        String property = removeText(attrs, PROPERTY_ATTR)
+        String templatesFolder = removeText(attrs, TEMPLATES_ATTR)
+        String theme = removeText(attrs, THEME_ATTR)
 
         if (property == null) {
             PersistentEntity domainClass = resolveDomainClass(bean)
             if (domainClass) {
-                String template = attrs.remove('template') ?: 'list'
+                String template = removeText(attrs, 'template') ?: 'list'
 
-                List properties = resolvePersistentProperties(domainClass, attrs, ExclusionType.Display)
-                out << render(template: "/templates/_fields/$template", model: attrs + [domainClass: domainClass, domainProperties: properties]) { prop ->
-                    BeanPropertyAccessor propertyAccessor = resolveProperty(bean, prop.name)
-                    Map model = buildModel(propertyAccessor, attrs, 'HTML')
-                    out << renderDisplayWidget(propertyAccessor, model, attrs, templatesFolder, theme)?.encodeAsRaw()
+                List<DomainProperty> properties = resolvePersistentProperties(domainClass, attrs, ExclusionType.Display)
+                out << g.render(template: "/templates/_fields/$template", model: attrs + [domainClass: domainClass, domainProperties: properties]) { prop ->
+                    out << raw(renderPropertyDisplay(resolveProperty(bean, nameOf(prop)), attrs, 'HTML', templatesFolder, theme))
                 }
             }
-        } else {
-            String displayFolder = attrs.remove(WRAPPER_ATTR)
-            String widgetFolder = attrs.remove(WIDGET_ATTR)
-
-            BeanPropertyAccessor propertyAccessor = resolveProperty(bean, property)
-            Map model = buildModel(propertyAccessor, attrs, 'HTML')
-
-            Map wrapperAttrs = [:]
-            Map widgetAttrs = [:]
-
-            String prefixAttribute = formFieldsTemplateService.getWidgetPrefix() ?: 'widget-'
-            attrs.each { k, v ->
-                if (k?.startsWith(prefixAttribute)) {
-                    widgetAttrs[k.replace(prefixAttribute, '')] = v
-                } else {
-                    wrapperAttrs[k] = v
-                }
-            }
-
-            String wrapperFolderTouse = displayFolder ?: templatesFolder
-            String widgetsFolderToUse = widgetFolder ?: templatesFolder
-
-            if (hasBody(body)) {
-                model.widget = body(model + [attrs: widgetAttrs] + widgetAttrs)?.encodeAsRaw()
-                model.value = body(model)
-            } else {
-                model.widget = renderDisplayWidget(propertyAccessor, model, widgetAttrs, widgetsFolderToUse, theme)
-            }
-
-            def displayWrapperTemplateName = formFieldsTemplateService.getTemplateFor('displayWrapper')
-            def template = formFieldsTemplateService.findTemplate(propertyAccessor, displayWrapperTemplateName, wrapperFolderTouse, theme)
-            if (template) {
-                out << render(template: template.path, plugin: template.plugin, model: model + [attrs: wrapperAttrs] + wrapperAttrs)
-            } else {
-                out << renderDisplayWidget(propertyAccessor, model, attrs, widgetsFolderToUse, theme)?.encodeAsRaw()
-            }
+            return
         }
 
+        String wrapperFolderToUse = removeText(attrs, WRAPPER_ATTR) ?: templatesFolder
+        String widgetsFolderToUse = removeText(attrs, WIDGET_ATTR) ?: templatesFolder
+
+        BeanPropertyAccessor propertyAccessor = resolveProperty(bean, property)
+        String displayWrapperTemplateName = formFieldsTemplateService.getTemplateFor('displayWrapper')
+        Map template = formFieldsTemplateService.findTemplate(propertyAccessor, displayWrapperTemplateName, wrapperFolderToUse, theme)
+        boolean bodyGiven = hasBody(body)
+
+        // Without a wrapper the display widget is all that is rendered
+        Map displayTemplate = template ? null : findDisplayWidgetTemplate(propertyAccessor, attrs, widgetsFolderToUse, theme)
+
+        if (!template && !displayTemplate && !bodyGiven) {
+            // Nothing takes the widget or the rest of the model, as in most cells of a table
+            Map displayModel = buildDefaultDisplayModel(propertyAccessor, attrs, 'HTML')
+            out << raw(renderDisplayWithoutTemplate(displayModel, attrs, widgetsFolderToUse, theme))
+            return
+        }
+
+        Map model = buildModel(propertyAccessor, attrs, 'HTML')
+        Map wrapperAttrs = [:]
+        Map widgetAttrs = [:]
+        splitAttributes(attrs, widgetAttrs, wrapperAttrs)
+
+        if (bodyGiven) {
+            model.widget = raw(body.call(templateModel(model, widgetAttrs)))
+            model.value = body.call(model)
+        } else {
+            // The attributes of the widget can ask for another style than those of the tag
+            Map widgetTemplate = displayTemplate && displayStyleOf(widgetAttrs) == displayStyleOf(attrs) ?
+                    displayTemplate :
+                    findDisplayWidgetTemplate(propertyAccessor, widgetAttrs, widgetsFolderToUse, theme)
+            model.widget = renderDisplayWidget(widgetTemplate, model, widgetAttrs, widgetsFolderToUse, theme)
+        }
+
+        if (template) {
+            out << renderTemplate(template, model, wrapperAttrs)
+        } else {
+            out << raw(renderDisplayWidget(displayTemplate, model, attrs, widgetsFolderToUse, theme))
+        }
     }
 
-    private Map getPrefixedAttributes(attrs) {
+    private Map getPrefixedAttributes(Map attrs) {
         Map widgetAttrs = [:]
-        attrs.each { k, v ->
-            String prefixAttribute = formFieldsTemplateService.getWidgetPrefix()
-            if (k?.startsWith(prefixAttribute)) {
-                widgetAttrs[k.replace(prefixAttribute, '')] = v
-            }
-        }
+        splitAttributes(attrs, widgetAttrs, [:])
         return widgetAttrs
     }
 
-    private void renderEmbeddedProperties(bean, BeanPropertyAccessor propertyAccessor, attrs) {
+    /**
+     * Sorts the attributes with the widget prefix, which is removed from their names, from the ones without it.
+     */
+    private void splitAttributes(Map<?, ?> attrs, Map widgetAttrs, Map otherAttrs) {
+        String prefixAttribute = formFieldsTemplateService.getWidgetPrefix() ?: 'widget-'
+        for (Map.Entry<?, ?> attribute : attrs.entrySet()) {
+            String name = attribute.key?.toString()
+            if (name?.startsWith(prefixAttribute)) {
+                widgetAttrs.put(name.replace(prefixAttribute, ''), attribute.value)
+            } else {
+                otherAttrs.put(attribute.key, attribute.value)
+            }
+        }
+    }
+
+    private static String removeText(Map attrs, String name) {
+        attrs.remove(name)?.toString()
+    }
+
+    /**
+     * The name of what a list template hands to its body: one of the properties it was given, or anything with a name.
+     */
+    private static String nameOf(Object property) {
+        property instanceof PersistentProperty ?
+                ((PersistentProperty) property).name :
+                InvokerHelper.getProperty(property, 'name')?.toString()
+    }
+
+    private static Map templateModel(Map model, Map attrs) {
+        Map templateModel = new LinkedHashMap(model)
+        templateModel.put('attrs', attrs)
+        templateModel.putAll(attrs)
+        templateModel
+    }
+
+    private CharSequence renderTemplate(Map template, Map model, Map attrs) {
+        (CharSequence) g.render(template: template.path, plugin: template.plugin, model: templateModel(model, attrs))
+    }
+
+    private CharSequence encodeAsHtml(Object value) {
+        value == null ? null : (CharSequence) codecLookup.lookupEncoder('HTML').encode(value.toString())
+    }
+
+    // The layout tag comes from whichever layout plugin is installed, if any
+    @CompileDynamic
+    private void renderEmbeddedProperties(Object bean, BeanPropertyAccessor propertyAccessor, Map attrs) {
         def legend = resolveMessage(propertyAccessor.labelKeys, propertyAccessor.defaultLabel)
         out << applyLayout(name: '_fields/embedded', params: [type: toPropertyNameFormat(propertyAccessor.propertyType), legend: legend]) {
             Embedded prop = (Embedded) propertyAccessor.domainProperty
@@ -460,20 +529,17 @@ class FormFieldsTagLib implements EnvironmentAware {
         }
     }
 
-    private BeanPropertyAccessor resolveProperty(bean, String propertyPath) {
+    private BeanPropertyAccessor resolveProperty(Object bean, String propertyPath) {
         beanPropertyAccessorFactory.accessorFor(bean, propertyPath)
     }
 
     private List<BeanPropertyAccessor> resolveProperties(PersistentEntity domainClass, Map attrs) {
         // Starting point for the bean property resolver
-        def bean = domainClass.javaClass.newInstance()
+        Object bean = domainClass.javaClass.newInstance()
 
-        List<BeanPropertyAccessor> propertyAccessorList = resolvePropertyNames(domainClass, attrs).collect { String propertyPath ->
+        resolvePropertyNames(domainClass, attrs).collect { String propertyPath ->
             beanPropertyAccessorFactory.accessorFor(bean, propertyPath)
         }
-
-        return propertyAccessorList
-
     }
 
     private List<String> resolvePropertyNames(PersistentEntity domainClass, Map attrs) {
@@ -483,7 +549,7 @@ class FormFieldsTagLib implements EnvironmentAware {
             return getList(attrs.remove('properties'))
         } else {
             List<String> properties = resolvePersistentProperties(domainClass, attrs, ExclusionType.List)*.name
-            int maxProperties = attrs.containsKey('maxProperties') ? attrs.remove('maxProperties').toInteger() : 7
+            int maxProperties = attrs.containsKey('maxProperties') ? removeText(attrs, 'maxProperties').toBigDecimal().intValue() : 7
             if (maxProperties && properties.size() > maxProperties) {
                 properties = properties[0..<maxProperties]
             }
@@ -492,7 +558,7 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private Map buildColumnModel(BeanPropertyAccessor propertyAccessor, Map attrs) {
-        def labelText = resolveLabelText(propertyAccessor, attrs)
+        CharSequence labelText = resolveLabelText(propertyAccessor, attrs)
         return [
             bean: propertyAccessor.rootBean,
             name: propertyAccessor.pathFromRoot, // To please legacy _table.gsp
@@ -506,125 +572,193 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private Map buildModel(BeanPropertyAccessor propertyAccessor, Map attrs, String encoding = null) {
-        def value = attrs.containsKey('value') ? attrs.remove('value') : propertyAccessor.value
-        def valueDefault = attrs.remove('default')
+        Object value = resolveValue(propertyAccessor, attrs, encoding)
+        [
+            bean: propertyAccessor.rootBean,
+            property: propertyAccessor.pathFromRoot,
+            type: propertyAccessor.propertyType,
+            beanClass: propertyAccessor.entity,
+            label: resolveLabelText(propertyAccessor, attrs),
+            value: value,
+            constraints: propertyAccessor.constraints,
+            persistentProperty: propertyAccessor.domainProperty,
+            errors: resolveErrorMessages(propertyAccessor),
+            required: attrs.containsKey('required') ? toBoolean(attrs.remove('required')) : propertyAccessor.required,
+            invalid: attrs.containsKey('invalid') ? toBoolean(attrs.remove('invalid')) : propertyAccessor.invalid,
+            prefix: resolvePrefix(attrs.remove('prefix')),
+        ]
+    }
+
+    /**
+     * The part of the model that displaying a value without a template reads. The attributes that
+     * {@link #buildModel} takes out are taken out here too, as an embedded bean hands the rest on to its properties.
+     */
+    private Map buildDefaultDisplayModel(BeanPropertyAccessor propertyAccessor, Map attrs, String encoding) {
+        Map model = [
+            bean: propertyAccessor.rootBean,
+            property: propertyAccessor.pathFromRoot,
+            type: propertyAccessor.propertyType,
+            value: resolveValue(propertyAccessor, attrs, encoding),
+            persistentProperty: propertyAccessor.domainProperty,
+        ]
+        for (String name : ['label', 'required', 'invalid', 'prefix']) {
+            attrs.remove(name)
+        }
+        model
+    }
+
+    private Object resolveValue(BeanPropertyAccessor propertyAccessor, Map attrs, String encoding) {
+        Object value = attrs.containsKey('value') ? attrs.remove('value') : propertyAccessor.value
+        Object valueDefault = attrs.remove('default')
         if (value instanceof String && encoding) {
             value = codecLookup.lookupEncoder(encoding).encode(value)
         }
+        (value instanceof Number || value instanceof Boolean || value) ? value : valueDefault
+    }
 
-        [
-                bean: propertyAccessor.rootBean,
-                property: propertyAccessor.pathFromRoot,
-                type: propertyAccessor.propertyType,
-                beanClass: propertyAccessor.entity,
-                label: resolveLabelText(propertyAccessor, attrs),
-                value: (value instanceof Number || value instanceof Boolean || value) ? value : valueDefault,
-                constraints: propertyAccessor.constraints,
-                persistentProperty: propertyAccessor.domainProperty,
-                errors: propertyAccessor.errors.collect { error ->
-                String errorMsg = null
-                try {
-                    errorMsg = error instanceof MessageSourceResolvable ? messageSource.getMessage(error, locale) : messageSource.getMessage(error.toString(), null, locale)
-                } catch (NoSuchMessageException ignored) {
-                    // no-op
-                }
-                // unresolved message codes fallback to the defaultMessage and this should
-                // be escaped as it could be an error message with user input
-                errorMsg && errorMsg == error.defaultMessage ? message(error: error, encodeAs: 'HTML') :  message(error: error)
-            },
-            required: attrs.containsKey('required') ? Boolean.valueOf(attrs.remove('required')) : propertyAccessor.required,
-            invalid: attrs.containsKey('invalid') ? Boolean.valueOf(attrs.remove('invalid')) : propertyAccessor.invalid,
-            prefix: resolvePrefix(attrs.remove('prefix')),
-        ]
+    private List resolveErrorMessages(BeanPropertyAccessor propertyAccessor) {
+        List messages = []
+        for (FieldError error : propertyAccessor.errors) {
+            String errorMsg = null
+            try {
+                errorMsg = messageSource.getMessage(error, locale)
+            } catch (NoSuchMessageException ignored) {
+                // no-op
+            }
+            // unresolved message codes fallback to the defaultMessage and this should
+            // be escaped as it could be an error message with user input
+            messages << (errorMsg && errorMsg == error.defaultMessage ? g.message(error: error, encodeAs: 'HTML') : g.message(error: error))
+        }
+        messages
+    }
+
+    private static boolean toBoolean(Object value) {
+        value instanceof Boolean ? (Boolean) value : Boolean.parseBoolean(value?.toString())
     }
 
     private CharSequence renderWidget(BeanPropertyAccessor propertyAccessor, Map model, Map attrs = [:], String widgetFolder, String theme) {
         String widgetTemplateName = formFieldsTemplateService.getTemplateFor('widget')
         Map template = formFieldsTemplateService.findTemplate(propertyAccessor, widgetTemplateName, widgetFolder, theme)
         if (template) {
-            render(template: template.path, plugin: template.plugin, model: model + [attrs: attrs] + attrs)
+            renderTemplate(template, model, attrs)
         } else {
             renderDefaultInput(propertyAccessor, model, attrs)
         }
     }
 
-    private CharSequence renderDisplayWidget(BeanPropertyAccessor propertyAccessor, Map model, Map attrs = [:], String widgetFolder, String theme) {
-        String displayStyle = attrs.displayStyle
-
-        Map template = null
-        if (displayStyle && displayStyle != 'default') {
-            template = formFieldsTemplateService.findTemplate(propertyAccessor, "displayWidget-$attrs.displayStyle", widgetFolder, theme)
-        }
-        if (!template) {
-            def displayWidgetTemplateName = formFieldsTemplateService.getTemplateFor('displayWidget')
-            template = formFieldsTemplateService.findTemplate(propertyAccessor, displayWidgetTemplateName, widgetFolder, theme)
-        }
-
+    /**
+     * Displays the value of a property with its display widget template, or without one if there is none. The labels
+     * and error messages of the model are only resolved for a template.
+     */
+    private CharSequence renderPropertyDisplay(BeanPropertyAccessor propertyAccessor, Map attrs, String encoding, String widgetFolder, String theme) {
+        Map template = findDisplayWidgetTemplate(propertyAccessor, attrs, widgetFolder, theme)
         if (template) {
-            render(template: template.path, plugin: template.plugin, model: model + [attrs: attrs] + attrs)
-        } else if (!(model.value instanceof CharSequence)) {
-            renderDefaultDisplay(model, attrs, widgetFolder, theme)
+            renderTemplate(template, buildModel(propertyAccessor, attrs, encoding), attrs)
         } else {
-            model.value
+            renderDisplayWithoutTemplate(buildDefaultDisplayModel(propertyAccessor, attrs, encoding), attrs, widgetFolder, theme)
         }
     }
 
-    private resolvePageScopeVariable(attributeName) {
-        def variableName = attributeName?.toString()
+    private CharSequence renderDisplayWidget(Map template, Map model, Map attrs, String widgetFolder, String theme) {
+        if (template) {
+            renderTemplate(template, model, attrs)
+        } else {
+            renderDisplayWithoutTemplate(model, attrs, widgetFolder, theme)
+        }
+    }
+
+    private Map findDisplayWidgetTemplate(BeanPropertyAccessor propertyAccessor, Map attrs, String widgetFolder, String theme) {
+        String displayStyle = displayStyleOf(attrs)
+
+        Map template = null
+        if (displayStyle) {
+            template = formFieldsTemplateService.findTemplate(propertyAccessor, 'displayWidget-' + displayStyle, widgetFolder, theme)
+        }
+        if (!template) {
+            String displayWidgetTemplateName = formFieldsTemplateService.getTemplateFor('displayWidget')
+            template = formFieldsTemplateService.findTemplate(propertyAccessor, displayWidgetTemplateName, widgetFolder, theme)
+        }
+        template
+    }
+
+    /**
+     * @return the display style that has a template of its own, or null for the default style
+     */
+    private static String displayStyleOf(Map attrs) {
+        String displayStyle = attrs.get(DISPLAY_STYLE)?.toString()
+        displayStyle && displayStyle != 'default' ? displayStyle : null
+    }
+
+    private CharSequence renderDisplayWithoutTemplate(Map model, Map attrs, String widgetFolder, String theme) {
+        Object value = model.value
+        value instanceof CharSequence ? (CharSequence) value : renderDefaultDisplay(model, attrs, widgetFolder, theme)
+    }
+
+    /**
+     * The page variable an attribute names. Only text names one: a bean given as the attribute is never converted to
+     * text to look it up, which could load it, or find a variable that happens to have that name.
+     */
+    private Object resolvePageScopeVariable(Object attributeName) {
+        if (!(attributeName instanceof CharSequence)) {
+            return null
+        }
+        String variableName = attributeName.toString()
         if (!variableName) {
             // Tomcat throws NPE if you query pageScope for null/empty values
             return null
         }
-        pageScope.variables[variableName]
+        pageScope.variables.get(variableName)
     }
 
-    private BeanAndPrefix resolveBeanAndPrefix(beanAttribute, prefixAttribute, attributes) {
-        def bean = resolvePageScopeVariable(beanAttribute) ?: beanAttribute
-        def prefix = resolvePageScopeVariable(prefixAttribute) ?: prefixAttribute
-        def innerAttributes = attributes.clone()
+    private BeanAndPrefix resolveBeanAndPrefix(Object beanAttribute, Object prefixAttribute, Map attributes) {
+        Map<String, Object> innerAttributes = new LinkedHashMap<String, Object>(attributes)
         innerAttributes.remove('bean')
         innerAttributes.remove('prefix')
         //'except' is a reserved word for the 'all' tag: https://github.com/grails/fields/issues/12
         innerAttributes.remove('except')
-        new BeanAndPrefix(bean: bean, prefix: prefix, innerAttributes: innerAttributes)
+        BeanAndPrefix beanAndPrefix = new BeanAndPrefix()
+        beanAndPrefix.bean = resolvePageScopeVariable(beanAttribute) ?: beanAttribute
+        beanAndPrefix.prefix = (resolvePageScopeVariable(prefixAttribute) ?: prefixAttribute)?.toString()
+        beanAndPrefix.innerAttributes = innerAttributes
+        beanAndPrefix
     }
 
-    private Object resolveBean(beanAttribute) {
+    private Object resolveBean(Object beanAttribute) {
         resolvePageScopeVariable(beanAttribute) ?: beanAttribute ?: beanStack.bean
     }
 
-    private String resolvePrefix(prefixAttribute) {
-        def prefix = resolvePageScopeVariable(prefixAttribute) ?: prefixAttribute ?: beanStack.prefix
+    private String resolvePrefix(Object prefixAttribute) {
+        String prefix = (resolvePageScopeVariable(prefixAttribute) ?: prefixAttribute ?: beanStack.prefix)?.toString()
         if (prefix && !prefix.endsWith('.')) {
             prefix = prefix + '.'
         }
         prefix ?: ''
     }
 
-    private PersistentEntity resolveDomainClass(bean) {
-        resolveDomainClass(bean.getClass())
-    }
-
-    private PersistentEntity resolveDomainClass(Class beanClass) {
-        resolveDomainClass(beanClass.name)
-    }
-
-    private PersistentEntity resolveDomainClass(String beanClassName) {
-        mappingContexts.findResult { MappingContext mappingContext ->
+    /**
+     * @param bean a bean, the class of one, or the name of its class
+     * @return the entity, or null if there is no bean or it is not one of a domain class
+     */
+    private PersistentEntity resolveDomainClass(Object bean) {
+        if (bean == null) {
+            return null
+        }
+        String beanClassName = bean instanceof String ? (String) bean : (bean instanceof Class ? (Class) bean : bean.getClass()).name
+        mappingContexts?.findResult { MappingContext mappingContext ->
             mappingContext.getPersistentEntity(beanClassName)
         }
     }
 
-    private List<PersistentProperty> resolvePersistentProperties(PersistentEntity domainClass, Map attrs, ExclusionType exclusionType = ExclusionType.Input) {
-        List<PersistentProperty> properties
+    private List<DomainProperty> resolvePersistentProperties(PersistentEntity domainClass, Map attrs, ExclusionType exclusionType = ExclusionType.Input) {
+        List<DomainProperty> properties
 
         boolean list = exclusionType == ExclusionType.List
         if (attrs.order) {
-            def orderBy = getList(attrs.order)
+            List<String> orderBy = getList(attrs.order)
             if (attrs.except) {
                 orderBy = orderBy - getList(attrs.except)
             }
-            properties = orderBy.collect { propertyName ->
+            properties = orderBy.collect { String propertyName ->
                 fieldsDomainPropertyFactory.build(domainClass.getPropertyByName(propertyName))
             }
         } else {
@@ -638,7 +772,7 @@ class FormFieldsTagLib implements EnvironmentAware {
             // If 'except' is not set, but 'list' is, exclude 'id', 'dateCreated' and 'lastUpdated' by default
             List<String> blacklist = attrs.containsKey('except') ? getList(attrs.except) : (list ? exclusionsList : [])
 
-            properties.removeAll { property ->
+            properties.removeAll { DomainProperty property ->
                 if (property.name in blacklist) {
                     DisplayType displayType = property.constrained?.displayType
                     // DisplayType.ALL or OUTPUT_ONLY explicitly overrides the blacklist for output views
@@ -651,11 +785,11 @@ class FormFieldsTagLib implements EnvironmentAware {
         return properties
     }
 
-    private static List<String> getList(def except, List<String> defaultList = []) {
+    private static List<String> getList(Object except, List<String> defaultList = []) {
         if (!except) {
             return defaultList
         } else if (except instanceof String) {
-            except?.tokenize(',')*.trim()
+            return except.tokenize(',')*.trim()
         } else if (except instanceof Collection) {
             return except as List<String>
         } else {
@@ -668,10 +802,10 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private CharSequence resolveLabelText(BeanPropertyAccessor propertyAccessor, Map attrs) {
-        def labelText
-        def label = attrs.remove('label')
+        Object labelText = null
+        Object label = attrs.remove('label')
         if (label) {
-            labelText = message(code: label, default: label)
+            labelText = g.message(code: label, default: label)
         }
         if (!labelText && propertyAccessor.labelKeys) {
             labelText = resolveMessage(propertyAccessor.labelKeys, propertyAccessor.defaultLabel)
@@ -679,19 +813,22 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (!labelText) {
             labelText = propertyAccessor.defaultLabel
         }
-        return labelText
+        return (CharSequence) labelText
     }
 
     private CharSequence resolveMessage(List<String> keysInPreferenceOrder, String defaultMessage) {
-        def message = keysInPreferenceOrder.findResult { key ->
-            message(code: key, default: null) ?: null
+        for (String key : keysInPreferenceOrder) {
+            Object message = g.message(code: key, default: null)
+            if (message) {
+                return (CharSequence) message
+            }
         }
-        if (log.traceEnabled && !message) {
-            log.trace('i18n missing translation for one of {}', keysInPreferenceOrder)
-        }
-        message ?: defaultMessage
+        log.trace('i18n missing translation for one of {}', keysInPreferenceOrder)
+        defaultMessage
     }
 
+    // MarkupBuilder is driven by the names of the methods called on it
+    @CompileDynamic
     private CharSequence renderDefaultField(Map model, Map attrs = [:]) {
         List classes = [attrs['class'] ?: 'fieldcontain']
         if (model.invalid) classes << (attrs.remove('invalidClass') ?: 'error')
@@ -731,7 +868,8 @@ class FormFieldsTagLib implements EnvironmentAware {
 
     private CharSequence renderDefaultInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs = [:]) {
         Constrained constrained = (Constrained) model.constraints
-        attrs.name = (model.prefix ?: '') + model.property
+        Class<?> type = (Class<?>) model.type
+        attrs.name = "${model.prefix ?: ''}${model.property}".toString()
         attrs.value = model.value
         if (model.required) attrs.required = '' // TODO: configurable how this gets output? Some people prefer required="required"
         if (model.invalid) attrs.invalid = ''
@@ -752,25 +890,25 @@ class FormFieldsTagLib implements EnvironmentAware {
         }
 
         // TODO: https://github.com/apache/grails-core/issues/14198
-        boolean datePicker = model.type in [Date, Calendar, java.sql.Date, java.sql.Time, java.sql.Timestamp, LocalDate, LocalDateTime, Instant, ZonedDateTime, OffsetDateTime]
+        boolean datePicker = type in DATE_TYPES
         if (!datePicker) {
             attrs.remove('selectDateClass')
         }
-        boolean checkBox = model.type in [boolean, Boolean]
-        String checkBoxClass = attrs.remove('checkBoxClass')
+        boolean checkBox = type == boolean || type == Boolean
+        String checkBoxClass = removeText(attrs, 'checkBoxClass')
         if (checkBox && checkBoxClass) {
             attrs['class'] = checkBoxClass
         }
 
-        if (model.type in [String, null]) {
+        if (type == null || type == String) {
             return renderStringInput(model, attrs)
         } else if (checkBox) {
-            return g.checkBox(attrs)
-        } else if (model.type.isPrimitive() || model.type in Number) {
+            return (CharSequence) g.checkBox(attrs)
+        } else if (type.isPrimitive() || Number.isAssignableFrom(type)) {
             return renderNumericInput(propertyAccessor, model, attrs)
-        } else if (model.type in URL) {
-            return g.field(attrs + [type: 'url'])
-        } else if (model.type.isEnum()) {
+        } else if (type == URL) {
+            return (CharSequence) g.field(attrs + [type: 'url'])
+        } else if (type.isEnum()) {
             return renderEnumInput(model, attrs)
         } else if (oneToOne || manyToOne || manyToMany) {
             return renderAssociationInput(model, attrs)
@@ -778,23 +916,26 @@ class FormFieldsTagLib implements EnvironmentAware {
             return renderOneToManyInput(model, attrs)
         } else if (datePicker) {
             return renderDateTimeInput(model, attrs)
-        } else if (model.type in [byte[], Byte[], Blob]) {
-            return g.field(attrs + [type: 'file'])
-        } else if (model.type in [TimeZone, Currency, Locale]) {
+        } else if (type == byte[] || type == Byte[] || type == Blob) {
+            return (CharSequence) g.field(attrs + [type: 'file'])
+        } else if (type == TimeZone || type == Currency || type == Locale) {
             if (!model.required) attrs.noSelection = ['': '']
-            return g."${GrailsStringUtils.uncapitalize(model.type.simpleName)}Select"(attrs)
+            if (type == TimeZone) {
+                return (CharSequence) g.timeZoneSelect(attrs)
+            }
+            return (CharSequence) (type == Currency ? g.currencySelect(attrs) : g.localeSelect(attrs))
         } else {
             return null
         }
     }
 
     private CharSequence renderDateTimeInput(Map model, Map attrs) {
-        attrs.precision = model.type in [java.sql.Time, LocalDateTime] ? 'minute' : 'day'
+        attrs.precision = model.type == java.sql.Time || model.type == LocalDateTime ? 'minute' : 'day'
         if (!model.required) {
             attrs.noSelection = ['': '']
             attrs.default = 'none'
         }
-        return g.datePicker(attrs)
+        return (CharSequence) g.datePicker(attrs)
     }
 
     private CharSequence renderStringInput(Map model, Map attrs) {
@@ -806,7 +947,7 @@ class FormFieldsTagLib implements EnvironmentAware {
                 if (!model.required) {
                     attrs.noSelection = ['': '']
                 }
-                return g.select(attrs)
+                return (CharSequence) g.select(attrs)
             } else if (constrained?.password) {
                 attrs.type = 'password'
                 attrs.remove('value')
@@ -824,9 +965,9 @@ class FormFieldsTagLib implements EnvironmentAware {
 
         if (constrained?.widget == 'textarea') {
             attrs.remove('type')
-            return g.textArea(attrs)
+            return (CharSequence) g.textArea(attrs)
         }
-        return g.field(attrs)
+        return (CharSequence) g.field(attrs)
     }
 
     private CharSequence renderNumericInput(BeanPropertyAccessor propertyAccessor, Map model, Map attrs) {
@@ -835,7 +976,7 @@ class FormFieldsTagLib implements EnvironmentAware {
         if (!attrs.type && constrained?.inList) {
             attrs.from = constrained.inList
             if (!model.required) attrs.noSelection = ['': '']
-            return g.select(attrs)
+            return (CharSequence) g.select(attrs)
         } else if (constrained?.range) {
             attrs.type = attrs.type ?: 'range'
             attrs.min = constrained.range.from
@@ -851,10 +992,9 @@ class FormFieldsTagLib implements EnvironmentAware {
             attrs.value = numberFormatter.format(propertyAccessor.value)
         }
 
-        return g.field(attrs)
+        return (CharSequence) g.field(attrs)
     }
 
-    @CompileStatic
     private NumberFormat getNumberFormatter() {
         NumberFormat numberFormat = NumberFormat.getInstance(getLocale())
         // Normalize Unicode minus sign (U+2212) to ASCII hyphen-minus (U+002D)
@@ -867,7 +1007,6 @@ class FormFieldsTagLib implements EnvironmentAware {
         return numberFormat
     }
 
-    @CompileStatic
     private Locale getLocale() {
         def locale
         def request = GrailsWebRequest.lookup()?.request
@@ -880,7 +1019,6 @@ class FormFieldsTagLib implements EnvironmentAware {
         return locale
     }
 
-    @CompileStatic
     private String getDefaultNumberType(Map model) {
         Class modelType = (Class) model.type
 
@@ -896,20 +1034,18 @@ class FormFieldsTagLib implements EnvironmentAware {
     private CharSequence renderEnumInput(Map model, Map attrs) {
         Constrained constrained = (Constrained) model.constraints
 
-        if (attrs.value instanceof Enum)
-            attrs.value = attrs.value.name()
+        if (attrs.value instanceof Enum) {
+            attrs.value = ((Enum) attrs.value).name()
+        }
         if (!model.required) attrs.noSelection = ['': '']
 
-        if (constrained?.inList) {
-            attrs.keys = constrained.inList*.name()
-            attrs.from = constrained.inList
-        } else {
-            attrs.keys = model.type.values()*.name()
-            attrs.from = model.type.values()
-        }
-        return g.select(attrs)
+        List values = constrained?.inList ?: ((Class) model.type).enumConstants.toList()
+        attrs.keys = values.collect { Object value -> ((Enum) value).name() }
+        attrs.from = values
+        return (CharSequence) g.select(attrs)
     }
 
+    @CompileDynamic
     private CharSequence renderAssociationInput(Map model, Map attrs) {
         attrs.id = (model.prefix ?: '') + model.property
         def persistentProperty = model.persistentProperty
@@ -936,9 +1072,10 @@ class FormFieldsTagLib implements EnvironmentAware {
             attrs.value = model.value?.id
             attrs.name = "${model.prefix ?: ''}${model.property}.id"
         }
-        return g.select(attrs)
+        return (CharSequence) g.select(attrs)
     }
 
+    @CompileDynamic
     private CharSequence renderOneToManyInput(Map model, Map attrs) {
         Writer buffer = new FastStringWriter()
         buffer << '<ul>'
@@ -969,30 +1106,32 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private CharSequence renderDefaultDisplay(Map model, Map attrs = [:], String templatesFolder, String theme) {
-        def persistentProperty = model.persistentProperty
-        if (persistentProperty instanceof Association) {
-            if (persistentProperty.embedded) {
-                return (attrs.displayStyle == 'table') ? model.value?.toString().encodeAsHTML() :
-                    displayEmbedded(model.value, persistentProperty.associatedEntity, attrs, templatesFolder, theme)
-            } else if (persistentProperty instanceof OneToMany || persistentProperty instanceof ManyToMany) {
-                return displayAssociationList(model.value, ((Association) persistentProperty).associatedEntity)
+        Object value = model.value
+        if (model.persistentProperty instanceof Association) {
+            Association association = (Association) model.persistentProperty
+            if (association.embedded) {
+                return attrs.get(DISPLAY_STYLE) == 'table' ? encodeAsHtml(value) :
+                    displayEmbedded(value, association.associatedEntity, attrs, templatesFolder, theme)
+            } else if (association instanceof OneToMany || association instanceof ManyToMany) {
+                return displayAssociationList(value, association.associatedEntity)
             } else {
-                return displayAssociation(model.value, ((Association) persistentProperty).associatedEntity)
+                return displayAssociation(value, association.associatedEntity)
             }
         }
 
+        Object display
         switch (model.type) {
             case Boolean.TYPE:
             case Boolean:
-                g.formatBoolean(boolean: model.value)
+                display = g.formatBoolean(boolean: value)
                 break
             case LocalDate:
             case java.sql.Date:
-                g.formatDate(date: model.value, type: 'DATE')
+                display = g.formatDate(date: value, type: 'DATE')
                 break
             case java.sql.Time:
             case LocalTime:
-                g.formatDate(date: model.value, type: 'TIME')
+                display = g.formatDate(date: value, type: 'TIME')
                 break
             case Calendar:
             case Date:
@@ -1001,42 +1140,42 @@ class FormFieldsTagLib implements EnvironmentAware {
             case Instant:
             case ZonedDateTime:
             case OffsetDateTime:
-                g.formatDate(date: model.value, type: 'DATETIME')
+                display = g.formatDate(date: value, type: 'DATETIME')
                 break
             default:
-                g.fieldValue(bean: model.bean, field: model.property)
+                display = g.fieldValue(bean: model.bean, field: model.property)
         }
+        (CharSequence) display
     }
 
-    private CharSequence displayEmbedded(bean, PersistentEntity domainClass, Map attrs, String templatesFolder, String theme) {
-        Writer buffer = new FastStringWriter()
-        def properties = domainModelService.getOutputProperties(domainClass)
-        buffer << render(template: '/templates/_fields/list', model: [domainClass: domainClass, domainProperties: properties]) { prop ->
-            def propertyAccessor = resolveProperty(bean, prop.name)
-            def model = buildModel(propertyAccessor, attrs)
-            out << raw(renderDisplayWidget(propertyAccessor, model, attrs, templatesFolder, theme))
+    private CharSequence displayEmbedded(Object bean, PersistentEntity domainClass, Map attrs, String templatesFolder, String theme) {
+        FastStringWriter buffer = new FastStringWriter()
+        List<DomainProperty> properties = domainModelService.getOutputProperties(domainClass)
+        buffer << g.render(template: '/templates/_fields/list', model: [domainClass: domainClass, domainProperties: properties]) { prop ->
+            out << raw(renderPropertyDisplay(resolveProperty(bean, nameOf(prop)), attrs, null, templatesFolder, theme))
         }
         buffer.buffer
     }
 
-    private CharSequence displayAssociationList(values, PersistentEntity referencedDomainClass) {
-        Writer buffer = new FastStringWriter()
+    private CharSequence displayAssociationList(Object values, PersistentEntity referencedDomainClass) {
+        FastStringWriter buffer = new FastStringWriter()
         buffer << '<ul>'
-        for (value in values) {
-            buffer << '<li>'
-            buffer << displayAssociation(value, referencedDomainClass)
-            buffer << '</li>'
+        if (values != null) {
+            for (Iterator<?> iterator = InvokerHelper.asIterator(values); iterator.hasNext();) {
+                buffer << '<li>'
+                buffer << displayAssociation(iterator.next(), referencedDomainClass)
+                buffer << '</li>'
+            }
         }
         buffer << '</ul>'
         buffer.buffer
     }
 
-    private CharSequence displayAssociation(value, PersistentEntity referencedDomainClass) {
+    private CharSequence displayAssociation(Object value, PersistentEntity referencedDomainClass) {
         if (value && referencedDomainClass) {
-            g.link(resource: referencedDomainClass.javaClass, action: 'show', id: value.id, value.toString().encodeAsHTML())
-        } else if (value) {
-            value.toString()
+            return (CharSequence) g.link(resource: referencedDomainClass.javaClass, action: 'show', id: InvokerHelper.getProperty(value, 'id'), encodeAsHtml(value))
         }
+        value ? value.toString() : null
     }
 
     private boolean isEditable(Constrained constraints) {

@@ -18,16 +18,24 @@
  */
 package org.grails.web.taglib
 
+import java.lang.ref.WeakReference
+
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.servlet.support.RequestContextUtils as RCU
+import spock.lang.Specification
+
 import grails.artefact.Artefact
 import grails.testing.web.UrlMappingsUnitTest
 import grails.util.GrailsUtil
+import grails.util.GrailsWebMockUtil
 import org.grails.core.io.MockStringResourceLoader
 import org.grails.gsp.GroovyPageBinding
+import org.grails.plugins.testing.GrailsMockHttpServletRequest
+import org.grails.plugins.testing.GrailsMockHttpServletResponse
 import org.grails.plugins.web.taglib.RenderTagLib
 import org.grails.taglib.GrailsTagException
+import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
-import org.springframework.web.servlet.support.RequestContextUtils as RCU
-import spock.lang.Specification
 
 /**
  * Tests for the RenderTagLib.groovy file which contains tags for rendering.
@@ -692,6 +700,60 @@ class RenderTagLibTests extends Specification implements UrlMappingsUnitTest<Ren
         def template = '<%@ page contentType="my/contenttype" %>hello world'
         assertOutputEquals('hello world', template)
         assertEquals 'my/contenttype', response.getContentType()
+    }
+
+    void 'g:render cache does not keep the request that first rendered a template that is #scenario'() {
+        given:
+        applicationContext.groovyPagesTemplateRenderer.clearCache()
+        boolean wasCacheEnabled = applicationContext.groovyPagesTemplateRenderer.cacheEnabled
+        applicationContext.groovyPagesTemplateRenderer.cacheEnabled = true
+        if (found) {
+            def resourceLoader = new MockStringResourceLoader()
+            resourceLoader.registerMockResource('/_requestRetentionCard.gsp', 'Card: ${title}')
+            applicationContext.groovyPagesTemplateEngine.groovyPageLocator.addResourceLoader(resourceLoader)
+        }
+        String gsp = '<g:render template="' + templatePath + '" optional="true" model="[title: title]" />'
+
+        when:
+        List<String> outputs = []
+        WeakReference<GrailsWebRequest> first = renderInNewRequest(gsp, [title: 'First'], outputs)
+        for (int i = 0; i < 100 && first.get() != null; i++) {
+            System.gc()
+            Thread.sleep(50)
+        }
+
+        then:
+        first.get() == null
+        outputs == [firstExpected]
+
+        when: 'a second request renders using the cached entry'
+        renderInNewRequest(gsp, [title: 'Second'], outputs)
+
+        then:
+        outputs == [firstExpected, secondExpected]
+
+        cleanup:
+        applicationContext.groovyPagesTemplateRenderer.cacheEnabled = wasCacheEnabled
+        applicationContext.groovyPagesTemplateRenderer.clearCache()
+
+        where:
+        scenario               | found | templatePath               || firstExpected | secondExpected
+        'found'                | true  | '/requestRetentionCard'    || 'Card: First' | 'Card: Second'
+        'missing and optional' | false | '/requestRetentionMissing' || ''            | ''
+    }
+
+    private WeakReference<GrailsWebRequest> renderInNewRequest(String gsp, Map model, List<String> outputs) {
+        GrailsWebRequest previous = this.webRequest
+        GrailsWebRequest current = GrailsWebMockUtil.bindMockWebRequest(
+                applicationContext, new GrailsMockHttpServletRequest(servletContext), new GrailsMockHttpServletResponse())
+        this.webRequest = current
+        try {
+            outputs << applyTemplate(gsp, model)
+            return new WeakReference<>(current)
+        } finally {
+            this.webRequest = previous
+            RequestContextHolder.setRequestAttributes(previous)
+        }
     }
 }
 

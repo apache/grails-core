@@ -125,6 +125,27 @@ class ValidationTagLibSpec extends Specification implements TagLibUnitTest<Valid
         applyTemplate('''${formatValue(value: "<b>hi</b>")}''') == "&lt;b&gt;hi&lt;/b&gt;"
     }
 
+    void "formatValue renders a null value as 'null'"() {
+        expect:
+        tagLib.formatValue(null).toString() == 'null'
+        tagLib.formatValue(null, 'title').toString() == 'null'
+        applyTemplate('<g:formatValue value="${null}" />') == 'null'
+        applyTemplate('<g:formatValue value="${null}" propertyPath="title" />') == 'null'
+        applyTemplate('${formatValue(value: null)}') == 'null'
+    }
+
+    void "formatValue does not use a typed property path editor for a null value"() {
+        given:
+        webRequest.propertyEditorRegistry.registerCustomEditor(
+                PhoneUsDomain, 'phoneUs', new PhoneUsDomainForPropertyPathEditor())
+
+        expect: 'the editor formats a value of its type'
+        tagLib.formatValue(new PhoneUsDomain(area: '123', prefix: '456', number: '7890'), 'phoneUs').toString() == '(123)456-7890'
+
+        and: 'null is not a value of its type'
+        tagLib.formatValue(null, 'phoneUs').toString() == 'null'
+    }
+
 void testFieldValueHTMLEscape() {
         given:
             def b = new ValidationTagLibBook(title:"<script>alert('escape me')</script>")
@@ -189,6 +210,25 @@ void testFieldValueHTMLEscape() {
         then:
         !b.hasErrors()
         applyTemplate('''<g:fieldValue bean="${book}" field="publisherURL" />''', [book:b]) == "http://google.com"
+    }
+
+    void "fieldValue follows a path through beans, maps and collections"() {
+        given:
+        def model = [holder: [book: new ValidationTagLibBook(title: 'It & Co'), books: [new ValidationTagLibBook(title: 'a'), new ValidationTagLibBook(title: 'b')]]]
+
+        expect:
+        applyTemplate('<g:fieldValue bean="${holder}" field="book.title" />', model) == 'It &amp; Co'
+        applyTemplate('<g:fieldValue bean="${holder}" field="books.title" />', model) == '[a, b]'
+    }
+
+    void "fieldValue is empty when a part of the path is null"() {
+        given:
+        def model = [book: new ValidationTagLibBook()]
+
+        expect:
+        applyTemplate('<g:fieldValue bean="${book}" field="title" />', model) == ''
+        applyTemplate('<g:fieldValue bean="${book}" field="title.bytes" />', model) == ''
+        applyTemplate('<g:fieldValue bean="${missing}" field="title" />', model) == ''
     }
 
     void testFieldValueTagWithValueMessagePrefix() {

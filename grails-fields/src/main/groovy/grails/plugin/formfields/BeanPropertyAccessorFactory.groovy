@@ -151,8 +151,7 @@ class BeanPropertyAccessorFactory implements GrailsApplicationAware {
             if (!persistentProperty) {
                 return null
             }
-            boolean isIndexed = propertyName =~ INDEXED_PROPERTY_PATTERN
-            if (isIndexed) {
+            if (propertyNameWithoutIndex != propertyName) {
                 if (persistentProperty instanceof Basic) {
                     return (persistentProperty as Basic).componentType
                 } else if (persistentProperty instanceof Association) {
@@ -198,14 +197,16 @@ class BeanPropertyAccessorFactory implements GrailsApplicationAware {
     private static final Pattern INDEXED_PROPERTY_PATTERN = ~/^(\w+)\[(.+)]$/
 
     private static String getPropertyMatch(String propertyName) {
-        Matcher matcher = propertyName =~ INDEXED_PROPERTY_PATTERN
-        matcher.matches() ? (matcher[0] as String[])[1] : null
+        Matcher matcher = INDEXED_PROPERTY_PATTERN.matcher(propertyName)
+        matcher.matches() ? matcher.group(1) : null
     }
 
     @PackageScope
     static String stripIndex(String propertyName) {
-        def matcher = propertyName =~ INDEXED_PROPERTY_PATTERN
-        matcher.matches() ? (matcher[0] as String[])[1] : propertyName
+        if (propertyName.indexOf('[') < 0) {
+            return propertyName
+        }
+        getPropertyMatch(propertyName) ?: propertyName
     }
 
 }

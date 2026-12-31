@@ -38,6 +38,31 @@ class GrailsClassUtilsSpec extends Specification {
         GrailsClassUtils.getAllInterfacesForClass(Object).length == 0
     }
 
+    void 'interface discovery lists each interface once, before the ones it extends'() {
+        expect: 'the same answer each time'
+        GrailsClassUtils.getAllInterfacesForClass(InterfaceOrderChild).toList() - GroovyObject == expected
+        GrailsClassUtils.getAllInterfacesForClass(InterfaceOrderChild).toList() - GroovyObject == expected
+        GrailsClassUtils.getAllInterfacesForClassAsSet(InterfaceOrderChild).toList() - GroovyObject == expected
+        GrailsClassUtils.getAllInterfacesForClass(InterfaceOrderLeaf).toList() == [InterfaceOrderRoot]
+
+        where:
+        expected = [InterfaceOrderLeaf, InterfaceOrderRoot, InterfaceOrderOther]
+    }
+
+    void 'what a caller does to the interfaces it was given does not show in later answers'() {
+        given:
+        def expected = [Closeable, AutoCloseable]
+
+        when:
+        GrailsClassUtils.getAllInterfacesForClassAsSet(ByteArrayInputStream).clear()
+        GrailsClassUtils.getAllInterfacesForClassAsSet(ByteArrayInputStream).add(Runnable)
+        GrailsClassUtils.getAllInterfacesForClass(ByteArrayInputStream)[0] = Runnable
+
+        then:
+        GrailsClassUtils.getAllInterfacesForClassAsSet(ByteArrayInputStream).toList() == expected
+        GrailsClassUtils.getAllInterfacesForClass(ByteArrayInputStream).toList() == expected
+    }
+
     void 'interface discovery rejects null arguments'() {
         when:
         operation()
@@ -190,3 +215,13 @@ class GrailsClassUtilsSpec extends Specification {
     static class EnhancedBean {
     }
 }
+
+interface InterfaceOrderRoot {}
+
+interface InterfaceOrderLeaf extends InterfaceOrderRoot {}
+
+interface InterfaceOrderOther extends InterfaceOrderRoot {}
+
+class InterfaceOrderParent implements InterfaceOrderOther, InterfaceOrderRoot {}
+
+class InterfaceOrderChild extends InterfaceOrderParent implements InterfaceOrderLeaf {}

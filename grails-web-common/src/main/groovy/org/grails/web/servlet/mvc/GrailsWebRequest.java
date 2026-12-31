@@ -34,7 +34,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.beans.PropertyEditorRegistry;
-import org.springframework.beans.PropertyEditorRegistrySupport;
 import org.springframework.context.ApplicationContext;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
@@ -502,8 +501,7 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
         final HttpServletRequest servletRequest = getRequest();
         PropertyEditorRegistry registry = (PropertyEditorRegistry) servletRequest.getAttribute(GrailsApplicationAttributes.PROPERTY_REGISTRY);
         if (registry == null) {
-            registry = new PropertyEditorRegistrySupport();
-            PropertyEditorRegistryUtils.registerCustomEditors(this, registry, RequestContextUtils.getLocale(servletRequest));
+            registry = PropertyEditorRegistryUtils.createPropertyEditorRegistry(this, RequestContextUtils.getLocale(servletRequest));
             servletRequest.setAttribute(GrailsApplicationAttributes.PROPERTY_REGISTRY, registry);
         }
         return registry;
