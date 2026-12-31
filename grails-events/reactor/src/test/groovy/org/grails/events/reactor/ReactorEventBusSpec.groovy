@@ -21,6 +21,8 @@ package org.grails.events.reactor
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -35,6 +37,7 @@ import grails.events.subscriber.MethodSubscriber
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
 import org.grails.async.factory.reactor.ReactorPromiseFactory
+import org.grails.events.bus.ExecutorEventBus
 import org.grails.events.bus.SynchronousEventBus
 import org.grails.events.bus.spring.EventBusFactoryBean
 
@@ -755,57 +758,37 @@ class ReactorEventBusSpec extends Specification {
             bus.close()
     }
 
-    void 'a subscription cancelled while an event waits for the scheduler does not receive it'() {
-        given: 'a scheduler whose only thread is busy, and two subscribers'
-            def scheduler = Schedulers.newSingle('waiting')
+    void 'an event that waits on the #type goes to the subscribers the event has when it is delivered'() {
+        given: 'a bus whose only thread is busy, and two subscribers'
+            def executor = Executors.newSingleThreadExecutor()
             def release = new CountDownLatch(1)
-            scheduler.schedule { release.await(60, TimeUnit.SECONDS) }
-            def bus = new ReactorEventBus(scheduler)
+            executor.submit { release.await(60, TimeUnit.SECONDS) }
+            def bus = busOn(executor)
+            def stayed = new LinkedBlockingQueue()
             def cancelled = new ConcurrentLinkedQueue()
-            def kept = new LinkedBlockingQueue()
+            def added = new LinkedBlockingQueue()
+            bus.on('test') { stayed.add(it) }
             Subscription subscription = bus.on('test') { cancelled.add(it) }
-            bus.on('test') { kept.add(it) }
 
-        when: 'an event is published, and the first subscription is cancelled before the event is delivered'
+        when: 'an event is published, then one subscription is cancelled and another subscriber is added'
             bus.notify('test', 1)
             subscription.cancel()
+            bus.on('test') { added.add(it) }
             release.countDown()
 
-        then: 'the event reaches only the other subscriber'
-            kept.poll(30, TimeUnit.SECONDS) == 1
+        then: 'it reaches the subscriber that stayed and the one that was added, not the one that was cancelled'
+            stayed.poll(30, TimeUnit.SECONDS) == 1
+            added.poll(30, TimeUnit.SECONDS) == 1
             cancelled.empty
 
         cleanup:
             release.countDown()
-            bus?.close()
-            scheduler.dispose()
-    }
+            executor.shutdownNow()
 
-    void 'a subscriber added while an event waits for the scheduler receives only the events after it'() {
-        given: 'a scheduler whose only thread is busy, and one subscriber'
-            def scheduler = Schedulers.newSingle('waiting')
-            def release = new CountDownLatch(1)
-            scheduler.schedule { release.await(60, TimeUnit.SECONDS) }
-            def bus = new ReactorEventBus(scheduler)
-            def early = new LinkedBlockingQueue()
-            def late = new LinkedBlockingQueue()
-            bus.on('test') { early.add(it) }
-
-        when: 'another subscribes between two events that both wait for the thread'
-            bus.notify('test', 1)
-            bus.on('test') { late.add(it) }
-            bus.notify('test', 2)
-            release.countDown()
-
-        then: 'the first event goes to the subscriber it had when it was published'
-            early.poll(30, TimeUnit.SECONDS) == 1
-            early.poll(30, TimeUnit.SECONDS) == 2
-            late.poll(30, TimeUnit.SECONDS) == 2
-
-        cleanup:
-            release.countDown()
-            bus?.close()
-            scheduler.dispose()
+        where:
+            type          | busOn
+            'default bus' | { ExecutorService pool -> new ExecutorEventBus(pool) }
+            'Reactor bus' | { ExecutorService pool -> new ReactorEventBus(Schedulers.fromExecutorService(pool)) }
     }
 
     static class TypedListeners {

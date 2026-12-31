@@ -50,11 +50,10 @@ import org.grails.events.registry.EventSubscriberSubscription
  * An EventBus implementation that uses Project Reactor
  *
  * <p>Every event id has a queue of its own. The events of an id are delivered one at a time, in the order they were
- * published, on the scheduler of the bus, and each is given to the subscribers it had when it was published, one
- * after another, in the order they subscribed, as the default event bus calls them. An event waits in the queue of
- * its id, which has no bound, while a subscriber is busy, so no event is dropped, and the events of other ids are
- * delivered meanwhile. A subscriber that throws stays subscribed, and the subscribers after it still receive the
- * event.
+ * published, on the scheduler of the bus, and each is given to the subscribers of the id one after another, in the
+ * order they subscribed, as the default event bus calls them. An event waits in the queue of its id, which has no
+ * bound, while a subscriber is busy, so no event is dropped, and the events of other ids are delivered meanwhile.
+ * A subscriber that throws stays subscribed, and the subscribers after it still receive the event.
  *
  * @since 9.0
  */
@@ -112,8 +111,7 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
     @Override
     protected Callable buildNotificationCallable(Event event, Collection<Subscription> eventSubscriptions, Closure reply) {
         return {
-            List<Subscription> subscribers = new ArrayList<Subscription>(eventSubscriptions)
-            channels.get(event.id)?.emit(new Notification(event, reply, subscribers))
+            channels.get(event.id)?.emit(new Notification(event, reply, eventSubscriptions))
         }
     }
 
@@ -164,17 +162,16 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
     }
 
     /**
-     * Calls the subscribers the event had when it was published, one after another, in the order they subscribed.
-     * One that was cancelled since is left out, and one that throws does not keep the event from the others.
+     * Calls the subscribers of the event one after another, in the order they subscribed. They are read when the
+     * event is delivered, as the default event bus reads them, so one that subscribed while the event waited
+     * receives it and one that was cancelled does not. One that throws does not keep the event from the others.
      */
     private static void deliver(Notification signal) {
         for (Subscription subscriber : signal.subscribers) {
-            if (!subscriber.cancelled) {
-                try {
-                    subscriber.buildTrigger(signal.event, signal.reply).proceed()
-                } catch (Throwable t) {
-                    log.error("Error occurred triggering event listener for event [$signal.event.id]: ${t.message}", t)
-                }
+            try {
+                subscriber.buildTrigger(signal.event, signal.reply).proceed()
+            } catch (Throwable t) {
+                log.error("Error occurred triggering event listener for event [$signal.event.id]: ${t.message}", t)
             }
         }
     }
@@ -227,9 +224,9 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
 
         final Event event
         final Closure reply
-        final List<Subscription> subscribers
+        final Collection<Subscription> subscribers
 
-        Notification(Event event, Closure reply, List<Subscription> subscribers) {
+        Notification(Event event, Closure reply, Collection<Subscription> subscribers) {
             this.event = event
             this.reply = reply
             this.subscribers = subscribers
