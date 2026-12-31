@@ -86,7 +86,8 @@ class MappingContextTraversableResolver implements TraversableResolver {
         if (GormValidatorAdapter.CASCADE_VALIDATION.get() == Boolean.FALSE) {
             // the GORM validator cascades to the associations of the root bean with an entity, Bean Validation to every
             // other @Valid property of it, and to every @Valid property of a bean reached through one of those
-            return !isRootBean(pathToTraversableObject) || !isAssociationWithEntity(entity?.getPropertyByName(traversableProperty.name))
+            String propertyName = JakartaConstraintsTranslator.propertyNameOf(type, traversableProperty.name)
+            return !isRootBean(pathToTraversableObject) || !isAssociationWithEntity(entity?.getPropertyByName(propertyName))
         }
         if (entity != null) {
             PersistentEntity currentEntity = entity

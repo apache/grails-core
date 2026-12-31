@@ -76,7 +76,8 @@ class JakartaValidatorRegistrySpec extends Specification {
                 SequencedChild, SequencedGrandchild, AuditedRecord, AuditedRecordAuditor, ProvidedMember, LinkedAccount, LinkedRegion,
                 LinkedOffice, FeaturedHolder, FeaturedItem, FeaturedAuthor, AnnotatedDocument, AnnotatedReport, AnnotatedFolder,
                 UnannotatedDocument, AnnotatedMemo, UnannotatedFolder, SequencedRecord, TrackedBoard, TrackedTask, ProvidedRoster,
-                ReinstatedMember, RangedStock, GuardedBook, GuardedItem, GuardedShelf)
+                ReinstatedMember, RangedStock, GuardedBook, GuardedItem, GuardedShelf, TraitedMember,
+                TraitedGuest, TraitedClub, TraitedBadge)
         mappingContext.initialize()
         registry = new JakartaValidatorRegistry(mappingContext, new ConnectionSourceSettings())
         mappingContext.validatorRegistry = registry
@@ -276,6 +277,76 @@ class JakartaValidatorRegistrySpec extends Specification {
         errors.errorCount == 2
         errors.getFieldErrors('books[0].title')*.code == ['NotNull']
         errors.getFieldErrors('books[0].code')*.code == ['NotBlank']
+    }
+
+    /**
+     * A property a class takes from a trait is held in a field named after the trait, which is the name the provider
+     * gives it. It is validated, reported and described as the property the trait declares:
+     *
+     * <pre>
+     * class                                           | alias     | errors
+     * TraitedMember, alias nullable: false in the block | null      | alias: NotNull, once
+     * TraitedMember                                   | 'toolong' | alias: Size
+     * TraitedMember                                   | 'ok'      | none
+     * TraitedGuest, no constraints block              | null      | alias: NotNull
+     * TraitedGuest                                    | 'toolong' | alias: Size
+     * </pre>
+     */
+    @Unroll
+    void "a #type.simpleName with the alias #alias of its trait violates #codes on alias"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object aliased = type.newInstance(name: 'name', alias: alias)
+        Errors errors = new ValidationErrors(aliased)
+
+        when:
+        validator.validate(aliased, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.fieldErrors*.field as Set == (codes ? ['alias'] : []) as Set
+        errors.getFieldErrors('alias')*.code == codes
+        errors.getFieldErrors('alias').every { it.rejectedValue == alias }
+
+        where:
+        type          | alias     || codes
+        TraitedMember | null      || ['NotNull']
+        TraitedMember | 'toolong' || ['Size']
+        TraitedMember | 'ok'      || []
+        TraitedGuest  | null      || ['NotNull']
+        TraitedGuest  | 'toolong' || ['Size']
+        TraitedGuest  | 'ok'      || []
+    }
+
+    @Unroll
+    void "the constraints of a #type.simpleName describe the annotations of the alias of its trait under its name"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+
+        when:
+        Map<String, ConstrainedProperty> constraints = ((ConstrainedEntity) validator).constrainedProperties
+
+        then:
+        constraints.keySet().every { String name -> !name.contains('__') }
+        !constraints.alias.nullable
+        constraints.alias.maxSize == 5
+
+        where:
+        type << [TraitedMember, TraitedGuest]
+    }
+
+    void "an association marked @Valid that a class takes from a trait is validated once, by the GORM cascade"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(TraitedClub.name))
+        TraitedClub club = new TraitedClub(name: 'club', badge: new TraitedBadge())
+        Errors errors = new ValidationErrors(club)
+
+        when:
+        validator.validate(club, errors)
+
+        then:
+        errors.errorCount == 1
+        errors.getFieldErrors('badge.label')*.code == ['NotBlank']
     }
 
     void "validation cascades to an annotated association, checking its annotations and its constraints block once"() {
@@ -1210,6 +1281,43 @@ class GuardedShelf {
     List<GuardedBook> books
 
     static hasMany = [books: GuardedBook]
+}
+
+trait Aliased {
+    @NotNull
+    @Size(max = 5)
+    String alias
+}
+
+@Entity
+class TraitedMember implements Aliased {
+    String name
+
+    static constraints = {
+        alias nullable: false
+    }
+}
+
+@Entity
+class TraitedGuest implements Aliased {
+    String name
+}
+
+trait Badged {
+    @Valid
+    TraitedBadge badge
+}
+
+@Entity
+class TraitedClub implements Badged {
+    @NotNull
+    String name
+}
+
+@Entity
+class TraitedBadge {
+    @NotBlank
+    String label
 }
 
 @Entity

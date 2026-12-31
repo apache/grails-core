@@ -20,10 +20,12 @@
 package org.grails.datastore.gorm.validation.jakarta
 
 import java.lang.annotation.Annotation
+import java.lang.reflect.Field
 import java.math.RoundingMode
 
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
+import groovy.transform.Trait
 import groovy.util.logging.Slf4j
 
 import jakarta.validation.GroupSequence
@@ -58,7 +60,6 @@ import org.hibernate.validator.spi.group.DefaultGroupSequenceProvider
 
 import org.springframework.context.support.StaticMessageSource
 import org.springframework.util.ClassUtils
-import org.springframework.util.ReflectionUtils
 
 import grails.gorm.validation.ConstrainedProperty
 import grails.gorm.validation.DefaultConstrainedProperty
@@ -94,6 +95,7 @@ class JakartaConstraintsTranslator {
     private static final Set<Class<?>> DEFAULT_GROUP = Collections.<Class<?>> singleton(Default)
 
     private static final String CONSTRAINT_COMPOSITION = 'org.hibernate.validator.constraints.ConstraintComposition'
+    private static final String TRAIT_FIELD_SEPARATOR = '__'
 
     /**
      * The group sequence provider of each class redefining the default group with one, instantiated once, as the
@@ -174,15 +176,60 @@ class JakartaConstraintsTranslator {
         Map<String, List<DeclaredConstraint>> result = new TreeMap<>()
         for (int i = 0; i < hierarchy.size(); i++) {
             boolean sequenced = redefining >= 0 && i >= redefining
-            for (PropertyDescriptor property in validator.getConstraintsForClass(hierarchy.get(i)).constrainedProperties) {
+            Class<?> declaring = hierarchy.get(i)
+            for (PropertyDescriptor property in validator.getConstraintsForClass(declaring).constrainedProperties) {
                 Set<ConstraintDescriptor<?>> declared = property.findConstraints().lookingAt(Scope.LOCAL_ELEMENT).constraintDescriptors
                 for (ConstraintDescriptor<?> descriptor in declared) {
-                    result.computeIfAbsent(property.propertyName) { String name -> new ArrayList<DeclaredConstraint>() }
+                    result.computeIfAbsent(propertyNameOf(declaring, property.propertyName)) { String name -> new ArrayList<DeclaredConstraint>() }
                             .add(new DeclaredConstraint(descriptor, sequenced))
                 }
             }
         }
         return result
+    }
+
+    /**
+     * The name of the property the provider names an element of the class after. The provider names a property
+     * after its field or its getter, and the field of a property a class takes from a trait is named after the
+     * trait: the {@code nickname} of {@code com.example.Nicknamed} is held in
+     * {@code com_example_Nicknamed__nickname}, which is the name an annotation of the property is found and
+     * reported under.
+     *
+     * @param beanClass The class of the bean holding the element, null when unknown
+     * @param elementName The name the provider gives the element
+     * @return The name of the property: the one the trait declares for the field of a trait property, otherwise the
+     * given name
+     */
+    @PackageScope
+    static String propertyNameOf(Class<?> beanClass, String elementName) {
+        if (beanClass == null || elementName == null || !elementName.contains(TRAIT_FIELD_SEPARATOR)) {
+            return elementName
+        }
+        for (Class<?> candidate in ClassUtils.getAllInterfacesForClassAsSet(beanClass)) {
+            if (candidate.isAnnotationPresent(Trait)) {
+                String prefix = candidate.name.replace('.', '_') + TRAIT_FIELD_SEPARATOR
+                if (elementName.length() > prefix.length() && elementName.startsWith(prefix)) {
+                    return elementName.substring(prefix.length())
+                }
+            }
+        }
+        return elementName
+    }
+
+    /**
+     * @return Whether the class holds the property in a field, its own or the one of a trait property
+     */
+    private static boolean hasBackingField(Class<?> beanClass, String propertyName) {
+        Class<?> type = beanClass
+        while (type != null && type != Object) {
+            for (Field field in type.declaredFields) {
+                if (field.name == propertyName || propertyNameOf(type, field.name) == propertyName) {
+                    return true
+                }
+            }
+            type = type.superclass
+        }
+        return false
     }
 
     /**
@@ -560,7 +607,7 @@ class JakartaConstraintsTranslator {
             if (existing != null) {
                 constrained = copy(existing, targetRegistry)
             }
-            else if (ReflectionUtils.findField(beanClass, propertyName) == null) {
+            else if (!hasBackingField(beanClass, propertyName)) {
                 // a getter without a backing field, such as a cross field @AssertTrue, is not a property to describe
                 return
             }

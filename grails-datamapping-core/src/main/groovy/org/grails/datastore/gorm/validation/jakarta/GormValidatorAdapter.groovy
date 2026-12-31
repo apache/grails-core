@@ -342,6 +342,44 @@ class GormValidatorAdapter extends SpringValidatorAdapter implements CascadingVa
         }
     }
 
+    /**
+     * The field of the errors a violation is reported on, as Spring determines it from the path of the violation,
+     * with a property a class takes from a trait under the name the trait declares rather than the name of the field
+     * holding it, which the provider gives it, see {@link JakartaConstraintsTranslator#propertyNameOf}.
+     */
+    @Override
+    protected String determineField(ConstraintViolation<Object> violation) {
+        String field = super.determineField(violation)
+        if (!field.contains('__')) {
+            return field
+        }
+        StringBuilder result = new StringBuilder()
+        Object bean = violation.rootBean
+        Class<?> beanClass = violation.rootBeanClass
+        boolean first = true
+        Iterator<Path.Node> nodes = violation.propertyPath.iterator()
+        while (nodes.hasNext()) {
+            Path.Node node = nodes.next()
+            if (node.isInIterable() && !first) {
+                Object index = node.index != null ? node.index : node.key
+                result.append('[').append(index != null ? index : '').append(']')
+            }
+            String name = node.name
+            if (name != null && node.kind == ElementKind.PROPERTY && !name.startsWith('<')) {
+                if (!first) {
+                    result.append('.')
+                }
+                first = false
+                // the last property is the one of the bean holding the constraint, the others lead to the bean they record
+                Class<?> owner = nodes.hasNext() ? beanClass : (violation.leafBean?.getClass() ?: beanClass)
+                result.append(JakartaConstraintsTranslator.propertyNameOf(owner, name))
+                bean = recordedValueOf(node)
+                beanClass = bean?.getClass()
+            }
+        }
+        return result.toString()
+    }
+
     @Override
     @CompileDynamic
     ExecutableValidator forExecutables() {

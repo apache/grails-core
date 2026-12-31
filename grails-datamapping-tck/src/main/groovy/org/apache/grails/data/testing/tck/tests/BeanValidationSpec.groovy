@@ -39,6 +39,7 @@ import org.apache.grails.data.testing.tck.domains.BeanValidatedDossier
 import org.apache.grails.data.testing.tck.domains.BeanValidatedFeatured
 import org.apache.grails.data.testing.tck.domains.BeanValidatedFeaturedAuthor
 import org.apache.grails.data.testing.tck.domains.BeanValidatedFolder
+import org.apache.grails.data.testing.tck.domains.BeanValidatedGuest
 import org.apache.grails.data.testing.tck.domains.BeanValidatedHolder
 import org.apache.grails.data.testing.tck.domains.BeanValidatedInvoice
 import org.apache.grails.data.testing.tck.domains.BeanValidatedInvoiceLine
@@ -90,7 +91,7 @@ class BeanValidationSpec extends GrailsDataTckSpec {
                 BeanValidatedCounterpart, BeanValidatedMember, BeanValidatedAccount, BeanValidatedRegion, BeanValidatedOffice,
                 BeanValidatedHolder, BeanValidatedFeatured, BeanValidatedFeaturedAuthor, BeanValidatedDocument, BeanValidatedReport,
                 BeanValidatedFolder, BeanValidatedBrief, BeanValidatedTask, BeanValidatedRoster, BeanValidatedReturnee,
-                BeanValidatedStock, BeanValidatedCoupon)
+                BeanValidatedStock, BeanValidatedCoupon, BeanValidatedGuest)
     }
 
     void 'the annotations and the constraints block are validated, each violation once'() {
@@ -756,5 +757,39 @@ class BeanValidationSpec extends GrailsDataTckSpec {
         then:
         coupon.validate()
         coupon.save(flush: true) != null
+    }
+
+    void 'an annotated property an entity takes from a trait is validated, reported and described under its name'() {
+        given:
+        def entity = BeanValidatedGuest.gormPersistentEntity
+        def constraints = ((ConstrainedEntity) entity.mappingContext.getEntityValidator(entity)).constrainedProperties
+        def guest = new BeanValidatedGuest(name: 'guest')
+
+        expect: 'the null is reported once, by the annotation, on the property'
+        !guest.validate()
+        guest.errors.errorCount == 1
+        guest.errors.getFieldError('nickname').code == 'NotNull'
+        guest.save() == null
+
+        when:
+        guest.nickname = 'toolong'
+
+        then:
+        !guest.validate()
+        guest.errors.errorCount == 1
+        guest.errors.getFieldError('nickname').code == 'Size'
+        guest.errors.getFieldError('nickname').rejectedValue == 'toolong'
+
+        when:
+        guest.nickname = 'nick'
+
+        then:
+        guest.validate()
+        guest.save(flush: true) != null
+
+        and: 'the constraints describe the property, not the field the trait gives the entity'
+        !constraints.nickname.nullable
+        constraints.nickname.maxSize == 5
+        constraints.keySet().every { String name -> !name.contains('__') }
     }
 }

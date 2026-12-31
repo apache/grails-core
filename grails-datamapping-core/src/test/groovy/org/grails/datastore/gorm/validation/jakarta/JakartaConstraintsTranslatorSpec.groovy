@@ -529,6 +529,57 @@ class JakartaConstraintsTranslatorSpec extends Specification {
         'ratio'      | [range: 0d..Double.POSITIVE_INFINITY] || 1.0d | 9.0d
     }
 
+    @Unroll
+    void "the element #element of #typeName is the property #property"() {
+        expect:
+        JakartaConstraintsTranslator.propertyNameOf(type, element) == property
+
+        where:
+        type           | element                                                                   || property
+        TraitedProduct | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'nickname'
+        TraitedSequel  | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'nickname'
+        TraitedProduct | 'nickname'                                                                || 'nickname'
+        TraitedProduct | 'own__name'                                                               || 'own__name'
+        TraitedProduct | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__'                || 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__'
+        BoundedProduct | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'
+        null           | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'
+        TraitedProduct | null                                                                      || null
+
+        typeName = type?.simpleName ?: 'an unknown class'
+    }
+
+    void "the annotations of a property a class takes from a trait are found and described under the name of the property"() {
+        given:
+        JakartaConstraintsTranslator traited = translatorFor(type)
+        DefaultConstrainedProperty nickname = constrained(type, 'nickname', String, [nullable: false])
+
+        expect: "the field holding the property is named after the trait"
+        type.declaredFields*.name.contains('org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname') == (type == TraitedProduct)
+
+        and:
+        traited.constraintDescriptors.keySet() == ['nickname', 'own__name'] as Set
+        traited.findNullabilityConstrainedProperties() == ['nickname'] as Set
+
+        when: "the class has no constraints block entry for the property"
+        Map<String, ConstrainedProperty> merged = traited.translate([:], registry)
+
+        then:
+        merged.keySet() == ['nickname', 'own__name'] as Set
+        !merged.nickname.nullable
+        merged.nickname.maxSize == 5
+        merged.nickname.propertyType == String
+
+        when: "the block constrains it"
+        Set<String> relaxed = traited.delegateNullabilityToBeanValidation([nickname: nickname])
+
+        then: "its nullable constraint gives way to the annotation"
+        relaxed == ['nickname'] as Set
+        nickname.nullable
+
+        where:
+        type << [TraitedProduct, TraitedSequel]
+    }
+
     void "a bound that does not fit in the type of the property, or of a property that is not a number, is left out"() {
         given:
         Map<String, ConstrainedProperty> merged = translatorFor(BoundedProduct).translate([:], registry)
@@ -725,6 +776,18 @@ class BoundedProduct {
     @Min(1L) @Max(5L) BigInteger big
     @Min(1L) @Max(1000L) Byte overflowing
     @Min(1L) String numeric
+}
+
+trait Nicknamed {
+    @NotNull @Size(max = 5) String nickname
+}
+
+@SuppressWarnings('unused')
+class TraitedProduct implements Nicknamed {
+    @Size(max = 3) String own__name
+}
+
+class TraitedSequel extends TraitedProduct {
 }
 
 @SuppressWarnings('unused')
