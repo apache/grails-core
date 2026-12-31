@@ -2046,3 +2046,22 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== A formula property of an embedded object keeps its column
+
+As of Grails 7.0.19, with GORM for Hibernate 5, an embedded object has a column for a property that has a `formula` in the mapping of its class, whichever of the two classes is bound first (issue https://github.com/apache/grails-core/issues/17748[#17748]). The value that the application sets there is stored and read back. The table of the class itself still reads the formula.
+
+Before, this was not so for a property that is not an enum, in an embedded class that is also a domain class, as a root class or a single-table subclass, and that was bound before the class that embeds it:
+
+* An embedded object with `nullable: true`, or one in a single-table subclass, stopped the application at startup with a `ClassCastException`. The application now starts.
+* Any other embedded object had no column for the property, and read the value of the formula whatever the application had set. It now has the column.
+
+With the class that embeds it bound first, the embedded object had the column already. An enum property, and a property of an embedded joined or union subclass, had their column with either order, as the section above says. An application that starts today and has the column sees no change.
+
+If the table of the class that embeds it has no column for the property, check the following before you upgrade:
+
+* Hibernate `update` adds the column. It is empty in the rows that exist, so the property is `null` there until the application or the database gives it a value.
+* For an embedded root class, a property without a `nullable: true` constraint gets a `NOT NULL` column. When the property is left unset, `validate()` does not report it, and the save fails with a `DataIntegrityViolationException` from the database. Hibernate `update` may fail to add such a column to a table that has rows, as it does on H2, and the class then cannot be read or saved. Add the column yourself, with a value for those rows.
+* An embedded object whose properties are all `null` is read back as `null`. Before, it was read back with the value of the formula.
+
+There is no setting, because the earlier result depended on the order of the classes, and the other order already gave the new result. To read the value of the formula in the embedded object as before, store it: set the property to that value before saving, and write it to the new column of the rows that exist.

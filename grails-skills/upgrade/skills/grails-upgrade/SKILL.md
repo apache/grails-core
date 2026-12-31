@@ -1066,6 +1066,16 @@ A formula property of a joined or union subclass was mapped to a column of its t
 - An association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object, a formula property of an embedded joined or union subclass, and a property that a unique group or a natural id names, keep their column as before.
 - Where the application embeds such a subclass, a new object of the subclass itself still needs a value for the property, or `nullable: true`.
 
+## GORM for Hibernate 5: a formula property of an embedded object keeps its column
+
+An embedded object has a column for a property that has a `formula` in the mapping of its class, and the value set there is stored and read back (issue #17748). This was not so for a property that is not an enum, in an embedded class that is also a domain class, as a root class or a single-table subclass, and that was bound before the class that embeds it. There, an embedded object with `nullable: true`, or one in a single-table subclass, failed at startup with a `ClassCastException`, and any other had no column and read the formula. As of 7.0.19 it has the column, as it had already where the class that embeds it was bound first. The table of the class itself still reads the formula.
+
+- Search `grails-app/domain` for a class that has a `formula` on a property that is not an enum in its `mapping`, and that another class names in `static embedded`. Then check the table of the class that embeds it: an application that starts today and has a column for the property there sees no change. The bullets below are for a table without that column.
+- Hibernate `update` adds the column. It is empty in existing rows, so the property is `null` there until it is given a value.
+- For an embedded root class, the column is `NOT NULL` without `nullable: true` on the property. When the property is left unset, `validate()` does not report it, and the save fails with a `DataIntegrityViolationException` from the database. Hibernate `update` may fail to add such a column to a table that has rows, as on H2. Add it yourself, with a value for those rows.
+- An embedded object whose properties are all `null` is read back as `null`, not with the value of the formula.
+- There is no setting. To read the value of the formula there as before, set the property to that value before saving, and write it to the new column of existing rows.
+
 ## GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
 
 `merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.

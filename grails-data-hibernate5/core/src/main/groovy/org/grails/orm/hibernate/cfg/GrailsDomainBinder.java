@@ -1888,8 +1888,8 @@ public class GrailsDomainBinder implements MetadataContributor {
     }
 
     /**
-     * Whether an embedded object is of the class or of a subclass of it. Such an object reads the same property mapping
-     * to bind its column and to validate its value, so the mapping of the class cannot be marked derived.
+     * Whether an embedded object is of the class or of a subclass of it. Such an object validates its value with the
+     * same property mapping, so the mapping of the class cannot be marked derived.
      */
     private boolean isEmbedded(PersistentEntity domainClass) {
         Deque<PersistentEntity> pending = new ArrayDeque<>(domainClass.getMappingContext().getPersistentEntities());
@@ -3120,8 +3120,9 @@ public class GrailsDomainBinder implements MetadataContributor {
                                    String path, PropertyConfig propertyConfig, String sessionFactoryBeanName) {
         setTypeForPropertyConfig(grailsProp, simpleValue, propertyConfig);
         final PropertyConfig mappedForm = (PropertyConfig) grailsProp.getMapping().getMappedForm();
-        boolean subclassFormula = parentProperty == null && subclassFormulas.contains(mappedForm);
-        if ((mappedForm.isDerived() || subclassFormula) && !(grailsProp instanceof TenantId)) {
+        // An embedded object keeps its column, whether or not its class was bound before and its mapping marked derived
+        boolean ownFormula = parentProperty == null && (mappedForm.isDerived() || subclassFormulas.contains(mappedForm));
+        if (ownFormula && !(grailsProp instanceof TenantId)) {
             Formula formula = new Formula();
             formula.setFormula(propertyConfig.getFormula());
             simpleValue.addFormula(formula);
