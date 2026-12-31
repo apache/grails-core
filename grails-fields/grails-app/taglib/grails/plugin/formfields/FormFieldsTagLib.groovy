@@ -434,7 +434,10 @@ class FormFieldsTagLib implements EnvironmentAware {
         Map template = formFieldsTemplateService.findTemplate(propertyAccessor, displayWrapperTemplateName, wrapperFolderToUse, theme)
         boolean bodyGiven = hasBody(body)
 
-        if (!template && !bodyGiven && !findDisplayWidgetTemplate(propertyAccessor, attrs, widgetsFolderToUse, theme)) {
+        // Without a wrapper the display widget is all that is rendered
+        Map displayTemplate = template ? null : findDisplayWidgetTemplate(propertyAccessor, attrs, widgetsFolderToUse, theme)
+
+        if (!template && !displayTemplate && !bodyGiven) {
             // Nothing takes the widget or the rest of the model, as in most cells of a table
             Map displayModel = buildDefaultDisplayModel(propertyAccessor, attrs, 'HTML')
             out << raw(renderDisplayWithoutTemplate(displayModel, attrs, widgetsFolderToUse, theme))
@@ -450,13 +453,17 @@ class FormFieldsTagLib implements EnvironmentAware {
             model.widget = raw(body.call(templateModel(model, widgetAttrs)))
             model.value = body.call(model)
         } else {
-            model.widget = renderDisplayWidget(propertyAccessor, model, widgetAttrs, widgetsFolderToUse, theme)
+            // The attributes of the widget can ask for another style than those of the tag
+            Map widgetTemplate = displayTemplate && displayStyleOf(widgetAttrs) == displayStyleOf(attrs) ?
+                    displayTemplate :
+                    findDisplayWidgetTemplate(propertyAccessor, widgetAttrs, widgetsFolderToUse, theme)
+            model.widget = renderDisplayWidget(widgetTemplate, model, widgetAttrs, widgetsFolderToUse, theme)
         }
 
         if (template) {
             out << renderTemplate(template, model, wrapperAttrs)
         } else {
-            out << raw(renderDisplayWidget(propertyAccessor, model, attrs, widgetsFolderToUse, theme))
+            out << raw(renderDisplayWidget(displayTemplate, model, attrs, widgetsFolderToUse, theme))
         }
     }
 
@@ -652,8 +659,7 @@ class FormFieldsTagLib implements EnvironmentAware {
         }
     }
 
-    private CharSequence renderDisplayWidget(BeanPropertyAccessor propertyAccessor, Map model, Map attrs = [:], String widgetFolder, String theme) {
-        Map template = findDisplayWidgetTemplate(propertyAccessor, attrs, widgetFolder, theme)
+    private CharSequence renderDisplayWidget(Map template, Map model, Map attrs, String widgetFolder, String theme) {
         if (template) {
             renderTemplate(template, model, attrs)
         } else {
@@ -662,10 +668,10 @@ class FormFieldsTagLib implements EnvironmentAware {
     }
 
     private Map findDisplayWidgetTemplate(BeanPropertyAccessor propertyAccessor, Map attrs, String widgetFolder, String theme) {
-        String displayStyle = attrs.get(DISPLAY_STYLE)?.toString()
+        String displayStyle = displayStyleOf(attrs)
 
         Map template = null
-        if (displayStyle && displayStyle != 'default') {
+        if (displayStyle) {
             template = formFieldsTemplateService.findTemplate(propertyAccessor, 'displayWidget-' + displayStyle, widgetFolder, theme)
         }
         if (!template) {
@@ -673,6 +679,14 @@ class FormFieldsTagLib implements EnvironmentAware {
             template = formFieldsTemplateService.findTemplate(propertyAccessor, displayWidgetTemplateName, widgetFolder, theme)
         }
         template
+    }
+
+    /**
+     * @return the display style that has a template of its own, or null for the default style
+     */
+    private static String displayStyleOf(Map attrs) {
+        String displayStyle = attrs.get(DISPLAY_STYLE)?.toString()
+        displayStyle && displayStyle != 'default' ? displayStyle : null
     }
 
     private CharSequence renderDisplayWithoutTemplate(Map model, Map attrs, String widgetFolder, String theme) {

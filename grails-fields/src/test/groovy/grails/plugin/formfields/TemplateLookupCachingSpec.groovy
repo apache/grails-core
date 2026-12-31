@@ -253,6 +253,101 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
 		config.remove(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE)
 	}
 
+    void 'property names that are in none of the paths share the lookup when #scenario'() {
+        given:
+        List<String> lookups = recordLookups(existingPaths)
+
+        when:
+        List<Map> templates = (1..250).collect {
+            service.findTemplate(beanPropertyAccessorFactory.accessorFor(null, "customField$it"), 'wrapper', null)
+        }
+
+        then:
+        templates*.path.unique() == [expectedPath]
+        lookups == ['/_fields/object/wrapper', '/_fields/default/wrapper']
+
+        where:
+        scenario                         | existingPaths                || expectedPath
+        'there is a default wrapper'     | ['/_fields/default/wrapper'] || '/_fields/default/wrapper'
+        'there is none of the templates' | []                           || null
+    }
+
+    void 'property names are looked up separately without a bean when there is a #scenario'() {
+        given:
+        webRequest.controllerNamespace = controllerNamespace
+        webRequest.controllerName = controllerName
+        List<String> paths = ['name', 'password'].collect { "/$folder/$it/wrapper".toString() }
+        recordLookups(paths)
+
+        expect:
+        2.times {
+            assert service.findTemplate(beanPropertyAccessorFactory.accessorFor(null, 'name'), 'wrapper', null).path == paths[0]
+            assert service.findTemplate(beanPropertyAccessorFactory.accessorFor(null, 'password'), 'wrapper', null).path == paths[1]
+        }
+
+        cleanup:
+        webRequest.controllerNamespace = null
+        webRequest.controllerName = null
+
+        where:
+        scenario               | controllerNamespace | controllerName || folder
+        'controller'           | null                | 'person'       || 'person'
+        'controller namespace' | 'admin'             | null           || 'admin'
+    }
+
+    void 'a reloaded class shares the lookups of the class it replaces'() {
+        given:
+        List<String> lookups = recordLookups([])
+
+        when:
+        List<Class> types = (1..25).collect {
+            Class type = loadClass('class ReloadableBean { Object count }', 'ReloadableBean')
+            assert !service.findTemplate(beanPropertyAccessorFactory.accessorFor(type.getDeclaredConstructor().newInstance(), 'count'), 'wrapper', null, null)
+            type
+        }
+
+        then:
+        types.toSet().size() == 25
+        lookups == ['/_fields/reloadableBean/count/wrapper', '/_fields/object/wrapper', '/_fields/default/wrapper']
+    }
+
+    void 'a class reloaded with another superclass is looked up separately, as the #role'() {
+        given:
+        String path = "/_fields/secondBase/${role == 'bean type' ? 'count/' : ''}wrapper"
+        recordLookups([path])
+
+        expect:
+        2.times {
+            assert !service.findTemplate(accessorForReloaded('FirstBase', property), 'wrapper', null, null)
+            assert service.findTemplate(accessorForReloaded('SecondBase', property), 'wrapper', null, null).path == path
+        }
+
+        where:
+        role            | property
+        'bean type'     | 'count'
+        'property type' | 'self'
+    }
+
+    private BeanPropertyAccessor accessorForReloaded(String superclass, String property) {
+        Class type = loadClass("class $superclass { }\nclass ReloadedSubclass extends $superclass { Object count; ReloadedSubclass self }", 'ReloadedSubclass')
+        beanPropertyAccessorFactory.accessorFor(type.getDeclaredConstructor().newInstance(), property)
+    }
+
+    private static Class loadClass(String source, String name) {
+        GroovyClassLoader loader = new GroovyClassLoader(TemplateLookupCachingSpec.classLoader)
+        loader.parseClass(source)
+        loader.loadClass(name)
+    }
+
+    private List<String> recordLookups(List<String> existingPaths) {
+        List<String> lookups = []
+        mockGroovyPageLocator.findTemplateByPath(_) >> { String path ->
+            lookups << path
+            path in existingPaths ? new GroovyPageResourceScriptSource(path, new ByteArrayResource('TEMPLATE'.getBytes('UTF-8'))) : null
+        }
+        lookups
+    }
+
 }
 
 class TemplateLookupCachingCommand {

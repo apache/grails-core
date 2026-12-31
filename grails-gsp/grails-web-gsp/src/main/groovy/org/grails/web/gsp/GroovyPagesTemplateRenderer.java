@@ -187,6 +187,7 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
             }
         }
 
+        // The entry outlives the request, so the URI is handed to each lookup rather than captured by the entry
         return CacheEntry.getValue(templateCache, cacheKey, reloadEnabled ? GroovyPageMetaInfo.LASTMODIFIED_CHECK_INTERVAL : -1, null,
                 new Callable<CacheEntry<Template>>() {
                     public CacheEntry<Template> call() {
@@ -219,7 +220,8 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
                                     t = groovyPagesTemplateEngine.createTemplate(scriptSource);
                                 }
                                 if (t == null && scaffoldingTemplateGenerator != null) {
-                                    t = generateScaffoldedTemplate(GrailsWebRequest.lookup(), uri.get());
+                                    Supplier<?> templateUri = (Supplier<?>) cacheRequestObject;
+                                    t = generateScaffoldedTemplate(GrailsWebRequest.lookup(), (String) templateUri.get());
                                     // always enable caching for generated
                                     // scaffolded template
                                     allowCaching = true;
@@ -230,7 +232,7 @@ public class GroovyPagesTemplateRenderer implements InitializingBean {
                             }
                         };
                     }
-                }, true, null);
+                }, true, uri);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
