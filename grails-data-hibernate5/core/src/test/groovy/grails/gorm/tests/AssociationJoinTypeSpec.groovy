@@ -78,6 +78,45 @@ class AssociationJoinTypeSpec extends GrailsDataTckSpec<GrailsDataHibernate5TckM
         teams.countByNameLike('%') == TEAMS_WITH_A_CLUB.size()
     }
 
+    void 'a finder fetches complete collections through the root alias with #page'() {
+        given:
+        for (String teamName in ['A', 'B']) {
+            final team = new Team(name: teamName).save(failOnError: true)
+            savePlayer(teamName + '1', team)
+            savePlayer(teamName + '2', team)
+        }
+        manager.session.clear()
+
+        when:
+        final teams = new DetachedCriteria(Team, 't').join('t.players')
+        final team = teams.findAllByNameInList(['A', 'B'], page + [sort: 'name']).first()
+
+        then:
+        team.name == expected
+        page || Hibernate.isInitialized(team.players)
+        team.players*.name.sort() == [expected + '1', expected + '2']
+
+        where:
+        page        | expected
+        [:]         | 'A'
+        [max: 1]    | 'A'
+        [offset: 1] | 'B'
+    }
+
+    void 'sorting through the root alias honors the association join policy for lists and counts'() {
+        given:
+        final teams = new DetachedCriteria(Team, 't')
+        final left = new DetachedCriteria(Team, 't').join('t.club', JoinType.LEFT)
+        final expected = leftJoinSort ? ALL_TEAMS : TEAMS_WITH_A_CLUB
+        final arguments = [sort: 't.club.name']
+
+        expect:
+        teams.findAllByNameLike('%', arguments)*.name.sort() == expected
+        teams.countByNameLike('%', arguments) == expected.size()
+        left.findAllByNameLike('%', arguments)*.name.sort() == ALL_TEAMS
+        left.countByNameLike('%', arguments) == ALL_TEAMS.size()
+    }
+
     void 'a requested bulk join does not shadow the queried entity alias for #operation'() {
         given:
         final category = new AssociationJoinTypeTag(name: 'Category').save(failOnError: true)

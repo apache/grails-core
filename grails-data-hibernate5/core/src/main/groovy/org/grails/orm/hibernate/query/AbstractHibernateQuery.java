@@ -156,6 +156,8 @@ public abstract class AbstractHibernateQuery extends Query {
      * still has it: see {@link #createJoin(CriteriaAndAlias)}.
      */
     private final Map<String, JoinType> supersededJoinTypes = new HashMap<>();
+    // A fetch without a join type still needs the collection pagination guard once the limit is known.
+    private final Set<String> rootQualifiedFetches = new HashSet<>();
     /**
      * The paths of the collections that are initialized once the query has run: see
      * {@link #loadFetchedCollectionsAfterQuery()}.
@@ -987,6 +989,11 @@ public abstract class AbstractHibernateQuery extends Query {
             requirement.apply(supersededJoinTypes);
         }
         associationRequirements.clear();
+        if (isPagedQuery()) {
+            for (String path : rootQualifiedFetches) {
+                applyRequestedJoin(path, null);
+            }
+        }
         for (Map.Entry<String, JoinType> requestedJoin : joinTypes.entrySet()) {
             applyRequestedJoin(requestedJoin.getKey(), requestedJoin.getValue());
         }
@@ -1034,23 +1041,22 @@ public abstract class AbstractHibernateQuery extends Query {
             associations[i] = (Association) persistentProperty;
             currentEntity = associations[i].getAssociatedEntity();
         }
-        if (criteria != null) {
+        if (criteria != null && joinType != null) {
             GrailsHibernateUtil.fetchAssociationsBefore(criteria, associationPath);
-            CriteriaImpl root = criteria instanceof CriteriaImpl ? (CriteriaImpl) criteria : null;
-            if (root != null && (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0)) {
-                boolean collection = false;
-                String path = "";
-                for (int i = 0; i < tokens.length; i++) {
-                    path = i == 0 ? tokens[i] : path + '.' + tokens[i];
-                    collection |= associations[i] instanceof ToMany;
-                    if (collection) {
-                        // SQL pagination limits joined rows, which would initialize a partial collection.
-                        criteria.setFetchMode(path, FetchMode.SELECT);
-                    }
+        }
+        if (isPagedQuery()) {
+            boolean collection = false;
+            String path = "";
+            for (int i = 0; i < tokens.length; i++) {
+                path = i == 0 ? tokens[i] : path + '.' + tokens[i];
+                collection |= associations[i] instanceof ToMany;
+                if (collection) {
+                    // SQL pagination limits joined rows, which would initialize a partial collection.
+                    criteria.setFetchMode(path, FetchMode.SELECT);
                 }
             }
         }
-        if (joinType == JoinType.LEFT) {
+        if (joinType == null || joinType == JoinType.LEFT) {
             return;
         }
 
@@ -1216,7 +1222,11 @@ public abstract class AbstractHibernateQuery extends Query {
 
     @Override
     public Query join(String property) {
+        String requested = property;
         property = normalizeFetchPath(property);
+        if (requested != null && !requested.equals(property)) {
+            rootQualifiedFetches.add(property);
+        }
         this.hasJoins = true;
         supersedeJoinType(property);
         if (criteria != null)
@@ -1229,6 +1239,7 @@ public abstract class AbstractHibernateQuery extends Query {
     @Override
     public Query join(String property, JoinType joinType) {
         property = normalizeFetchPath(property);
+        rootQualifiedFetches.remove(property);
         this.hasJoins = true;
         this.joinTypes.put(property, joinType);
         this.supersededJoinTypes.remove(property);
@@ -1253,6 +1264,7 @@ public abstract class AbstractHibernateQuery extends Query {
     @Override
     public Query select(String property) {
         property = normalizeFetchPath(property);
+        rootQualifiedFetches.remove(property);
         this.hasJoins = true;
         supersedeJoinType(property);
         if (criteria != null)
@@ -1268,8 +1280,15 @@ public abstract class AbstractHibernateQuery extends Query {
      * a qualifying root alias only once.
      */
     private String normalizeFetchPath(String property) {
-        String rootAlias = criteria != null ? criteria.getAlias() : detachedCriteria != null ? detachedCriteria.getAlias() : null;
-        return GrailsHibernateUtil.stripRootAlias(entity, rootAlias, property);
+        return GrailsHibernateUtil.stripRootAlias(entity, getRootAlias(), property);
+    }
+
+    private String getRootAlias() {
+        return criteria != null ? criteria.getAlias() : detachedCriteria != null ? detachedCriteria.getAlias() : null;
+    }
+
+    private boolean isPagedQuery() {
+        return criteria instanceof CriteriaImpl root && (root.getMaxResults() != null || root.getFirstResult() != null && root.getFirstResult() > 0);
     }
 
     @Override
@@ -1546,7 +1565,9 @@ public abstract class AbstractHibernateQuery extends Query {
     }
 
     protected String generateAlias(String associationName) {
-        return calculatePropertyName(associationName) + calculatePropertyName(ALIAS) + aliasCount++;
+        String prefix = calculatePropertyName(associationName) + calculatePropertyName(ALIAS);
+        String candidate = prefix + aliasCount++;
+        return candidate.equals(getRootAlias()) ? prefix + aliasCount++ : candidate;
     }
 
     protected abstract void setDetachedCriteriaValue(QueryableCriteria value, PropertyCriterion pc);
