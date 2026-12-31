@@ -63,18 +63,21 @@ Using `dependsOn` establishes a "hard" dependency in that if the dependency is n
 def loadAfter = ['hibernate']
 ----
 
-Here the plugin will be loaded after the `hibernate` plugin if it exists, otherwise it will just be loaded. The plugin can then adapt to the presence of the other plugin, for example the Quartz plugin has this code in its `doWithSpring` closure:
+Here the plugin will be loaded after the `hibernate` plugin if it exists, otherwise it will just be loaded. The plugin can then adapt to the presence of the other plugin, for example by registering a bean only when the `hibernate` plugin has been loaded, which is how the Quartz plugin registers the listener that binds a Hibernate session to the thread of each job:
 
 [source,groovy]
 ----
-if (manager?.hasGrailsPlugin('hibernate')) {
-    "${SessionBinderJobListener.NAME}"(SessionBinderJobListener) { bean ->
-        bean.autowire = 'byName'
-    }
+@Override
+BeanRegistrar beanRegistrar() {
+    { BeanRegistry registry, Environment environment ->
+        if (manager?.hasGrailsPlugin('hibernate')) {
+            registry.registerBean('hibernateSessionListener', HibernateSessionListener)
+        }
+    } as BeanRegistrar
 }
 ----
 
-Here the Quartz plugin will only register a `SessionBinderJobListener`, which binds a Hibernate session to the thread of the jobs that need one, if the `hibernate` plugin has been loaded. The `manager` variable is an instance of the link:{api}grails/plugins/GrailsPluginManager.html[GrailsPluginManager] interface and it provides methods to interact with other plugins.
+The `manager` property is an instance of the link:{api}grails/plugins/GrailsPluginManager.html[GrailsPluginManager] interface and it provides methods to interact with other plugins.
 
 You can also use the `loadBefore` property to specify one or more plugins that your plugin should load before:
 

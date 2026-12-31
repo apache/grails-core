@@ -18,10 +18,9 @@ package quartz
 import grails.plugins.Plugin
 import grails.plugins.quartz.CustomTriggerFactoryBean
 import grails.plugins.quartz.GrailsJobClass
-import grails.plugins.quartz.GrailsJobFactory
 import grails.plugins.quartz.JobArtefactHandler
 import grails.plugins.quartz.JobDetailFactoryBean
-import grails.plugins.quartz.cleanup.JdbcCleanup
+import grails.plugins.quartz.QuartzBeanDefinitionsPostProcessor
 import grails.plugins.quartz.listeners.ExceptionPrinterJobListener
 import grails.plugins.quartz.listeners.SessionBinderJobListener
 import grails.util.Metadata
@@ -34,8 +33,11 @@ import org.quartz.Trigger
 import org.quartz.TriggerKey
 import org.quartz.impl.matchers.GroupMatcher
 import org.quartz.impl.matchers.KeyMatcher
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.config.MethodInvokingFactoryBean
 import org.springframework.context.ApplicationContext
+import org.springframework.core.env.Environment
 import org.springframework.scheduling.quartz.SchedulerFactoryBean
 
 @Slf4j
@@ -154,49 +156,32 @@ class QuartzGrailsPlugin extends Plugin {
         config.getProperty('quartz.scheduler.instanceName', String)
     }
 
-    Closure doWithSpring() {
-        { ->
+    /**
+     * Contributes the scheduler, the factory it creates job instances with, its listeners, the bean
+     * that empties the Quartz tables when asked to and the beans of every job artefact, unless the
+     * plugin is disabled. They refer to one another by name, autowire by name and are created from a
+     * factory bean, which the {@link BeanRegistry} API cannot express, so their definitions are
+     * contributed by {@link QuartzBeanDefinitionsPostProcessor}. A definition a plugin's
+     * {@code doWithSpring} already registered under one of their names is kept.
+     */
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment environment ->
             if (!isPluginEnabled()) {
                 return
             }
 
             boolean hasHibernate = hasHibernate(manager)
-
-            if (isJdbcStore() && hasHibernate && isPurgeQuartzTablesOnStartup()) {
-                String dataSourceName = getJdbcStoreDataSource()
-                purgeTablesBean(JdbcCleanup) { bean ->
-                    dataSource = ref(dataSourceName)
-                    bean.autowire = 'byName'
-                }
+            boolean jdbcStore = isJdbcStore()
+            String dataSourceName = getJdbcStoreDataSource()
+            String purgeTablesDataSource = jdbcStore && hasHibernate && isPurgeQuartzTablesOnStartup() ? dataSourceName : null
+            QuartzBeanDefinitionsPostProcessor definitions = new QuartzBeanDefinitionsPostProcessor(grailsApplication,
+                    hasHibernate, purgeTablesDataSource, loadQuartzProperties(), getSchedulerInstanceName(),
+                    jdbcStore ? dataSourceName : null, isWaitForJobsToCompleteOnShutdown(), isExposeSchedulerInRepository())
+            registry.registerBean('quartzBeanDefinitionsPostProcessor', QuartzBeanDefinitionsPostProcessor) {
+                it.infrastructure().supplier { definitions }
             }
-
-            // Configure job beans
-            grailsApplication.jobClasses.each { GrailsJobClass jobClass ->
-                configureJobBeans.delegate = delegate
-                configureJobBeans(jobClass, hasHibernate)
-            }
-
-            // Configure the session listener if there is the Hibernate is configured
-            if (hasHibernate) {
-                log.debug('Registering hibernate SessionBinderJobListener')
-
-                // register SessionBinderJobListener to bind Hibernate Session to each Job's thread
-                "${SessionBinderJobListener.NAME}"(SessionBinderJobListener) { bean ->
-                    bean.autowire = 'byName'
-                }
-            }
-
-            // register global ExceptionPrinterJobListener which will log exceptions occured
-            // during job's execution
-            "${ExceptionPrinterJobListener.NAME}"(ExceptionPrinterJobListener)
-
-            // Configure the job factory to create job instances on executions.
-            quartzJobFactory(GrailsJobFactory)
-
-            // Configure Scheduler
-            configureScheduler.delegate = delegate
-            configureScheduler()
-        }
+        } as BeanRegistrar
     }
 
     /**
@@ -238,6 +223,11 @@ class QuartzGrailsPlugin extends Plugin {
         quartzProperties
     }
 
+    /**
+     * Declares the scheduler the plugin contributes through the bean builder it is delegated to, for
+     * a {@code doWithSpring} that declares that scheduler itself. The plugin's own scheduler is
+     * contributed by {@link QuartzBeanDefinitionsPostProcessor}.
+     */
     def configureScheduler = { ->
         // Everything the bean definition closure below needs is resolved here: within that closure
         // property and method names are resolved against the bean builder, not against this plugin.
