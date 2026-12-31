@@ -730,14 +730,6 @@ public abstract class DatastoreUtils {
         for (PropertySource<?> propertySource : env.getPropertySources()) {
             Object value = readFromPropertySource(propertySource, name);
             if (value != null) {
-                if (value instanceof String strVal) {
-                    try {
-                        String resolved = env.resolveRequiredPlaceholders(strVal);
-                        return resolved != null ? resolved : value;
-                    } catch (IllegalArgumentException ignored) {
-                        return value;
-                    }
-                }
                 return value;
             }
         }

@@ -1360,6 +1360,43 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         cs?.close()
     }
 
+    void "create resolves escaped literal placeholders once on both direct and prepared environments"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:\\${literalDirect};DB_CLOSE_DELAY=-1',
+                'dataSources.books.url': 'jdbc:h2:mem:\\${literalNamed};DB_CLOSE_DELAY=-1'
+        ]))
+        def prepared = DatastoreUtils.preparePropertyResolver(environment, 'dataSource', 'hibernate', 'grails')
+
+        when:
+        def directDefault = factory.create(ConnectionSource.DEFAULT, environment)
+        def directBooks = factory.create('books', environment)
+        def preparedDefault = factory.create(ConnectionSource.DEFAULT, prepared)
+        def preparedBooks = factory.create('books', prepared)
+        String directDefaultUrl = directDefault.source.connection.withCloseable { it.metaData.URL }
+        String directBooksUrl = directBooks.source.connection.withCloseable { it.metaData.URL }
+        String preparedDefaultUrl = preparedDefault.source.connection.withCloseable { it.metaData.URL }
+        String preparedBooksUrl = preparedBooks.source.connection.withCloseable { it.metaData.URL }
+
+        then:
+        directDefault.settings.url == 'jdbc:h2:mem:${literalDirect};DB_CLOSE_DELAY=-1'
+        directBooks.settings.url == 'jdbc:h2:mem:${literalNamed};DB_CLOSE_DELAY=-1'
+        preparedDefault.settings.url == 'jdbc:h2:mem:${literalDirect};DB_CLOSE_DELAY=-1'
+        preparedBooks.settings.url == 'jdbc:h2:mem:${literalNamed};DB_CLOSE_DELAY=-1'
+        directDefaultUrl == 'jdbc:h2:mem:${literalDirect}'
+        directBooksUrl == 'jdbc:h2:mem:${literalNamed}'
+        preparedDefaultUrl == 'jdbc:h2:mem:${literalDirect}'
+        preparedBooksUrl == 'jdbc:h2:mem:${literalNamed}'
+
+        cleanup:
+        directDefault?.close()
+        directBooks?.close()
+        preparedDefault?.close()
+        preparedBooks?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

@@ -226,6 +226,32 @@ class DatastoreUtilsSpec extends Specification {
         resolver.getProperty('dataSources.books.dataSource.transactionAware', Boolean) == true
     }
 
+    void "test prepare property source preserves escaped literal placeholders for single downstream resolution"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'grails.dbSuffix': 'resolved',
+                'dataSource.url': 'jdbc:h2:mem:\\${literal}',
+                'dataSources.books.url': 'jdbc:h2:mem:\\${booksLiteral}',
+                'dataSources.resolved.url': 'jdbc:h2:mem:${grails.dbSuffix}',
+                'dataSources.doubleEscaped': [
+                        url: 'jdbc:h2:mem:\\\\${grails.dbSuffix}'
+                ]
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSource.url', String) == 'jdbc:h2:mem:${literal}'
+        resolver.getProperty('dataSource.url', String) == env.getProperty('dataSource.url', String)
+        resolver.getProperty('dataSources.books.url', String) == 'jdbc:h2:mem:${booksLiteral}'
+        resolver.getProperty('dataSources.books.url', String) == env.getProperty('dataSources.books.url', String)
+        resolver.getProperty('dataSources.resolved.url', String) == 'jdbc:h2:mem:resolved'
+        resolver.getProperty('dataSources.doubleEscaped.url', String) == 'jdbc:h2:mem:\\${grails.dbSuffix}'
+        resolver.getProperty('dataSources.doubleEscaped.url', String) == env.resolveRequiredPlaceholders('jdbc:h2:mem:\\\\${grails.dbSuffix}')
+    }
+
     void "deferred close lifecycle is isolated on a virtual thread"() {
         given:
         Datastore datastore = Mock()

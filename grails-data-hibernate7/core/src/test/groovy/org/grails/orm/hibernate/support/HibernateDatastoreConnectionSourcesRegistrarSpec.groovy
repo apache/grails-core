@@ -1704,6 +1704,31 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         context?.close()
     }
 
+    void "HibernateDatastore resolves escaped literal placeholders once for default and named data sources"() {
+        given:
+        StandardEnvironment environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:\\${literalDefault};DB_CLOSE_DELAY=-1',
+                'dataSources.books.url': 'jdbc:h2:mem:\\${literalBooks};DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        HibernateDatastore datastore = new HibernateDatastore(environment, new Class[0])
+        def defaultSource = datastore.connectionSources.defaultConnectionSource
+        def booksSource = datastore.connectionSources.getConnectionSource('books')
+        String defaultUrl = defaultSource.dataSource.connection.withCloseable { it.metaData.URL }
+        String booksUrl = booksSource.dataSource.connection.withCloseable { it.metaData.URL }
+
+        then:
+        defaultSource.settings.dataSource.url == 'jdbc:h2:mem:${literalDefault};DB_CLOSE_DELAY=-1'
+        booksSource.settings.dataSource.url == 'jdbc:h2:mem:${literalBooks};DB_CLOSE_DELAY=-1'
+        defaultUrl == 'jdbc:h2:mem:${literalDefault}'
+        booksUrl == 'jdbc:h2:mem:${literalBooks}'
+
+        cleanup:
+        datastore?.destroy()
+    }
+
     @Unroll
     def "test postProcessBeanDefinitionRegistry keeps a #registeredAs data source bean that is already registered"() {
         given:
