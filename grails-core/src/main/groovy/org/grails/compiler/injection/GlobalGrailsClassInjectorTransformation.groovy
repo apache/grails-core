@@ -45,6 +45,7 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
+import org.codehaus.groovy.ast.expr.ArrayExpression
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -767,6 +768,9 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
             return arg.type
         }
         if (arg instanceof CastExpression) {
+            return arg.type
+        }
+        if (arg instanceof ArrayExpression) {
             return arg.type
         }
         null

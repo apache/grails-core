@@ -1343,6 +1343,38 @@ extensionClasses=testing.ext.CustomTestExtensions
             MultipleCompilationErrorsException castVarargsErr = thrown(MultipleCompilationErrorsException)
             castVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
 
+        when: "a beans closure passes an incompatible ArrayExpression in a fixed position"
+            File arrayFixedSpec = new File(tempDir, 'src/test/groovy/RejectedArrayFixedExtensionSpec.groovy')
+            arrayFixedSpec.text = '''
+                class RejectedArrayFixedExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extSam(String, new int[1])
+                    }
+                }
+            '''
+            CompilationUnit arrayFixedUnit = unitTestCompilation(arrayFixedSpec, extLoader)
+            arrayFixedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible array in a fixed position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException arrayFixedErr = thrown(MultipleCompilationErrorsException)
+            arrayFixedErr.message.contains('extSam(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible ArrayExpression in a varargs position"
+            File arrayVarargsSpec = new File(tempDir, 'src/test/groovy/RejectedArrayVarargsExtensionSpec.groovy')
+            arrayVarargsSpec.text = '''
+                class RejectedArrayVarargsExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extVarargs(String, new int[1])
+                    }
+                }
+            '''
+            CompilationUnit arrayVarargsUnit = unitTestCompilation(arrayVarargsSpec, extLoader)
+            arrayVarargsUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible array in a varargs position does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException arrayVarargsErr = thrown(MultipleCompilationErrorsException)
+            arrayVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
+
         cleanup:
             StaticTypeCheckingSupport.clearExtensionMethodCache(extLoader)
             extLoader?.close()
