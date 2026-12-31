@@ -23,6 +23,8 @@ import grails.config.Settings
 import grails.core.DefaultGrailsApplication
 import grails.databinding.SimpleMapDataBindingSource
 import grails.util.Holders
+import org.grails.config.CompositeConfig
+import org.grails.config.PrefixedConfig
 import org.grails.config.PropertySourcesConfig
 import org.grails.web.databinding.BindingIncludeLists
 
@@ -103,6 +105,120 @@ class DenyByDefaultConfigSpec extends Specification {
         write << ['setAt', 'put']
         combined:
         api << ['GrailsWebDataBinder', 'DataBindingUtils']
+    }
+
+    void 'standalone #api reads #configured relative to the prefix #prefix from #shape configuration through #wrapper'() {
+        given:
+        Holders.setConfig(wrap(wrapper, new PrefixedConfig(prefix, configUnderPrefix(prefix, shape, configured))))
+
+        expect:
+        bindGeneratedCommand(api) == expected
+        bindGeneratedCommand(api) == expected
+
+        when:
+        DataBindingUtils.clearBindingCaches()
+
+        then:
+        bindGeneratedCommand(api) == expected
+
+        where:
+        configured || expected
+        true       || null
+        'true'     || null
+        'flase'    || null
+        false      || 'bound'
+        'false'    || 'bound'
+        combined:
+        prefix << ['tenant', 'tenants.first']
+        combined:
+        shape << ['flat', 'nested']
+        combined:
+        wrapper << ['no wrapper', 'a composite', 'a nested composite', 'a composite with an empty config first']
+        combined:
+        api << ['GrailsWebDataBinder', 'DataBindingUtils']
+    }
+
+    void 'a standalone prefixed config through #wrapper does not apply a setting outside its prefix'() {
+        given:
+        def delegate = new PropertySourcesConfig([
+                grails: [databinding: [denyByDefault: true]],
+                other: [grails: [databinding: [denyByDefault: true]]]
+        ])
+        Holders.setConfig(wrap(wrapper, new PrefixedConfig('tenant', delegate)))
+
+        expect:
+        bindCompatibilityProperty() == 'bound'
+        bindCompatibilityProperty() == 'bound'
+
+        where:
+        wrapper << ['no wrapper', 'a composite', 'a nested composite', 'a composite with an empty config first']
+    }
+
+    void 'a standalone prefixed config through #wrapper follows updates of the config it reads'() {
+        given:
+        def delegate = new PropertySourcesConfig()
+        Holders.setConfig(wrap(wrapper, new PrefixedConfig('tenant', delegate)))
+
+        expect:
+        bindCompatibilityProperty() == 'bound'
+
+        when:
+        delegate.merge(('tenant.' + Settings.DATABINDING_DENY_BY_DEFAULT): true)
+
+        then:
+        bindCompatibilityProperty() == null
+
+        when:
+        delegate.merge(('tenant.' + Settings.DATABINDING_DENY_BY_DEFAULT): false)
+
+        then:
+        bindCompatibilityProperty() == 'bound'
+
+        where:
+        wrapper << ['no wrapper', 'a composite', 'a nested composite', 'a composite with an empty config first']
+    }
+
+    void 'a standalone composite applies the setting of its first config, prefixed first #prefixedFirst'() {
+        given:
+        def prefixed = new PrefixedConfig('tenant', configUnderPrefix('tenant', 'nested', prefixedValue))
+        def plain = new PropertySourcesConfig([grails: [databinding: [denyByDefault: !prefixedValue]]])
+        def config = new CompositeConfig()
+        config.addLast(prefixedFirst ? prefixed : plain)
+        config.addLast(prefixedFirst ? plain : prefixed)
+        Holders.setConfig(config)
+
+        expect:
+        bindCompatibilityProperty() == expected
+
+        where:
+        prefixedFirst | prefixedValue || expected
+        true          | true          || null
+        true          | false         || 'bound'
+        false         | true          || 'bound'
+        false         | false         || null
+    }
+
+    private static Config configUnderPrefix(String prefix, String shape, Object value) {
+        if (shape == 'flat') {
+            return new PropertySourcesConfig([(prefix + '.' + Settings.DATABINDING_DENY_BY_DEFAULT): value])
+        }
+        Map<String, Object> nested = [grails: [databinding: [denyByDefault: value]]]
+        for (String segment : prefix.tokenize('.').reverse()) {
+            nested = [(segment): nested]
+        }
+        new PropertySourcesConfig(nested)
+    }
+
+    private static Config wrap(String wrapper, Config config) {
+        if (wrapper == 'no wrapper') {
+            return config
+        }
+        def composite = new CompositeConfig()
+        composite.addFirst(config)
+        if (wrapper == 'a composite with an empty config first') {
+            composite.addFirst(new PropertySourcesConfig())
+        }
+        wrapper == 'a nested composite' ? wrap('a composite', composite) : composite
     }
 
     private static String bindGeneratedCommand(String api) {

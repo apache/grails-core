@@ -46,6 +46,7 @@ import grails.core.GrailsApplication;
 import grails.util.Environment;
 import grails.util.Holders;
 import org.grails.config.NavigableMap;
+import org.grails.config.NavigableMapConfig;
 
 /**
  * The properties data binding binds on a type: the include list Grails generates for a domain class
@@ -216,10 +217,15 @@ public final class BindingIncludeLists {
         final Object value;
         if (application != null) {
             value = config.getProperty(key, Object.class, null);
+        } else if (config instanceof NavigableMapConfig && !config.keySet().contains(key)) {
+            // Its get answers an absent key with a navigator, and logs a warning. Its keySet names every key
+            // get has a value for, which other configs do not promise: a PrefixedConfig, alone or in a
+            // CompositeConfig, is asked for a key relative to its prefix, but lists its keys with the prefix.
+            value = null;
         } else {
-            // Standalone setAt and put replace only the flat key. Both getProperty and containsKey
-            // prefer the nested value, and get on an absent key creates a warning navigator.
-            value = config.keySet().contains(key) ? config.get(key) : null;
+            // Standalone setAt and put replace only the flat key, which get reads. Both getProperty and
+            // containsKey prefer the nested value.
+            value = config.get(key);
         }
         final BindingPolicy cached = lastPolicy;
         if (cached != null && cached.config().refersTo(config) && cached.value() == value) {
