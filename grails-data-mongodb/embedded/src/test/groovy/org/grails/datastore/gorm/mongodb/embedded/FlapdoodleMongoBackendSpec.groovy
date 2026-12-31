@@ -18,24 +18,30 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded
 
+import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 
-import de.flapdoodle.embed.mongo.packageresolver.Command
-import de.flapdoodle.embed.mongo.packageresolver.PlatformPackageResolver
-import de.flapdoodle.embed.process.config.store.Package
-import de.flapdoodle.embed.process.distribution.Distribution
-import de.flapdoodle.embed.process.distribution.Version as ProcessVersion
 import de.flapdoodle.os.Architecture
 import de.flapdoodle.os.CommonArchitecture
 import de.flapdoodle.os.CommonOS
 import de.flapdoodle.os.ImmutablePlatform
 import de.flapdoodle.os.Platform
+import de.flapdoodle.os.linux.AlmaVersion
 import de.flapdoodle.os.linux.AlpineVersion
 import de.flapdoodle.os.linux.AmazonVersion
+import de.flapdoodle.os.linux.ArchVersion
+import de.flapdoodle.os.linux.CentosVersion
 import de.flapdoodle.os.linux.DebianVersion
+import de.flapdoodle.os.linux.FedoraVersion
+import de.flapdoodle.os.linux.KdeNeonVersion
 import de.flapdoodle.os.linux.LinuxDistribution
 import de.flapdoodle.os.linux.LinuxMintVersion
+import de.flapdoodle.os.linux.ManjaroVersion
+import de.flapdoodle.os.linux.OracleVersion
+import de.flapdoodle.os.linux.PopOSVersion
+import de.flapdoodle.os.linux.RedhatVersion
+import de.flapdoodle.os.linux.RockyVersion
 import de.flapdoodle.os.linux.UbuntuVersion
 
 import org.bson.Document
@@ -49,23 +55,6 @@ import spock.lang.Unroll
  * and download failure reporting.
  */
 class FlapdoodleMongoBackendSpec extends Specification {
-
-    private static final List<String> SUPPORTED_MONGO_9_ARCHIVE_PREFIXES = [
-            '/windows/mongodb-windows-x86_64-',
-            '/osx/mongodb-macos-arm64-',
-            '/osx/mongodb-macos-x86_64-',
-            '/linux/mongodb-linux-x86_64-ubuntu2204-',
-            '/linux/mongodb-linux-aarch64-ubuntu2204-',
-            '/linux/mongodb-linux-x86_64-ubuntu2404-',
-            '/linux/mongodb-linux-aarch64-ubuntu2404-',
-            '/linux/mongodb-linux-x86_64-debian12-',
-            '/linux/mongodb-linux-x86_64-amazon2023-',
-            '/linux/mongodb-linux-aarch64-amazon2023-',
-            '/linux/mongodb-linux-x86_64-rhel8-',
-            '/linux/mongodb-linux-aarch64-rhel8-',
-            '/linux/mongodb-linux-x86_64-rhel93-',
-            '/linux/mongodb-linux-aarch64-rhel93-',
-    ]
 
     FlapdoodleMongoBackend backend = new FlapdoodleMongoBackend()
 
@@ -126,14 +115,22 @@ class FlapdoodleMongoBackendSpec extends Specification {
         when: 'a release flapdoodle has no line for is requested as a replica set'
         RunningEmbeddedMongo running = backend.start(new EmbeddedMongoSettings(27966, '9.0.9', null, 'rs0'))
         MongoClient client = MongoClients.create("mongodb://$running.host:$running.port")
-        client.getDatabase('bookstore').getCollection('books').insertOne(new Document('title', 'Grails in Action'))
+        ClientSession session = client.startSession()
+        session.startTransaction()
+        client.getDatabase('bookstore').getCollection('books')
+                .insertOne(session, new Document('title', 'Grails in Action'))
+        client.getDatabase('bookstore').getCollection('authors')
+                .insertOne(session, new Document('name', 'Glen Smith'))
+        session.commitTransaction()
 
         then:
         client.getDatabase('admin').runCommand(new Document('buildInfo', 1)).version == '9.0.9'
         client.getDatabase('admin').runCommand(new Document('hello', 1)).setName == 'rs0'
         client.getDatabase('bookstore').getCollection('books').countDocuments() == 1
+        client.getDatabase('bookstore').getCollection('authors').countDocuments() == 1
 
         cleanup:
+        session?.close()
         client?.close()
         running?.stop()
     }
@@ -177,21 +174,45 @@ class FlapdoodleMongoBackendSpec extends Specification {
     }
 
     static boolean mongo9ArchiveAvailableFor(Platform platform) {
-        Distribution distribution = Distribution.of(ProcessVersion.of('9.0.9'), platform)
-        try {
-            new PlatformPackageResolver(Command.MongoD).packageFor(distribution)
-            return true
+        if (platform.operatingSystem() == CommonOS.OS_X) {
+            return platform.architecture() == CommonArchitecture.X86_64 ||
+                    platform.architecture() == CommonArchitecture.ARM_64
         }
-        catch (IllegalArgumentException ignored) {
-            // Fall through to check whether the fallback template maps to a platform MongoDB 9.0 publishes.
+        if (platform.operatingSystem() == CommonOS.Windows) {
+            return platform.architecture() == CommonArchitecture.X86_64
         }
-        try {
-            Package resolved = new ExactVersionPackageResolver(Command.MongoD).packageFor(distribution)
-            return SUPPORTED_MONGO_9_ARCHIVE_PREFIXES.any { String prefix -> resolved.url().startsWith(prefix) }
-        }
-        catch (IllegalArgumentException ignored) {
+        if (platform.operatingSystem() != CommonOS.Linux || platform.version().isEmpty()) {
             return false
         }
+        de.flapdoodle.os.Version version = platform.version().get()
+        if (version instanceof UbuntuVersion) {
+            return version.ordinal() >= UbuntuVersion.Ubuntu_22_04.ordinal()
+        }
+        if (version instanceof LinuxMintVersion) {
+            return version.ordinal() >= LinuxMintVersion.LINUX_MINT_21_0.ordinal()
+        }
+        if (version instanceof PopOSVersion || version instanceof KdeNeonVersion ||
+                version instanceof ManjaroVersion || version instanceof ArchVersion ||
+                version instanceof RockyVersion || version instanceof AlmaVersion ||
+                version instanceof FedoraVersion) {
+            return true
+        }
+        if (version instanceof DebianVersion) {
+            return version.ordinal() >= DebianVersion.DEBIAN_12.ordinal()
+        }
+        if (version instanceof AmazonVersion) {
+            return version == AmazonVersion.AmazonLinux2023
+        }
+        if (version instanceof RedhatVersion) {
+            return version.ordinal() >= RedhatVersion.Redhat_8.ordinal()
+        }
+        if (version instanceof OracleVersion) {
+            return version.ordinal() >= OracleVersion.Oracle_8.ordinal()
+        }
+        if (version instanceof CentosVersion) {
+            return version.ordinal() >= CentosVersion.CentOS_8.ordinal()
+        }
+        false
     }
 
     private static Platform linuxPlatform(Architecture architecture, LinuxDistribution distribution,

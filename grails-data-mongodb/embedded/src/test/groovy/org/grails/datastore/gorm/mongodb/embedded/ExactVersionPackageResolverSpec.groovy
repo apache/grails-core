@@ -18,262 +18,388 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded
 
-import de.flapdoodle.embed.mongo.distribution.Version
-import de.flapdoodle.embed.mongo.packageresolver.Command
-import de.flapdoodle.embed.mongo.packageresolver.PlatformPackageResolver
-import de.flapdoodle.embed.process.config.store.Package
-import de.flapdoodle.embed.process.distribution.ArchiveType
-import de.flapdoodle.embed.process.distribution.Distribution
-import de.flapdoodle.embed.process.distribution.Version as ProcessVersion
-import de.flapdoodle.os.Architecture
-import de.flapdoodle.os.CommonArchitecture
-import de.flapdoodle.os.CommonOS
-import de.flapdoodle.os.ImmutablePlatform
-import de.flapdoodle.os.Platform
-import de.flapdoodle.os.linux.AmazonVersion
-import de.flapdoodle.os.linux.DebianVersion
-import de.flapdoodle.os.linux.LinuxDistribution
-import de.flapdoodle.os.linux.RedhatVersion
-import de.flapdoodle.os.linux.UbuntuVersion
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+
+import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.env.MapPropertySource
+
+import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.TempDir
 import spock.lang.Unroll
 
 /**
- * Deterministic verification of {@link ExactVersionPackageResolver} against Flapdoodle's real
- * package catalog across platforms, omitted intermediate patches, listed patches, and versions
- * newer than the catalog.
+ * Verifies MongoDB version parsing, package resolution, archive metadata handling, and named
+ * defaults through the public {@link EmbeddedMongoInitializer} API across platforms using
+ * Flapdoodle's OS override, an isolated artifact cache, and a local HTTP stub.
  */
 class ExactVersionPackageResolverSpec extends Specification {
 
-    private final ExactVersionPackageResolver resolver = new ExactVersionPackageResolver(Command.MongoD)
-    private final PlatformPackageResolver catalog = new PlatformPackageResolver(Command.MongoD)
+    private static final String OS_OVERRIDE_PROPERTY = 'de.flapdoodle.os.override'
+    private static final String BASE_URL_PROPERTY = 'de.flapdoodle.embed.mongo.baseUrl'
+    private static final String ARTIFACTS_PROPERTY = 'de.flapdoodle.embed.mongo.artifacts'
+    private static final int TEST_PORT = 27950
 
-    @Unroll
-    void 'omitted intermediate patch #version retains the #label same-line platform template'() {
-        given: 'a nearby cataloged template from the same major/minor line'
-        Package expectedTemplate = catalog.packageFor(Distribution.of(templateVersion, platform))
+    @Shared
+    HttpServer server
 
-        when:
-        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+    @Shared
+    String baseUrl
 
-        then: 'only the version segment changes while platform identifier and package metadata stay intact'
-        resolved.url() == expectedUrl
-        resolved.archiveType() == expectedTemplate.archiveType()
-        resolved.fileSet() == expectedTemplate.fileSet()
-        resolved.hint() == expectedTemplate.hint()
+    @Shared
+    List<String> recordedPaths = new CopyOnWriteArrayList<>()
 
-        where:
-        label                       | version  | templateVersion   | platform                                                      || expectedUrl
-        'Amazon Linux 2023 x86_64'  | '7.0.33' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.0.33.tgz'
-        'Amazon Linux 2023 ARM64'   | '7.0.33' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.ARM_64)                    || '/linux/mongodb-linux-aarch64-amazon2023-7.0.33.tgz'
-        'Debian 12 x86_64'          | '7.0.33' | Version.Main.V7_0 | debian(DebianVersion.DEBIAN_12)                               || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'
-        'RHEL 8 x86_64 (7.0.10)'    | '7.0.10' | Version.V7_0_9    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-7.0.10.tgz'
-        'RHEL 8 ARM64 (7.0.10)'     | '7.0.10' | Version.V7_0_9    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-7.0.10.tgz'
-        'RHEL 8 x86_64 (7.0.13)'    | '7.0.13' | Version.V7_0_12   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-7.0.13.tgz'
-        'RHEL 8 ARM64 (7.0.13)'     | '7.0.13' | Version.V7_0_12   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-7.0.13.tgz'
-        'RHEL 8 x86_64 (7.0.27)'    | '7.0.27' | Version.V7_0_26   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel8-7.0.27.tgz'
-        'RHEL 8 ARM64 (7.0.27)'     | '7.0.27' | Version.V7_0_26   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel8-7.0.27.tgz'
-        'RHEL 8 x86_64 (7.0.33)'    | '7.0.33' | Version.Main.V7_0 | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel8-7.0.33.tgz'
-        'RHEL 8 ARM64 (7.0.33)'     | '7.0.33' | Version.Main.V7_0 | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel8-7.0.33.tgz'
-        'RHEL 9 x86_64 (8.0.2)'     | '8.0.2'  | Version.V8_0_1    | redhat(RedhatVersion.Redhat_9, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel93-8.0.2.tgz'
-        'Ubuntu 24.04 x86_64 (8.0)' | '8.0.22' | Version.Main.V8_0 | ubuntu(UbuntuVersion.Ubuntu_24_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.22.tgz'
-        'Amazon Linux 2023 (newer)' | '7.0.35' | Version.Main.V7_0 | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.0.35.tgz'
+    @Shared
+    volatile byte[] responseBody
+
+    @Shared
+    volatile int responseStatus = 403
+
+    @TempDir
+    Path artifactsDir
+
+    private String previousOsOverride
+    private String previousBaseUrl
+    private String previousArtifacts
+
+    void setupSpec() {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            recordedPaths.add(exchange.requestURI.rawPath)
+            byte[] body = responseBody
+            if (responseStatus == 200 && body != null) {
+                exchange.sendResponseHeaders(200, body.length)
+                exchange.responseBody.withCloseable { OutputStream out ->
+                    out.write(body)
+                }
+            }
+            else {
+                exchange.sendResponseHeaders(responseStatus, -1)
+            }
+            exchange.close()
+        }
+        server.start()
+        baseUrl = "http://127.0.0.1:${server.address.port}"
+    }
+
+    void cleanupSpec() {
+        server?.stop(0)
+    }
+
+    void setup() {
+        recordedPaths.clear()
+        responseStatus = 403
+        responseBody = null
+        previousOsOverride = System.getProperty(OS_OVERRIDE_PROPERTY)
+        previousBaseUrl = System.getProperty(BASE_URL_PROPERTY)
+        previousArtifacts = System.getProperty(ARTIFACTS_PROPERTY)
+        System.setProperty(BASE_URL_PROPERTY, baseUrl)
+        System.setProperty(ARTIFACTS_PROPERTY, artifactsDir.toAbsolutePath().toString())
+    }
+
+    void cleanup() {
+        restoreSystemProperty(OS_OVERRIDE_PROPERTY, previousOsOverride)
+        restoreSystemProperty(BASE_URL_PROPERTY, previousBaseUrl)
+        restoreSystemProperty(ARTIFACTS_PROPERTY, previousArtifacts)
     }
 
     @Unroll
-    void 'unlisted release line #version retains historical #label archive identifiers'() {
-        given: 'an earlier or neighbouring cataloged template with the release-era platform identifier'
-        Package expectedTemplate = catalog.packageFor(Distribution.of(templateVersion, platform))
-
+    void 'omitted intermediate patch #version retains the #label same-line platform template through the initializer'() {
         when:
-        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
 
         then:
-        resolved.url() == expectedUrl
-        resolved.archiveType() == expectedTemplate.archiveType()
-        resolved.fileSet() == expectedTemplate.fileSet()
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
+        !ex.message.contains('something else may already be using')
 
         where:
-        label                      | version | templateVersion               | platform                                                      || expectedUrl
-        'RHEL 8 x86_64'            | '7.2.0' | ProcessVersion.of('7.1.1')    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-7.2.0.tgz'
-        'RHEL 8 ARM64'             | '7.2.0' | ProcessVersion.of('7.1.1')    | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-7.2.0.tgz'
-        'Amazon Linux 2023 x86_64' | '7.2.0' | ProcessVersion.of('7.1.1')    | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-7.2.0.tgz'
-        'Amazon Linux 2023 ARM64'  | '7.2.0' | ProcessVersion.of('7.1.1')    | amazonLinux2023(CommonArchitecture.ARM_64)                    || '/linux/mongodb-linux-aarch64-amazon2023-7.2.0.tgz'
-        'Ubuntu 24.04 x86_64'      | '7.2.0' | ProcessVersion.of('7.1.1')    | ubuntu(UbuntuVersion.Ubuntu_24_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2204-7.2.0.tgz'
-        'RHEL 8 x86_64'            | '6.1.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-6.1.0.tgz'
-        'RHEL 8 ARM64'             | '6.1.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-6.1.0.tgz'
-        'RHEL 8 x86_64'            | '6.2.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.X86_64)     || '/linux/mongodb-linux-x86_64-rhel80-6.2.0.tgz'
-        'RHEL 8 ARM64'             | '6.2.0' | ProcessVersion.of('6.0.16')   | redhat(RedhatVersion.Redhat_8, CommonArchitecture.ARM_64)     || '/linux/mongodb-linux-aarch64-rhel82-6.2.0.tgz'
+        label                       | version  | osOverride                        || expectedPath
+        'Amazon Linux 2023 x86_64'  | '7.0.33' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-7.0.33.tgz'
+        'Amazon Linux 2023 ARM64'   | '7.0.33' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-7.0.33.tgz'
+        'Debian 12 x86_64'          | '7.0.33' | 'Linux|X86_64|Debian|DEBIAN_12'   || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'
+        'RHEL 8 x86_64 (7.0.10)'    | '7.0.10' | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel80-7.0.10.tgz'
+        'RHEL 8 ARM64 (7.0.10)'     | '7.0.10' | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel82-7.0.10.tgz'
+        'RHEL 8 x86_64 (7.0.13)'    | '7.0.13' | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel80-7.0.13.tgz'
+        'RHEL 8 ARM64 (7.0.13)'     | '7.0.13' | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel82-7.0.13.tgz'
+        'RHEL 8 x86_64 (7.0.27)'    | '7.0.27' | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel8-7.0.27.tgz'
+        'RHEL 8 ARM64 (7.0.27)'     | '7.0.27' | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel8-7.0.27.tgz'
+        'RHEL 8 x86_64 (7.0.33)'    | '7.0.33' | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel8-7.0.33.tgz'
+        'RHEL 8 ARM64 (7.0.33)'     | '7.0.33' | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel8-7.0.33.tgz'
+        'RHEL 9 x86_64 (8.0.2)'     | '8.0.2'  | 'Linux|X86_64|Redhat|Redhat_9'    || '/linux/mongodb-linux-x86_64-rhel93-8.0.2.tgz'
+        'Ubuntu 24.04 x86_64 (8.0)' | '8.0.22' | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.22.tgz'
+        'Amazon Linux 2023 (newer)' | '7.0.35' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-7.0.35.tgz'
     }
 
     @Unroll
-    void 'published Amazon Linux 2023 MongoDB #version on #label resolves amazon2023 instead of generic Linux or failing'() {
-        given: 'Flapdoodle catalogs Amazon Linux 2023 starting at 7.0.0 even though MongoDB published 6.0.15+'
-        Package reference = catalog.packageFor(Distribution.of(Version.V7_0_0, platform))
-
+    void 'unlisted release line #version retains historical #label archive identifiers through the initializer'() {
         when:
-        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
 
         then:
-        resolved.url() == expectedUrl
-        resolved.archiveType() == reference.archiveType()
-        resolved.fileSet() == reference.fileSet()
-        resolved.hint() == reference.hint()
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
 
         where:
-        label    | version  | platform                                   || expectedUrl
-        'x86_64' | '6.0.28' | amazonLinux2023(CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-amazon2023-6.0.28.tgz'
-        'ARM64'  | '6.0.28' | amazonLinux2023(CommonArchitecture.ARM_64) || '/linux/mongodb-linux-aarch64-amazon2023-6.0.28.tgz'
-        'x86_64' | '6.0.15' | amazonLinux2023(CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-amazon2023-6.0.15.tgz'
-        'ARM64'  | '6.0.15' | amazonLinux2023(CommonArchitecture.ARM_64) || '/linux/mongodb-linux-aarch64-amazon2023-6.0.15.tgz'
+        label                      | version | osOverride                            || expectedPath
+        'RHEL 8 x86_64'            | '7.2.0' | 'Linux|X86_64|Redhat|Redhat_8'        || '/linux/mongodb-linux-x86_64-rhel80-7.2.0.tgz'
+        'RHEL 8 ARM64'             | '7.2.0' | 'Linux|ARM_64|Redhat|Redhat_8'        || '/linux/mongodb-linux-aarch64-rhel82-7.2.0.tgz'
+        'Amazon Linux 2023 x86_64' | '7.2.0' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-7.2.0.tgz'
+        'Amazon Linux 2023 ARM64'  | '7.2.0' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-7.2.0.tgz'
+        'Ubuntu 24.04 x86_64'      | '7.2.0' | 'Linux|X86_64|Ubuntu|Ubuntu_24_04'    || '/linux/mongodb-linux-x86_64-ubuntu2204-7.2.0.tgz'
+        'Debian 11 x86_64 (7.2.0)' | '7.2.0' | 'Linux|X86_64|Debian|DEBIAN_11'       || '/linux/mongodb-linux-x86_64-debian11-7.2.0.tgz'
+        'Debian 11 x86_64 (7.2.1)' | '7.2.1' | 'Linux|X86_64|Debian|DEBIAN_11'       || '/linux/mongodb-linux-x86_64-debian11-7.2.1.tgz'
+        'Debian 11 x86_64 (7.2.2)' | '7.2.2' | 'Linux|X86_64|Debian|DEBIAN_11'       || '/linux/mongodb-linux-x86_64-debian11-7.2.2.tgz'
+        'RHEL 8 x86_64'            | '6.1.0' | 'Linux|X86_64|Redhat|Redhat_8'        || '/linux/mongodb-linux-x86_64-rhel80-6.1.0.tgz'
+        'RHEL 8 ARM64'             | '6.1.0' | 'Linux|ARM_64|Redhat|Redhat_8'        || '/linux/mongodb-linux-aarch64-rhel82-6.1.0.tgz'
+        'RHEL 8 x86_64'            | '6.2.0' | 'Linux|X86_64|Redhat|Redhat_8'        || '/linux/mongodb-linux-x86_64-rhel80-6.2.0.tgz'
+        'RHEL 8 ARM64'             | '6.2.0' | 'Linux|ARM_64|Redhat|Redhat_8'        || '/linux/mongodb-linux-aarch64-rhel82-6.2.0.tgz'
+    }
+
+    @Unroll
+    void 'published Amazon Linux 2023 MongoDB #version on #label resolves amazon2023 through the initializer'() {
+        when:
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
+
+        then:
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
+
+        where:
+        label    | version  | osOverride                            || expectedPath
+        'x86_64' | '6.0.28' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-6.0.28.tgz'
+        'ARM64'  | '6.0.28' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-6.0.28.tgz'
+        'x86_64' | '6.0.15' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-6.0.15.tgz'
+        'ARM64'  | '6.0.15' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-6.0.15.tgz'
     }
 
     void 'falls back to the closest earlier line when the requested major/minor line has no template for the platform'() {
-        given: 'Debian 11 has 7.x templates in Flapdoodle but no 8.0 template'
-        Platform platform = debian(DebianVersion.DEBIAN_11)
-        Package earlierTemplate = catalog.packageFor(Distribution.of(ProcessVersion.of('7.3.3'), platform))
-
-        when:
-        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of('8.0.22'), platform))
+        when: 'Debian 11 has 7.x templates in Flapdoodle but no 8.0 template'
+        IllegalStateException ex = initializeExpectingFailure('Linux|X86_64|Debian|DEBIAN_11', '8.0.22')
 
         then:
-        resolved.url() == '/linux/mongodb-linux-x86_64-debian11-8.0.22.tgz'
-        resolved.archiveType() == earlierTemplate.archiveType()
-        resolved.fileSet() == earlierTemplate.fileSet()
-        resolved.hint() == earlierTemplate.hint()
+        recordedPaths == ['/linux/mongodb-linux-x86_64-debian11-8.0.22.tgz']
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=8.0.22 could not be downloaded")
+        ex.message.contains(baseUrl + '/linux/mongodb-linux-x86_64-debian11-8.0.22.tgz')
     }
 
     @Unroll
-    void 'listed patch #version resolves directly on #label'() {
-        given:
-        Package direct = catalog.packageFor(Distribution.of(ProcessVersion.of(version), platform))
-
+    void 'listed patch #version resolves directly on #label through the initializer'() {
         when:
-        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
 
         then:
-        resolved == direct
-        resolved.url() == expectedUrl
-        resolved.archiveType() == expectedArchiveType
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
 
         where:
-        label                      | version  | platform                                                      || expectedUrl                                         | expectedArchiveType
-        'Ubuntu 22.04 x86_64'      | '6.0.28' | ubuntu(UbuntuVersion.Ubuntu_22_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2204-6.0.28.tgz' | ArchiveType.TGZ
-        'Ubuntu 24.04 x86_64'      | '8.0.23' | ubuntu(UbuntuVersion.Ubuntu_24_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.23.tgz' | ArchiveType.TGZ
-        'Amazon Linux 2023 x86_64' | '8.0.23' | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-8.0.23.tgz' | ArchiveType.TGZ
-        'Amazon Linux 2023 ARM64'  | '8.0.23' | amazonLinux2023(CommonArchitecture.ARM_64)                    || '/linux/mongodb-linux-aarch64-amazon2023-8.0.23.tgz' | ArchiveType.TGZ
-        'Debian 12 x86_64'         | '8.0.23' | debian(DebianVersion.DEBIAN_12)                               || '/linux/mongodb-linux-x86_64-debian12-8.0.23.tgz'   | ArchiveType.TGZ
-        'macOS x86_64'             | '8.0.23' | macOs(CommonArchitecture.X86_64)                              || '/osx/mongodb-macos-x86_64-8.0.23.tgz'              | ArchiveType.TGZ
-        'macOS ARM64'              | '8.0.23' | macOs(CommonArchitecture.ARM_64)                              || '/osx/mongodb-macos-arm64-8.0.23.tgz'               | ArchiveType.TGZ
-        'Windows x86_64'           | '8.0.23' | windows()                                                     || '/windows/mongodb-windows-x86_64-8.0.23.zip'        | ArchiveType.ZIP
+        label                      | version  | osOverride                            || expectedPath
+        'Ubuntu 22.04 x86_64'      | '6.0.28' | 'Linux|X86_64|Ubuntu|Ubuntu_22_04'    || '/linux/mongodb-linux-x86_64-ubuntu2204-6.0.28.tgz'
+        'Ubuntu 24.04 x86_64'      | '8.0.23' | 'Linux|X86_64|Ubuntu|Ubuntu_24_04'    || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.23.tgz'
+        'Amazon Linux 2023 x86_64' | '8.0.23' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-8.0.23.tgz'
+        'Amazon Linux 2023 ARM64'  | '8.0.23' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-8.0.23.tgz'
+        'Debian 12 x86_64'         | '8.0.23' | 'Linux|X86_64|Debian|DEBIAN_12'       || '/linux/mongodb-linux-x86_64-debian12-8.0.23.tgz'
+        'macOS x86_64'             | '8.0.23' | 'OS_X|X86_64'                         || '/osx/mongodb-macos-x86_64-8.0.23.tgz'
+        'macOS ARM64'              | '8.0.23' | 'OS_X|ARM_64'                         || '/osx/mongodb-macos-arm64-8.0.23.tgz'
+        'Windows x86_64'           | '8.0.23' | 'Windows|X86_64'                      || '/windows/mongodb-windows-x86_64-8.0.23.zip'
     }
 
     @Unroll
-    void 'release #version newer than the catalog resolves on #label while preserving package metadata'() {
-        given:
-        Package latestCatalogLine = catalog.packageFor(Distribution.of(Version.Main.V8_3, platform))
-
+    void 'release #version newer than the catalog resolves on #label through the initializer'() {
         when:
-        Package resolved = resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
 
         then:
-        resolved.url() == expectedUrl
-        resolved.archiveType() == expectedArchiveType
-        resolved.archiveType() == latestCatalogLine.archiveType()
-        resolved.fileSet() == latestCatalogLine.fileSet()
-        resolved.hint() == latestCatalogLine.hint()
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
 
         where:
-        label                      | version | platform                                                      || expectedUrl                                          | expectedArchiveType
-        'Ubuntu 24.04 x86_64'      | '9.0.9' | ubuntu(UbuntuVersion.Ubuntu_24_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz'   | ArchiveType.TGZ
-        'Ubuntu 22.04 x86_64'      | '9.0.9' | ubuntu(UbuntuVersion.Ubuntu_22_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2204-9.0.9.tgz'   | ArchiveType.TGZ
-        'Ubuntu 20.04 x86_64'      | '9.0.9' | ubuntu(UbuntuVersion.Ubuntu_20_04, CommonArchitecture.X86_64) || '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'   | ArchiveType.TGZ
-        'unidentified Linux x86_64' | '9.0.9' | unidentifiedLinux(CommonArchitecture.X86_64)                  || '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'   | ArchiveType.TGZ
-        'Debian 12 x86_64'         | '9.0.9' | debian(DebianVersion.DEBIAN_12)                               || '/linux/mongodb-linux-x86_64-debian12-9.0.9.tgz'     | ArchiveType.TGZ
-        'Amazon Linux 2023 x86_64' | '9.0.9' | amazonLinux2023(CommonArchitecture.X86_64)                    || '/linux/mongodb-linux-x86_64-amazon2023-9.0.9.tgz'   | ArchiveType.TGZ
-        'Amazon Linux 2023 ARM64'  | '9.0.9' | amazonLinux2023(CommonArchitecture.ARM_64)                    || '/linux/mongodb-linux-aarch64-amazon2023-9.0.9.tgz'  | ArchiveType.TGZ
-        'macOS x86_64'             | '9.0.9' | macOs(CommonArchitecture.X86_64)                              || '/osx/mongodb-macos-x86_64-9.0.9.tgz'                | ArchiveType.TGZ
-        'macOS ARM64'              | '9.0.9' | macOs(CommonArchitecture.ARM_64)                              || '/osx/mongodb-macos-arm64-9.0.9.tgz'                 | ArchiveType.TGZ
-        'Windows x86_64'           | '9.0.9' | windows()                                                     || '/windows/mongodb-windows-x86_64-9.0.9.zip'          | ArchiveType.ZIP
+        label                       | version | osOverride                            || expectedPath
+        'Ubuntu 24.04 x86_64'       | '9.0.9' | 'Linux|X86_64|Ubuntu|Ubuntu_24_04'    || '/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz'
+        'Ubuntu 22.04 x86_64'       | '9.0.9' | 'Linux|X86_64|Ubuntu|Ubuntu_22_04'    || '/linux/mongodb-linux-x86_64-ubuntu2204-9.0.9.tgz'
+        'Ubuntu 20.04 x86_64'       | '9.0.9' | 'Linux|X86_64|Ubuntu|Ubuntu_20_04'    || '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'
+        'unidentified Linux x86_64' | '9.0.9' | 'Linux|X86_64'                        || '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'
+        'Debian 12 x86_64'          | '9.0.9' | 'Linux|X86_64|Debian|DEBIAN_12'       || '/linux/mongodb-linux-x86_64-debian12-9.0.9.tgz'
+        'Amazon Linux 2023 x86_64'  | '9.0.9' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-9.0.9.tgz'
+        'Amazon Linux 2023 ARM64'   | '9.0.9' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-9.0.9.tgz'
+        'macOS x86_64'              | '9.0.9' | 'OS_X|X86_64'                         || '/osx/mongodb-macos-x86_64-9.0.9.tgz'
+        'macOS ARM64'               | '9.0.9' | 'OS_X|ARM_64'                         || '/osx/mongodb-macos-arm64-9.0.9.tgz'
+        'Windows x86_64'            | '9.0.9' | 'Windows|X86_64'                      || '/windows/mongodb-windows-x86_64-9.0.9.zip'
     }
 
     @Unroll
-    void 'unavailable Amazon Linux 2023 #label MongoDB #version remains unresolved instead of using a generic or newer template'() {
+    void 'named release line #label resolves through Flapdoodle standard catalog on #osOverride'() {
         when:
-        resolver.packageFor(Distribution.of(ProcessVersion.of(version), platform))
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
 
         then:
-        ExactVersionPackageResolver.UnresolvedPackageException ex =
-                thrown(ExactVersionPackageResolver.UnresolvedPackageException)
-        ex.distribution().version().asInDownloadPath() == version
-        ex.distribution().platform() == platform
-        ex.message.contains(version)
+        recordedPaths == [expectedPath]
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$expectedVersionLabel could not be downloaded")
+        ex.message.contains(baseUrl + expectedPath)
+
+        where:
+        label          | version | expectedVersionLabel | osOverride                         || expectedPath
+        'default V8_0' | null    | 'V8_0'               | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.23.tgz'
+        'V8_0'         | 'V8_0'  | 'V8_0'               | 'OS_X|ARM_64'                      || '/osx/mongodb-macos-arm64-8.0.23.tgz'
+        'V7_0'         | 'V7_0'  | 'V7_0'               | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian12-7.0.34.tgz'
+    }
+
+    void 'named Version.Main bypasses the exact-version package resolver'() {
+        when: 'V6_0 is requested on Amazon Linux 2023 where Flapdoodle does not catalog 6.0'
+        IllegalStateException ex = initializeExpectingFailure('Linux|X86_64|Amazon|AmazonLinux2023', 'V6_0')
+
+        then: 'Flapdoodle standard catalog rejects it directly without invoking the exact-version fallback'
+        recordedPaths.isEmpty()
+        ex.cause != null
+    }
+
+    @Unroll
+    void 'unavailable Amazon Linux 2023 #label MongoDB #version fails package resolution through the initializer'() {
+        when:
+        IllegalStateException ex = initializeExpectingFailure(osOverride, version)
+
+        then: 'fails before any HTTP download attempt, naming version and platform rather than a port conflict'
+        recordedPaths.isEmpty()
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=$version: no MongoDB package could be resolved for platform")
         ex.message.contains('AmazonLinux2023')
-        ex.cause instanceof IllegalArgumentException
+        !ex.message.contains('could not be downloaded')
+        !ex.message.contains('something else may already be using')
 
         where:
-        label    | version  | platform
-        'ARM64'  | '6.0.0'  | amazonLinux2023(CommonArchitecture.ARM_64)
-        'x86_64' | '6.0.0'  | amazonLinux2023(CommonArchitecture.X86_64)
-        'ARM64'  | '6.0.14' | amazonLinux2023(CommonArchitecture.ARM_64)
-        'x86_64' | '6.0.14' | amazonLinux2023(CommonArchitecture.X86_64)
+        label    | version  | osOverride
+        'ARM64'  | '6.0.0'  | 'Linux|ARM_64|Amazon|AmazonLinux2023'
+        'x86_64' | '6.0.0'  | 'Linux|X86_64|Amazon|AmazonLinux2023'
+        'ARM64'  | '6.0.14' | 'Linux|ARM_64|Amazon|AmazonLinux2023'
+        'x86_64' | '6.0.14' | 'Linux|X86_64|Amazon|AmazonLinux2023'
     }
 
-    private static Platform amazonLinux2023(Architecture architecture) {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.Linux)
-                .architecture(architecture)
-                .distribution(LinuxDistribution.Amazon)
-                .version(AmazonVersion.AmazonLinux2023)
-                .build()
+    @Unroll
+    void 'template-resolved #version on #label preserves archive format and executable file set through the initializer'() {
+        given: 'a minimal valid archive served by the local HTTP stub'
+        responseStatus = 200
+        responseBody = archiveBytes
+
+        when: 'the initializer downloads and extracts the archive before attempting to launch the stub binary'
+        initializeExpectingFailure(osOverride, version)
+
+        then: 'the expected archive URL was downloaded and Flapdoodle extracted the expected executable entry'
+        recordedPaths == [expectedPath]
+        extractedFiles(artifactsDir).any { Path extracted -> extracted.fileName.toString() == expectedExecutable }
+
+        where:
+        label                 | version  | osOverride                         | archiveBytes                                           || expectedPath                                       | expectedExecutable
+        'Windows x86_64 ZIP'  | '9.0.9'  | 'Windows|X86_64'                   | minimalZip('mongodb-windows-x86_64-9.0.9/bin/mongod.exe') || '/windows/mongodb-windows-x86_64-9.0.9.zip'     | 'mongod.exe'
+        'Ubuntu 24.04 TGZ'    | '9.0.9'  | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' | minimalTgz('mongodb-linux-x86_64-ubuntu2404-9.0.9/bin/mongod') || '/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz' | 'mongod'
+        'Debian 12 7.0.33 TGZ' | '7.0.33' | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.0.33/bin/mongod') || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'  | 'mongod'
     }
 
-    private static Platform debian(DebianVersion version) {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.Linux)
-                .architecture(CommonArchitecture.X86_64)
-                .distribution(LinuxDistribution.Debian)
-                .version(version)
-                .build()
+    private IllegalStateException initializeExpectingFailure(String osOverride, String version) {
+        System.setProperty(OS_OVERRIDE_PROPERTY, osOverride)
+        Map<String, Object> properties = [
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                'grails.mongodb.url'              : "mongodb://embedded:$TEST_PORT/bookstore",
+        ]
+        if (version != null) {
+            properties[EmbeddedMongoInitializer.VERSION] = version
+        }
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.environment.propertySources.addFirst(new MapPropertySource('test', properties))
+        try {
+            new EmbeddedMongoInitializer().initialize(context)
+            throw new AssertionError("Expected EmbeddedMongoInitializer to fail for $version on $osOverride")
+        }
+        catch (IllegalStateException ex) {
+            return ex
+        }
+        finally {
+            if (context.beanFactory.containsBean(EmbeddedMongoLifecycle.BEAN_NAME)) {
+                context.beanFactory.getBean(EmbeddedMongoLifecycle.BEAN_NAME, EmbeddedMongoLifecycle).stop()
+            }
+            context.close()
+        }
     }
 
-    private static Platform redhat(RedhatVersion version, Architecture architecture) {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.Linux)
-                .architecture(architecture)
-                .distribution(LinuxDistribution.Redhat)
-                .version(version)
-                .build()
+    private static List<Path> extractedFiles(Path baseDir) {
+        Path fileSetsDir = baseDir.resolve('fileSets')
+        if (!Files.isDirectory(fileSetsDir)) {
+            return []
+        }
+        Files.walk(fileSetsDir).withCloseable { stream ->
+            stream.filter { Path p -> Files.isRegularFile(p) }.toList()
+        }
     }
 
-    private static Platform ubuntu(UbuntuVersion version, Architecture architecture) {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.Linux)
-                .architecture(architecture)
-                .distribution(LinuxDistribution.Ubuntu)
-                .version(version)
-                .build()
+    private static final byte[] STUB_EXECUTABLE =
+            '#!/bin/sh\necho "ERROR: stub archive executable"\nexit 1\n'.getBytes(StandardCharsets.UTF_8)
+
+    private static byte[] minimalZip(String entryName) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream()
+        new ZipOutputStream(out).withCloseable { ZipOutputStream zip ->
+            zip.putNextEntry(new ZipEntry(entryName))
+            zip.write(STUB_EXECUTABLE)
+            zip.closeEntry()
+        }
+        out.toByteArray()
     }
 
-    private static Platform unidentifiedLinux(Architecture architecture) {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.Linux)
-                .architecture(architecture)
-                .build()
+    private static byte[] minimalTgz(String entryName) {
+        byte[] content = STUB_EXECUTABLE
+        byte[] header = new byte[512]
+        byte[] nameBytes = entryName.getBytes(StandardCharsets.UTF_8)
+        System.arraycopy(nameBytes, 0, header, 0, nameBytes.length)
+        writeAscii(header, 100, '0000755\0')
+        writeAscii(header, 108, '0000000\0')
+        writeAscii(header, 116, '0000000\0')
+        writeAscii(header, 124, String.format('%011o\0', content.length))
+        writeAscii(header, 136, '00000000000\0')
+        Arrays.fill(header, 148, 156, (byte) ' ')
+        header[156] = (byte) '0'
+        writeAscii(header, 257, 'ustar\0')
+        writeAscii(header, 263, '00')
+        int checksum = 0
+        for (byte b : header) {
+            checksum += (b & 0xFF)
+        }
+        writeAscii(header, 148, String.format('%06o\0 ', checksum))
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream()
+        new GZIPOutputStream(out).withCloseable { GZIPOutputStream gzip ->
+            gzip.write(header)
+            gzip.write(content)
+            int padding = (512 - (content.length % 512)) % 512
+            if (padding > 0) {
+                gzip.write(new byte[padding])
+            }
+            gzip.write(new byte[1024])
+        }
+        out.toByteArray()
     }
 
-    private static Platform macOs(Architecture architecture) {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.OS_X)
-                .architecture(architecture)
-                .build()
+    private static void writeAscii(byte[] target, int offset, String value) {
+        byte[] bytes = value.getBytes(StandardCharsets.US_ASCII)
+        System.arraycopy(bytes, 0, target, offset, bytes.length)
     }
 
-    private static Platform windows() {
-        ImmutablePlatform.builder()
-                .operatingSystem(CommonOS.Windows)
-                .architecture(CommonArchitecture.X86_64)
-                .build()
+    private static void restoreSystemProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key)
+        }
+        else {
+            System.setProperty(key, previous)
+        }
     }
 }

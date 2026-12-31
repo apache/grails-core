@@ -18,16 +18,14 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-
-import de.flapdoodle.embed.mongo.packageresolver.Command
-import de.flapdoodle.embed.process.distribution.Distribution
-import de.flapdoodle.embed.process.distribution.Version as ProcessVersion
-import de.flapdoodle.os.CommonOS
-import de.flapdoodle.os.Platform
 
 import org.bson.Document
 
@@ -37,8 +35,6 @@ import org.springframework.core.env.MapPropertySource
 
 import spock.lang.Specification
 import spock.lang.TempDir
-
-import java.nio.file.Path
 
 /**
  * Exercises both backends against real servers, and stops every one of them.
@@ -552,8 +548,11 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
     void 'an exact version with no package template for the platform reports version and platform instead of a port conflict'() {
         given: 'Amazon Linux 2023 ARM64 has no MongoDB 6.0 package or earlier fallback template'
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-unresolved'))
         String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
         System.setProperty('de.flapdoodle.os.override', 'Linux|ARM_64|Amazon|AmazonLinux2023')
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
         GenericApplicationContext context = contextWith([
                 (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
                 (EmbeddedMongoInitializer.VERSION): '6.0.0',
@@ -572,32 +571,32 @@ class EmbeddedMongoInitializerSpec extends Specification {
         !e.message.contains('could not be downloaded')
         !e.message.contains('something else may already be using')
         !e.message.contains('port')
-        e.cause != null
-        hasCause(e, ExactVersionPackageResolver.UnresolvedPackageException)
+        hasCause(e, IllegalArgumentException)
 
         and:
         !listening(27964)
 
         cleanup:
         restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
     }
 
     void 'a failed MongoDB HTTP download keeps its actual URL through the initializer'() {
         given: 'a local HTTP server rejecting the resolved archive path with HTTP 403'
+        List<String> requestedPaths = new CopyOnWriteArrayList<>()
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
         server.createContext('/') { HttpExchange exchange ->
+            requestedPaths.add(exchange.requestURI.rawPath)
             exchange.sendResponseHeaders(403, -1)
             exchange.close()
         }
         server.start()
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-90999'))
         String baseUrl = "http://127.0.0.1:${server.address.port}"
         String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
         System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
-        Platform currentPlatform = Platform.detect(CommonOS.list())
-        String expectedPath = new ExactVersionPackageResolver(Command.MongoD)
-                .packageFor(Distribution.of(ProcessVersion.of('9.0.999'), currentPlatform))
-                .url()
-        String expectedUrl = baseUrl + expectedPath
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
         GenericApplicationContext context = contextWith([
                 (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
                 (EmbeddedMongoInitializer.VERSION): '9.0.999',
@@ -609,8 +608,10 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         then: 'the actual HTTP download URL survives without being replaced by a port-conflict message'
         IllegalStateException e = thrown()
+        requestedPaths.size() == 1
+        requestedPaths[0].contains('9.0.999')
         e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.999 could not be downloaded")
-        e.message.contains(expectedUrl)
+        e.message.contains(baseUrl + requestedPaths[0])
         !e.message.contains('something else may already be using')
         e.cause != null
 
@@ -619,23 +620,30 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         cleanup:
         restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
         server?.stop(0)
     }
 
     void 'a failed MongoDB 9.0.9 HTTP download on Ubuntu 20.04 keeps the ubuntu2004 URL through the initializer'() {
         given: 'Ubuntu 20.04 has no published MongoDB 9.0.9 archive, returning HTTP 403'
+        List<String> requestedPaths = new CopyOnWriteArrayList<>()
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
         server.createContext('/') { HttpExchange exchange ->
+            requestedPaths.add(exchange.requestURI.rawPath)
             exchange.sendResponseHeaders(403, -1)
             exchange.close()
         }
         server.start()
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-ubuntu2004'))
         String baseUrl = "http://127.0.0.1:${server.address.port}"
         String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
         String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
         System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
         System.setProperty('de.flapdoodle.os.override', 'Linux|X86_64|Ubuntu|Ubuntu_20_04')
-        String expectedUrl = baseUrl + '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+        String expectedPath = '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'
+        String expectedUrl = baseUrl + expectedPath
         GenericApplicationContext context = contextWith([
                 (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
                 (EmbeddedMongoInitializer.VERSION): '9.0.9',
@@ -647,6 +655,7 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         then:
         IllegalStateException e = thrown()
+        requestedPaths == [expectedPath]
         e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.9 could not be downloaded")
         e.message.contains(expectedUrl)
         !e.message.contains('something else may already be using')
@@ -658,6 +667,7 @@ class EmbeddedMongoInitializerSpec extends Specification {
         cleanup:
         restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
         restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
         server?.stop(0)
     }
 
