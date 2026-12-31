@@ -385,6 +385,41 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
         TransactionSynchronizationManager.unbindResourceIfPossible(target)
     }
 
+    @RestoreSystemProperties
+    void 'a failed SCHEMA target checkout can be retried before a nested JDBC transaction'() {
+        given:
+        def tenant = openSchemaTenant('retryTarget', ['dataSource.lazy': false,
+                'dataSource.properties.maxActive': '1', 'dataSource.properties.maxWait': '500'])
+        def target = datastore.dataSource.targetDataSource
+        def jdbc = new JdbcTemplate(target)
+        def reserved = target.connection
+
+        when:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            tenant.withNewSession {
+                try {
+                    jdbc.queryForObject('select 1', Integer)
+                    throw new AssertionError('Expected the only connection to be unavailable')
+                } catch (CannotGetJdbcConnectionException expected) {
+                    reserved.close()
+                }
+                assert jdbc.queryForObject('select 1', Integer) == 1
+                new TransactionTemplate(new DataSourceTransactionManager(target)).execute {
+                    assert jdbc.queryForObject('select 1', Integer) == 1
+                }
+            }
+        }
+
+        then:
+        !TransactionSynchronizationManager.hasResource(tenant.dataSource)
+        !TransactionSynchronizationManager.hasResource(target)
+        unwrap(target).pool.active == 0
+        jdbc.queryForObject('select 1', Integer) == 1
+
+        cleanup:
+        reserved?.close()
+    }
+
     private HibernateDatastore openSchemaTenant(String database, Map overrides) {
         System.setProperty(SystemPropertyTenantResolver.PROPERTY_NAME, 'ownedschema')
         datastore = new HibernateDatastore(config(database) + [

@@ -63,6 +63,15 @@ final class SchemaTargetConnectionHolder extends ConnectionHolder {
     }
 
     @Override
+    public void requested() {
+        // DataSourceUtils requests before fetching. For an empty holder, count the
+        // borrower in setConnection instead, so a failed checkout owns no reference.
+        if (hasConnection()) {
+            super.requested();
+        }
+    }
+
+    @Override
     protected void setConnection(Connection target) {
         super.setConnection(target == null ? null : (Connection) Proxy.newProxyInstance(
                 Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
@@ -90,6 +99,9 @@ final class SchemaTargetConnectionHolder extends ConnectionHolder {
                             }
                     }
                 }));
+        if (target != null) {
+            super.requested();
+        }
     }
 
     void detach() {
