@@ -18,6 +18,9 @@
  */
 package grails.plugin.springsecurity
 
+import java.util.concurrent.ConcurrentHashMap
+
+import grails.compiler.GrailsCompileStatic
 import grails.config.Config
 import grails.core.support.GrailsConfigurationAware
 import grails.web.mapping.LinkGenerator
@@ -55,7 +58,7 @@ class SecurityTagLib implements GrailsConfigurationAware {
         doFilter: { req, res -> throw new UnsupportedOperationException() }
     ] as FilterChain
 
-    protected Map<String, Expression> expressionCache = [:]
+    protected Map<String, Expression> expressionCache = new ConcurrentHashMap<>()
 
     /**
      * Whether Spring Security is active ({@code grails.plugin.springsecurity.active}, default {@code true}). When it is
@@ -282,11 +285,11 @@ class SecurityTagLib implements GrailsConfigurationAware {
 
     protected boolean hasAccess(attrs, String tagName) {
 
-        if (!springSecurityService.authentication?.authenticated) {
+        Authentication auth = springSecurityService.authentication
+        if (!auth?.authenticated) {
             return false
         }
 
-        Authentication auth = springSecurityService.authentication
         String expressionText = attrs.remove('expression')
         if (expressionText) {
             Expression expression = findOrCreateExpression(expressionText)
@@ -352,12 +355,10 @@ class SecurityTagLib implements GrailsConfigurationAware {
         principal
     }
 
-    protected synchronized Expression findOrCreateExpression(String text) {
-        Expression expression = expressionCache[text]
-        if (!expression) {
-            expressionCache[text] = expression = webExpressionHandler.expressionParser.parseExpression(text)
-        }
-        expression
+    @GrailsCompileStatic
+    protected Expression findOrCreateExpression(String text) {
+        Expression expression = expressionCache.get(text)
+        expression ?: expressionCache.computeIfAbsent(text, { String key -> webExpressionHandler.expressionParser.parseExpression(key) })
     }
 
     @Override

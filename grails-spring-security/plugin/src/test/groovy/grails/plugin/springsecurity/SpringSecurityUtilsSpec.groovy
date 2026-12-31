@@ -330,6 +330,20 @@ class SpringSecurityUtilsSpec extends AbstractUnitSpec {
         !SpringSecurityUtils.ifAnyGranted('ROLE_3')
     }
 
+    void 'clearing the hierarchy drops inferred roles for the current authentication'() {
+        given:
+        initRoleHierarchy('ROLE_1 > ROLE_2')
+        SecurityTestUtils.authenticate(['ROLE_1'])
+        assert SpringSecurityUtils.ifAnyGranted('ROLE_2')
+
+        when:
+        applicationContext.roleHierarchy.hierarchy = ''
+
+        then:
+        SpringSecurityUtils.ifAnyGranted('ROLE_1')
+        !SpringSecurityUtils.ifAnyGranted('ROLE_2')
+    }
+
     void 'ifAnyGranted using hierarchy'() {
         when:
         initRoleHierarchy 'ROLE_3 > ROLE_2 \n ROLE_2 > ROLE_1'

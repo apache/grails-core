@@ -28,6 +28,7 @@ import org.springframework.security.access.expression.ExpressionUtils
 import org.springframework.security.access.expression.SecurityExpressionHandler
 import org.springframework.security.core.Authentication
 import org.springframework.security.web.FilterInvocation
+import org.springframework.security.web.access.expression.DefaultWebSecurityExpressionHandler
 
 /**
  * Based on the class of the same name in Spring Security which uses the
@@ -44,25 +45,43 @@ class WebExpressionVoter implements AccessDecisionVoter<FilterInvocation> {
     SecurityExpressionHandler<FilterInvocation> expressionHandler
 
     int vote(Authentication authentication, FilterInvocation fi, Collection<ConfigAttribute> attributes) {
-        assert authentication, 'authentication cannot be null'
-        assert fi, 'object cannot be null'
-        assert attributes, 'attributes cannot be null'
+        assert authentication != null, 'authentication cannot be null'
+        assert fi != null, 'object cannot be null'
+        assert attributes != null && !attributes.isEmpty(), 'attributes cannot be null or empty'
 
-        log.trace 'vote() Authentication {}, FilterInvocation {} ConfigAttributes {}', authentication, fi, attributes
+        if (log.traceEnabled) {
+            log.trace 'vote() Authentication {}, FilterInvocation {} ConfigAttributes {}', authentication, fi, attributes
+        }
 
         WebExpressionConfigAttribute weca = findConfigAttribute(attributes)
-        if (!weca) {
+        if (weca == null) {
             log.trace 'No WebExpressionConfigAttribute found'
             return ACCESS_ABSTAIN
         }
 
-        EvaluationContext ctx = expressionHandler.createEvaluationContext(authentication, fi)
+        SecurityExpressionHandler<FilterInvocation> handler = expressionHandler
+        if (handler.getClass() === DefaultWebSecurityExpressionHandler && weca.getClass() === WebExpressionConfigAttribute) {
+            Boolean granted = weca.evaluateBuiltIn((DefaultWebSecurityExpressionHandler) handler, authentication)
+            if (granted != null) {
+                return granted ? ACCESS_GRANTED : ACCESS_DENIED
+            }
+        }
+        EvaluationContext ctx = handler.createEvaluationContext(authentication, fi)
 
         ExpressionUtils.evaluateAsBoolean(weca.authorizeExpression, ctx) ? ACCESS_GRANTED : ACCESS_DENIED
     }
 
     protected WebExpressionConfigAttribute findConfigAttribute(Collection<ConfigAttribute> attributes) {
-        (WebExpressionConfigAttribute) attributes.find { ConfigAttribute attribute -> attribute instanceof WebExpressionConfigAttribute }
+        if (attributes instanceof SequencedCollection && attributes.size() == 1) {
+            Object only = attributes.getFirst()
+            return only instanceof WebExpressionConfigAttribute ? only : null
+        }
+        for (ConfigAttribute attribute : attributes) {
+            if (attribute instanceof WebExpressionConfigAttribute) {
+                return attribute
+            }
+        }
+        null
     }
 
     boolean supports(ConfigAttribute attribute) {

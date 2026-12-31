@@ -37,6 +37,7 @@ import org.springframework.security.access.ConfigAttribute
 import org.springframework.security.access.annotation.Secured as SpringSecured
 import org.springframework.security.web.FilterInvocation
 import org.springframework.security.web.access.intercept.FilterInvocationSecurityMetadataSource
+import org.springframework.util.ConcurrentLruCache
 import org.springframework.util.ReflectionUtils
 import org.springframework.util.StringUtils
 import org.springframework.web.context.ServletContextAware
@@ -75,7 +76,13 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
 
     protected static String SLASH = '/'
 
-    protected UrlMappingsHolder urlMappingsHolder
+    protected volatile UrlMappingsHolder urlMappingsHolder
+
+    private static record ControllerAction(String controller, String action) {}
+
+    private final ConcurrentLruCache<ControllerAction, String> controllerUris = new ConcurrentLruCache<ControllerAction, String>(4096, { ControllerAction key ->
+        (SLASH + key.controller() + SLASH + key.action()).trim()
+    })
 
     ServletContext servletContext
 
@@ -184,7 +191,7 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
         if (!actionName || 'null' == actionName) {
             actionName = 'index'
         }
-        (SLASH + controllerName + SLASH + actionName).trim()
+        controllerUris.get(new ControllerAction(controllerName, actionName))
     }
 
     protected void configureMapping(UrlMappingInfo mapping, GrailsWebRequest grailsRequest, Map<String, Object> savedParams) {
@@ -199,7 +206,7 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
 
     @SuppressWarnings('unchecked')
     protected Map<String, Object> copyParams(GrailsWebRequest grailsRequest) {
-        ([:] << grailsRequest.params) as Map<String, Object>
+        new LinkedHashMap<String, Object>(grailsRequest.params)
     }
 
     /**
@@ -215,12 +222,13 @@ class AnnotationFilterInvocationDefinition extends AbstractFilterInvocationDefin
      * @param controllerClasses all controllers
      * @param domainClasses all domain classes
      */
-    void initialize(staticRules, UrlMappingsHolder mappingsHolder, GrailsClass[] controllerClasses, GrailsClass[] domainClasses) {
+    synchronized void initialize(staticRules, UrlMappingsHolder mappingsHolder, GrailsClass[] controllerClasses, GrailsClass[] domainClasses) {
 
         assert staticRules != null, 'staticRules map is required'
         assert mappingsHolder, 'urlMappingsHolder is required'
 
         resetConfigs()
+        controllerUris.clear()
 
         urlMappingsHolder = mappingsHolder
 

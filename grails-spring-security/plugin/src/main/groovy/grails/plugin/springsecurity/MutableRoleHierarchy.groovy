@@ -22,6 +22,7 @@ import groovy.transform.CompileStatic
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl
 import org.springframework.security.core.GrantedAuthority
+import org.springframework.security.core.authority.AuthorityUtils
 
 /**
  * A mutable {@link RoleHierarchy} that allows the hierarchy definition to be replaced
@@ -50,15 +51,41 @@ class MutableRoleHierarchy implements RoleHierarchy {
 
     String hierarchy = ''
 
-    private RoleHierarchy delegate = RoleHierarchyImpl.fromHierarchy('')
+    private volatile RoleHierarchy delegate
 
     void setHierarchy(String hierarchy) {
-        this.hierarchy = hierarchy ?: ''
-        delegate = RoleHierarchyImpl.fromHierarchy(this.hierarchy)
+        String definition = hierarchy ?: ''
+        delegate = definition.isBlank() ? null : RoleHierarchyImpl.fromHierarchy(definition)
+        this.hierarchy = definition
     }
 
     @Override
     Collection<? extends GrantedAuthority> getReachableGrantedAuthorities(Collection<? extends GrantedAuthority> authorities) {
-        delegate.getReachableGrantedAuthorities(authorities)
+        if (authorities == null || authorities.isEmpty()) {
+            return AuthorityUtils.NO_AUTHORITIES
+        }
+        RoleHierarchy current = delegate
+        current == null ? distinctAuthorities(authorities) : current.getReachableGrantedAuthorities(authorities)
+    }
+
+    /**
+     * Like {@link RoleHierarchyImpl}, record each non-null name before checking authority equality.
+     * An equal authority still marks its name as processed.
+     */
+    private static List<GrantedAuthority> distinctAuthorities(Collection<? extends GrantedAuthority> authorities) {
+        int size = authorities.size()
+        List<GrantedAuthority> distinct = new ArrayList<>(size)
+        Set<String> seenNames = size > 1 ? new HashSet<String>() : null
+        Set<GrantedAuthority> seenAuthorities = size > 1 ? new HashSet<GrantedAuthority>() : null
+        for (GrantedAuthority authority : authorities) {
+            String name = authority.getAuthority()
+            if (size > 1 && name != null && !seenNames.add(name)) {
+                continue
+            }
+            if (size == 1 || seenAuthorities.add(authority)) {
+                distinct.add(authority)
+            }
+        }
+        distinct
     }
 }

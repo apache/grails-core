@@ -64,6 +64,8 @@ class SecurityTagLibInactiveSpec extends Specification implements TagLibUnitTest
         'access'                       | [expression: 'hasRole("ROLE_USER")']
         'link'                         | [controller: 'admin', action: 'index', fallback: true]
         'noAccess'                     | [expression: 'hasRole("ROLE_USER")']
+        'access'                       | [expression: 'permitAll']
+        'noAccess'                     | [expression: 'denyAll']
     }
 
     void 'the tags are active when the property is not set'() {

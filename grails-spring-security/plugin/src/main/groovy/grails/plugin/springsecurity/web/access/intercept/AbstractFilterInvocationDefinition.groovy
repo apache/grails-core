@@ -35,6 +35,7 @@ import org.springframework.security.core.SpringSecurityMessageSource
 import org.springframework.security.web.FilterInvocation
 import org.springframework.security.web.access.intercept.FilterInvocationSecurityMetadataSource
 import org.springframework.util.AntPathMatcher
+import org.springframework.util.ConcurrentLruCache
 import org.springframework.util.StringUtils
 import org.springframework.web.util.UrlPathHelper
 
@@ -51,13 +52,19 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
     protected static final Collection<ConfigAttribute> DENY = Collections.singletonList((ConfigAttribute) new SecurityConfig('_DENY_'))
     protected static final Collection<ConfigAttribute> ALLOW404 = Collections.singletonList((ConfigAttribute) new SecurityConfig('permitAll'))
     protected static final String ERROR404 = '__ERROR404__'
+    private static final Collection<ConfigAttribute> NO_MATCH = Collections.unmodifiableCollection(Collections.emptyList())
+    private static final int CACHE_CAPACITY = 4096
+
+    private static record RequestKey(String url, String method) {}
+
+    private volatile ConcurrentLruCache<RequestKey, Collection<ConfigAttribute>> attributesCache
 
     protected RoleVoter roleVoter
     protected AuthenticatedVoter authenticatedVoter
     protected final List<InterceptedUrl> compiled = new CopyOnWriteArrayList<InterceptedUrl>()
     protected MessageSourceAccessor messages = SpringSecurityMessageSource.accessor
     protected AntPathMatcher urlMatcher = new AntPathMatcher()
-    protected boolean initialized
+    protected volatile boolean initialized
     protected UrlPathHelper urlPathHelper = UrlPathHelper.defaultInstance
 
     /** Dependency injection for whether to reject if there's no matching rule. */
@@ -66,8 +73,8 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
     /**
      * Allows subclasses to be externally reset.
      */
-    void reset() {
-        // override if necessary
+    synchronized void reset() {
+        attributesCache = null
     }
 
     Collection<ConfigAttribute> getAttributes(object) throws IllegalArgumentException {
@@ -117,25 +124,48 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
     }
 
     protected Collection<ConfigAttribute> findConfigAttributes(String url, String requestMethod) {
-
         initialize()
+        def cache = attributesCache
+        if (cache == null) {
+            cache = createAttributesCache()
+        }
+        Collection<ConfigAttribute> result = cache.get(new RequestKey(url, requestMethod))
+        result.is(NO_MATCH) ? null : result
+    }
 
+    // Each cache owns a snapshot. A lookup racing a reload can only populate the old cache.
+    private synchronized ConcurrentLruCache<RequestKey, Collection<ConfigAttribute>> createAttributesCache() {
+        if (attributesCache == null) {
+            List<InterceptedUrl> rules = List.copyOf(compiled)
+            attributesCache = new ConcurrentLruCache<RequestKey, Collection<ConfigAttribute>>(CACHE_CAPACITY, { RequestKey key ->
+                matchRules(rules, key.url(), key.method())
+            })
+        }
+        attributesCache
+    }
+
+    private Collection<ConfigAttribute> matchRules(List<InterceptedUrl> rules, String url, String requestMethod) {
         Collection<ConfigAttribute> configAttributes
         String configAttributePattern
 
         boolean stopAtFirstMatch = stopAtFirstMatch()
-        for (InterceptedUrl iu in compiled) {
+        for (InterceptedUrl iu in rules) {
 
+            // HttpMethod.valueOf ignores the case of standard methods only. Comparing names would let 'post' skip a POST rule.
             if (requestMethod && iu.httpMethod && iu.httpMethod != HttpMethod.valueOf(requestMethod)) {
-                log.debug "Request '{} {}' doesn't match '{} {}'", requestMethod, url, iu.httpMethod, iu.pattern
+                if (log.debugEnabled) {
+                    log.debug "Request '{} {}' doesn't match '{} {}'", requestMethod, url, iu.httpMethod, iu.pattern
+                }
                 continue
             }
 
-            if (urlMatcher.match(iu.pattern, url)) {
-                if (configAttributes == null || urlMatcher.match(configAttributePattern, iu.pattern)) {
+            if (matches(iu.pattern, url)) {
+                if (configAttributes == null || matches(configAttributePattern, iu.pattern)) {
                     configAttributes = iu.configAttributes
                     configAttributePattern = iu.pattern
-                    log.trace "new candidate for '{}': '{}':{}", url, iu.pattern, configAttributes
+                    if (log.traceEnabled) {
+                        log.trace "new candidate for '{}': '{}':{}", url, iu.pattern, configAttributes
+                    }
                     if (stopAtFirstMatch) {
                         break
                     }
@@ -151,7 +181,15 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
             }
         }
 
-        configAttributes
+        configAttributes == null ? NO_MATCH : configAttributes
+    }
+
+    private boolean matches(String pattern, String path) {
+        // Ant also normalizes repeated separators. Only shortcut a positive literal match.
+        if (urlMatcher.getClass() == AntPathMatcher && pattern.equals(path) && !urlMatcher.isPattern(pattern)) {
+            return true
+        }
+        urlMatcher.match(pattern, path)
     }
 
     protected void initialize() {
@@ -249,7 +287,10 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
 
         Collection<ConfigAttribute> configAttributes = iu.configAttributes
 
-        InterceptedUrl replaced = storeMapping(key, method, Collections.unmodifiableCollection(configAttributes))
+        Collection<ConfigAttribute> readOnly = configAttributes instanceof SequencedCollection
+                ? Collections.unmodifiableSequencedCollection(configAttributes)
+                : Collections.unmodifiableCollection(configAttributes)
+        InterceptedUrl replaced = storeMapping(key, method, readOnly)
         if (replaced) {
             log.warn "Replaced rule for '{}' and ConfigAttributes {} with ConfigAttributes {}", key, replaced.configAttributes, configAttributes
         } else {
@@ -257,7 +298,7 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
         }
     }
 
-    protected InterceptedUrl storeMapping(String pattern, HttpMethod method, Collection<ConfigAttribute> configAttributes) {
+    protected synchronized InterceptedUrl storeMapping(String pattern, HttpMethod method, Collection<ConfigAttribute> configAttributes) {
 
         InterceptedUrl existing
         for (InterceptedUrl iu : compiled) {
@@ -274,13 +315,15 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
 
         InterceptedUrl mapping = new InterceptedUrl(pattern, method, configAttributes)
         compiled << mapping
+        attributesCache = null
         log.trace 'Stored mapping {} for pattern "{}", HttpMethod {}, ConfigAttributes {}', mapping, pattern, method, configAttributes
 
         existing
     }
 
-    protected void resetConfigs() {
+    protected synchronized void resetConfigs() {
         compiled.clear()
+        attributesCache = null
     }
 
     /**
@@ -290,7 +333,7 @@ abstract class AbstractFilterInvocationDefinition implements FilterInvocationSec
      */
     Collection<ConfigAttribute> findMatchingAttributes(String url) {
         for (InterceptedUrl iu in compiled) {
-            if (urlMatcher.match(iu.pattern, url)) {
+            if (matches(iu.pattern, url)) {
                 return iu.configAttributes
             }
         }

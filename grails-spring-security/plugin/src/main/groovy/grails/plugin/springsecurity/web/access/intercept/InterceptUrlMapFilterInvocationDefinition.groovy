@@ -34,7 +34,11 @@ class InterceptUrlMapFilterInvocationDefinition extends AbstractFilterInvocation
     @Override
     protected void initialize() {
         if (!initialized) {
-            reset()
+            synchronized (this) {
+                if (!initialized) {
+                    reset()
+                }
+            }
         }
     }
 
@@ -45,7 +49,8 @@ class InterceptUrlMapFilterInvocationDefinition extends AbstractFilterInvocation
 
     @SuppressWarnings('unchecked')
     @Override
-    void reset() {
+    synchronized void reset() {
+        super.reset()
         def interceptUrlMap = ReflectionUtils.getConfigProperty('interceptUrlMap')
 
         if (interceptUrlMap instanceof Map) {
