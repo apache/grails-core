@@ -679,7 +679,7 @@ Grails 8 failed at startup when the configuration defined a property under `grai
 
 ## `compileStatic { all = true }` Also Covers Interceptors
 
-`grails { compileStatic { all = true } }` in `build.gradle` now also compiles interceptors as if annotated with `@GrailsCompileStatic`, through the new `interceptors` option. Grails 8 and 9.0.0-M1 left them dynamic. An application that does not set `all`, including one with `controllers = true`, is not affected; `interceptors` is off by default.
+`grails { compileStatic { all = true } }` in `build.gradle` now also compiles interceptors as if annotated with `@GrailsCompileStatic`, through the new `interceptors` option. Grails 8 and 9.0.0-M1 left them dynamic. The interceptors of an application that does not set `all`, including one with `controllers = true`, stay dynamic; `interceptors` is off by default. All `compileStatic` options now also apply to a class changed while the application runs in development, which was compiled dynamically before.
 
 - Search the build files for a `compileStatic` block with `all = true`, then compile the application and correct the errors in its interceptors: give an injected service its type instead of `def`, use `getAttribute('user')` instead of `session.user` or `request.user`, and cast a value of `model` before reading its properties.
 - An interceptor that has to stay dynamic takes `@CompileDynamic`. To keep all of them dynamic, set `interceptors = false` next to `all = true`.

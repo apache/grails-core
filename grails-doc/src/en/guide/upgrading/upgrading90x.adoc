@@ -1763,7 +1763,9 @@ Search the application and its plugins for scaffolded templates in a directory n
 [[upgradingCompileStaticInterceptors]]
 ==== `compileStatic { all = true }` Also Covers Interceptors
 
-The `grails { compileStatic { } }` block of `build.gradle` has a new `interceptors` option, which compiles every interceptor as if it were annotated with `@GrailsCompileStatic`. It is off by default. `all = true` turns it on together with `controllers`, `services` and `tagLibs`, where Grails 8 and 9.0.0-M1 left interceptors dynamically compiled, so an application that sets `all` can get compilation errors in its interceptors. An application that does not set `all`, including one that sets `controllers = true`, is not affected.
+The `grails { compileStatic { } }` block of `build.gradle` has a new `interceptors` option, which compiles every interceptor as if it were annotated with `@GrailsCompileStatic`. It is off by default. `all = true` turns it on together with `controllers`, `services` and `tagLibs`, where Grails 8 and 9.0.0-M1 left interceptors dynamically compiled, so an application that sets `all` can get compilation errors in its interceptors. The interceptors of an application that does not set `all`, including one that sets `controllers = true`, stay dynamically compiled.
+
+All of these options now also apply to a class that is changed while the application runs in development. Before, such a class was compiled dynamically until the next build, so an error the build reports is now reported when the class is saved.
 
 ===== Required Actions
 
