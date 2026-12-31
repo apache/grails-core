@@ -89,6 +89,13 @@ import org.apache.grails.datastore.core.querytail.QueryTailSettings
 import org.grails.gorm.graphql.Schema
 import org.grails.gorm.graphql.types.DefaultGraphQLTypeManager
 import org.grails.gorm.graphql.types.scalars.coercing.DateCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.InstantCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.LocalDateCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.LocalDateTimeCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.LocalTimeCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.OffsetDateTimeCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.OffsetTimeCoercion
+import org.grails.gorm.graphql.types.scalars.coercing.jsr310.ZonedDateTimeCoercion
 
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -313,6 +320,11 @@ class GormGraphqlGrailsPluginSpec extends Specification {
                 '{ order(line: {note: "hot", item: "tea"}) }',
                 '{ order(line: {more: [{item: "milk"}, {item: "tea"}]}) }',
                 '{ order @offer(item: "tea") }',
+                'query @offer(item: "tea") { order }',
+                'query { ...Order } fragment Order on Query @offer(item: "tea") { order }',
+                'query { ...Order @offer(item: "tea") } fragment Order on Query { order }',
+                '{ ... on Query @offer(item: "tea") { order } }',
+                'query($item: SKU @offer(item: "tea")) { price(item: $item) }',
                 'query($item: SKU = "tea") { price(item: $item) }',
                 'query($line: Line = {item: "tea"}) { order(line: $line) }',
                 '{ ... on Query { price(item: "tea") } }',
@@ -352,6 +364,10 @@ class GormGraphqlGrailsPluginSpec extends Specification {
             'query($item: SKU!) { prices(items: [$item]) }',
             'query($item: SKU) { order(line: {item: $item, note: "hot"}) }',
             'query($item: SKU) { order @offer(item: $item) }',
+            'query($item: SKU) @offer(item: $item) { order }',
+            'query($item: SKU) { ...Order } fragment Order on Query @offer(item: $item) { order }',
+            'query($item: SKU) { ...Order @offer(item: $item) } fragment Order on Query { order }',
+            'query($item: SKU) { ... on Query @offer(item: $item) { order } }',
             '{ order(line: {note: "hot"}) @include(if: true) }',
             '{ prices(items: []) }'
         ]
@@ -402,7 +418,7 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     }
 
     @Unroll
-    void "a literal of the scalar the plugin registers for #type.simpleName is cached by default"() {
+    void "a literal of the fixed-format scalar the plugin registers for #type.simpleName is cached by default"() {
         given:
         ParseCounter parsed = new ParseCounter()
         Schema generator = new Schema()
@@ -445,14 +461,100 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         java.sql.Timestamp | '"2026-01-31 10:15:30"'
         Currency           | '"USD"'
         TimeZone           | '"UTC"'
-        Date               | '"2026-01-31"'
         Instant            | '"2026-01-31T10:15:30Z"'
-        LocalDate          | '"2026-01-31"'
-        LocalDateTime      | '"2026-01-31T10:15:30"'
-        LocalTime          | '"10:15:30"'
-        OffsetDateTime     | '"2026-01-31T10:15:30+01:00"'
-        OffsetTime         | '"10:15:30+01:00"'
-        ZonedDateTime      | '"2026-01-31T10:15:30+01:00"'
+    }
+
+    @Unroll
+    void "a literal of the configurable #type.simpleName scalar is not cached by default, while variables and explicit opt-in are"() {
+        given:
+        List<String> formats = ["yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss", 'yyyy-MM-dd', 'HH:mm:ssXXX', 'HH:mm:ss']
+        GraphQLScalarType scalar = GraphQLScalarType.newScalar().name(type.simpleName).coercing(coercing.call(formats)).build()
+        GraphQLSchema schema = echoSchema(scalar)
+
+        ParseCounter defaultLiteralParsed = new ParseCounter()
+        GenericApplicationContext defaultContext = applicationContext([:], schema)
+        GraphQL defaultGraphQL = counted(defaultContext.getBean('graphQL', GraphQL), defaultLiteralParsed)
+
+        ParseCounter variableParsed = new ParseCounter()
+        GraphQL variableGraphQL = counted(defaultContext.getBean('graphQL', GraphQL), variableParsed)
+
+        ParseCounter optInParsed = new ParseCounter()
+        GenericApplicationContext optInContext = applicationContext(['grails.gorm.graphql.documentCache.enabled': 'true'], schema)
+        GraphQL optInGraphQL = counted(optInContext.getBean('graphQL', GraphQL), optInParsed)
+
+        String literalDocument = "{ echo(value: \"$literal\") }"
+        String variableDocument = "query(\$value: ${scalar.name}) { echo(value: \$value) }"
+        ExecutionInput variableInput = ExecutionInput.newExecutionInput(variableDocument).variables([value: literal]).build()
+
+        when:
+        List<ExecutionResult> defaultLiteralResults = (1..2).collect { defaultGraphQL.execute(literalDocument) }
+        List<ExecutionResult> variableResults = (1..2).collect { variableGraphQL.execute(variableInput) }
+        List<ExecutionResult> optInResults = (1..2).collect { optInGraphQL.execute(literalDocument) }
+
+        then:
+        defaultLiteralResults.every { it.errors.empty && it.data == [echo: true] }
+        defaultLiteralParsed.count == 2
+
+        and:
+        variableResults.every { it.errors.empty && it.data == [echo: true] }
+        variableParsed.count == 1
+
+        and:
+        optInResults.every { it.errors.empty && it.data == [echo: true] }
+        optInParsed.count == 1
+
+        cleanup:
+        defaultContext.close()
+        optInContext.close()
+
+        where:
+        type           | literal                     | coercing
+        Date           | '2026-01-31'                | { List<String> f -> new DateCoercion(f, false) }
+        LocalDate      | '2026-01-31'                | { List<String> f -> new LocalDateCoercion(f) }
+        LocalDateTime  | '2026-01-31T10:15:30'       | { List<String> f -> new LocalDateTimeCoercion(f) }
+        LocalTime      | '10:15:30'                  | { List<String> f -> new LocalTimeCoercion(f) }
+        OffsetDateTime | '2026-01-31T10:15:30+01:00' | { List<String> f -> new OffsetDateTimeCoercion(f) }
+        OffsetTime     | '10:15:30+01:00'            | { List<String> f -> new OffsetTimeCoercion(f) }
+        ZonedDateTime  | '2026-01-31T10:15:30+01:00' | { List<String> f -> new ZonedDateTimeCoercion(f) }
+    }
+
+    @Unroll
+    void "mutating dateFormats between executions re-validates #type.simpleName literals by default"() {
+        given:
+        List<String> formats = new ArrayList<>([initialFormat])
+        GraphQLScalarType scalar = GraphQLScalarType.newScalar().name(type.simpleName).coercing(coercing.call(formats)).build()
+        // fetcher ignores arguments so only document validation coerces the literal
+        GenericApplicationContext context = applicationContext([:], echoSchema(scalar, { env -> true } as DataFetcher<Boolean>))
+        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+        String document = "{ echo(value: \"$literal\") }"
+
+        when:
+        ExecutionResult initial = graphQL.execute(document)
+
+        then:
+        initial.errors.empty
+        initial.data == [echo: true]
+
+        when: 'dateFormats is mutated to an invalid format pattern'
+        formats.clear()
+        formats.add('not-a-valid-pattern')
+        graphQL.execute(document)
+
+        then:
+        thrown(IllegalArgumentException)
+
+        cleanup:
+        context.close()
+
+        where:
+        type           | initialFormat              | literal                     | coercing
+        Date           | 'yyyy-MM-dd'               | '2026-01-31'                | { List<String> f -> new DateCoercion(f, false) }
+        LocalDate      | 'yyyy-MM-dd'               | '2026-01-31'                | { List<String> f -> new LocalDateCoercion(f) }
+        LocalDateTime  | "yyyy-MM-dd'T'HH:mm:ss"    | '2026-01-31T10:15:30'       | { List<String> f -> new LocalDateTimeCoercion(f) }
+        LocalTime      | 'HH:mm:ss'                 | '10:15:30'                  | { List<String> f -> new LocalTimeCoercion(f) }
+        OffsetDateTime | "yyyy-MM-dd'T'HH:mm:ssXXX" | '2026-01-31T10:15:30+01:00' | { List<String> f -> new OffsetDateTimeCoercion(f) }
+        OffsetTime     | 'HH:mm:ssXXX'              | '10:15:30+01:00'            | { List<String> f -> new OffsetTimeCoercion(f) }
+        ZonedDateTime  | "yyyy-MM-dd'T'HH:mm:ssXXX" | '2026-01-31T10:15:30+01:00' | { List<String> f -> new ZonedDateTimeCoercion(f) }
     }
 
     void "a literal of an ID is cached by default, and one of a scalar that extends one of the plugin is not"() {
@@ -462,17 +564,17 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
 
         expect:
-        (1..2).every { graphQL.execute('{ echo(value: "2026-01-31") }').data == [echo: true] }
+        (1..2).every { graphQL.execute('{ echo(value: "2026-01-31T10:15:30Z") }').data == [echo: true] }
         parsed.count == parses
 
         cleanup:
         context.close()
 
         where:
-        scalar                                                                                                        | parses
-        Scalars.GraphQLID                                                                                             | 1
-        GraphQLScalarType.newScalar().name('Date').coercing(new DateCoercion(['yyyy-MM-dd'], false)).build()          | 1
-        GraphQLScalarType.newScalar().name('Date').coercing(new DateCoercion(['yyyy-MM-dd'], false) { }).build()      | 2
+        scalar                                                                                              | parses
+        Scalars.GraphQLID                                                                                   | 1
+        GraphQLScalarType.newScalar().name('Instant').coercing(new InstantCoercion()).build()               | 1
+        GraphQLScalarType.newScalar().name('Instant').coercing(new InstantCoercion() { }).build()           | 2
     }
 
     /**
@@ -499,7 +601,13 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         GraphQLSchema.newSchema()
                 .query(query)
                 .additionalDirective(GraphQLDirective.newDirective().name('offer')
-                        .validLocation(Introspection.DirectiveLocation.FIELD)
+                        .validLocations(
+                                Introspection.DirectiveLocation.FIELD,
+                                Introspection.DirectiveLocation.QUERY,
+                                Introspection.DirectiveLocation.FRAGMENT_DEFINITION,
+                                Introspection.DirectiveLocation.FRAGMENT_SPREAD,
+                                Introspection.DirectiveLocation.INLINE_FRAGMENT,
+                                Introspection.DirectiveLocation.VARIABLE_DEFINITION)
                         .argument(GraphQLArgument.newArgument().name('item').type(sku)).build())
                 .codeRegistry(registry.build())
                 .build()
@@ -508,13 +616,14 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     /**
      * @return a schema whose field {@code echo} answers whether its argument {@code value}, of the scalar, has a value
      */
-    private static GraphQLSchema echoSchema(GraphQLScalarType scalar) {
+    private static GraphQLSchema echoSchema(GraphQLScalarType scalar,
+            DataFetcher<Boolean> fetcher = { env -> env.getArgument('value') != null } as DataFetcher<Boolean>) {
         GraphQLSchema.newSchema()
                 .query(GraphQLObjectType.newObject().name('Query')
                         .field(GraphQLFieldDefinition.newFieldDefinition().name('echo').type(Scalars.GraphQLBoolean)
                                 .argument(GraphQLArgument.newArgument().name('value').type(scalar))))
                 .codeRegistry(GraphQLCodeRegistry.newCodeRegistry()
-                        .dataFetcher(FieldCoordinates.coordinates('Query', 'echo'), { env -> env.getArgument('value') != null } as DataFetcher<Boolean>).build())
+                        .dataFetcher(FieldCoordinates.coordinates('Query', 'echo'), fetcher).build())
                 .build()
     }
 

@@ -104,7 +104,7 @@ class DefaultGraphQLPreparsedDocumentProvider implements PreparsedDocumentProvid
      * @param maxSize the number of documents to keep
      * @param automatic whether documents are cached without the application asking for it, so only those whose
      * validation cannot depend on the request: none for a schema with a field visibility of its own, and none with a
-     * literal that a scalar of the application coerces
+     * literal coerced by a scalar of the application or a configurable date/time scalar
      */
     @PackageScope
     DefaultGraphQLPreparsedDocumentProvider(int maxSize, boolean automatic) {

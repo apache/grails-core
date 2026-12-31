@@ -38,19 +38,14 @@ import graphql.validation.TraversalContext
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import org.grails.gorm.graphql.types.scalars.CustomScalars
-import org.grails.gorm.graphql.types.scalars.coercing.DateCoercion
 import org.grails.gorm.graphql.types.scalars.coercing.jsr310.InstantCoercion
-import org.grails.gorm.graphql.types.scalars.coercing.jsr310.LocalDateCoercion
-import org.grails.gorm.graphql.types.scalars.coercing.jsr310.LocalDateTimeCoercion
-import org.grails.gorm.graphql.types.scalars.coercing.jsr310.LocalTimeCoercion
-import org.grails.gorm.graphql.types.scalars.coercing.jsr310.OffsetDateTimeCoercion
-import org.grails.gorm.graphql.types.scalars.coercing.jsr310.OffsetTimeCoercion
-import org.grails.gorm.graphql.types.scalars.coercing.jsr310.ZonedDateTimeCoercion
 
 /**
- * Finds the literals in a valid document that graphql-java has a scalar of the application coerce when it validates the
- * document. Such a scalar can accept a literal in one request and reject it in the next, so that the document is valid
- * for the first only.
+ * Finds the literals in a valid document that graphql-java has a scalar coerce whose behavior may change across
+ * executions when it validates the document — both scalars defined by the application and the plugin's configurable
+ * date/time scalars ({@code DateCoercion} and {@code Jsr310Coercion} subclasses), which retain a mutable
+ * {@code dateFormats} list and consult JVM defaults. Such a scalar can accept a literal in one request and reject it
+ * in the next, so that the document is valid for the first only.
  *
  * <p>The types of the literals are found as graphql-java finds them for its validation, in the arguments of fields and
  * directives, in lists and input objects, and in the default values of variables. The value of a variable is not part of
@@ -63,8 +58,9 @@ import org.grails.gorm.graphql.types.scalars.coercing.jsr310.ZonedDateTimeCoerci
 class ApplicationScalarLiterals implements DocumentVisitor {
 
     /**
-     * How the scalars of graphql-java and those GORM registers coerce, which depends on nothing but the literal. A
-     * subclass of one of them can depend on anything.
+     * How the scalars of graphql-java and the fixed-format scalars GORM registers coerce, which depends on nothing but
+     * the literal. Excludes configurable date/time coercers ({@code DateCoercion} and {@code Jsr310Coercion}
+     * subclasses), which retain a mutable format list and consult JVM defaults, and any subclass of a stable coercer.
      */
     private static final Set<Class<?>> STABLE_COERCINGS = stableCoercings()
 
@@ -113,16 +109,7 @@ class ApplicationScalarLiterals implements DocumentVisitor {
     }
 
     private static Set<Class<?>> stableCoercings() {
-        Set<Class<?>> coercings = [
-            DateCoercion,
-            InstantCoercion,
-            LocalDateCoercion,
-            LocalDateTimeCoercion,
-            LocalTimeCoercion,
-            OffsetDateTimeCoercion,
-            OffsetTimeCoercion,
-            ZonedDateTimeCoercion
-        ] as Set<Class<?>>
+        Set<Class<?>> coercings = [InstantCoercion] as Set<Class<?>>
         List<GraphQLScalarType> scalars = [
             Scalars.GraphQLInt,
             Scalars.GraphQLFloat,
