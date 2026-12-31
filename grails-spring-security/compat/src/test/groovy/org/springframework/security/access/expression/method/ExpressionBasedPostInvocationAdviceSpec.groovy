@@ -118,6 +118,30 @@ class ExpressionBasedPostInvocationAdviceSpec extends Specification {
         filter("filterObject == null or filterObject == 'a'", [null, 'a', 1]) == [null, 'a']
     }
 
+    void 'selects the member of each element as an expression parsed for that element does: #expression'() {
+        given:
+        def alone = items.findAll { item ->
+            new ExpressionBasedPostInvocationAdvice(expressionHandler)
+                    .after(authentication, invocation, attribute(expression, null), [item])
+        }
+
+        expect:
+        alone == kept.collect { items[it] }
+        filter(expression, items) == alone
+        items.collectMany { filter(expression, [it]) as List } == alone
+
+        where:
+        expression                                                         | items                                                         || kept
+        'new java.math.BigDecimal(filterObject).scale() == 2'              | [1.0d, '1.00']                                                || [1]
+        '1 + new java.math.BigDecimal(filterObject).scale() == 3'          | [1.0d, '1.00']                                                || [1]
+        "filterObject?.tag('01') == '01'"                                  | [Optional.of(new NumberTag()), Optional.of(new TextTag())]    || [1]
+        "filterObject?.tag('01') == '01'"                                  | [Optional.of(new NumberTag()), Optional.of(new BothTag())]    || [1]
+        "filterObject.tag('01') == '01'"                                   | [new NumberTag(), new TextTag(), new BothTag()]               || [1, 2]
+        "authentication.name.concat(filterObject.label) == 'usergetter'"   | [new FieldLabel(), new GetterLabel()]                         || [1]
+        "filterObject['label'] == 'getter'"                                | [new FieldLabel(), new GetterLabel()]                         || [1]
+        "T(String).valueOf(filterObject) == '[a]'"                         | [['a'] as char[], ['a']]                                      || [1]
+    }
+
     void 'reads the permission evaluator once for a collection: #expression'() {
         given:
         permissionEvaluator.granted = [1]
@@ -257,6 +281,39 @@ class ExpressionBasedPostInvocationAdviceSpec extends Specification {
 
     private static ExpressionBasedAnnotationConfigAttribute attribute(String filterExpression, String authorizeExpression) {
         new ExpressionBasedAnnotationConfigAttribute(null, null, authorizeExpression, filterExpression)
+    }
+
+    static class NumberTag {
+
+        String tag(int value) {
+            value
+        }
+    }
+
+    static class TextTag {
+
+        String tag(String value) {
+            value
+        }
+    }
+
+    static class BothTag extends NumberTag {
+
+        String tag(String value) {
+            value
+        }
+    }
+
+    static class FieldLabel {
+
+        public String label = 'field'
+    }
+
+    static class GetterLabel extends FieldLabel {
+
+        String getLabel() {
+            'getter'
+        }
     }
 
     static class CountingHandler extends DefaultMethodSecurityExpressionHandler {

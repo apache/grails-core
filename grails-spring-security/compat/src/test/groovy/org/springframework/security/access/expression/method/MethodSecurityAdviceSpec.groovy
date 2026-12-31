@@ -26,6 +26,7 @@ import org.springframework.core.NestedExceptionUtils
 import org.springframework.expression.spel.SpelCompilerMode
 import org.springframework.expression.spel.SpelEvaluationException
 import org.springframework.expression.spel.SpelParserConfiguration
+import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.access.prepost.PostAuthorize
 import org.springframework.security.access.prepost.PostFilter
 import org.springframework.security.access.prepost.PreAuthorize
@@ -111,6 +112,55 @@ class MethodSecurityAdviceSpec extends Specification {
         evaluator.takeCalls() == []
     }
 
+    void 'a post-filter selects the constructor for each element'() {
+        given:
+        def method = ReportService.getMethod('amounts', Object)
+        def attribute = metadata.getAttributes(method, ReportService).first()
+
+        expect:
+        postAdvice.after(authentication, invocation(method, null), attribute, items) == kept
+
+        where:
+        items                           || kept
+        [1.0d, '1.00']                  || ['1.00']
+        ['1.00', 1.0d]                  || ['1.00']
+        [1.0d, '1.00', 1, '2.50', 2.5d] || ['1.00', '2.50']
+    }
+
+    void 'consecutive post-filters select the constructor for their own elements'() {
+        given:
+        def method = ReportService.getMethod('amounts', Object)
+        def attribute = metadata.getAttributes(method, ReportService).first()
+        def call = invocation(method, null)
+
+        expect:
+        postAdvice.after(authentication, call, attribute, [1.0d]) == []
+        postAdvice.after(authentication, call, attribute, ['1.00']) == ['1.00']
+        postAdvice.after(authentication, call, attribute, [1.0d]) == []
+    }
+
+    void 'consecutive authorizations select the constructor for their own value'() {
+        given:
+        def method = ReportService.getMethod('amount', Object)
+        def attribute = metadata.getAttributes(method, ReportService).first()
+
+        expect:
+        !preAdvice.before(authentication, invocation(method, 1.0d), attribute)
+        preAdvice.before(authentication, invocation(method, '1.00'), attribute)
+
+        when:
+        postAdvice.after(authentication, invocation(method, null), attribute, 1.0d)
+
+        then:
+        thrown(AccessDeniedException)
+
+        when:
+        def returned = postAdvice.after(authentication, invocation(method, null), attribute, '1.00')
+
+        then:
+        returned == '1.00'
+    }
+
     private MethodInvocation invocation(Method method, Object argument) {
         Stub(MethodInvocation) {
             getMethod() >> method
@@ -131,6 +181,13 @@ class MethodSecurityAdviceSpec extends Specification {
         @PreAuthorize("hasPermission(1, 'Report', #a)")
         @PostAuthorize("hasPermission(returnObject, 'read')")
         Object check(@P('a') Object a) { }
+
+        @PostFilter("new java.math.BigDecimal(filterObject).scale() == 2")
+        List amounts(@P('a') Object a) { }
+
+        @PreAuthorize("new java.math.BigDecimal(#a).scale() == 2")
+        @PostAuthorize("new java.math.BigDecimal(returnObject).scale() == 2")
+        Object amount(@P('a') Object a) { }
     }
 
     static class Report {

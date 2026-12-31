@@ -25,8 +25,11 @@ import org.springframework.core.convert.TypeDescriptor
 import org.springframework.expression.EvaluationContext
 import org.springframework.expression.ExpressionInvocationTargetException
 import org.springframework.expression.TypeConverter
+import org.springframework.expression.spel.SpelCompilerMode
 import org.springframework.expression.spel.SpelNode
+import org.springframework.expression.spel.SpelParserConfiguration
 import org.springframework.expression.spel.ast.Assign
+import org.springframework.expression.spel.ast.ConstructorReference
 import org.springframework.expression.spel.ast.Literal
 import org.springframework.expression.spel.ast.MethodReference
 import org.springframework.expression.spel.ast.OpAnd
@@ -38,6 +41,7 @@ import org.springframework.expression.spel.ast.PropertyOrFieldReference
 import org.springframework.expression.spel.ast.StringLiteral
 import org.springframework.expression.spel.ast.VariableReference
 import org.springframework.expression.spel.standard.SpelExpression
+import org.springframework.expression.spel.standard.SpelExpressionParser
 import org.springframework.expression.spel.support.StandardTypeConverter
 
 /**
@@ -51,6 +55,9 @@ import org.springframework.expression.spel.support.StandardTypeConverter
 @PackageScope
 class MethodSecurityExpression {
 
+    // An expression can see unrelated argument or filter element types across evaluations.
+    private static final SpelExpressionParser PARSER = new SpelExpressionParser(
+            new SpelParserConfiguration(SpelCompilerMode.OFF, null))
     private static final TypeConverter TYPE_CONVERTER = new StandardTypeConverter()
     private static final TypeDescriptor STRING = TypeDescriptor.valueOf(String)
 
@@ -62,6 +69,11 @@ class MethodSecurityExpression {
 
     private final SpelExpression expression
     private final Condition condition
+
+    /**
+     * Whether the parsed expression can be evaluated again with values of other types.
+     */
+    private final boolean reusable
 
     /**
      * Whether SpEL is not needed, in which case no evaluation context is either.
@@ -77,11 +89,12 @@ class MethodSecurityExpression {
      * @param beforeInvocation whether the expression is evaluated before the invocation, where <code>hasRole</code> exists
      * but <code>filterObject</code> and <code>returnObject</code> do not
      */
-    MethodSecurityExpression(SpelExpression expression, boolean beforeInvocation) {
-        this.expression = expression
+    MethodSecurityExpression(String expressionString, boolean beforeInvocation) {
+        this.expression = parse(expressionString)
         this.condition = toCondition(expression.AST, beforeInvocation)
         this.direct = condition != null
         this.modifyingContext = isModifyingContext(expression.AST)
+        this.reusable = isReusable(expression.AST)
     }
 
     /**
@@ -95,7 +108,8 @@ class MethodSecurityExpression {
             Object[] variableValues
     ) {
         if (condition == null) {
-            return Boolean.TRUE == expression.getValue(context, Boolean)
+            def evaluated = reusable ? expression : parse(expression.expressionString)
+            return Boolean.TRUE == evaluated.getValue(context, Boolean)
         }
 
         try {
@@ -109,6 +123,29 @@ class MethodSecurityExpression {
             throw new ExpressionInvocationTargetException(
                     0, "A problem occurred when trying to evaluate '$expression.expressionString'", e)
         }
+    }
+
+    private static SpelExpression parse(String expressionString) {
+        (SpelExpression) PARSER.parseExpression(expressionString)
+    }
+
+    /**
+     * The syntax tree remembers the constructors and methods it has called. SpEL calls a remembered constructor again
+     * without comparing the argument types, converting the arguments to the parameter types of what may be the wrong
+     * overload. It does compare them for a method, but for a null-safe call on an {@link Optional} it does not compare
+     * the type of the object in the Optional, whose method it calls.
+     */
+    private static boolean isReusable(SpelNode node) {
+        if (node instanceof ConstructorReference ||
+                (node instanceof MethodReference && ((MethodReference) node).nullSafe)) {
+            return false
+        }
+        for (int i = 0; i < node.childCount; i++) {
+            if (!isReusable(node.getChild(i))) {
+                return false
+            }
+        }
+        true
     }
 
     private static boolean isModifyingContext(SpelNode node) {
