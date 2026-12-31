@@ -328,8 +328,9 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
 
     /**
      * Whether {@link #getParams()} has a value for the given name, without creating the params where nothing has read
-     * them yet. In that case the parameters of the request are consulted, along with the text fields of its resolved
-     * multipart request, but not its uploaded files.
+     * them yet. In that case the names they would be created from are consulted, which are those of the parameters of
+     * the request and of the text fields and uploaded files of its resolved multipart request. The answer is the same
+     * either way, so a parameter such as {@code format.name} also gives {@code format} a value, the nested params.
      *
      * @param name The name of the parameter
      * @return true if there is a value, which may be empty
@@ -343,12 +344,37 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
             return originalParams.get(name) != null;
         }
         HttpServletRequest request = getRequest();
-        if (WebUtils.readParameter(request, name) != null) {
+        if (hasValue(WebUtils.readParameterMap(request), name)) {
             return true;
         }
         MultipartHttpServletRequest multipartRequest = WebUtils.resolveMultipartRequest(request);
-        return multipartRequest != null && multipartRequest != request &&
-                WebUtils.readParameter(multipartRequest, name) != null;
+        if (multipartRequest == null) {
+            return false;
+        }
+        return (multipartRequest != request && hasValue(WebUtils.readParameterMap(multipartRequest), name)) ||
+                hasValue(multipartRequest.getMultiFileMap(), name);
+    }
+
+    /**
+     * Whether a {@link GrailsParameterMap} created from the given values would have one for the name: its own, or the
+     * nested map that is created for the part of a name before its first dot, less one leading underscore.
+     */
+    private static boolean hasValue(Map<String, ?> values, String name) {
+        Object value = values.get(name);
+        if (value instanceof String[] strings && strings.length == 1 ? strings[0] != null : value != null) {
+            return true;
+        }
+        for (String key : values.keySet()) {
+            int dot = key.indexOf('.');
+            if (dot == -1) {
+                continue;
+            }
+            int start = key.charAt(0) == '_' ? 1 : 0;
+            if (dot - start == name.length() && key.startsWith(name, start)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -46,6 +46,8 @@ import grails.web.mime.MimeTypeResolver
 import org.grails.exceptions.ExceptionUtils
 import org.grails.web.errors.GrailsWrappedRuntimeException
 import org.grails.web.mapping.DefaultUrlMappingsHolder
+import org.grails.web.mapping.RegexUrlMapping
+import org.grails.web.mapping.ResponseCodeUrlMapping
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.web.util.HiddenHttpMethod
@@ -325,9 +327,10 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
     /**
      * Whether matching negotiates the response MIME type of the request, which reads its {@code Accept} header and
      * builds its parameters. The default holder only needs the version it may carry where a mapping declares one,
-     * so otherwise negotiation is left until something asks for it. A format the request names, in a multipart field
-     * too, or that a filter put in its params, is still resolved here, ahead of the params being reset and the mapping
-     * adding parameters of its own, and so is every request with {@code grails.mime.negotiation.spring}.
+     * or is of a custom class, so otherwise negotiation is left until something asks for it. A format the request
+     * names, in a multipart field too, or that a filter put in its params, is still resolved here, ahead of the params
+     * being reset and the mapping adding parameters of its own, and so is every request with
+     * {@code grails.mime.negotiation.spring}.
      */
     private boolean resolvesMimeTypeWhileMatching(GrailsWebRequest webRequest) {
         if (markHandledRequests || mayMatchByVersion()) {
@@ -460,12 +463,21 @@ class UrlMappingsHandlerMapping extends AbstractHandlerMapping {
             boolean found = false
             for (UrlMapping mapping : mappings) {
                 String version = mapping.version
-                if (version != null && version != UrlMapping.ANY_VERSION) {
+                if (!isStock(mapping) || (version != null && version != UrlMapping.ANY_VERSION)) {
                     found = true
                     break
                 }
             }
             this.versioned = found
+        }
+
+        /**
+         * Whether what the mapping matches has the version the mapping declares. A custom implementation, including a
+         * subclass of a stock one, can match with a version of its own.
+         */
+        private static boolean isStock(UrlMapping mapping) {
+            Class<?> type = mapping.getClass()
+            return type.is(RegexUrlMapping) || type.is(ResponseCodeUrlMapping)
         }
     }
 }

@@ -20,6 +20,7 @@ package org.grails.web.servlet.mvc
 
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.mock.web.MockMultipartFile
 import org.springframework.mock.web.MockMultipartHttpServletRequest
 import org.springframework.mock.web.MockServletContext
 import spock.lang.Specification
@@ -71,6 +72,121 @@ class GrailsWebRequestHasParameterSpec extends Specification {
         webRequest.hasParameter('format')
         !webRequest.hasParameter('other')
         webRequest.params.format == 'json'
+    }
+
+    void 'a request with only the parameter "#parameter" has "#name": #expected, before and after the params are read'() {
+        given:
+        request.addParameter(parameter, 'json')
+
+        when:
+        def before = webRequest.hasParameter(name)
+        def value = webRequest.params.get(name)
+
+        then:
+        before == expected
+        (value != null) == expected
+        webRequest.hasParameter(name) == expected
+
+        where:
+        parameter         | name          || expected
+        'format.name'     | 'format'      || true
+        'format.name'     | 'format.name' || true
+        'format.name'     | 'name'        || false
+        'format.name'     | 'form'        || false
+        'format.name'     | 'formatted'   || false
+        'format.name.ext' | 'format'      || true
+        'format.name.ext' | 'format.name' || false
+        'format.'         | 'format'      || true
+        '_format.name'    | 'format'      || true
+        '_format.name'    | '_format'     || false
+        '__format.name'   | 'format'      || false
+        '__format.name'   | '_format'     || true
+        '_format'         | 'format'      || false
+        'formatted.name'  | 'format'      || false
+        'my.format.name'  | 'format'      || false
+        '.format'         | 'format'      || false
+        '.format'         | ''            || true
+        '_.format'        | ''            || true
+        '_.format'        | '_'           || false
+    }
+
+    void 'a parameter with #description is answered as the params answer it'() {
+        given:
+        request.setParameter('format', values as String[])
+
+        when:
+        def before = webRequest.hasParameter('format')
+        def value = webRequest.params.get('format')
+
+        then:
+        before == expected
+        (value != null) == expected
+        webRequest.hasParameter('format') == expected
+
+        where:
+        description      | values          || expected
+        'no values'      | []              || true
+        'several values' | ['json', 'xml'] || true
+        'a null value'   | [null]          || false
+    }
+
+    void 'asking for the prefix of a nested parameter does not create the params'() {
+        given:
+        request.addParameter('format.name', 'json')
+
+        when: 'a parameter is added after asking'
+        def before = webRequest.hasParameter('format')
+        request.addParameter('format.version', '2.0')
+
+        then: 'the params are read from the request as it is now'
+        before
+        webRequest.params.format.name == 'json'
+        webRequest.params.format.version == '2.0'
+    }
+
+    void 'the #kind "#name" of the resolved multipart request is found as "format", before and after the params are read'() {
+        given:
+        def multipartRequest = new MockMultipartHttpServletRequest()
+        if (kind == 'file') {
+            multipartRequest.addFile(new MockMultipartFile(name, 'content'.bytes))
+        }
+        else {
+            multipartRequest.addParameter(name, 'json')
+        }
+        request.setAttribute(WebUtils.MULTIPART_HTTP_SERVLET_REQUEST_ATTRIBUTE, multipartRequest)
+
+        when: 'a parameter is added after asking'
+        def before = webRequest.hasParameter('format')
+        def otherBefore = webRequest.hasParameter('other')
+        multipartRequest.addParameter('late', 'value')
+
+        then: 'asking did not create the params'
+        before
+        !otherBefore
+        webRequest.params.late == 'value'
+
+        and:
+        webRequest.params.format != null
+        webRequest.hasParameter('format')
+        !webRequest.hasParameter('other')
+
+        where:
+        kind         | name
+        'text field' | 'format.name'
+        'file'       | 'format.name'
+        'file'       | 'format'
+    }
+
+    void 'an uploaded file is found where the request itself is the multipart request'() {
+        given:
+        def multipartRequest = new MockMultipartHttpServletRequest(servletContext)
+        multipartRequest.addFile(new MockMultipartFile('format', 'content'.bytes))
+        def webRequest = new GrailsWebRequest(multipartRequest, new MockHttpServletResponse(), servletContext)
+
+        expect:
+        webRequest.hasParameter('format')
+        webRequest.params.format != null
+        webRequest.hasParameter('format')
     }
 
     void 'a parameter that was added to the params is found until they are reset'() {

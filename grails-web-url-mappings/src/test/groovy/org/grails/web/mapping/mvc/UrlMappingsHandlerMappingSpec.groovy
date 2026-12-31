@@ -31,6 +31,7 @@ import grails.util.GrailsWebMockUtil
 import grails.web.Action
 import grails.web.HyphenatedUrlConverter
 import grails.web.mapping.AbstractUrlMappingsSpec
+import grails.web.mapping.UrlMapping
 import grails.web.mapping.UrlMappingInfo
 import grails.web.mapping.UrlMappingsHolder
 import grails.web.mime.MimeType
@@ -40,6 +41,7 @@ import org.grails.web.mapping.DefaultUrlMappingData
 import org.grails.web.mapping.DefaultUrlMappingInfo
 import org.grails.web.mapping.DefaultUrlMappingsHolder
 import org.grails.web.mapping.ForwardUrlMappingInfo
+import org.grails.web.mapping.RegexUrlMapping
 import org.grails.web.mime.DefaultMimeTypeResolver
 import org.grails.web.mime.HttpServletResponseExtension
 import org.grails.web.util.GrailsApplicationAttributes
@@ -1000,6 +1002,37 @@ class UrlMappingsHandlerMappingSpec extends AbstractUrlMappingsSpec {
         '2.0'   || 'fooBar'
     }
 
+    void 'the Accept media type version #version selects between mappings of #kind that declare any version'() {
+        given: 'the default holder, with mappings where only what they match has a specific version'
+        def versioned = getUrlMappingsHolder {
+            '/foo/versioned'(version: '1.0', controller: 'foo', action: 'bar')
+            '/foo/versioned'(version: '2.0', controller: 'foo', action: 'fooBar')
+        }.urlMappings
+        def holder = new DefaultUrlMappingsHolder(versioned.collect { UrlMapping mapping ->
+            subclass ? new AnyVersionUrlMapping(mapping) : anyVersionUrlMapping(mapping)
+        })
+        def handler = fooHandlerMapping(holder)
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/versioned'
+        request.addHeader('Accept', "application/json;v=$version")
+
+        expect:
+        holder.urlMappings*.version == [UrlMapping.ANY_VERSION, UrlMapping.ANY_VERSION]
+        handler.getHandler(request)?.handler?.actionName == action
+
+        where:
+        version | subclass || action
+        '1.0'   | false    || 'bar'
+        '2.0'   | false    || 'fooBar'
+        '3.0'   | false    || null
+        '1.0'   | true     || 'bar'
+        '2.0'   | true     || 'fooBar'
+        '3.0'   | true     || null
+
+        kind = subclass ? 'a subclass of the stock class' : 'a custom class'
+    }
+
     void 'a versioned mapping added once requests are being matched is selected by the negotiated version'() {
         given:
         def resolver = Mock(MimeTypeResolver)
@@ -1028,6 +1061,16 @@ class UrlMappingsHandlerMappingSpec extends AbstractUrlMappingsSpec {
         then:
         1 * resolver.resolveResponseMimeType(_) >> new MimeType('application/json', 'json', [v: '2.0'])
         chain.handler.actionName == 'fooBar'
+    }
+
+    private UrlMapping anyVersionUrlMapping(UrlMapping versioned) {
+        Stub(UrlMapping) {
+            getVersion() >> UrlMapping.ANY_VERSION
+            getUrlData() >> versioned.urlData
+            getConstraints() >> versioned.constraints
+            match(_) >> { String uri -> versioned.match(uri) }
+            compareTo(_) >> 0
+        }
     }
 
     private UrlMappingsHandlerMapping fooHandlerMapping(Closure mappings) {
@@ -1076,5 +1119,21 @@ class DataLayerException extends RuntimeException {
 
     DataLayerException(Throwable cause) {
         super('a data layer failure', cause)
+    }
+}
+
+/** Declares any version, whatever the version of what it matches. */
+class AnyVersionUrlMapping extends RegexUrlMapping {
+
+    private final RegexUrlMapping versioned
+
+    AnyVersionUrlMapping(RegexUrlMapping versioned) {
+        super(versioned.urlData, versioned.controllerName, versioned.actionName, null, null, null, null, ANY_VERSION, null, null)
+        this.versioned = versioned
+    }
+
+    @Override
+    UrlMappingInfo match(String uri, int uriSlashCount) {
+        versioned.match(uri, uriSlashCount)
     }
 }
