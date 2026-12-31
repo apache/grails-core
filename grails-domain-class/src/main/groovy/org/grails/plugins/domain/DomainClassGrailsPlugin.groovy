@@ -56,7 +56,9 @@ class DomainClassGrailsPlugin extends Plugin {
     def loadAfter = ['controllers', 'dataSource']
 
     def beans = {
-        bean('grailsDomainClassMappingContext', DefaultMappingContextFactoryBean).lazy() { GrailsApplication grailsApplication, List<MessageSource> messageSources, List<ConstraintFactory> factories ->
+        // A GORM implementation supplies the mapping context of its datastore under this name, as a
+        // bean or as an alias of its own; this one is for an application that has none
+        bean('grailsDomainClassMappingContext', DefaultMappingContextFactoryBean).conditionalOnMissingBeanName().lazy() { GrailsApplication grailsApplication, List<MessageSource> messageSources, List<ConstraintFactory> factories ->
             new DefaultMappingContextFactoryBean(grailsApplication, messageSources).tap {
                 constraintFactories = factories ?: []
             }
