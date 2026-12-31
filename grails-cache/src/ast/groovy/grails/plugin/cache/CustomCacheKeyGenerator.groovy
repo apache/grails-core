@@ -138,18 +138,12 @@ class CustomCacheKeyGenerator implements KeyGenerator, GrailsCacheKeyGenerator {
             this.targetObjectHashCode = targetObjectHashCode
             this.simpleKey = simpleKey
         }
+        // not the class or method name: equals ignores them for keys with parameters, so that the keys of one
+        // method find the entries another cached, as @CachePut and @CacheEvict rely on
         @Override
         int hashCode() {
             final int prime = 31
-            int result = 1
-            result = prime * result
-            + ((simpleKey == null) ? 0 : simpleKey.hashCode())
-            result = prime * result
-            + ((targetClassName == null) ? 0 : targetClassName
-                    .hashCode())
-            result = prime * result
-            + ((targetMethodName == null) ? 0 : targetMethodName
-                    .hashCode())
+            int result = prime + ((simpleKey == null) ? 0 : simpleKey.hashCode())
             result = prime * result + targetObjectHashCode
             return result
         }

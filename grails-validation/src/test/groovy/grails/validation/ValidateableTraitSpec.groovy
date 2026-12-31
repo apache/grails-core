@@ -84,6 +84,24 @@ class ValidateableTraitSpec extends Specification {
         validateable.errors.errorCount == 0
     }
 
+    void 'validate evaluates a limit that the constraints read from elsewhere each time'() {
+        given:
+        def validateable = new DynamicLimitValidateable(name: '12345')
+
+        when:
+        DynamicLimitValidateable.maximum = 5
+
+        then:
+        validateable.validate()
+
+        when:
+        DynamicLimitValidateable.maximum = 4
+
+        then:
+        !validateable.validate()
+        validateable.errors.getFieldError('name').code == 'maxSize.exceeded'
+    }
+
     @Issue('GRAILS-10871')
     void 'Test that binding failures are retained during validation and that the corresponding property is not validated'() {
         given:
@@ -386,6 +404,16 @@ class MyNullableValidateable implements Validateable {
 
     static boolean defaultNullable() {
         true
+    }
+}
+
+class DynamicLimitValidateable implements Validateable {
+    static int maximum
+
+    String name
+
+    static constraints = {
+        name maxSize: maximum
     }
 }
 

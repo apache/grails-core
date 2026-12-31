@@ -18,19 +18,26 @@
  */
 package grails.plugin.cache
 
+import groovy.transform.CompileDynamic
 import groovy.transform.Memoized
 import groovy.util.logging.Slf4j
+import org.codehaus.groovy.runtime.NullObject
 
+import org.springframework.cache.Cache
 import org.springframework.web.context.request.RequestContextHolder
 
+import grails.compiler.GrailsCompileStatic
 import grails.plugin.cache.util.ClassUtils
 import org.grails.buffer.StreamCharBuffer
 import org.grails.gsp.GroovyPageTemplate
 import org.grails.plugin.cache.GrailsCacheManager
+import org.grails.taglib.TagBodyClosure
+import org.grails.taglib.TagOutput
 import org.grails.web.gsp.GroovyPagesTemplateRenderer
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 @Slf4j
+@GrailsCompileStatic
 class CacheTagLib {
 
     static namespace = 'cache'
@@ -45,39 +52,38 @@ class CacheTagLib {
      * @attr key An optional cache key allowing the same block to be cached with different content
      * @attr cache Cache name ("grailsBlocksCache" is used if not specified)
      */
-    def block = { attrs, body ->
+    def block = { Map attrs, Closure body ->
         if (!grailsCacheManager) {
-            out << body()
+            out << body.call()
             return
         }
 
         try {
-            def cache = grailsCacheManager.getCache(attrs.cache ?: 'grailsBlocksCache')
-            def bodyClosure = ClassUtils.getPropertyOrFieldValue(body, 'bodyClosure')
-            def closureClass = bodyClosure.getClass()
-            def key = closureClass.getName()
-            def expired = false
+            Cache cache = grailsCacheManager.getCache((attrs.cache ?: 'grailsBlocksCache').toString())
+            String key = bodyClassName(body)
+            boolean expired = false
 
             if (attrs.key) {
-                key += ':' + attrs.key
+                key = key + ':' + attrs.key
             }
 
             if (attrs.ttl) {
-                expired = honorTTL(key, attrs.ttl.toLong())
+                expired = honorTTL(key, toLongValue(attrs.ttl))
             }
 
-            def content = cache.get(key)
-            if (content == null || expired) {
-                content = cloneIfNecessary(body())
+            Cache.ValueWrapper cached = cache.get(key)
+            Object content
+            if (cached == null || expired) {
+                content = cloneIfNecessary(body.call())
                 cache.put(key, content)
             } else {
-                content = content.get()
+                content = cached.get()
             }
 
             out << content
         } catch (RuntimeException e) {
             log.error('Cache block experienced an error, ignoring cache and outputting the body content instead.', e)
-            out << body()
+            out << body.call()
         }
     }
 
@@ -95,44 +101,51 @@ class CacheTagLib {
      * @attr plugin The plugin to look for the template in
      * @attr cache Cache name ("grailsTemplatesCache" is used if not specified)
      */
-    def render = { attrs ->
+    def render = { Map attrs ->
         if (!grailsCacheManager) {
-            out << g.render(attrs)
+            out << renderTemplate(attrs)
             return
         }
 
         try {
             //Make this empty string to save error later in grails gsp core
-            attrs.plugin = attrs.plugin ?: ''
+            attrs.put('plugin', attrs.plugin ?: '')
 
-            def cache = grailsCacheManager.getCache(attrs.cache ?: 'grailsTemplatesCache')
-            def key = calculateFullKey(attrs.template, attrs.contextPath, attrs.plugin)
-            def expired = false
+            Cache cache = grailsCacheManager.getCache((attrs.cache ?: 'grailsTemplatesCache').toString())
+            String key = calculateFullKey(attrs.template as String, attrs.contextPath as String, attrs.plugin as String)
+            boolean expired = false
 
             if (attrs.key) {
-                key += ':' + attrs.key
+                key = key + ':' + attrs.key
             }
 
             if (attrs.ttl) {
-                expired = honorTTL(key, attrs.ttl.toLong())
+                expired = honorTTL(key, toLongValue(attrs.ttl))
             }
 
-            def content = cache.get(key)
-            if (content == null || expired) {
-                content = cloneIfNecessary(g.render(attrs))
+            Cache.ValueWrapper cached = cache.get(key)
+            Object content
+            if (cached == null || expired) {
+                content = cloneIfNecessary(renderTemplate(attrs))
                 cache.put(key, content)
             } else {
-                content = content.get()
+                content = cached.get()
             }
             out << content
         } catch (RuntimeException e) {
             log.error('Cache render experienced an error, ignoring cache and outputting the template un-cached.', e)
-            out << cloneIfNecessary(g.render(attrs))
+            out << cloneIfNecessary(renderTemplate(attrs))
         }
     }
 
     @Memoized(maxCacheSize = 100)
     protected String calculateFullKey(String templateName, String contextPath, String pluginName) {
+        findTemplatePageName(templateName, contextPath, pluginName)
+    }
+
+    // dynamic, because the renderer's lookup that takes the request is not part of its public API
+    @CompileDynamic
+    private String findTemplatePageName(String templateName, String contextPath, String pluginName) {
         GrailsWebRequest webRequest = RequestContextHolder.currentRequestAttributes()
         String uri = webRequest.attributes.getTemplateUri(templateName, webRequest.request)
         def artefact = grailsApplication.getArtefactByLogicalPropertyName('Controller', controllerName)
@@ -147,14 +160,34 @@ class CacheTagLib {
         return t.metaInfo.pageClass.name
     }
 
+    // dynamic, so that the g namespace resolves to whichever tag library provides g:render
+    @CompileDynamic
+    private Object renderTemplate(Map attrs) {
+        g.render(attrs)
+    }
+
+    /**
+     * The name of the class of the closure that holds a block's body, which keys its cached content. A body
+     * that is not a tag body closure is looked up as before; the static text body of a GSP has none, so it
+     * is keyed on the class that a missing closure answers with.
+     */
+    private static String bodyClassName(Closure body) {
+        if (body instanceof TagBodyClosure) {
+            return ((TagBodyClosure) body).bodyClosure.getClass().name
+        }
+        Object bodyClosure = body instanceof TagOutput.ConstantClosure ?
+                null :
+                ClassUtils.getPropertyOrFieldValue(body, 'bodyClosure')
+        bodyClosure == null ? NullObject.name : bodyClosure.getClass().name
+    }
+
+    private static long toLongValue(Object value) {
+        value instanceof Number ? ((Number) value).longValue() : value.toString().toLong()
+    }
+
     protected static cloneIfNecessary(content) {
         if (content instanceof StreamCharBuffer) {
-            if (content instanceof Cloneable) {
-                content = content.clone()
-            } else {
-                // pre Grails 2.3
-                content = content.toString()
-            }
+            return ((StreamCharBuffer) content).clone()
         }
         content
     }
@@ -166,17 +199,17 @@ class CacheTagLib {
      * @return boolean whether we wrote the a new ttl in or not
      */
     protected Boolean honorTTL(String key, Long ttl) {
-        def cache = grailsCacheManager.getCache('TagLibTTLCache')
+        Cache cache = grailsCacheManager.getCache('TagLibTTLCache')
         String ttlKey = key + ':ttl'
         Long ttlInMilliseconds = ttl * 1000
         Long currentTime = System.currentTimeMillis()
         Boolean expired
-        def valueInCache
+        Cache.ValueWrapper valueInCache
         Long cacheInsertionTime
 
         try {
             valueInCache = cache.get(ttlKey)
-            cacheInsertionTime = valueInCache ? valueInCache.get().toLong() : 0
+            cacheInsertionTime = valueInCache ? toLongValue(valueInCache.get()) : 0L
             expired = valueInCache && ((currentTime - cacheInsertionTime) > ttlInMilliseconds)
         } catch (Exception e) {
             cache.put(ttlKey, currentTime)

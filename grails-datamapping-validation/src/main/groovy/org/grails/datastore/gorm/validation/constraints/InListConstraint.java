@@ -19,7 +19,11 @@
 
 package org.grails.datastore.gorm.validation.constraints;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.context.MessageSource;
 import org.springframework.validation.Errors;
@@ -33,6 +37,9 @@ import grails.gorm.validation.ConstrainedProperty;
  * @since 0.4
  */
 public class InListConstraint extends AbstractConstraint {
+
+    /** The mutable lists that a copy into an {@code ArrayList} behaves like. The exact classes, as a subclass can differ. */
+    private static final Set<Class<?>> COPIED_LISTS = Set.of(ArrayList.class, LinkedList.class, Arrays.asList(1).getClass());
 
     protected final List<?> list;
 
@@ -75,7 +82,9 @@ public class InListConstraint extends AbstractConstraint {
     protected void processValidate(Object target, Object propertyValue, Errors errors) {
         // Check that the list contains the given value. If not, add an error.
         if (!list.contains(propertyValue)) {
-            Object[] args = new Object[] { constraintPropertyName, constraintOwningClass, propertyValue, list };
+            // A field error must not expose the mutable list of a shared constraint. Other lists are kept as they are.
+            List<?> allowed = COPIED_LISTS.contains(list.getClass()) ? new ArrayList<>(list) : list;
+            Object[] args = new Object[] { constraintPropertyName, constraintOwningClass, propertyValue, allowed };
             rejectValue(target, errors, ConstrainedProperty.DEFAULT_NOT_INLIST_MESSAGE_CODE,
                     ConstrainedProperty.NOT_PREFIX + ConstrainedProperty.IN_LIST_CONSTRAINT, args);
         }

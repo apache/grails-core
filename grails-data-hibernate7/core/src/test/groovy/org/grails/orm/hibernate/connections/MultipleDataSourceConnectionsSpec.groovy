@@ -25,6 +25,9 @@ import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.Session
 import org.hibernate.dialect.H2Dialect
+import org.springframework.transaction.IllegalTransactionStateException
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
@@ -235,6 +238,55 @@ class MultipleDataSourceConnectionsSpec extends Specification {
             def url = s.doReturningWork { return it.metaData.getURL() }
             assert url == "jdbc:h2:mem:books"
             return true
+        }
+    }
+
+    void "suspending and resuming a transaction preserves the outer session and independent commit"() {
+        given:
+        def service = new PropagationService()
+        String prefix = UUID.randomUUID().toString()
+
+        when:
+        service.requiredSession()
+
+        then:
+        thrown(IllegalTransactionStateException)
+
+        when:
+        Author.withTransaction { outer ->
+            def session = Author.withSession { it }
+            new Author(name: prefix + '-outer').save(flush: true, failOnError: true)
+            assert service.requiredSession().is(session)
+            assert !service.activeOutside()
+            assert service.requiredSession().is(session)
+            assert !service.saveIndependently(prefix + '-inner').is(session)
+            assert service.requiredSession().is(session)
+            outer.setRollbackOnly()
+        }
+
+        then:
+        Author.withNewSession { Author.findAllByNameLike(prefix + '%')*.name } == [prefix + '-inner']
+
+        cleanup:
+        Author.withTransaction { Author.findByName(prefix + '-inner')?.delete(flush: true) }
+    }
+
+    static class PropagationService {
+
+        @Transactional(propagation = Propagation.MANDATORY)
+        Session requiredSession() {
+            Author.withSession { it }
+        }
+
+        @Transactional(propagation = Propagation.NOT_SUPPORTED)
+        boolean activeOutside() {
+            TransactionSynchronizationManager.isActualTransactionActive()
+        }
+
+        @Transactional(propagation = Propagation.REQUIRES_NEW)
+        Session saveIndependently(String name) {
+            new Author(name: name).save(flush: true, failOnError: true)
+            Author.withSession { it }
         }
     }
 }

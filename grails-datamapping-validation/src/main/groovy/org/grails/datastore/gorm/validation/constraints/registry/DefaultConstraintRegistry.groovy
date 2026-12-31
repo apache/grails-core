@@ -20,6 +20,7 @@
 package org.grails.datastore.gorm.validation.constraints.registry
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 import groovy.transform.CompileStatic
 
@@ -64,6 +65,8 @@ class DefaultConstraintRegistry implements ConstraintRegistry {
 
     protected final MessageSource messageSource
 
+    private final AtomicLong registrationCount = new AtomicLong()
+
     DefaultConstraintRegistry(MessageSource messageSource) {
         this.messageSource = messageSource
 
@@ -100,6 +103,19 @@ class DefaultConstraintRegistry implements ConstraintRegistry {
     void addConstraintFactory(ConstraintFactory factory) {
         factoriesByType.get(factory.type).add(factory)
         factoriesByName.get(factory.name).add(factory)
+        // last, so that whoever sees the new count sees the factory too
+        registrationCount.incrementAndGet()
+    }
+
+    /**
+     * How many constraint factories have been registered so far. Constraints that were evaluated at another count may
+     * lack what has been registered since.
+     *
+     * @return The number of registrations, including those of the built-in constraints
+     * @since 10.0
+     */
+    long getRegistrationCount() {
+        registrationCount.get()
     }
 
     @Override

@@ -113,6 +113,40 @@ class DefaultConstrainedProperty implements ConstrainedProperty {
 
     }
 
+    private DefaultConstrainedProperty(DefaultConstrainedProperty source) {
+        this(source.owningClass, source.propertyName, source.propertyType, source.@constraintRegistry)
+        this.@appliedConstraints.putAll(source.@appliedConstraints)
+        this.displayType = source.@displayType
+        this.editable = source.@editable
+        this.order = source.@order
+        this.format = source.@format
+        this.widget = source.@widget
+        this.password = source.@password
+        this.attributes = source.@attributes == null ? null : new LinkedHashMap(source.@attributes)
+        this.@metaConstraints.putAll(source.@metaConstraints)
+
+        // A range cannot be modified, and decides what it contains differently from a list of its elements:
+        // 1.0..3.0 contains 2.00, while [1.0, 2.0, 3.0] does not.
+        List inList = getInList()
+        if (inList != null && !(inList instanceof Range)) {
+            applyConstraint(IN_LIST_CONSTRAINT, new ArrayList(inList))
+        }
+    }
+
+    /**
+     * Copies this constrained property, so that changing the constraints, the attributes or the meta constraints of
+     * the copy leaves this one as it is, and the other way around. This is a shallow copy. The {@link Constraint}
+     * instances and their parameters are shared, except for {@code inList}, which gets its own list of the same elements
+     * unless it is a {@link Range}. The list of the copy is an {@code ArrayList} and its attributes a
+     * {@code LinkedHashMap}, so a list or a map that compares its elements or keys in another way loses that.
+     *
+     * @return The copy, which is a {@code DefaultConstrainedProperty} even when this is an instance of a subclass
+     * @since 10.0
+     */
+    DefaultConstrainedProperty copy() {
+        return new DefaultConstrainedProperty(this)
+    }
+
     /**
      * @return Returns the appliedConstraints.
      */

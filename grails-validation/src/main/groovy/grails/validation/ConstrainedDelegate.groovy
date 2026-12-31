@@ -25,6 +25,7 @@ import org.springframework.validation.Errors
 
 import grails.gorm.validation.ConstrainedProperty
 import grails.gorm.validation.Constraint
+import grails.gorm.validation.DefaultConstrainedProperty
 import grails.gorm.validation.DisplayType
 
 /**
@@ -37,17 +38,58 @@ import grails.gorm.validation.DisplayType
 @CompileStatic
 class ConstrainedDelegate implements Constrained, ConstrainedProperty {
 
-    final ConstrainedProperty property
+    private volatile ConstrainedProperty property
+
+    /** Whether {@link #property} is also used by others, and so has to be copied before it can change */
+    private volatile boolean shared
 
     ConstrainedDelegate(ConstrainedProperty property) {
+        this(property, false)
+    }
+
+    private ConstrainedDelegate(ConstrainedProperty property, boolean shared) {
         this.property = property
+        this.shared = shared
+    }
+
+    /**
+     * Creates a delegate to a constrained property that others use too, and which the delegate never changes. The
+     * delegate reads from and validates with the shared property until {@link #applyConstraint} is called, or
+     * something is asked for through which the property could be changed: the property itself, its applied
+     * constraints or its {@code inList}. From then on it uses a copy of its own.
+     *
+     * @param property The shared property
+     * @return The delegate
+     * @since 10.0
+     */
+    static ConstrainedDelegate copyOnWrite(DefaultConstrainedProperty property) {
+        return new ConstrainedDelegate(property, true)
+    }
+
+    /**
+     * @return The property this delegates to, which is safe to change
+     */
+    ConstrainedProperty getProperty() {
+        return ownProperty()
+    }
+
+    private ConstrainedProperty ownProperty() {
+        if (shared) {
+            synchronized (this) {
+                if (shared) {
+                    property = ((DefaultConstrainedProperty) property).copy()
+                    shared = false
+                }
+            }
+        }
+        return property
     }
 
     /**
      * @return Returns the appliedConstraints.
      */
     Collection<Constraint> getAppliedConstraints() {
-        return property.appliedConstraints
+        return ownProperty().getAppliedConstraints()
     }
 
     @Override
@@ -57,7 +99,7 @@ class ConstrainedDelegate implements Constrained, ConstrainedProperty {
 
     @Override
     grails.gorm.validation.Constraint getAppliedConstraint(String name) {
-        return property.getAppliedConstraint(name)
+        return ownProperty().getAppliedConstraint(name)
     }
 
     @Override
@@ -92,7 +134,11 @@ class ConstrainedDelegate implements Constrained, ConstrainedProperty {
 
     @Override
     List getInList() {
-        return property.getInList()
+        if (!shared) {
+            return property.getInList()
+        }
+        // without an inList there is nothing the caller could change, so the property can stay shared
+        return property.getInList() == null ? null : ownProperty().getInList()
     }
 
     @Override
@@ -193,7 +239,7 @@ class ConstrainedDelegate implements Constrained, ConstrainedProperty {
 
     @Override
     void applyConstraint(String constraintName, Object constrainingValue) {
-        property.applyConstraint(constraintName, constrainingValue)
+        ownProperty().applyConstraint(constraintName, constrainingValue)
     }
 
     @Override

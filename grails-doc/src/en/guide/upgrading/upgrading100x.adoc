@@ -144,3 +144,46 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. Constraints Evaluated Once per Class
+
+Domain classes evaluate their `constraints` block once, when the application starts. Grails 10 does the same for the constraints that the framework looks up for other classes, where Grails 9 evaluated the block on each lookup. This applies to:
+
+* data binding, when it reads the `bindable` constraint of a class that does not implement `grails.validation.Validateable` itself, such as a subclass of a class that does
+* plugins and libraries that look up the constraints of a class through the framework's validation support
+
+A class that implements `Validateable` is not affected: each call of `validate()` still evaluates its `constraints` block.
+
+The result is kept only when it is safe to share. The block is still evaluated on every lookup when:
+
+* the application replaces the constraints evaluator, with a subclass of the default one or with its own
+* a property has a custom constraint or a `validator`
+* a constraint has a value that can change, such as the `Date` in `max: new Date()`
+* development reloading is enabled
+
+A plugin can register a custom constraint after an earlier lookup. The next lookup evaluates the block again, so the constraint applies to classes that were looked up before.
+
+A value that cannot change itself, but is read from somewhere that can, is not detected. Here the first `Limits.maximum` stays in force:
+
+[source,groovy]
+----
+static constraints = {
+    name maxSize: Limits.maximum
+}
+----
+
+Use a `validator` for such a rule, in domain classes as well. It runs on each validation:
+
+[source,groovy]
+----
+static constraints = {
+    name validator: { value -> value == null || value.size() <= Limits.maximum }
+}
+----
+
+==== 6. Transaction Settings Built Once per Method
+
+A method annotated with `@Transactional`, `@ReadOnly` or `@Rollback` builds its transaction settings on its first call and reuses them, instead of building them on each call. An application has nothing to change:
+
+* Settings that are not valid, such as an empty `rollbackForClassName`, still fail when the method is called, and leave the other methods of the class working.
+* A `PlatformTransactionManager` still receives a `TransactionDefinition` of its own on each call. A custom transaction manager that changes the definition, such as its timeout, affects only that call.
