@@ -101,9 +101,10 @@ trait DatabaseMigrationCommand {
 
     void initializeOptions(CommandLine commandLine) {
         this.commandLine = commandLine
+        requireNonEmptyOption('add')
         requireNonEmptyOption('force')
         setContexts(requireNonEmptyOption('contexts'))
-        defaultSchema = optionValue('defaultSchema')
+        setDefaultSchema(requireNonEmptyOption('defaultSchema'))
         dataSource = requireNonEmptyOption('dataSource') ?: DEFAULT_DATASOURCE_NAME
     }
 

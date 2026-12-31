@@ -353,6 +353,11 @@ class CreateAppCommand extends ArgumentCompletingCommand implements ProfileRepos
     boolean handle(ExecutionContext executionContext) {
         CommandLine commandLine = executionContext.commandLine
 
+        if (commandLine.optionValue(INPLACE_FLAG) == '') {
+            executionContext.console.error('Use --inplace without an assignment to create an application in the current directory')
+            return false
+        }
+
         String profileName = evaluateProfileName(commandLine)
 
         List<String> validFlags = [INPLACE_FLAG, PROFILE_FLAG, FEATURES_FLAG]
@@ -368,7 +373,7 @@ class CreateAppCommand extends ArgumentCompletingCommand implements ProfileRepos
             }
         }
 
-        boolean inPlace = commandLine.hasOption('inplace') || GrailsCli.isInteractiveModeActive()
+        boolean inPlace = commandLine.hasOption(INPLACE_FLAG) || GrailsCli.isInteractiveModeActive()
         String appName = commandLine.remainingArgs ? commandLine.remainingArgs[0] : ''
 
         List<String> features = commandLine.optionValue('features')?.toString()?.split(',')?.toList()

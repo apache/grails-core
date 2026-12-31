@@ -1668,7 +1668,9 @@ Only the first `=` separates an option name from its value. `--features=` now su
 
 Database migration commands reject `--dataSource=`. Omit the option to use the default database, or pass `--dataSource=name` to select a named database.
 
-They also reject `--contexts=` and `--force=` before running migrations or writing changelogs. Omit `--contexts` to use the configured contexts, or pass a selector such as `--contexts=test`. Use bare `--force` to replace an existing changelog intentionally.
+They also reject `--contexts=` and `--force=` before running migrations or writing changelogs. Omit `--contexts` to use the configured contexts, or pass a selector such as `--contexts=test`. Use bare `--force` to replace an existing changelog intentionally. Use bare `--add` to include the child in the main changelog, or omit it to leave the main changelog unchanged. Both `--add=` and `--defaultSchema=` are rejected; omit `--defaultSchema` or supply a schema name.
+
+For `create-app`, use bare `--inplace` to generate in the current directory. `--inplace=` is rejected.
 
 ==== Saving a detached MongoDB instance with an assigned identifier
 

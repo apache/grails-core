@@ -37,6 +37,37 @@ class DbmCreateChangelogSpec extends ScriptDatabaseMigrationCommandSpec {
             !new File(changeLogLocation, 'changes.xml').exists()
     }
 
+    def "only bare add includes the child changelog"() {
+        given:
+            def main = new File(changeLogLocation, 'changelog.groovy')
+            def original = 'databaseChangeLog = {\n}\n'
+            main.text = original
+            def child = new File(changeLogLocation, 'changes.xml')
+
+        when:
+            command.handle(getExecutionContext(child.name, '--add='))
+
+        then:
+            def error = thrown(DatabaseMigrationException)
+            error.message.contains('--add')
+            !child.exists()
+            main.text == original
+
+        when:
+            command.handle(getExecutionContext(child.name))
+
+        then:
+            child.isFile()
+            main.text == original
+
+        when:
+            command.handle(getExecutionContext('included.xml', '--add'))
+
+        then:
+            new File(changeLogLocation, 'included.xml').isFile()
+            main.text.contains("include file: 'included.xml'")
+    }
+
     def "a named dataSource uses its own changelog location"() {
         given:
             def namedLocation = new File(changeLogLocation, 'reporting')
