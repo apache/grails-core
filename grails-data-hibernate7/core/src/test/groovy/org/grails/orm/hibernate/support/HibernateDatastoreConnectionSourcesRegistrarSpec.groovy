@@ -1480,6 +1480,70 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         }
     }
 
+    @Unroll
+    def "AOT runtime refresh falls back to DataSource when application replaces factory supplier (#scenario) after initialize"() {
+        given:
+        GenericApplicationContext buildContext = new GenericApplicationContext()
+        buildContext.environment = standardEnvironment([
+                'dataSource.url': "jdbc:h2:mem:aotFactoryReplaceBuild_${key};DB_CLOSE_DELAY=-1",
+                'dataSource.pooled': false
+        ])
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(buildContext)
+        buildContext.registerBeanDefinition('consumer', new RootBeanDefinition(OptionalRuntimeOverrideConsumer))
+        registerDatastoreInfrastructure(buildContext, [ConnectionSource.DEFAULT])
+
+        InMemoryGeneratedFiles generatedFiles = new InMemoryGeneratedFiles()
+        DefaultGenerationContext generationContext = new DefaultGenerationContext(
+                new ClassNameGenerator(ClassName.get('org.grails.orm.hibernate.support', "AotFactoryReplace_${key}")),
+                generatedFiles)
+        ClassName initializerClass = new ApplicationContextAotGenerator()
+                .processAheadOfTime(buildContext, generationContext)
+        generationContext.writeGeneratedContent()
+        ClassLoader compiled = compileGeneratedSources(generatedFiles, "aot-factory-replace-${key}")
+        ApplicationContextInitializer<GenericApplicationContext> initializer =
+                compiled.loadClass(initializerClass.canonicalName()).getDeclaredConstructor().newInstance()
+        buildContext.close()
+
+        and: 'a runtime context with the compiled initializer and an application-supplied factory replacement'
+        GenericApplicationContext runtimeContext = new GenericApplicationContext()
+        runtimeContext.classLoader = compiled
+        runtimeContext.environment = standardEnvironment([
+                'dataSource.url': "jdbc:h2:mem:aotFactoryReplaceRun_${key};DB_CLOSE_DELAY=-1",
+                'dataSource.pooled': false
+        ])
+        initializer.initialize(runtimeContext)
+        mutateFactory(runtimeContext)
+
+        when:
+        runtimeContext.refresh()
+        OptionalRuntimeOverrideConsumer consumer = runtimeContext.getBean('consumer', OptionalRuntimeOverrideConsumer)
+        DataSource dataSource = runtimeContext.getBean('dataSource', DataSource)
+
+        then:
+        produces(runtimeContext.getBeanDefinition('dataSource')) == expectedProductType
+        runtimeContext.getBeanDefinition('dataSource').getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE) == expectedProductType
+        expectedRuntimeType.isInstance(dataSource)
+        expectProxyInjected ? consumer.transactionAwareDataSource.is(dataSource) : consumer.transactionAwareDataSource == null
+
+        cleanup:
+        runtimeContext?.close()
+
+        where:
+        scenario                               | key            | expectedProductType             | expectedRuntimeType             | expectProxyInjected | mutateFactory
+        'replacement RootBeanDefinition'       | 'replaceDef'   | DataSource                      | DriverManagerDataSource         | false               | { GenericApplicationContext ctx ->
+            RootBeanDefinition replacement = new RootBeanDefinition(CachedDataSourceConnectionSourceFactory)
+            replacement.setInstanceSupplier({ new UnwrappingCachedDataSourceConnectionSourceFactory() })
+            ctx.registerBeanDefinition('dataSourceConnectionSourceFactory', replacement)
+        }
+        'mutated supplier on generated def'    | 'mutateSup'    | DataSource                      | DriverManagerDataSource         | false               | { GenericApplicationContext ctx ->
+            RootBeanDefinition existing = (RootBeanDefinition) ctx.getBeanDefinition('dataSourceConnectionSourceFactory')
+            existing.setInstanceSupplier({ new UnwrappingCachedDataSourceConnectionSourceFactory() })
+        }
+        'unmodified generated standard factory'| 'unmodified'   | TransactionAwareDataSourceProxy | TransactionAwareDataSourceProxy | true                | { GenericApplicationContext ctx ->
+            // Leave the generated standard factory unmodified
+        }
+    }
+
     def "user @Bean factory with explicit product-type metadata supports eager required concrete proxy injection"() {
         given:
         GenericApplicationContext context = new GenericApplicationContext()

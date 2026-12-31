@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import javax.lang.model.element.Modifier;
 import javax.sql.DataSource;
@@ -40,6 +41,7 @@ import org.springframework.beans.factory.aot.BeanFactoryInitializationCode;
 import org.springframework.beans.factory.aot.BeanRegistrationAotContribution;
 import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor;
 import org.springframework.beans.factory.aot.BeanRegistrationCode;
+import org.springframework.beans.factory.aot.BeanRegistrationCodeFragments;
 import org.springframework.beans.factory.aot.BeanRegistrationCodeFragmentsDecorator;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
@@ -88,6 +90,8 @@ public class HibernateDataSourceProductTypeAotProcessor
     public static final String DATA_SOURCE_NAME_ATTRIBUTE =
             HibernateDataSourceProductTypeAotProcessor.class.getName() + ".dataSourceName";
 
+    private static final String GENERATED_STANDARD_FACTORY_ATTRIBUTE =
+            HibernateDataSourceProductTypeAotProcessor.class.getName() + ".generatedStandardFactory";
     private static final String DATA_SOURCE_CONNECTION_SOURCE_FACTORY_BEAN = "dataSourceConnectionSourceFactory";
 
     @Override
@@ -100,36 +104,52 @@ public class HibernateDataSourceProductTypeAotProcessor
     public BeanRegistrationAotContribution processAheadOfTime(RegisteredBean registeredBean) {
         RootBeanDefinition beanDefinition = registeredBean.getMergedBeanDefinition();
         Object attribute = beanDefinition.getAttribute(DATA_SOURCE_NAME_ATTRIBUTE);
-        if (!(attribute instanceof String dataSourceName) || !isInstanceFactoryBeanDefinition(beanDefinition)) {
-            return null;
-        }
-        BeanDefinitionRegistry registry = registeredBean.getBeanFactory() instanceof BeanDefinitionRegistry definitionRegistry ?
-                definitionRegistry :
-                null;
-        if (registry != null) {
-            if (!usesStandardDataSourceFactory(registry, false)) {
-                return null;
+        if (attribute instanceof String dataSourceName && isInstanceFactoryBeanDefinition(beanDefinition)) {
+            BeanDefinitionRegistry registry = registeredBean.getBeanFactory() instanceof BeanDefinitionRegistry definitionRegistry ?
+                    definitionRegistry :
+                    null;
+            if (registry != null) {
+                if (!usesStandardDataSourceFactory(registry, false)) {
+                    return null;
+                }
+                if (hasExplicitProductTypeOverride(beanDefinition, resolveDataSourceType(registry, null, dataSourceName))) {
+                    return null;
+                }
             }
-            if (hasExplicitProductTypeOverride(beanDefinition, resolveDataSourceType(registry, null, dataSourceName))) {
-                return null;
-            }
+            return BeanRegistrationAotContribution.withCustomCodeFragments(fragments ->
+                    new BeanRegistrationCodeFragmentsDecorator(fragments) {
+                        @Override
+                        public CodeBlock generateSetBeanDefinitionPropertiesCode(
+                                GenerationContext generationContext,
+                                BeanRegistrationCode beanRegistrationCode,
+                                RootBeanDefinition targetBeanDefinition,
+                                Predicate<String> attributeFilter) {
+                            return super.generateSetBeanDefinitionPropertiesCode(
+                                    generationContext,
+                                    beanRegistrationCode,
+                                    targetBeanDefinition,
+                                    attributeName -> DATA_SOURCE_NAME_ATTRIBUTE.equals(attributeName) ||
+                                            attributeFilter.test(attributeName));
+                        }
+                    });
         }
-        return BeanRegistrationAotContribution.withCustomCodeFragments(fragments ->
-                new BeanRegistrationCodeFragmentsDecorator(fragments) {
-                    @Override
-                    public CodeBlock generateSetBeanDefinitionPropertiesCode(
-                            GenerationContext generationContext,
-                            BeanRegistrationCode beanRegistrationCode,
-                            RootBeanDefinition targetBeanDefinition,
-                            Predicate<String> attributeFilter) {
-                        return super.generateSetBeanDefinitionPropertiesCode(
-                                generationContext,
-                                beanRegistrationCode,
-                                targetBeanDefinition,
-                                attributeName -> DATA_SOURCE_NAME_ATTRIBUTE.equals(attributeName) ||
-                                        attributeFilter.test(attributeName));
-                    }
-                });
+        if (!registeredBean.isInnerBean() && isGeneratedStandardFactoryCandidate(registeredBean, beanDefinition)) {
+            return BeanRegistrationAotContribution.withCustomCodeFragments(fragments ->
+                    new BeanRegistrationCodeFragmentsDecorator(fragments) {
+                        @Override
+                        public CodeBlock generateReturnCode(
+                                GenerationContext generationContext,
+                                BeanRegistrationCode beanRegistrationCode) {
+                            CodeBlock.Builder code = CodeBlock.builder();
+                            code.addStatement("$T.markGeneratedStandardFactory($L)",
+                                    HibernateDataSourceProductTypeAotProcessor.class,
+                                    BeanRegistrationCodeFragments.BEAN_DEFINITION_VARIABLE);
+                            code.add(super.generateReturnCode(generationContext, beanRegistrationCode));
+                            return code.build();
+                        }
+                    });
+        }
+        return null;
     }
 
     @Override
@@ -158,8 +178,8 @@ public class HibernateDataSourceProductTypeAotProcessor
             BeanDefinitionRegistry registry,
             @Nullable PropertyResolver explicitEnvironment,
             String dataSourceName,
-            boolean allowAotInstanceSupplier) {
-        if (!usesStandardDataSourceFactory(registry, allowAotInstanceSupplier)) {
+            boolean allowGeneratedStandardFactory) {
+        if (!usesStandardDataSourceFactory(registry, allowGeneratedStandardFactory)) {
             return DataSource.class;
         }
         PropertyResolver environment = explicitEnvironment != null ? explicitEnvironment : resolveEnvironment(registry);
@@ -168,6 +188,20 @@ public class HibernateDataSourceProductTypeAotProcessor
         }
         return DataSourceConnectionConfiguration.resolveProductType(
                 dataSourceName, environment, resolveClassLoader(registry));
+    }
+
+    /**
+     * Invoked by generated AOT bean-definition code for the standard {@code dataSourceConnectionSourceFactory}
+     * definition to record its exact generated instance supplier so runtime replacements or supplier mutations are
+     * detected and fall back conservatively to {@link DataSource}.
+     */
+    public static void markGeneratedStandardFactory(RootBeanDefinition beanDefinition) {
+        if (beanDefinition.getFactoryMethodName() == null &&
+                isStandardDataSourceFactoryClass(beanDefinition.getBeanClassName())) {
+            beanDefinition.setAttribute(
+                    GENERATED_STANDARD_FACTORY_ATTRIBUTE,
+                    new TrustedGeneratedFactory(beanDefinition, beanDefinition.getInstanceSupplier()));
+        }
     }
 
     /**
@@ -243,8 +277,8 @@ public class HibernateDataSourceProductTypeAotProcessor
                     continue;
                 }
             }
-            Class<? extends DataSource> productType =
-                    resolveDataSourceType(beanFactory, environment, dataSourceName, true);
+            Class<? extends DataSource> productType = resolveDataSourceType(
+                    beanFactory, environment, dataSourceName, true);
             applyDataSourceProductType(rootBeanDefinition, productType);
             state.trackedDefinitions.put(beanName, rootBeanDefinition);
             state.lastAppliedTypes.put(beanName, productType);
@@ -330,9 +364,35 @@ public class HibernateDataSourceProductTypeAotProcessor
         beanFactoryInitializationCode.addInitializer(method.toMethodReference());
     }
 
+    private static boolean isGeneratedStandardFactoryCandidate(
+            RegisteredBean registeredBean,
+            RootBeanDefinition beanDefinition) {
+        ConfigurableListableBeanFactory beanFactory = registeredBean.getBeanFactory();
+        String canonicalFactoryName = resolveCanonicalBeanName(beanFactory, DATA_SOURCE_CONNECTION_SOURCE_FACTORY_BEAN);
+        if (canonicalFactoryName == null || !canonicalFactoryName.equals(registeredBean.getBeanName())) {
+            return false;
+        }
+        if (beanFactory.containsSingleton(canonicalFactoryName)) {
+            Object singleton = beanFactory.getSingleton(canonicalFactoryName);
+            if (singleton == null || !isStandardDataSourceFactoryClass(singleton.getClass().getName())) {
+                return false;
+            }
+        }
+        return isGuaranteedStandardDataSourceFactoryDefinition(
+                beanFactory, canonicalFactoryName, beanDefinition, false);
+    }
+
+    private static boolean isTrustedGeneratedStandardFactory(
+            BeanDefinition definition,
+            @Nullable Supplier<?> instanceSupplier) {
+        Object marker = definition.getAttribute(GENERATED_STANDARD_FACTORY_ATTRIBUTE);
+        return marker instanceof TrustedGeneratedFactory trusted &&
+                trusted.matches(definition, instanceSupplier);
+    }
+
     private static boolean usesStandardDataSourceFactory(
             BeanDefinitionRegistry registry,
-            boolean allowAotInstanceSupplier) {
+            boolean allowGeneratedStandardFactory) {
         Object candidate = registry instanceof ConfigurableApplicationContext applicationContext ?
                 applicationContext.getBeanFactory() :
                 registry;
@@ -351,7 +411,7 @@ public class HibernateDataSourceProductTypeAotProcessor
                     definitionRegistry.containsBeanDefinition(factoryBeanName)) {
                 BeanDefinition definition = definitionRegistry.getBeanDefinition(factoryBeanName);
                 return isGuaranteedStandardDataSourceFactoryDefinition(
-                        candidate, factoryBeanName, definition, allowAotInstanceSupplier);
+                        candidate, factoryBeanName, definition, allowGeneratedStandardFactory);
             }
             candidate = candidate instanceof HierarchicalBeanFactory hierarchical ?
                     hierarchical.getParentBeanFactory() :
@@ -364,15 +424,24 @@ public class HibernateDataSourceProductTypeAotProcessor
             Object candidate,
             String factoryBeanName,
             BeanDefinition definition,
-            boolean allowAotInstanceSupplier) {
+            boolean allowGeneratedStandardFactory) {
         if (definition.getFactoryMethodName() != null) {
             return false;
         }
-        if (!allowAotInstanceSupplier &&
-                definition instanceof AbstractBeanDefinition abstractBeanDefinition &&
-                abstractBeanDefinition.getInstanceSupplier() != null) {
+        if (definition instanceof AbstractBeanDefinition abstractBeanDefinition &&
+                abstractBeanDefinition.getInstanceSupplier() != null &&
+                (!allowGeneratedStandardFactory ||
+                        !isTrustedGeneratedStandardFactory(definition, abstractBeanDefinition.getInstanceSupplier()))) {
             return false;
         }
+        return isStandardDataSourceFactoryClass(resolveFactoryBeanClassName(candidate, factoryBeanName, definition));
+    }
+
+    @Nullable
+    private static String resolveFactoryBeanClassName(
+            Object candidate,
+            String factoryBeanName,
+            BeanDefinition definition) {
         String className = definition.getBeanClassName();
         if (className == null) {
             Class<?> resolved = definition.getResolvableType().resolve();
@@ -387,10 +456,10 @@ public class HibernateDataSourceProductTypeAotProcessor
                     className = predicted.getName();
                 }
             } catch (RuntimeException ignored) {
-                return false;
+                return null;
             }
         }
-        return isStandardDataSourceFactoryClass(className);
+        return className;
     }
 
     private static boolean isStandardDataSourceFactoryClass(@Nullable String className) {
@@ -464,6 +533,15 @@ public class HibernateDataSourceProductTypeAotProcessor
     }
 
     private record RegistrarDataSourceEntry(String dataSourceName, Class<? extends DataSource> buildTimeType) {
+    }
+
+    private record TrustedGeneratedFactory(
+            BeanDefinition beanDefinition,
+            @Nullable Supplier<?> instanceSupplier) {
+
+        private boolean matches(BeanDefinition definition, @Nullable Supplier<?> supplier) {
+            return this.beanDefinition == definition && this.instanceSupplier == supplier;
+        }
     }
 
     private static final class RuntimeRefreshState {
