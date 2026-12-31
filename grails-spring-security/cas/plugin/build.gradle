@@ -49,6 +49,11 @@ dependencies {
 		['spring-beans', 'spring-context', 'spring-core', 'spring-security-core',
 		 'spring-security-web', 'spring-web'].each { exclude module: it }
 	}
+
+	testImplementation project(':grails-testing-support-web')
+	testImplementation 'org.spockframework:spock-core'
+
+	testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
 }
 
 apply {

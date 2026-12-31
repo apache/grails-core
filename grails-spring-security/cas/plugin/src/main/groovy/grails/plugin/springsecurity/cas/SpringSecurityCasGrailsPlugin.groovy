@@ -28,8 +28,11 @@ import org.apereo.cas.client.session.SingleSignOutFilter
 import org.apereo.cas.client.session.SingleSignOutHttpSessionListener
 import org.apereo.cas.client.validation.Cas20ServiceTicketValidator
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.web.servlet.ServletListenerRegistrationBean
+import org.springframework.core.env.Environment
 import org.springframework.security.cas.ServiceProperties
 import org.springframework.security.cas.authentication.CasAuthenticationProvider
 import org.springframework.security.cas.authentication.NullStatelessTicketCache
@@ -39,9 +42,12 @@ import org.springframework.security.web.authentication.session.NullAuthenticated
 
 import grails.plugin.springsecurity.BeanTypeResolver
 import grails.plugin.springsecurity.SecurityFilterPosition
+import grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugins.Plugin
 import org.grails.web.config.http.GrailsFilters
+
+import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
 
 @Slf4j
 @CompileStatic
@@ -58,134 +64,144 @@ class SpringSecurityCasGrailsPlugin extends Plugin {
     def scm = [url: 'https://github.com/apache/grails-core']
     def profiles = ['web']
 
+    private static final String PLUGIN_NAME = 'springSecurityCas'
+    private static final String BEAN_DEFINITIONS_POST_PROCESSOR = 'springSecurityCasBeanDefinitionsPostProcessor'
+
+    @Override
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            SpringSecurityBeanDefinitionsPostProcessor definitions = buildBeanDefinitions()
+            definitions?.registerWith(registry, BEAN_DEFINITIONS_POST_PROCESSOR)
+        } as BeanRegistrar
+    }
+
     @CompileDynamic
-    Closure doWithSpring() {
-        { ->
+    private SpringSecurityBeanDefinitionsPostProcessor buildBeanDefinitions() {
 
-            def conf = SpringSecurityUtils.securityConfig
-            if (!conf || !conf.active) {
-                return
+        def conf = SpringSecurityUtils.securityConfig
+        if (!conf || !conf.active) {
+            return null
+        }
+
+        SpringSecurityUtils.loadSecondaryConfig 'DefaultCasSecurityConfig'
+        // have to get again after overlaying DefaultCasSecurityConfig
+        conf = SpringSecurityUtils.securityConfig
+
+        if (!conf.cas.active) {
+            return null
+        }
+
+        boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
+
+        if (printStatusMessages) {
+            println '\nConfiguring Spring Security CAS ...'
+        }
+
+        ['serverUrlPrefix', 'loginUri', 'serviceUrl'].each { requiredConfigKey ->
+            if (!conf.cas[requiredConfigKey]) {
+                throw new IllegalStateException("cas.${requiredConfigKey} is not set: this is a required configuration value when cas.active is true")
             }
+        }
 
-            SpringSecurityUtils.loadSecondaryConfig 'DefaultCasSecurityConfig'
-            // have to get again after overlaying DefaultCasSecurityConfig
-            conf = SpringSecurityUtils.securityConfig
+        def beans = new SpringSecurityBeanDefinitionsPostProcessor(PLUGIN_NAME, SpringSecurityBeanDefinitionsPostProcessor.EXTENSION_ORDER)
 
-            if (!conf.cas.active) {
-                return
-            }
+        if (conf.cas.useSingleSignout) {
 
-            boolean printStatusMessages = (conf.printStatusMessages instanceof Boolean) ? conf.printStatusMessages : true
-
-            if (printStatusMessages) {
-                println '\nConfiguring Spring Security CAS ...'
-            }
-
-            ['serverUrlPrefix', 'loginUri', 'serviceUrl'].each { requiredConfigKey ->
-                if (!conf.cas[requiredConfigKey]) {
-                    throw new IllegalStateException("cas.${requiredConfigKey} is not set: this is a required configuration value when cas.active is true")
-                }
-            }
-
-            if (conf.cas.useSingleSignout) {
-
-                // Session fixation prevention breaks single signout because the service ticket is
-                // mapped to the session id, which changes when the session is replaced on login.
-                // Disabling it is a security trade-off the application has opted into, so say so.
-                String message = '''
+            // Session fixation prevention breaks single signout because the service ticket is
+            // mapped to the session id, which changes when the session is replaced on login.
+            // Disabling it is a security trade-off the application has opted into, so say so.
+            String message = '''
     WARNING: cas.useSingleSignout is enabled, so session fixation prevention has been disabled.
     CAS maps the service ticket to the HTTP session id, and a logout request cannot be matched to a
     session that was replaced when the user authenticated. Set cas.useSingleSignout to false to keep
     session fixation prevention and handle logout in the application instead.
     '''
-                println message
-                log.warn message
+            println message
+            log.warn message
 
-                // Setting the config value is not enough on its own: this plugin loads after
-                // springSecurityCore, which has already defined sessionAuthenticationStrategy from
-                // the original value. The bean is therefore redefined here as well, the same way
-                // the core plugin defines it when the setting is off. The value is still updated so
-                // that anything reading the config later sees what is actually in effect.
-                conf.useSessionFixationPrevention = false
+            // Setting the config value is not enough on its own: springSecurityCore has already
+            // read it to define sessionAuthenticationStrategy, as this plugin loads after it. The
+            // bean is therefore defined here, the same way the core plugin defines it when the
+            // setting is off, and the core plugin leaves its own out. The value is still updated
+            // so that anything reading the config later sees what is actually in effect.
+            conf.useSessionFixationPrevention = false
 
-                Class beanTypeResolverClass = (conf.beanTypeResolverClass ?: BeanTypeResolver) as Class
-                def casBeanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
-                sessionAuthenticationStrategy(casBeanTypeResolver.resolveType(
-                        'sessionAuthenticationStrategy', NullAuthenticatedSessionStrategy))
+            Class beanTypeResolverClass = (conf.beanTypeResolverClass ?: BeanTypeResolver) as Class
+            def casBeanTypeResolver = beanTypeResolverClass.newInstance(conf, grailsApplication)
+            beans.bean('sessionAuthenticationStrategy', casBeanTypeResolver.resolveType(
+                    'sessionAuthenticationStrategy', NullAuthenticatedSessionStrategy))
 
-                singleSignOutFilter(SingleSignOutFilter) {
-                    ignoreInitConfiguration = true
-                }
+            beans.bean('singleSignOutFilter', SingleSignOutFilter)
+                    .property('ignoreInitConfiguration', true)
 
-                singleSignOutFilterRegistrationBean(FilterRegistrationBean) {
-                    name = 'CAS Single Sign Out Filter'
-                    filter = ref('singleSignOutFilter')
-                    order = GrailsFilters.CAS_SINGLE_SIGN_OUT_FILTER.order
-                }
+            beans.bean('singleSignOutFilterRegistrationBean', FilterRegistrationBean)
+                    .property('name', 'CAS Single Sign Out Filter')
+                    .property('filter', ref('singleSignOutFilter'))
+                    .property('order', GrailsFilters.CAS_SINGLE_SIGN_OUT_FILTER.order)
 
-                singleSignOutHttpSessionListener(ServletListenerRegistrationBean, new SingleSignOutHttpSessionListener())
-            }
-
-            SpringSecurityUtils.registerProvider 'casAuthenticationProvider'
-            SpringSecurityUtils.registerFilter 'casAuthenticationFilter', SecurityFilterPosition.CAS_FILTER
-
-            // TODO  document NullProxyGrantingTicketStorage
-            casProxyGrantingTicketStorage(ProxyGrantingTicketStorageImpl)
-
-            authenticationEntryPoint(CasAuthenticationEntryPoint) {
-                serviceProperties = ref('casServiceProperties')
-                loginUrl = conf.cas.serverUrlPrefix + conf.cas.loginUri
-            }
-
-            casServiceProperties(ServiceProperties) {
-                service = conf.cas.serviceUrl
-                sendRenew = conf.cas.sendRenew // false
-                artifactParameter = conf.cas.artifactParameter // 'ticket'
-                serviceParameter = conf.cas.serviceParameter // 'service'
-            }
-
-            casAuthenticationFilter(CasAuthenticationFilter) {
-                authenticationManager = ref('authenticationManager')
-                sessionAuthenticationStrategy = ref('sessionAuthenticationStrategy')
-                authenticationSuccessHandler = ref('authenticationSuccessHandler')
-                authenticationFailureHandler = ref('authenticationFailureHandler')
-                rememberMeServices = ref('rememberMeServices')
-                authenticationDetailsSource = ref('authenticationDetailsSource')
-                serviceProperties = ref('casServiceProperties')
-                proxyGrantingTicketStorage = ref('casProxyGrantingTicketStorage')
-                filterProcessesUrl = conf.cas.filterProcessesUrl // '/login/cas'
-                continueChainBeforeSuccessfulAuthentication = conf.apf.continueChainBeforeSuccessfulAuthentication
-                // false
-                allowSessionCreation = conf.apf.allowSessionCreation // true
-                // Only set when configured: CasAuthenticationFilter rejects a null pattern, and an
-                // unset receptor is how the filter expresses that proxy support is disabled.
-                if (conf.cas.proxyReceptorUrl) {
-                    proxyReceptorUrl = conf.cas.proxyReceptorUrl
-                }
-            }
-
-            casProxyRetriever(Cas20ProxyRetriever, conf.cas.serverUrlPrefix, conf.cas.serverUrlEncoding /*'UTF-8'*/)
-
-            casTicketValidator(Cas20ServiceTicketValidator, conf.cas.serverUrlPrefix) {
-                proxyRetriever = ref('casProxyRetriever')
-                proxyGrantingTicketStorage = ref('casProxyGrantingTicketStorage')
-                proxyCallbackUrl = conf.cas.proxyCallbackUrl
-                renew = conf.cas.sendRenew // false
-            }
-
-            casStatelessTicketCache(NullStatelessTicketCache)
-
-            casAuthenticationProvider(CasAuthenticationProvider) {
-                authenticationUserDetailsService = ref('authenticationUserDetailsService')
-                serviceProperties = ref('casServiceProperties')
-                ticketValidator = ref('casTicketValidator')
-                statelessTicketCache = ref('casStatelessTicketCache')
-                key = conf.cas.key // 'grails-spring-security-cas'
-            }
-
-            if (printStatusMessages) {
-                println '... finished configuring Spring Security CAS\n'
-            }
+            beans.bean('singleSignOutHttpSessionListener', ServletListenerRegistrationBean)
+                    .constructorArg(new SingleSignOutHttpSessionListener())
         }
+
+        SpringSecurityUtils.registerProvider 'casAuthenticationProvider'
+        SpringSecurityUtils.registerFilter 'casAuthenticationFilter', SecurityFilterPosition.CAS_FILTER
+
+        // TODO  document NullProxyGrantingTicketStorage
+        beans.bean('casProxyGrantingTicketStorage', ProxyGrantingTicketStorageImpl)
+
+        beans.bean('authenticationEntryPoint', CasAuthenticationEntryPoint)
+                .property('serviceProperties', ref('casServiceProperties'))
+                .property('loginUrl', conf.cas.serverUrlPrefix + conf.cas.loginUri)
+
+        beans.bean('casServiceProperties', ServiceProperties)
+                .property('service', conf.cas.serviceUrl)
+                .property('sendRenew', conf.cas.sendRenew) // false
+                .property('artifactParameter', conf.cas.artifactParameter) // 'ticket'
+                .property('serviceParameter', conf.cas.serviceParameter) // 'service'
+
+        def casAuthenticationFilter = beans.bean('casAuthenticationFilter', CasAuthenticationFilter)
+                .property('authenticationManager', ref('authenticationManager'))
+                .property('sessionAuthenticationStrategy', ref('sessionAuthenticationStrategy'))
+                .property('authenticationSuccessHandler', ref('authenticationSuccessHandler'))
+                .property('authenticationFailureHandler', ref('authenticationFailureHandler'))
+                .property('rememberMeServices', ref('rememberMeServices'))
+                .property('authenticationDetailsSource', ref('authenticationDetailsSource'))
+                .property('serviceProperties', ref('casServiceProperties'))
+                .property('proxyGrantingTicketStorage', ref('casProxyGrantingTicketStorage'))
+                .property('filterProcessesUrl', conf.cas.filterProcessesUrl) // '/login/cas'
+                .property('continueChainBeforeSuccessfulAuthentication', conf.apf.continueChainBeforeSuccessfulAuthentication)
+                // false
+                .property('allowSessionCreation', conf.apf.allowSessionCreation) // true
+        // Only set when configured: CasAuthenticationFilter rejects a null pattern, and an
+        // unset receptor is how the filter expresses that proxy support is disabled.
+        if (conf.cas.proxyReceptorUrl) {
+            casAuthenticationFilter.property('proxyReceptorUrl', conf.cas.proxyReceptorUrl)
+        }
+
+        beans.bean('casProxyRetriever', Cas20ProxyRetriever)
+                .constructorArg(conf.cas.serverUrlPrefix)
+                .constructorArg(conf.cas.serverUrlEncoding) // 'UTF-8'
+
+        beans.bean('casTicketValidator', Cas20ServiceTicketValidator)
+                .constructorArg(conf.cas.serverUrlPrefix)
+                .property('proxyRetriever', ref('casProxyRetriever'))
+                .property('proxyGrantingTicketStorage', ref('casProxyGrantingTicketStorage'))
+                .property('proxyCallbackUrl', conf.cas.proxyCallbackUrl)
+                .property('renew', conf.cas.sendRenew) // false
+
+        beans.bean('casStatelessTicketCache', NullStatelessTicketCache)
+
+        beans.bean('casAuthenticationProvider', CasAuthenticationProvider)
+                .property('authenticationUserDetailsService', ref('authenticationUserDetailsService'))
+                .property('serviceProperties', ref('casServiceProperties'))
+                .property('ticketValidator', ref('casTicketValidator'))
+                .property('statelessTicketCache', ref('casStatelessTicketCache'))
+                .property('key', conf.cas.key) // 'grails-spring-security-cas'
+
+        if (printStatusMessages) {
+            println '... finished configuring Spring Security CAS\n'
+        }
+
+        beans
     }
 }
