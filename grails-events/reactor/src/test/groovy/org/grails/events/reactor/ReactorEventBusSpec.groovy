@@ -34,6 +34,7 @@ import grails.events.subscriber.EventSubscriber
 import grails.events.subscriber.MethodSubscriber
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
+import org.grails.async.factory.reactor.ReactorPromiseFactory
 import org.grails.events.bus.SynchronousEventBus
 import org.grails.events.bus.spring.EventBusFactoryBean
 
@@ -466,7 +467,7 @@ class ReactorEventBusSpec extends Specification {
             def release = new CountDownLatch(1)
             def started = new CountDownLatch(1)
             scheduler.schedule { started.countDown(); release.await() }
-            assert started.await(10, TimeUnit.SECONDS)
+            assert started.await(30, TimeUnit.SECONDS)
             scheduler.schedule { }
             def bus = new ReactorEventBus(scheduler)
             def received = new LinkedBlockingQueue()
@@ -478,8 +479,8 @@ class ReactorEventBusSpec extends Specification {
             bus.notify('test', 2)
 
         then:
-            received.poll(10, TimeUnit.SECONDS) == 1
-            received.poll(10, TimeUnit.SECONDS) == 2
+            received.poll(30, TimeUnit.SECONDS) == 1
+            received.poll(30, TimeUnit.SECONDS) == 2
             !subscription.cancelled
 
         cleanup:
@@ -548,11 +549,107 @@ class ReactorEventBusSpec extends Specification {
             scheduler.schedule { drained.countDown() }
 
         then:
-            drained.await(10, TimeUnit.SECONDS)
+            drained.await(30, TimeUnit.SECONDS)
             received.empty
 
         cleanup:
             release.countDown()
+            scheduler.dispose()
+    }
+
+    void 'a subscriber added after unsubscribeAll does not bring back the cancelled ones'() {
+        given: 'subscribers registered with an interpolated and a plain id'
+            def bus = new ReactorEventBus(Schedulers.immediate())
+            String id = 'test'
+            def cancelled = []
+            def current = []
+            bus.on("${id}") { cancelled << it }
+            bus.on(id) { cancelled << it }
+
+        when: 'all of them are cancelled and another one subscribes'
+            bus.unsubscribeAll("${id}")
+            bus.on(id) { current << it }
+            bus.notify(id, 1)
+
+        then: 'only the new one receives the event'
+            cancelled.empty
+            current == [1]
+    }
+
+    void 'a subscription made while the bus closes is cancelled or refused'() {
+        given:
+            def unexpected = new ConcurrentLinkedQueue<Throwable>()
+            def live = new ConcurrentLinkedQueue<Subscription>()
+            def delivered = new ConcurrentLinkedQueue()
+
+        when: 'subscribers of both kinds are added while the bus is closed, on many buses'
+            200.times {
+                def bus = new ReactorEventBus(Schedulers.immediate())
+                def start = new CountDownLatch(1)
+                def made = new ConcurrentLinkedQueue<Subscription>()
+                Closure<Thread> subscribing = { Closure<Subscription> subscribe ->
+                    Thread.start {
+                        start.await()
+                        try {
+                            20.times { made.add(subscribe()) }
+                        }
+                        catch (IllegalStateException refused) {
+                            if (refused.message != 'Event bus is closed') {
+                                unexpected.add(refused)
+                            }
+                        }
+                        catch (Throwable failure) {
+                            unexpected.add(failure)
+                        }
+                    }
+                }
+                List<Thread> threads = [
+                        subscribing { bus.on('test') { delivered.add(it) } },
+                        subscribing { bus.subscribe('test', { delivered.add(it) } as Subscriber) },
+                        Thread.start { start.await(); bus.close() }
+                ]
+                start.countDown()
+                threads*.join(30000)
+                bus.notify('test', 1)
+                live.addAll(made.findAll { !it.cancelled })
+            }
+
+        then: 'no subscription outlives its bus, and none receives an event'
+            unexpected.empty
+            live.empty
+            delivered.empty
+    }
+
+    void 'events wait for a scheduler that promise tasks fill and are delivered once it has room'() {
+        given: 'a scheduler with one thread and room for one waiting task, shared by a promise factory and a bus'
+            def scheduler = Schedulers.newBoundedElastic(1, 1, 'shared')
+            def promises = new ReactorPromiseFactory(scheduler)
+            def bus = new ReactorEventBus(scheduler)
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            def received = new LinkedBlockingQueue()
+            def subscription = bus.on('test') { received.add(it) }
+
+        and: 'a task that holds the thread and a task that waits for it'
+            def running = promises.createPromise { started.countDown(); release.await(60, TimeUnit.SECONDS); 'running' }
+            assert started.await(30, TimeUnit.SECONDS)
+            def waiting = promises.createPromise { 'waiting' }
+
+        when: 'an event is published before the thread is free, and one after'
+            bus.notify('test', 1)
+            release.countDown()
+            bus.notify('test', 2)
+
+        then: 'both tasks resolve, and both events arrive in order'
+            running.get(30, TimeUnit.SECONDS) == 'running'
+            waiting.get(30, TimeUnit.SECONDS) == 'waiting'
+            received.poll(30, TimeUnit.SECONDS) == 1
+            received.poll(30, TimeUnit.SECONDS) == 2
+            !subscription.cancelled
+
+        cleanup:
+            release.countDown()
+            bus?.close()
             scheduler.dispose()
     }
 

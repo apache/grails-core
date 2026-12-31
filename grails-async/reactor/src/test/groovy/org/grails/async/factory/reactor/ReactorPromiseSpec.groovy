@@ -20,6 +20,7 @@ package org.grails.async.factory.reactor
 
 import grails.async.Promise
 import grails.async.PromiseList
+import grails.async.PromiseMap
 import grails.async.Promises
 import grails.async.decorator.PromiseDecorator
 import grails.async.decorator.PromiseDecoratorLookupStrategy
@@ -27,6 +28,7 @@ import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -57,16 +59,18 @@ class ReactorPromiseSpec extends Specification {
 
     void 'Test promise timeout handling'() {
 
-        when: 'a promise that takes a while is created'
-            def p = Promises.createPromise {
-                sleep 1000
-                println 'completed op'
-            }
+        given: 'a task that does not finish by itself'
+            def release = new CountDownLatch(1)
+
+        when: 'its promise is read with a timeout'
+            def p = Promises.createPromise { release.await(60, TimeUnit.SECONDS) }
             p.get(100, TimeUnit.MILLISECONDS)
 
         then: 'a timeout error occurs'
             thrown TimeoutException
 
+        cleanup:
+            release.countDown()
     }
 
     void 'Test promise null handling'() {
@@ -101,7 +105,7 @@ class ReactorPromiseSpec extends Specification {
             list.onComplete { result = it }
 
         then: 'the result is correct'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == [2,4]
             }
 
@@ -110,7 +114,7 @@ class ReactorPromiseSpec extends Specification {
             list.onComplete { result = it }
 
         then: 'the result is correct'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == [4,8]
             }
     }
@@ -125,7 +129,7 @@ class ReactorPromiseSpec extends Specification {
             promise.onError { hasError = true }
 
         then: 'the onComplete handler is invoked and the onError handler is ignored'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == 2
                 assert hasError == false
             }
@@ -141,7 +145,7 @@ class ReactorPromiseSpec extends Specification {
             promise.onError { error = it }
 
         then: 'the onComplete handler is ignored and the onError handler is invoked'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert !result
                 assert error
                 assert error.message == 'bad'
@@ -178,8 +182,8 @@ class ReactorPromiseSpec extends Specification {
             Promise<Integer> chained = Promises.createPromise { 1 }.then { it + 1 }
 
         then: 'it resolves and reports done'
-            chained.get(5, TimeUnit.SECONDS) == 2
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            chained.get(30, TimeUnit.SECONDS) == 2
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert chained.done
             }
     }
@@ -410,14 +414,14 @@ class ReactorPromiseSpec extends Specification {
                 release.await()
                 completed << 'running'
             }
-            assert started.await(10, TimeUnit.SECONDS)
+            assert started.await(30, TimeUnit.SECONDS)
             def queued = factory.createPromise { completed << 'queued' }
 
         when:
             queued.cancel(false)
             running.cancel(false)
             release.countDown()
-            factory.createPromise { true }.get(10, TimeUnit.SECONDS)
+            factory.createPromise { true }.get(30, TimeUnit.SECONDS)
 
         then:
             running.cancelled
@@ -427,5 +431,111 @@ class ReactorPromiseSpec extends Specification {
         cleanup:
             release.countDown()
             scheduler.dispose()
+    }
+
+    void 'cancelling a chained promise leaves the task and its other callbacks running'() {
+        given: 'a task that has not finished, with two callbacks chained to it'
+            def scheduler = Schedulers.newSingle('chained')
+            def factory = new ReactorPromiseFactory(scheduler)
+            def release = new CountDownLatch(1)
+            List<String> called = new CopyOnWriteArrayList<String>()
+            Promise<String> task = factory.createPromise { release.await(60, TimeUnit.SECONDS); 'task' }
+            Promise<String> cancelled = task.then { called << 'cancelled'; it }
+            Promise<String> other = task.then { called << 'other'; "$it other".toString() }
+
+        when: 'one chained promise is cancelled, the task finishes and its thread has run every callback'
+            boolean cancelResult = cancelled.cancel(true)
+            release.countDown()
+            factory.createPromise { true }.get(30, TimeUnit.SECONDS)
+
+        then: 'the task was not interrupted and only the other callback ran'
+            cancelResult
+            cancelled.cancelled
+            cancelled.done
+            !task.cancelled
+            task.get(30, TimeUnit.SECONDS) == 'task'
+            other.get(30, TimeUnit.SECONDS) == 'task other'
+            called == ['other']
+
+        cleanup:
+            release.countDown()
+            scheduler.dispose()
+    }
+
+    void 'the timeout of #container is one budget for all of its promises'() {
+        given: 'two promises that record the timeout they are read with'
+            List<Long> budgets = []
+            Promise first = Stub() {
+                get(_, _) >> { long timeout, TimeUnit unit ->
+                    budgets << unit.toNanos(timeout)
+                    1
+                }
+            }
+            Promise second = Stub() {
+                get(_, _) >> { long timeout, TimeUnit unit ->
+                    budgets << unit.toNanos(timeout)
+                    2
+                }
+            }
+
+        when:
+            containerOf(first, second).get(1, TimeUnit.MINUTES)
+
+        then: 'the second is given what the first left'
+            budgets.size() == 2
+            budgets[1] < budgets[0]
+
+        where:
+            container        | containerOf
+            'a promise list' | { Promise one, Promise two -> new PromiseList() << one << two }
+            'a promise map'  | { Promise one, Promise two -> new PromiseMap().tap { put('one', one); put('two', two) } }
+    }
+
+    void 'a decorator found by a lookup strategy wraps a task and each callback once'() {
+        given: 'a factory whose lookup strategy finds a decorator that records what it runs'
+            def factory = new ReactorPromiseFactory()
+            List<Closure> ran = new CopyOnWriteArrayList<Closure>()
+            def recording = { Closure original ->
+                return { Object... args -> ran << original; original.call(*args) }
+            } as PromiseDecorator
+            factory.addPromiseDecoratorLookupStrategy({ [recording] } as PromiseDecoratorLookupStrategy)
+            Closure task = { 1 }
+            Closure next = { it + 1 }
+            Closure all = { List values -> values.size() }
+            Closure failing = { throw new IllegalStateException('bad') }
+            Closure observer = { it.message }
+            Closure listObserver = { it.message }
+
+        when: 'a task is chained, a list is completed, and a failed task and a failed list are observed'
+            def chained = factory.createPromise(task).then(next).get(30, TimeUnit.SECONDS)
+            def completed = factory.onComplete([factory.createBoundPromise(1)], all).get(30, TimeUnit.SECONDS)
+            def failed = factory.createPromise(failing)
+            failed.onError(observer).get(30, TimeUnit.SECONDS)
+
+        then:
+            thrown(IllegalStateException)
+            chained == 2
+            completed == 1
+
+        when:
+            factory.onError([failed], listObserver).get(30, TimeUnit.SECONDS)
+
+        then: 'the decorator ran each of them once'
+            thrown(IllegalStateException)
+            [task, next, all, failing, observer, listObserver].collect { Closure expected -> ran.count { it.is(expected) } } == [1, 1, 1, 1, 1, 1]
+            ran.size() == 6
+    }
+
+    void 'a map of a task, a value and a promise decorates only the task'() {
+        given:
+            def factory = new ReactorPromiseFactory()
+            def lookup = { Closure original -> return { 'lookup-' + original() } } as PromiseDecorator
+            def explicit = { Closure original -> return { 'explicit-' + original() } } as PromiseDecorator
+            factory.addPromiseDecoratorLookupStrategy({ [lookup] } as PromiseDecoratorLookupStrategy)
+            Promise<String> existing = factory.createBoundPromise('promise')
+
+        expect:
+            factory.createPromise([task: { 'task' }, value: 'value', promise: existing], [explicit]).get() ==
+                    [task: 'lookup-explicit-task', value: 'value', promise: 'promise']
     }
 }

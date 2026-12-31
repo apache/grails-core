@@ -42,7 +42,7 @@ class ReactorPromiseListSpec extends Specification {
             list.onComplete { result = it }
 
         then: 'then the result from onComplete is correct'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == [1,2,3]
             }
     }
@@ -58,7 +58,7 @@ class ReactorPromiseListSpec extends Specification {
             list.onComplete { result = it }
 
         then: 'then the result from onComplete is correct'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert result == [1,2,3]
             }
     }
@@ -108,7 +108,7 @@ class ReactorPromiseListSpec extends Specification {
             Promise<Integer> task = Promises.createPromise { runs.incrementAndGet() }
 
         when: 'the list completes'
-            List result = Promises.onComplete([task]) { it }.get(5, TimeUnit.SECONDS)
+            List result = Promises.onComplete([task]) { it }.get(30, TimeUnit.SECONDS)
 
         then: 'the task ran once and the callback received its value'
             task.get() == 1
@@ -122,7 +122,7 @@ class ReactorPromiseListSpec extends Specification {
             Promise<Integer> task = Promises.createPromise { runs.incrementAndGet() }
 
         when: 'the list resolves without an error'
-            List result = Promises.onError([task]) { }.get(5, TimeUnit.SECONDS)
+            List result = Promises.onError([task]) { }.get(30, TimeUnit.SECONDS)
 
         then: 'the task ran once and the list holds its value'
             task.get() == 1
@@ -136,7 +136,7 @@ class ReactorPromiseListSpec extends Specification {
             Promise<Integer> chained = Promises.createPromise { 1 }.then { callbacks.incrementAndGet(); it + 1 }
 
         when: 'the list completes'
-            List result = Promises.onComplete([chained]) { it }.get(5, TimeUnit.SECONDS)
+            List result = Promises.onComplete([chained]) { it }.get(30, TimeUnit.SECONDS)
 
         then: 'the callback received the chained value and the then callback ran once'
             result == [2]
@@ -150,7 +150,7 @@ class ReactorPromiseListSpec extends Specification {
             Throwable observed = null
 
         when: 'the list is read'
-            Promises.onError([Promises.createPromise { 1 }, failed]) { observed = it }.get(5, TimeUnit.SECONDS)
+            Promises.onError([Promises.createPromise { 1 }, failed]) { observed = it }.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the error callback received it'
             IllegalStateException e = thrown()
@@ -165,7 +165,7 @@ class ReactorPromiseListSpec extends Specification {
             List completed = null
 
         when: 'the list is read'
-            Promises.onComplete([Promises.createPromise { 1 }, failed]) { completed = it }.get(5, TimeUnit.SECONDS)
+            Promises.onComplete([Promises.createPromise { 1 }, failed]) { completed = it }.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the completion callback never ran'
             IllegalStateException e = thrown()

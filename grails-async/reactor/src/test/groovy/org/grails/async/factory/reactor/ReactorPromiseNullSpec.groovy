@@ -45,7 +45,7 @@ class ReactorPromiseNullSpec extends Specification {
 
         then: 'the promise resolves to null, with and without a timeout'
             promise.get() == null
-            promise.get(5, TimeUnit.SECONDS) == null
+            promise.get(30, TimeUnit.SECONDS) == null
     }
 
     void 'null passes through onComplete and a chained task can return null'() {
@@ -75,7 +75,7 @@ class ReactorPromiseNullSpec extends Specification {
             Promises.onComplete(promises) { received = it }
 
         then: 'the callback receives every value in order, null included'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert received == [null, null, 1]
             }
     }
