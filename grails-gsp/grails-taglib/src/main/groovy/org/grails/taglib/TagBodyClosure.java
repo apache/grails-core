@@ -29,7 +29,7 @@ import groovy.lang.Closure;
 
 import org.springframework.util.Assert;
 
-import org.grails.buffer.StreamCharBuffer;
+import org.grails.buffer.FastStringWriter;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputEncodingStack;
 
@@ -85,36 +85,42 @@ public class TagBodyClosure extends Closure {
     }
 
     /**
-     * Writes the body to a tag's output. The result is that of {@code out << body()}, but the output of the
-     * body is not captured and then copied when the body can write it to the same place itself.
+     * Writes the body to a tag's output with the same semantics as {@code out << body()}, capturing into a
+     * reusable buffer on the current output stack so the tag's output remains untouched until the body succeeds.
      *
      * @param out the writer to write the body to, usually the {@code out} of the tag the body belongs to
      * @throws IOException when the writer throws it
      * @since 10.0
      */
     public void writeTo(Writer out) throws IOException {
-        OutputEncodingStack outputStack = OutputEncodingStack.currentStack(outputContext, false);
-        StreamCharBuffer buffer = outputStack != null ? outputStack.findPassThroughBuffer(out) : null;
-        StreamCharBuffer.ContentMark mark = buffer != null ? buffer.beginAppend() : null;
-        if (mark == null) {
-            TagOutput.writeResult(out, captureClosureOutput(null, false));
-            return;
+        OutputEncodingStack outputStack = outputContext != null ?
+                OutputEncodingStack.currentStack(outputContext) :
+                OutputEncodingStack.currentStack();
+        FastStringWriter capturedOut = outputStack.pollCaptureWriter();
+        if (capturedOut == null) {
+            capturedOut = new GroovyPageTagWriter();
         }
-
-        Object bodyResult;
+        Object bodyResult = null;
         try {
-            bodyResult = executeInBinding(null, false);
-        }
-        catch (Throwable t) {
-            buffer.truncateTo(mark);
-            throw t;
+            outputStack.pushInherited(capturedOut);
+            try {
+                bodyResult = executeInBinding(null, false);
+            }
+            finally {
+                outputStack.pop();
+            }
+
+            if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
+                TagOutput.writeResult(out, bodyResult);
+            }
+            else if (!capturedOut.getBuffer().isEmpty()) {
+                TagOutput.writeResult(out, capturedOut.getBuffer());
+            }
         }
         finally {
-            buffer.endAppend(mark);
-        }
-        // A body that writes nothing can return its output instead, as in link(action: 'show') { 'Show' }
-        if (bodyResult != null && !(bodyResult instanceof Writer) && !buffer.hasContentSince(mark)) {
-            TagOutput.writeResult(out, bodyResult);
+            if (bodyResult != capturedOut && bodyResult != capturedOut.getBuffer()) {
+                outputStack.recycleCaptureWriter(capturedOut);
+            }
         }
     }
 

@@ -35,7 +35,7 @@ import org.grails.taglib.encoder.OutputEncodingStackAttributes
  */
 class TagBodyClosureSpec extends Specification {
 
-    void 'a body that #description is written as "out << body()" writes it, straight into the output of the tag'() {
+    void 'a body that #description is written as "out << body()" writes it, isolated from the outer buffer'() {
         when:
         def appended = render(body) { Writer out, Closure tagBody -> out << tagBody() }
         def written = render(body) { Writer out, Closure tagBody -> TagOutput.writeBody(out, tagBody) }
@@ -44,9 +44,9 @@ class TagBodyClosureSpec extends Specification {
         appended.output == "<a>${expected}</a>"
         written.output == appended.output
 
-        and: 'only calling the body has it write to a buffer of its own'
+        and: 'the body is isolated in its own capture buffer until it succeeds'
         appended.captured
-        !written.captured
+        written.captured
 
         where:
         description                                  | expected              | body
@@ -135,10 +135,17 @@ class TagBodyClosureSpec extends Specification {
         written.buffer.encodeToBuffer(new HTMLEncoder()).toString() == '&lt;a&gt;&lt;b&gt;&lt;x&gt;&lt;/a&gt;'
     }
 
-    void 'a body inside a body is written straight into the output of the outer tag'() {
+    void 'a body inside a body is isolated from the outer tag and produces the expected output'() {
+        given:
+        List<Writer> seenWriters = []
+
         when:
         def written = render({ stack ->
-            def inner = new TagBodyClosure(this, stack.outputContext, { -> stack.taglibWriter << 'inner' })
+            seenWriters << stack.currentOriginalWriter
+            def inner = new TagBodyClosure(this, stack.outputContext, { ->
+                seenWriters << stack.currentOriginalWriter
+                stack.taglibWriter << 'inner'
+            })
             stack.taglibWriter << '<i>'
             TagOutput.writeBody(stack.taglibWriter, inner)
             stack.taglibWriter << '</i>'
@@ -146,7 +153,57 @@ class TagBodyClosureSpec extends Specification {
 
         then:
         written.output == '<a><i>inner</i></a>'
-        !written.captured
+        written.captured
+        seenWriters.size() == 2
+        !seenWriters[0].is(seenWriters[1])
+    }
+
+    void 'sequential writeBody calls reuse the capture writer for small bodies and do not corrupt sub-buffered large bodies'() {
+        given:
+        OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
+        context.createAndRegisterRootBinding()
+        def target = new GroovyPageTagWriter()
+        def stack = OutputEncodingStack.currentStack(new OutputEncodingStackAttributes.Builder()
+                .outputContext(context)
+                .allowCreate(true)
+                .autoSync(false)
+                .topWriter(target)
+                .staticEncoder(new NoneEncoder())
+                .expressionEncoder(new HTMLEncoder())
+                .defaultTaglibEncoder(new NoneEncoder())
+                .build())
+        List<Writer> seen = []
+        def firstSmall = new TagBodyClosure(this, context, { ->
+            seen << stack.currentOriginalWriter
+            stack.taglibWriter << 'one'
+        })
+        def secondSmall = new TagBodyClosure(this, context, { ->
+            seen << stack.currentOriginalWriter
+            stack.taglibWriter << 'two'
+        })
+        String largeText = 'L' * 2000
+        def largeBody = new TagBodyClosure(this, context, { ->
+            seen << stack.currentOriginalWriter
+            stack.taglibWriter << largeText
+        })
+        def afterLarge = new TagBodyClosure(this, context, { ->
+            seen << stack.currentOriginalWriter
+            stack.taglibWriter << 'three'
+        })
+
+        when:
+        TagOutput.writeBody(stack.taglibWriter, firstSmall)
+        TagOutput.writeBody(stack.taglibWriter, secondSmall)
+        TagOutput.writeBody(stack.taglibWriter, largeBody)
+        TagOutput.writeBody(stack.taglibWriter, afterLarge)
+        stack.pop()
+
+        then:
+        target.toString() == "onetwo${largeText}three"
+        !seen[0].is(target)
+        seen[1].is(seen[0])
+        seen[2].is(seen[0])
+        !seen[3].is(seen[2])
     }
 
     void 'the output of the tag stays usable after a body that throws'() {

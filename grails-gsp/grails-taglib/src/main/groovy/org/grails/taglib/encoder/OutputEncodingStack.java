@@ -20,17 +20,18 @@ package org.grails.taglib.encoder;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.util.ArrayDeque;
 import java.util.Stack;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
 import org.grails.buffer.CodecPrintWriter;
+import org.grails.buffer.FastStringWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter.DestinationFactory;
 import org.grails.buffer.GrailsWrappedWriter;
 import org.grails.buffer.StreamCharBuffer;
-import org.grails.encoder.DefaultEncodingStateRegistry;
 import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
 import org.grails.encoder.EncodedAppenderWriterFactory;
@@ -126,6 +127,8 @@ public final class OutputEncodingStack {
         return null;
     }
 
+    private static final int MAX_POOLED_CAPTURE_WRITERS = 8;
+
     private Stack<StackEntry> stack = new Stack<>();
     private OutputProxyWriter taglibWriter;
     private OutputProxyWriter outWriter;
@@ -134,6 +137,7 @@ public final class OutputEncodingStack {
     private boolean autoSync;
     private EncodingStateRegistry encodingStateRegistry;
     private OutputProxyWriterGroup writerGroup = new OutputProxyWriterGroup();
+    private ArrayDeque<FastStringWriter> captureWriterPool;
 
     private static class StackEntry implements Cloneable {
         Writer originalTarget;
@@ -143,6 +147,10 @@ public final class OutputEncodingStack {
         Encoder defaultTaglibEncoder;
         Encoder outEncoder;
         Encoder expressionEncoder;
+        Writer activatedOutWriter;
+        Writer activatedStaticWriter;
+        Writer activatedExpressionWriter;
+        Writer activatedTaglibWriter;
 
         StackEntry(Writer originalTarget, Writer unwrappedTarget) {
             this.originalTarget = originalTarget;
@@ -226,28 +234,42 @@ public final class OutputEncodingStack {
         outWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.outEncoder, encodingStateRegistry, OutputEncodingSettings.OUT_CODEC_NAME);
+                if (stackEntry.activatedOutWriter == null) {
+                    stackEntry.activatedOutWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.outEncoder, encodingStateRegistry, OutputEncodingSettings.OUT_CODEC_NAME);
+                }
+                return stackEntry.activatedOutWriter;
             }
         });
         staticWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                if (stackEntry.staticEncoder == null) {
-                    return stackEntry.unwrappedTarget;
+                if (stackEntry.activatedStaticWriter == null) {
+                    if (stackEntry.staticEncoder == null) {
+                        stackEntry.activatedStaticWriter = stackEntry.unwrappedTarget;
+                    }
+                    else {
+                        stackEntry.activatedStaticWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.staticEncoder, encodingStateRegistry, OutputEncodingSettings.STATIC_CODEC_NAME);
+                    }
                 }
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.staticEncoder, encodingStateRegistry, OutputEncodingSettings.STATIC_CODEC_NAME);
+                return stackEntry.activatedStaticWriter;
             }
         });
         expressionWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.expressionEncoder, encodingStateRegistry, OutputEncodingSettings.EXPRESSION_CODEC_NAME);
+                if (stackEntry.activatedExpressionWriter == null) {
+                    stackEntry.activatedExpressionWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.expressionEncoder, encodingStateRegistry, OutputEncodingSettings.EXPRESSION_CODEC_NAME);
+                }
+                return stackEntry.activatedExpressionWriter;
             }
         });
         taglibWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder, encodingStateRegistry, OutputEncodingSettings.TAGLIB_CODEC_NAME);
+                if (stackEntry.activatedTaglibWriter == null) {
+                    stackEntry.activatedTaglibWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder, encodingStateRegistry, OutputEncodingSettings.TAGLIB_CODEC_NAME);
+                }
+                return stackEntry.activatedTaglibWriter;
             }
         });
         this.autoSync = attributes.isAutoSync();
@@ -394,36 +416,81 @@ public final class OutputEncodingStack {
     }
 
     /**
-     * Finds the buffer that output captured on this stack would be copied to unchanged if it was then written
-     * to the given writer. Such output can be written on the current level of the stack in the first place,
-     * without capturing it: it ends up in the same buffer, with the same encoding.
+     * Pushes a writer inheriting all encoders from the current stack level without allocating an attributes builder.
      *
-     * <p>That holds when the writer is this stack's own, applies no encoder to the captured output, and writes
-     * to a buffer in memory. A buffer connected to the response is excluded, as writing to it can commit the
-     * response, which captured output does not do before it is complete. A stack that publishes its writer as
-     * the current writer of the request is excluded too, as output can bypass this stack through that one.</p>
-     *
-     * @param writer the writer the captured output would be written to
-     * @return the buffer, or {@code null} when the output has to be captured
+     * @param newWriter the writer to push
      * @since 10.0
      */
-    public StreamCharBuffer findPassThroughBuffer(Writer writer) {
-        if (autoSync || stack.isEmpty()) {
-            return null;
+    public void pushInherited(final Writer newWriter) {
+        writerGroup.reset();
+
+        StackEntry previousStackEntry = stack.isEmpty() ? null : stack.peek();
+        Writer topWriter = newWriter;
+        Writer unwrappedWriter;
+        if (topWriter != null) {
+            if (topWriter instanceof OutputProxyWriter) {
+                topWriter = ((OutputProxyWriter) topWriter).getOut();
+            }
+            unwrappedWriter = unwrapTargetWriter(topWriter);
         }
-        StackEntry stackEntry = stack.peek();
-        Encoder encoder;
-        if (writer == taglibWriter) {
-            encoder = stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder;
-        } else if (writer == outWriter) {
-            encoder = stackEntry.outEncoder;
-        } else {
-            return null;
+        else if (previousStackEntry != null) {
+            topWriter = previousStackEntry.originalTarget;
+            unwrappedWriter = previousStackEntry.unwrappedTarget;
         }
-        if (!DefaultEncodingStateRegistry.isNoneEncoder(encoder)) {
-            return null;
+        else {
+            throw new NullPointerException("newWriter is null and there is no previous stack item");
         }
-        return StreamCharBuffer.findAppendTarget(stackEntry.unwrappedTarget);
+
+        StackEntry stackEntry = new StackEntry(topWriter, unwrappedWriter);
+        if (previousStackEntry != null) {
+            stackEntry.outEncoder = previousStackEntry.outEncoder;
+            stackEntry.staticEncoder = previousStackEntry.staticEncoder;
+            stackEntry.expressionEncoder = previousStackEntry.expressionEncoder;
+            stackEntry.taglibEncoder = previousStackEntry.taglibEncoder;
+            stackEntry.defaultTaglibEncoder = previousStackEntry.defaultTaglibEncoder;
+        }
+
+        stack.push(stackEntry);
+
+        resetWriters();
+
+        if (autoSync) {
+            applyWriterThreadLocals(newWriter);
+        }
+    }
+
+    /**
+     * Returns a previously recycled capture writer from this stack's pool, or {@code null} if none is available.
+     *
+     * @return a reset capture writer, or {@code null}
+     * @since 10.0
+     */
+    public FastStringWriter pollCaptureWriter() {
+        return captureWriterPool != null ? captureWriterPool.pollFirst() : null;
+    }
+
+    /**
+     * Returns a temporary capture writer to this stack's pool if its underlying buffer can safely be reset for reuse.
+     *
+     * @param writer the temporary capture writer to recycle
+     * @since 10.0
+     */
+    public void recycleCaptureWriter(FastStringWriter writer) {
+        if (writer == null || writer.checkError()) {
+            return;
+        }
+        if (captureWriterPool == null) {
+            captureWriterPool = new ArrayDeque<>(4);
+        }
+        if (captureWriterPool.size() >= MAX_POOLED_CAPTURE_WRITERS) {
+            return;
+        }
+        StreamCharBuffer buffer = writer.getBuffer();
+        if (!buffer.resetIfReusable()) {
+            return;
+        }
+        writer.resetUsed();
+        captureWriterPool.addFirst(writer);
     }
 
     public Encoder getOutEncoder() {

@@ -18,6 +18,7 @@
  */
 package org.grails.plugins.web.taglib
 
+import org.codehaus.groovy.runtime.GStringImpl
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import jakarta.servlet.http.HttpServletRequest
@@ -299,10 +300,28 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
         if (value == null) {
             return null
         }
-        if (htmlEncoder != null && (value instanceof CharSequence || value instanceof Number || value instanceof Boolean)) {
+        if (htmlEncoder != null && isStandardHtmlEncodeType(value.getClass())) {
             return htmlEncoder.encode(value)
         }
         InvokerHelper.invokeMethod(value, 'encodeAsHTML', null)
+    }
+
+    @GrailsCompileStatic
+    private static boolean isStandardHtmlEncodeType(Class<?> clazz) {
+        clazz == String ||
+                clazz == GStringImpl ||
+                clazz == StringBuilder ||
+                clazz == StringBuffer ||
+                clazz == Integer ||
+                clazz == Long ||
+                clazz == Double ||
+                clazz == Float ||
+                clazz == Short ||
+                clazz == Byte ||
+                clazz == BigDecimal ||
+                clazz == BigInteger ||
+                clazz == Boolean ||
+                clazz == Character
     }
 
     @GrailsCompileStatic

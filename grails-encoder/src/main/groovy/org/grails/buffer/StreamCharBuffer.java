@@ -54,7 +54,6 @@ import org.grails.encoder.AbstractEncodedAppender;
 import org.grails.encoder.ChainedEncoders;
 import org.grails.encoder.CodecIdentifier;
 import org.grails.encoder.DefaultCodecIdentifier;
-import org.grails.encoder.DefaultEncodingStateRegistry;
 import org.grails.encoder.Encodeable;
 import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
@@ -287,18 +286,17 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     private int totalCharsInDynamicChunks;
     private int sizeAtLeast;
     private StreamCharBufferKey bufferKey = new StreamCharBufferKey();
-    private Map<StreamCharBufferKey, List<StreamCharBufferSubChunk>> dynamicChunkMap;
+    private Map<StreamCharBufferKey, StreamCharBufferSubChunk> dynamicChunkMap;
 
     private Set<SoftReference<StreamCharBufferKey>> parentBuffers;
     int allocatedBufferIdSequence = 0;
     int readerCount = 0;
     boolean hasReaders = false;
     int bufferChangesCounter = 0;
-    private int resetCounter = 0;
-    private ContentMark pendingAppend;
 
     boolean notifyParentBuffersEnabled = true;
     boolean subBuffersEnabled = true;
+    private boolean attachedAsSubBuffer = false;
 
     public StreamCharBuffer() {
         this(DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_SIZE_GROW_PROCENT, DEFAULT_MAX_CHUNK_SIZE);
@@ -353,7 +351,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      * @param resetChunkSize
      */
     public final void reset(boolean resetChunkSize) {
-        resetCounter++;
         markBufferChanged();
         firstChunk = null;
         lastChunk = null;
@@ -382,6 +379,34 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     public final void clear() {
         reset();
         notifyBufferChange();
+    }
+
+    /**
+     * Resets this buffer for reuse when it has no readers, connections, or parent references
+     * and still holds its initial chunk capacity.
+     *
+     * @return {@code true} if the buffer was reset and may be reused, {@code false} if it was left unchanged
+     * @since 10.0
+     */
+    public boolean resetIfReusable() {
+        if (hasReaders ||
+                isConnectedMode() ||
+                attachedAsSubBuffer ||
+                (parentBuffers != null && !parentBuffers.isEmpty()) ||
+                preferSubChunkWhenWritingToOtherBuffer ||
+                !notifyParentBuffersEnabled ||
+                !subBuffersEnabled ||
+                writer.isClosed() ||
+                allocBuffer == null ||
+                allocBuffer.chunkSize() != firstChunkSize) {
+            return false;
+        }
+        reset(true);
+        writer.resetUsed();
+        if (writer.encodedAppender != null) {
+            writer.encodedAppender.setIgnoreEncodingState(false);
+        }
+        return true;
     }
 
     /**
@@ -553,10 +578,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     /**
      * Creates a new Reader instance for reading/consuming data from the buffer.
      * Each call creates a new instance that will keep it's reading state. There can be several readers on the buffer. (single thread only supported)
-     * <p>
-     * While an append begun by {@link #beginAppend()} is active (such as during a streamed tag body),
-     * the returned reader reads a snapshot of the committed content preceding the outermost active
-     * append rather than unfinalized output written during the append.
      *
      * @return the Reader
      */
@@ -566,46 +587,14 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     /**
      * Like getReader(), but when removeAfterReading is true, the read data will be removed from the buffer.
-     * <p>
-     * While an append begun by {@link #beginAppend()} is active (such as during a streamed tag body),
-     * the returned reader reads a snapshot of the committed content preceding the outermost active
-     * append rather than unfinalized output written during the append, and {@code removeAfterReading}
-     * applies only to that snapshot rather than mutating this buffer.
      *
      * @param removeAfterReading
      * @return the Reader
      */
     public Reader getReader(boolean removeAfterReading) {
-        // Do not expose tentative writes or let a reader retain chunks that may be discarded.
-        if (pendingAppend != null) {
-            return copyBefore(pendingAppend).getReader(removeAfterReading);
-        }
         readerCount++;
         hasReaders = true;
         return new StreamCharBufferReader(removeAfterReading);
-    }
-
-    private StreamCharBuffer copyBefore(ContentMark mark) {
-        StreamCharBuffer copy = new StreamCharBuffer();
-        copy.setAllowSubBuffers(false);
-        if (mark.resetCounter != resetCounter) {
-            return copy;
-        }
-        try {
-            if (mark.lastChunk != null) {
-                for (AbstractChunk chunk = firstChunk; chunk != null; chunk = chunk.next) {
-                    chunk.writeTo(copy.writer);
-                    if (chunk == mark.lastChunk) {
-                        break;
-                    }
-                }
-            }
-            copy.writer.write(mark.allocBuffer.buffer, mark.allocChunkStart, mark.allocUsed - mark.allocChunkStart);
-        }
-        catch (IOException e) {
-            throw new IllegalStateException("Cannot copy buffer content", e);
-        }
-        return copy;
     }
 
     /**
@@ -696,7 +685,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     protected void emptyAfterReading() {
-        resetCounter++;
         firstChunk = null;
         lastChunk = null;
         totalCharsInList = 0;
@@ -737,7 +725,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         int initialReaderCount = readerCount;
         MultipartCharBufferChunk chunk = readToSingleChunk();
         MultipartStringChunk stringChunk = (chunk != null) ? chunk.asStringChunk() : null;
-        if (initialReaderCount == 0 && pendingAppend == null) {
+        if (initialReaderCount == 0) {
             // if there are no readers, the result can be cached
             reset();
             if (stringChunk != null) {
@@ -817,7 +805,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
         int initialReaderCount = readerCount;
         MultipartCharBufferChunk chunk = readToSingleChunk();
-        if (initialReaderCount == 0 && pendingAppend == null) {
+        if (initialReaderCount == 0) {
             // if there are no readers, the result can be cached
             reset();
             if (chunk != null) {
@@ -895,10 +883,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         int total = totalCharsInList;
         if (totalCharsInDynamicChunks == -1) {
             totalCharsInDynamicChunks = 0;
-            for (List<StreamCharBufferSubChunk> chunks : dynamicChunkMap.values()) {
-                for (StreamCharBufferSubChunk chunk : chunks) {
-                    totalCharsInDynamicChunks += chunk.size();
-                }
+            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
+                totalCharsInDynamicChunks += chunk.size();
             }
         }
         total += totalCharsInDynamicChunks;
@@ -922,197 +908,13 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             return true;
         }
         if (totalCharsInDynamicChunks == -1) {
-            for (List<StreamCharBufferSubChunk> chunks : dynamicChunkMap.values()) {
-                for (StreamCharBufferSubChunk chunk : chunks) {
-                    if (chunk.getSourceBuffer().isNotEmpty()) {
-                        return true;
-                    }
+            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
+                if (chunk.getSourceBuffer().isNotEmpty()) {
+                    return true;
                 }
             }
         }
         return false;
-    }
-
-    /**
-     * Finds the buffer that everything written to a writer is appended to unchanged. That is the buffer the
-     * writer belongs to, reached directly or through a writer that applies no encoder.
-     *
-     * @param target the writer
-     * @return the buffer, or {@code null} when the writer belongs to none, when it encodes what is written to
-     *         it, or when a connection or previous reader prevents rolling back a partial write
-     * @since 10.0
-     */
-    public static StreamCharBuffer findAppendTarget(Writer target) {
-        StreamCharBufferWriter bufferWriter = null;
-        if (target instanceof StreamCharBufferWriter) {
-            bufferWriter = (StreamCharBufferWriter) target;
-        }
-        else if (target != null && target.getClass() == EncodedAppenderWriter.class) {
-            EncodedAppenderWriter appenderWriter = (EncodedAppenderWriter) target;
-            EncodedAppender appender = appenderWriter.getEncodedAppender();
-            if (appender instanceof StreamCharBufferEncodedAppender && !appender.isIgnoreEncodingState() &&
-                    DefaultEncodingStateRegistry.isNoneEncoder(appenderWriter.getEncoder())) {
-                bufferWriter = ((StreamCharBufferEncodedAppender) appender).getWriter();
-            }
-        }
-        StreamCharBuffer buffer = bufferWriter != null ? bufferWriter.getBuffer() : null;
-        return buffer != null && buffer.canRollback() ? buffer : null;
-    }
-
-    private boolean canRollback() {
-        return !isConnectedMode() && !hasReaders;
-    }
-
-    /**
-     * Marks the end of the content appended so far, for {@link #hasContentSince} to tell whether any was
-     * appended after it. To roll back appended content with {@link #truncateTo}, use {@link #beginAppend()}
-     * instead. The buffer must not be connected to another writer, as that empties it.
-     *
-     * @return the mark
-     * @since 10.0
-     */
-    public ContentMark markContent() {
-        return new ContentMark(
-                lastChunk,
-                totalCharsInList + allocBuffer.charsUsed(),
-                totalCharsInList,
-                allocBuffer,
-                allocBuffer.used,
-                allocBuffer.chunkStart,
-                allocBuffer.encodingState,
-                allocBuffer.nextEncoders,
-                resetCounter);
-    }
-
-    /**
-     * Marks the start of a reversible append. Readers opened before the matching {@link #endAppend}
-     * read a snapshot of the content preceding the outermost append.
-     *
-     * @return the mark to pass to {@link #truncateTo} on failure and {@link #endAppend} in either case,
-     *         or {@code null} if the buffer cannot roll back
-     * @since 10.0
-     */
-    public ContentMark beginAppend() {
-        if (!canRollback()) {
-            return null;
-        }
-        ContentMark mark = markContent();
-        if (pendingAppend == null) {
-            pendingAppend = mark;
-        }
-        return mark;
-    }
-
-    /**
-     * Ends an append begun by {@link #beginAppend}, making its remaining content visible to readers.
-     *
-     * @param mark the mark returned by {@link #beginAppend}
-     * @since 10.0
-     */
-    public void endAppend(ContentMark mark) {
-        if (pendingAppend == mark) {
-            pendingAppend = null;
-        }
-    }
-
-    /**
-     * Discards all content appended to this buffer since {@code mark} was taken. This method is only valid
-     * with a mark returned by {@link #beginAppend()}. If the buffer has been reset or emptied since the mark
-     * was taken, clears the buffer to discard any content written afterward. Does nothing if the buffer has
-     * been connected to another writer or read since the mark was taken.
-     *
-     * @param mark a mark returned by {@link #beginAppend()} for this buffer
-     * @since 10.0
-     */
-    public void truncateTo(ContentMark mark) {
-        if (mark == null || !canRollback()) {
-            return;
-        }
-        if (mark.resetCounter != resetCounter) {
-            clear();
-            return;
-        }
-        AbstractChunk dropped = mark.lastChunk != null ? mark.lastChunk.next : firstChunk;
-        while (dropped != null) {
-            if (dropped instanceof StreamCharBufferSubChunk subChunk) {
-                removeDynamicChunk(subChunk);
-            }
-            dropped = dropped.next;
-        }
-        if (mark.lastChunk != null) {
-            mark.lastChunk.next = null;
-        }
-        else {
-            firstChunk = null;
-        }
-        lastChunk = mark.lastChunk;
-        totalCharsInList = mark.totalCharsInList;
-        totalCharsInDynamicChunks = -1;
-        sizeAtLeast = -1;
-        allocBuffer = mark.allocBuffer;
-        allocBuffer.used = mark.allocUsed;
-        allocBuffer.chunkStart = mark.allocChunkStart;
-        allocBuffer.encodingState = mark.allocEncodingState;
-        allocBuffer.nextEncoders = mark.allocNextEncoders;
-        notifyBufferChange();
-    }
-
-    /**
-     * @param mark a mark taken from this buffer
-     * @return whether any character was appended after the mark (or, if the buffer was reset or emptied
-     *         since the mark was taken, whether the buffer is currently non-empty); as for {@link #isEmpty()},
-     *         writing an empty value or an empty buffer does not count
-     * @since 10.0
-     */
-    public boolean hasContentSince(ContentMark mark) {
-        if (mark.resetCounter != resetCounter) {
-            return isNotEmpty();
-        }
-        if (totalCharsInList + allocBuffer.charsUsed() > mark.charCount) {
-            return true;
-        }
-        // The characters of appended buffers are not in the count, as those buffers can still change.
-        AbstractChunk chunk = mark.lastChunk != null ? mark.lastChunk.next : firstChunk;
-        while (chunk != null) {
-            if (chunk instanceof StreamCharBufferSubChunk && ((StreamCharBufferSubChunk) chunk).getSourceBuffer().isNotEmpty()) {
-                return true;
-            }
-            chunk = chunk.next;
-        }
-        return false;
-    }
-
-    /**
-     * A position in the content of a buffer.
-     *
-     * @see #markContent()
-     * @since 10.0
-     */
-    public static final class ContentMark {
-        private final AbstractChunk lastChunk;
-        private final int charCount;
-        private final int totalCharsInList;
-        private final AllocatedBuffer allocBuffer;
-        private final int allocUsed;
-        private final int allocChunkStart;
-        private final EncodingState allocEncodingState;
-        private final EncodingState allocNextEncoders;
-        private final int resetCounter;
-
-        private ContentMark(AbstractChunk lastChunk, int charCount, int totalCharsInList,
-                            AllocatedBuffer allocBuffer, int allocUsed, int allocChunkStart,
-                            EncodingState allocEncodingState, EncodingState allocNextEncoders,
-                            int resetCounter) {
-            this.lastChunk = lastChunk;
-            this.charCount = charCount;
-            this.totalCharsInList = totalCharsInList;
-            this.allocBuffer = allocBuffer;
-            this.allocUsed = allocUsed;
-            this.allocChunkStart = allocChunkStart;
-            this.allocEncodingState = allocEncodingState;
-            this.allocNextEncoders = allocNextEncoders;
-            this.resetCounter = resetCounter;
-        }
     }
 
     boolean isSizeLarger(int minSize) {
@@ -1139,16 +941,14 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
                 return true;
             }
         } else {
-            for (List<StreamCharBufferSubChunk> chunks : dynamicChunkMap.values()) {
-                for (StreamCharBufferSubChunk chunk : chunks) {
-                    int remaining = minSize - total;
-                    if (!chunk.hasCachedSize() && (chunk.getSourceBuffer().isSizeLarger(remaining) || (chunk.getEncodedBuffer() != chunk.getSourceBuffer() && chunk.getEncodedBuffer().isSizeLarger(remaining)))) {
-                        return true;
-                    }
-                    total += chunk.size();
-                    if (total > minSize) {
-                        return true;
-                    }
+            for (StreamCharBufferSubChunk chunk : dynamicChunkMap.values()) {
+                int remaining = minSize - total;
+                if (!chunk.hasCachedSize() && (chunk.getSourceBuffer().isSizeLarger(remaining) || (chunk.getEncodedBuffer() != chunk.getSourceBuffer() && chunk.getEncodedBuffer().isSizeLarger(remaining)))) {
+                    return true;
+                }
+                total += chunk.size();
+                if (total > minSize) {
+                    return true;
                 }
             }
         }
@@ -1197,6 +997,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     public void appendStreamCharBufferChunk(StreamCharBuffer subBuffer, List<Encoder> encoders) throws IOException {
         appendCharBufferChunk(null, false, false);
+        subBuffer.attachedAsSubBuffer = true;
         addChunk(new StreamCharBufferSubChunk(subBuffer, encoders));
     }
 
@@ -1214,32 +1015,12 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
         if (newChunk instanceof StreamCharBufferSubChunk) {
             StreamCharBufferSubChunk bufSubChunk = (StreamCharBufferSubChunk) newChunk;
-            dynamicChunkMap.computeIfAbsent(bufSubChunk.getSourceBuffer().bufferKey, k -> new ArrayList<>(1))
-                    .add(bufSubChunk);
+            dynamicChunkMap.put(bufSubChunk.getSourceBuffer().bufferKey, bufSubChunk);
         }
         else {
             totalCharsInList += newChunk.size();
         }
         return newChunk;
-    }
-
-    private void removeDynamicChunk(StreamCharBufferSubChunk subChunk) {
-        if (dynamicChunkMap == null) {
-            return;
-        }
-        StreamCharBufferKey key = subChunk.getSourceBuffer().bufferKey;
-        List<StreamCharBufferSubChunk> chunks = dynamicChunkMap.get(key);
-        if (chunks != null) {
-            for (int i = chunks.size() - 1; i >= 0; i--) {
-                if (chunks.get(i) == subChunk) {
-                    chunks.remove(i);
-                    break;
-                }
-            }
-            if (chunks.isEmpty()) {
-                dynamicChunkMap.remove(key);
-            }
-        }
     }
 
     public boolean isConnectedMode() {
@@ -2411,7 +2192,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         @Override
         public void subtractFromTotalCount() {
             totalCharsInDynamicChunks = -1;
-            removeDynamicChunk(this);
+            dynamicChunkMap.remove(sourceBuffer.bufferKey);
         }
 
         @Override
@@ -2873,19 +2654,13 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     protected boolean bufferChanged(StreamCharBuffer buffer) {
         markBufferChanged();
 
-        List<StreamCharBufferSubChunk> subChunks = dynamicChunkMap.get(buffer.bufferKey);
-        if (subChunks == null || subChunks.isEmpty()) {
+        StreamCharBufferSubChunk subChunk = dynamicChunkMap.get(buffer.bufferKey);
+        if (subChunk == null) {
             // buffer isn't a subchunk in this buffer any more
             return false;
         }
         // reset cached size;
-        boolean anyReset = false;
-        for (StreamCharBufferSubChunk subChunk : subChunks) {
-            if (subChunk.resetSubBuffer()) {
-                anyReset = true;
-            }
-        }
-        if (anyReset || sizeAtLeast != -1) {
+        if (subChunk.resetSubBuffer()) {
             totalCharsInDynamicChunks = -1;
             sizeAtLeast = -1;
             // notify parents too

@@ -76,27 +76,38 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         'withTag' | 'output encoded as a whole'   | '<g:applyCodec taglibCodec="HTML"><g:withTag name="p"><i>${value}</g:withTag></g:applyCodec>'      || '&lt;p&gt;&lt;i&gt;&lt;&quot;&amp;&gt;&lt;/p&gt;'
     }
 
-    void 'the body of g:#tag is written straight into the buffer that a page captures'() {
-        given: 'a page that prints which buffer the tag writes to, and which one its body does'
-        def template = "<b:target/>|${open}<b:target/>${close}"
+    void 'the body of g:#tag is isolated from the outer buffer and reuses its capture writer across tags'() {
+        given: 'a page that prints which writer the outer tag uses, and which one consecutive tag bodies use'
+        def template = "<b:target/>|${open}<b:target/>${close}${open}<b:target/>${close}"
 
-        when:
-        def (outer, inner) = targets(applyTemplate("<b:capture>${template}</b:capture>"))
-
-        then:
-        inner == outer
-
-        when: 'the tag writes to the response, which has to receive the body as a whole'
-        (outer, inner) = targets(applyTemplate(template))
+        when: 'inside a buffered capture tag'
+        def (outer, firstInner, secondInner) = targets(applyTemplate("<b:capture>${template}</b:capture>"))
 
         then:
-        inner != outer
+        firstInner != outer
+        secondInner == firstInner
+
+        when: 'writing directly to the response'
+        (outer, firstInner, secondInner) = targets(applyTemplate(template))
+
+        then:
+        firstInner != outer
+        secondInner == firstInner
 
         where:
         tag       | open                                          | close
         'link'    | '<g:link controller="book" action="list">'    | '</g:link>'
         'withTag' | '<g:withTag name="p">'                        | '</g:withTag>'
         'form'    | '<g:form controller="book" action="list">'    | '</g:form>'
+    }
+
+    void 'a large body followed by another tag preserves the first body intact'() {
+        given:
+        String large = 'x' * 3000
+
+        expect:
+        applyTemplate('<b:capture><g:link controller="book" action="list">${large}</g:link><g:link controller="book" action="list">next</g:link></b:capture>', [large: large]) ==
+                "<a href=\"/book/list\">${large}</a><a href=\"/book/list\">next</a>"
     }
 
     void 'g:link writes #description'() {
@@ -122,14 +133,28 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         'the event as a parameter'              | '<g:link controller="book" action="list" event="buy" params="${[q: 1]}">x</g:link>'                           || '<a href="/book/list?q=1&amp;_eventId=buy">x</a>'
     }
 
-    void 'g:link invokes custom encodeAsHTML() on non-standard attribute value types'() {
+    void 'g:link invokes custom encodeAsHTML() on #description'() {
         given:
-        def model = [money: new Money()]
+        def model = [value: value]
 
         expect:
-        applyTemplate('<g:link controller="book" action="list" title="${money}">x</g:link>', model) == '<a href="/book/list" title="OWN">x</a>'
-        applyTemplate('<b:capture><g:link controller="book" action="list" title="${money}">x</g:link></b:capture>', model) == '<a href="/book/list" title="OWN">x</a>'
-        applyTemplate('<g:link controller="book" action="list" params="${[attrs: [title: money]]}">x</g:link>', model) == '<a href="/book/list" title="OWN">x</a>'
+        applyTemplate('<g:link controller="book" action="list" title="${value}">x</g:link>', model) == "<a href=\"/book/list\" title=\"${expected}\">x</a>"
+        applyTemplate('<b:capture><g:link controller="book" action="list" title="${value}">x</g:link></b:capture>', model) == "<a href=\"/book/list\" title=\"${expected}\">x</a>"
+        applyTemplate('<g:link controller="book" action="list" params="${[attrs: [title: value]]}">x</g:link>', model) == "<a href=\"/book/list\" title=\"${expected}\">x</a>"
+
+        where:
+        description                | value                    || expected
+        'an ordinary custom type'  | new Money()              || 'OWN'
+        'a custom Number subclass' | new CustomNumber(42)     || 'CUSTOM'
+        'a custom CharSequence'    | new CustomCharSequence('plain') || 'CUSTOM'
+    }
+
+    void 'g:img converts custom attribute values to String before HTML encoding'() {
+        given:
+        def model = [num: new CustomNumber(42), seq: new CustomCharSequence('plain')]
+
+        expect:
+        applyTemplate('<g:img uri="/images/logo.png" title="${num}" alt="${seq}"/>', model) == '<img src="/images/logo.png" title="42" alt="plain" />'
     }
 
     void 'g:createLink adds parameters for an event only'() {
@@ -174,6 +199,141 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         [title: "a ${1}"]                           || ' title="a 1"'
         [:]                                         || ''
         null                                        || ''
+    }
+
+    void 'withTag isolates tentative body from draining writeTo on the outer buffer'() {
+        given:
+        def tagLib = applicationContext.getBean(ApplicationTagLib.name, ApplicationTagLib)
+        def outer = new GroovyPageTagWriter()
+        outer << 'header'
+        def copy = new StringWriter()
+        def previousStack = OutputEncodingStack.currentStack(false)
+        def stack = OutputEncodingStack.currentStack(true, outer, false, true)
+        def body = new TagBodyClosure(this, stack.outputContext, { ->
+            tagLib.out << 'partial'
+            outer.buffer.writeTo(copy, false, true)
+            throw new IllegalStateException('failed')
+        })
+
+        when:
+        try {
+            writeParagraph(tagLib, body)
+        } catch (IllegalStateException e) {
+            assert e.message == 'failed'
+            outer << 'fallback'
+        }
+
+        then:
+        copy.toString() == 'header<p>'
+        outer.toString() == 'fallback'
+
+        cleanup:
+        stack?.pop()
+        stack?.outputContext?.currentOutputEncodingStack = previousStack
+    }
+
+    void 'withTag isolates tentative body from non-draining writeTo, toString, and toCharArray on the outer buffer'() {
+        given:
+        def tagLib = applicationContext.getBean(ApplicationTagLib.name, ApplicationTagLib)
+        def outer = new GroovyPageTagWriter()
+        outer << 'header'
+        def copy = new StringWriter()
+        String seenToString = null
+        String seenCharArray = null
+        def previousStack = OutputEncodingStack.currentStack(false)
+        def stack = OutputEncodingStack.currentStack(true, outer, false, true)
+        def body = new TagBodyClosure(this, stack.outputContext, { ->
+            tagLib.out << 'partial'
+            outer.buffer.writeTo(copy, false, false)
+            seenToString = outer.buffer.toString()
+            seenCharArray = new String(outer.buffer.toCharArray())
+            throw new IllegalStateException('failed')
+        })
+
+        when:
+        try {
+            writeParagraph(tagLib, body)
+        } catch (IllegalStateException e) {
+            assert e.message == 'failed'
+            outer << 'fallback'
+        }
+
+        then:
+        copy.toString() == 'header<p>'
+        seenToString == 'header<p>'
+        seenCharArray == 'header<p>'
+        outer.toString() == 'header<p>fallback'
+
+        cleanup:
+        stack?.pop()
+        stack?.outputContext?.currentOutputEncodingStack = previousStack
+    }
+
+    void 'withTag isolates tentative body when outer buffer connects to a target writer during the body'() {
+        given:
+        def tagLib = applicationContext.getBean(ApplicationTagLib.name, ApplicationTagLib)
+        def outer = new GroovyPageTagWriter()
+        outer << 'header'
+        def target = new StringWriter()
+        def previousStack = OutputEncodingStack.currentStack(false)
+        def stack = OutputEncodingStack.currentStack(true, outer, false, true)
+        def body = new TagBodyClosure(this, stack.outputContext, { ->
+            outer.buffer.connectTo(target, true)
+            tagLib.out << 'partial'
+            throw new IllegalStateException('failed')
+        })
+
+        when:
+        try {
+            writeParagraph(tagLib, body)
+        } catch (IllegalStateException e) {
+            assert e.message == 'failed'
+            outer << 'fallback'
+            outer.flush()
+        }
+
+        then:
+        target.toString() == 'header<p>fallback'
+
+        cleanup:
+        stack?.pop()
+        stack?.outputContext?.currentOutputEncodingStack = previousStack
+    }
+
+    void 'withTag preserves direct writes to the retained outer writer when the body throws or succeeds'() {
+        given:
+        def tagLib = applicationContext.getBean(ApplicationTagLib.name, ApplicationTagLib)
+        def outer = new GroovyPageTagWriter()
+        outer << 'header'
+        def previousStack = OutputEncodingStack.currentStack(false)
+        def stack = OutputEncodingStack.currentStack(true, outer, false, true)
+        def body = new TagBodyClosure(this, stack.outputContext, { ->
+            tagLib.out << 'partial'
+            outer << 'notice'
+            if (shouldThrow) {
+                throw new IllegalStateException('failed')
+            }
+        })
+
+        when:
+        try {
+            writeParagraph(tagLib, body)
+        } catch (IllegalStateException e) {
+            assert e.message == 'failed'
+            outer << 'fallback'
+        }
+
+        then:
+        outer.toString() == expected
+
+        cleanup:
+        stack?.pop()
+        stack?.outputContext?.currentOutputEncodingStack = previousStack
+
+        where:
+        shouldThrow || expected
+        true        || 'header<p>noticefallback'
+        false       || 'header<p>noticepartial</p>'
     }
 
     void 'withTag discards a failed body with a reader opened #readAt'() {
@@ -306,5 +466,76 @@ class Money {
     @Override
     String toString() {
         '<5>'
+    }
+}
+
+class CustomNumber extends Number {
+
+    private final int value
+
+    CustomNumber(int value) {
+        this.value = value
+    }
+
+    def encodeAsHTML() {
+        'CUSTOM'
+    }
+
+    @Override
+    int intValue() {
+        value
+    }
+
+    @Override
+    long longValue() {
+        value
+    }
+
+    @Override
+    float floatValue() {
+        value
+    }
+
+    @Override
+    double doubleValue() {
+        value
+    }
+
+    @Override
+    String toString() {
+        Integer.toString(value)
+    }
+}
+
+class CustomCharSequence implements CharSequence {
+
+    private final String text
+
+    CustomCharSequence(String text) {
+        this.text = text
+    }
+
+    def encodeAsHTML() {
+        'CUSTOM'
+    }
+
+    @Override
+    int length() {
+        text.length()
+    }
+
+    @Override
+    char charAt(int index) {
+        text.charAt(index)
+    }
+
+    @Override
+    CharSequence subSequence(int start, int end) {
+        text.subSequence(start, end)
+    }
+
+    @Override
+    String toString() {
+        text
     }
 }

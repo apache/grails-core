@@ -493,173 +493,83 @@ public class StreamCharBufferTests {
     }
 
     @Test
-    public void testRepeatedSubBufferRollbackPreservesEarlierChunk() throws IOException {
-        StreamCharBuffer child = new StreamCharBuffer();
-        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        child.getWriter().write("child");
+    public void testResetIfReusableResetsCleanBuffer() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        buf.getWriter().write("first");
+        assertEquals("first", buf.toString());
 
-        StreamCharBuffer out = new StreamCharBuffer();
-        child.writeTo(out.getWriter());
+        assertTrue(buf.resetIfReusable());
+        assertTrue(buf.isEmpty());
+        assertEquals("", buf.toString());
 
-        StreamCharBuffer.ContentMark mark = out.beginAppend();
-        assertNotNull(mark);
-        child.writeTo(out.getWriter());
-        out.truncateTo(mark);
-        out.endAppend(mark);
-
-        assertEquals(5, out.size());
-        assertEquals("child", out.toString());
+        buf.getWriter().write("second");
+        assertEquals("second", buf.toString());
     }
 
     @Test
-    public void testRepeatedSubBufferRollbackWithHeadAndTail() throws IOException {
-        StreamCharBuffer child = new StreamCharBuffer();
-        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        child.getWriter().write("child");
+    public void testResetIfReusableRejectsBufferWithReader() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        buf.getWriter().write("hello");
+        try (Reader reader = buf.getReader()) {
+            assertEquals('h', reader.read());
+        }
 
-        StreamCharBuffer out = new StreamCharBuffer();
-        out.getWriter().write("head:");
-        child.writeTo(out.getWriter());
-
-        StreamCharBuffer.ContentMark mark = out.beginAppend();
-        assertNotNull(mark);
-        child.writeTo(out.getWriter());
-        out.getWriter().write(":tail");
-        out.truncateTo(mark);
-        out.endAppend(mark);
-
-        assertEquals(10, out.size());
-        assertEquals("head:child", out.toString());
+        assertFalse(buf.resetIfReusable());
+        assertEquals("hello", buf.toString());
     }
 
     @Test
-    public void testRepeatedSubBufferSucceedsWithoutIndexOutOfBounds() throws IOException {
-        StreamCharBuffer child = new StreamCharBuffer();
-        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        child.getWriter().write("child");
+    public void testResetIfReusableRejectsConnectedBuffer() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        StringWriter target = new StringWriter();
+        buf.connectTo(target, true);
+        buf.getWriter().write("hello");
 
-        StreamCharBuffer out = new StreamCharBuffer();
-        child.writeTo(out.getWriter());
-
-        StreamCharBuffer.ContentMark mark = out.beginAppend();
-        assertNotNull(mark);
-        child.writeTo(out.getWriter());
-        out.endAppend(mark);
-
-        assertEquals(10, out.size());
-        assertEquals("childchild", out.toString());
+        assertFalse(buf.resetIfReusable());
+        buf.getWriter().flush();
+        assertEquals("hello", target.toString());
     }
 
     @Test
-    public void testRepeatedSubBufferGrowthAndFlushUpdatesAllChunks() throws IOException {
-        StreamCharBuffer child = new StreamCharBuffer();
-        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        child.getWriter().write("child");
-
-        StreamCharBuffer out = new StreamCharBuffer();
-        child.writeTo(out.getWriter());
-
-        StreamCharBuffer.ContentMark mark = out.beginAppend();
-        assertNotNull(mark);
-        child.writeTo(out.getWriter());
-        out.endAppend(mark);
-
-        assertEquals(10, out.size());
-
-        child.getWriter().write("-grown");
-        child.getWriter().flush();
-
-        assertEquals(22, out.size());
-        assertEquals("child-grownchild-grown", out.toString());
-    }
-
-    @Test
-    public void testRollbackAfterBodyClearsOuterBuffer() throws IOException {
-        StreamCharBuffer out = new StreamCharBuffer();
-        out.getWriter().write("original-prefix");
-
-        StreamCharBuffer.ContentMark mark = out.beginAppend();
-        assertNotNull(mark);
-        out.clear();
-        assertFalse(out.hasContentSince(mark));
-
-        out.getWriter().write("x");
-        assertTrue(out.hasContentSince(mark));
-
-        out.truncateTo(mark);
-        out.endAppend(mark);
-
-        assertEquals(0, out.size());
-        assertEquals("", out.toString());
-    }
-
-    @Test
-    public void testRollbackAfterBodyDrainsOuterBuffer() throws IOException {
-        StreamCharBuffer out = new StreamCharBuffer();
-        out.getWriter().write("original-prefix");
-
-        StreamCharBuffer.ContentMark mark = out.beginAppend();
-        assertNotNull(mark);
-        StringWriter drained = new StringWriter();
-        out.writeTo(drained, false, true);
-        assertEquals("original-prefix", drained.toString());
-        assertFalse(out.hasContentSince(mark));
-
-        out.getWriter().write("x");
-        assertTrue(out.hasContentSince(mark));
-
-        out.truncateTo(mark);
-        out.endAppend(mark);
-
-        assertEquals(0, out.size());
-        assertEquals("", out.toString());
-    }
-
-    @Test
-    public void testRollbackAfterBodyFlushesNotifiesParentBuffer() throws IOException {
-        StreamCharBuffer child = new StreamCharBuffer();
-        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        child.getWriter().write("before");
-
-        StreamCharBuffer parent = new StreamCharBuffer();
-        parent.getWriter().write("[");
+    public void testResetIfReusableRejectsBufferAttachedAsSubBuffer() throws IOException {
+        StreamCharBuffer parent = new StreamCharBuffer(64);
+        parent.setSubBufferChunkMinSize(4);
+        StreamCharBuffer child = new StreamCharBuffer(64);
+        child.getWriter().write("child-content");
         child.writeTo(parent.getWriter());
-        parent.getWriter().write("]");
-        assertEquals(8, parent.size());
 
-        StreamCharBuffer.ContentMark mark = child.beginAppend();
-        assertNotNull(mark);
-        child.getWriter().write("partial");
-        child.getWriter().flush();
-        assertEquals(15, parent.size());
-
-        child.truncateTo(mark);
-        child.endAppend(mark);
-
-        assertEquals(6, child.size());
-        assertEquals(8, parent.size());
-        assertEquals("[before]", parent.toString());
+        assertFalse(child.resetIfReusable());
+        assertEquals("child-content", parent.toString());
     }
 
     @Test
-    public void testRemoveAfterReadingKeepsSecondRepeatedSubBuffer() throws IOException {
-        StreamCharBuffer child = new StreamCharBuffer();
-        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        child.getWriter().write("child");
+    public void testResetIfReusableRejectsBufferWithGrownChunkCapacity() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(16, 100, 1024);
+        String content = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        buf.getWriter().write(content);
 
-        StreamCharBuffer out = new StreamCharBuffer();
-        child.writeTo(out.getWriter());
-        child.writeTo(out.getWriter());
+        assertFalse(buf.resetIfReusable());
+        assertEquals(content, buf.toString());
+    }
 
-        Reader reader = out.getReader(true);
-        char[] first = new char[5];
-        assertEquals(5, reader.read(first));
-        assertEquals("child", new String(first));
+    @Test
+    public void testResetIfReusableRejectsClosedOrReconfiguredBuffers() throws IOException {
+        StreamCharBuffer closed = new StreamCharBuffer(64);
+        closed.getWriter().write("abc");
+        closed.getWriter().close();
+        assertFalse(closed.resetIfReusable());
 
-        char[] second = new char[5];
-        assertEquals(5, reader.read(second));
-        assertEquals("child", new String(second));
-        assertEquals(-1, reader.read());
+        StreamCharBuffer preferSub = new StreamCharBuffer(64);
+        preferSub.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        assertFalse(preferSub.resetIfReusable());
+
+        StreamCharBuffer noNotify = new StreamCharBuffer(64);
+        noNotify.setNotifyParentBuffersEnabled(false);
+        assertFalse(noNotify.resetIfReusable());
+
+        StreamCharBuffer noSubBuffers = new StreamCharBuffer(64);
+        noSubBuffers.setAllowSubBuffers(false);
+        assertFalse(noSubBuffers.resetIfReusable());
     }
 
     private int copy(Reader input, Writer output, int bufSize) throws IOException {
