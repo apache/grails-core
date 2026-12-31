@@ -271,12 +271,16 @@ class ExactVersionPackageResolverSpec extends Specification {
         'V7_0'         | 'V7_0'  | 'V7_0'               | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian12-7.0.34.tgz'
     }
 
-    void 'named Version.Main bypasses the exact-version package resolver'() {
+    void 'named Version.Main bypasses the exact-version package resolver and reports unresolved packages clearly'() {
         when: 'V6_0 is requested on Amazon Linux 2023 where Flapdoodle does not catalog 6.0'
         IllegalStateException ex = initializeExpectingFailure('Linux|X86_64|Amazon|AmazonLinux2023', 'V6_0')
 
-        then: 'Flapdoodle standard catalog rejects it directly without invoking the exact-version fallback'
+        then: 'Flapdoodle standard catalog rejects it directly without invoking fallback or blaming the port'
         recordedPaths.isEmpty()
+        ex.message.contains("${EmbeddedMongoInitializer.VERSION}=V6_0: no MongoDB package could be resolved for platform")
+        ex.message.contains('AmazonLinux2023')
+        !ex.message.contains('could not be downloaded')
+        !ex.message.contains('something else may already be using')
         ex.cause != null
     }
 

@@ -139,6 +139,11 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
                     ": no MongoDB package could be resolved for platform " +
                     unresolved.distribution().platform() + ".", failure);
         }
+        String unresolvedCatalog = unresolvedCatalogPackage(failure);
+        if (unresolvedCatalog != null) {
+            return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    ": no MongoDB package could be resolved for " + unresolvedCatalog + ".", failure);
+        }
         String failedDownload = failedDownload(failure);
         if (failedDownload != null) {
             return new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
@@ -152,6 +157,18 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof ExactVersionPackageResolver.UnresolvedPackageException unresolved) {
                 return unresolved;
+            }
+        }
+        return null;
+    }
+
+    private static String unresolvedCatalogPackage(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof IllegalArgumentException && cause.getMessage() != null &&
+                    cause.getMessage().startsWith("could not resolve package for ")) {
+                String firstLine = cause.getMessage().lines().findFirst().orElse("");
+                int platformIndex = firstLine.indexOf("Platform{");
+                return platformIndex >= 0 ? "platform " + firstLine.substring(platformIndex) : firstLine;
             }
         }
         return null;
