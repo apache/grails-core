@@ -7730,6 +7730,18 @@ class GrailsBeansASTTransformationSpec extends Specification {
                     bean('staticNestedInGenericOuter', ServiceApi).autowireByName() {
                         new GenericOuterWithStaticInner.Inner().maker.create()
                     }
+                    bean('explicitGenericMethodArg', ServiceApi).autowireByName() {
+                        new GenericServiceFactory().<ConcreteServiceImpl>create()
+                    }
+                    bean('explicitGenericStaticMethodArg', ServiceApi).autowireByName() {
+                        GenericServiceFactory.<ConcreteServiceImpl>createStatic()
+                    }
+                    bean('explicitGenericNestedHolderArg', ServiceApi).autowireByName() {
+                        new GenericServiceFactory().<GenericMakerHolder<ServiceMaker>>wrap().maker.create()
+                    }
+                    bean('explicitGenericSelfMethodArg', ServiceApi).autowireByName() {
+                        this.<ConcreteServiceImpl>createLocal()
+                    }
                     group('groupedService') {
                         bean('groupCallingLaterOuterStatic', ServiceApi).autowireByName() {
                             staticMaker().create()
@@ -7743,6 +7755,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
                 List<ServiceMaker> opaqueMakers() { Collections.emptyList() }
                 List<? extends ServiceMaker> opaqueWildcardMakers() { Collections.emptyList() }
                 Map<String, ServiceMaker> opaqueMakerMap() { Collections.emptyMap() }
+                <T extends ServiceApi> T createLocal() { new ConcreteServiceImpl() as T }
             }
 
             interface ServiceApi { }
@@ -7826,6 +7839,12 @@ class GrailsBeansASTTransformationSpec extends Specification {
             class GenericOuterWithStaticInner<T extends OtherServiceMaker> {
                 static class Inner extends BaseMakerBox<ServiceMaker> { }
             }
+
+            class GenericServiceFactory {
+                <T extends ServiceApi> T create() { new ConcreteServiceImpl() as T }
+                static <T extends ServiceApi> T createStatic() { new ConcreteServiceImpl() as T }
+                <T> T wrap() { new GenericMakerHolder<ServiceMaker>(maker: new ServiceMaker()) as T }
+            }
         '''
 
         when:
@@ -7863,6 +7882,10 @@ class GrailsBeansASTTransformationSpec extends Specification {
         beans.getDeclaredMethod('rawClassLevelFBound').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('rawChainedTypeParamBound').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         beans.getDeclaredMethod('staticNestedInGenericOuter').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericMethodArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericStaticMethodArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericNestedHolderArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
+        beans.getDeclaredMethod('explicitGenericSelfMethodArg').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
         groupClass.getDeclaredMethod('groupCallingLaterOuterStatic').getAnnotation(AutowireByName).targetTypeNames() == ['ConcreteServiceImpl'] as String[]
     }
 

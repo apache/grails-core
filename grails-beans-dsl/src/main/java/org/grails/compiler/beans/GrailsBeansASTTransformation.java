@@ -2800,31 +2800,38 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return List.of();
         }
         int argCount = argumentCount(call.getArguments());
+        GenericsType[] callGenerics = call.getGenericsTypes();
         if (isSelfCall(call)) {
             Map<String, ClassNode> results = new LinkedHashMap<>();
-            addAllTypes(results, resolveMethodsReturnTypes(classNode, methodName, argCount, false));
+            addAllTypes(results, resolveMethodsReturnTypes(classNode, methodName, argCount, false, callGenerics));
             ClassNode outerClass = classNode.getOuterClass();
             if (outerClass != null && !outerClass.equals(classNode)) {
-                addAllTypes(results, resolveMethodsReturnTypes(outerClass, methodName, argCount, true));
+                addAllTypes(results, resolveMethodsReturnTypes(outerClass, methodName, argCount, true, callGenerics));
             }
             if (!declaringClass.equals(classNode) && !declaringClass.equals(outerClass)) {
-                addAllTypes(results, resolveMethodsReturnTypes(declaringClass, methodName, argCount, true));
+                addAllTypes(results, resolveMethodsReturnTypes(declaringClass, methodName, argCount, true, callGenerics));
             }
             return results.values();
         }
         Expression objectExpression = call.getObjectExpression();
         if (objectExpression instanceof ClassExpression) {
-            return resolveMethodsReturnTypes(((ClassExpression) objectExpression).getType(), methodName, argCount, true);
+            return resolveMethodsReturnTypes(
+                    ((ClassExpression) objectExpression).getType(), methodName, argCount, true, callGenerics);
         }
         Map<String, ClassNode> results = new LinkedHashMap<>();
         for (ClassNode receiver : resolveExpressionTypes(objectExpression, classNode, declaringClass, localTypes)) {
-            addAllTypes(results, resolveMethodsReturnTypes(receiver, methodName, argCount, false));
+            addAllTypes(results, resolveMethodsReturnTypes(receiver, methodName, argCount, false, callGenerics));
         }
         return results.values();
     }
 
     private Collection<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
             int argCount, boolean staticOnly) {
+        return resolveMethodsReturnTypes(receiverType, methodName, argCount, staticOnly, null);
+    }
+
+    private Collection<ClassNode> resolveMethodsReturnTypes(ClassNode receiverType, String methodName,
+            int argCount, boolean staticOnly, GenericsType[] callGenerics) {
         if (receiverType == null || methodName == null) {
             return List.of();
         }
@@ -2851,7 +2858,7 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             if (returnType != null && !ClassHelper.VOID_TYPE.equals(returnType) &&
                     !ClassHelper.void_WRAPPER_TYPE.equals(returnType)) {
                 addType(results, resolveTypeWithReceiverGenerics(
-                        returnType, method.getDeclaringClass(), receiverType, method));
+                        returnType, method.getDeclaringClass(), receiverType, method, callGenerics));
             }
         }
         if (argCount <= 0) {
@@ -2900,11 +2907,11 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
 
     private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
             ClassNode receiverType) {
-        return resolveTypeWithReceiverGenerics(memberType, declaringClass, receiverType, null);
+        return resolveTypeWithReceiverGenerics(memberType, declaringClass, receiverType, null, null);
     }
 
     private ClassNode resolveTypeWithReceiverGenerics(ClassNode memberType, ClassNode declaringClass,
-            ClassNode receiverType, MethodNode method) {
+            ClassNode receiverType, MethodNode method, GenericsType[] callGenerics) {
         if (memberType == null || receiverType == null || declaringClass == null ||
                 !GenericsUtils.hasUnresolvedGenerics(memberType)) {
             return memberType;
@@ -2951,19 +2958,25 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
                 for (GenericsType methodParam : methodParams) {
                     boundSpec.remove(methodParam.getName());
                 }
-                for (GenericsType methodParam : methodParams) {
-                    ClassNode bound = ClassHelper.OBJECT_TYPE;
-                    ClassNode[] upperBounds = methodParam.getUpperBounds();
-                    if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null) {
-                        bound = upperBounds[0];
-                        if (!boundSpec.isEmpty() && GenericsUtils.hasUnresolvedGenerics(bound)) {
-                            ClassNode resolvedBound = GenericsUtils.correctToGenericsSpecRecurse(boundSpec, bound);
-                            if (resolvedBound != null) {
-                                bound = resolvedBound;
+                boolean hasExplicitCallGenerics = callGenerics != null && callGenerics.length == methodParams.length;
+                for (int i = 0; i < methodParams.length; i++) {
+                    GenericsType methodParam = methodParams[i];
+                    ClassNode bound = hasExplicitCallGenerics ?
+                            resolveExplicitMethodTypeArgument(callGenerics[i]) : null;
+                    if (bound == null) {
+                        bound = ClassHelper.OBJECT_TYPE;
+                        ClassNode[] upperBounds = methodParam.getUpperBounds();
+                        if (upperBounds != null && upperBounds.length > 0 && upperBounds[0] != null) {
+                            bound = upperBounds[0];
+                            if (!boundSpec.isEmpty() && GenericsUtils.hasUnresolvedGenerics(bound)) {
+                                ClassNode resolvedBound = GenericsUtils.correctToGenericsSpecRecurse(boundSpec, bound);
+                                if (resolvedBound != null) {
+                                    bound = resolvedBound;
+                                }
                             }
-                        }
-                        if (GenericsUtils.hasUnresolvedGenerics(bound)) {
-                            bound = eraseUnresolvedPlaceholders(bound);
+                            if (GenericsUtils.hasUnresolvedGenerics(bound)) {
+                                bound = eraseUnresolvedPlaceholders(bound);
+                            }
                         }
                     }
                     spec.put(methodParam.getName(), bound);
@@ -2979,6 +2992,17 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         catch (RuntimeException ignored) {
             return memberType;
         }
+    }
+
+    private static ClassNode resolveExplicitMethodTypeArgument(GenericsType callGeneric) {
+        if (callGeneric == null || callGeneric.isWildcard() || callGeneric.isPlaceholder()) {
+            return null;
+        }
+        ClassNode argType = callGeneric.getType();
+        if (argType == null || argType.isGenericsPlaceHolder()) {
+            return null;
+        }
+        return GenericsUtils.hasUnresolvedGenerics(argType) ? eraseUnresolvedPlaceholders(argType) : argType;
     }
 
     private static ClassNode erasePlaceholder(ClassNode placeholder) {
