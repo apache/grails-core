@@ -31,14 +31,23 @@ import java.util.regex.Pattern;
 import de.flapdoodle.embed.mongo.distribution.Version;
 import de.flapdoodle.embed.mongo.packageresolver.Command;
 import de.flapdoodle.embed.mongo.packageresolver.NumericVersion;
+import de.flapdoodle.embed.mongo.packageresolver.PackageFinder;
 import de.flapdoodle.embed.mongo.packageresolver.PlatformPackageResolver;
+import de.flapdoodle.embed.mongo.packageresolver.linux.DebianPackageFinder;
+import de.flapdoodle.embed.mongo.packageresolver.linux.RedhatPackageFinder;
+import de.flapdoodle.embed.mongo.packageresolver.linux.UbuntuPackageFinder;
 import de.flapdoodle.embed.process.config.store.ImmutablePackage;
 import de.flapdoodle.embed.process.config.store.Package;
 import de.flapdoodle.embed.process.distribution.Distribution;
 import de.flapdoodle.embed.process.distribution.PackageResolver;
+import de.flapdoodle.os.CPUType;
 import de.flapdoodle.os.CommonOS;
+import de.flapdoodle.os.ImmutablePlatform;
 import de.flapdoodle.os.Platform;
 import de.flapdoodle.os.linux.AmazonVersion;
+import de.flapdoodle.os.linux.DebianVersion;
+import de.flapdoodle.os.linux.RedhatVersion;
+import de.flapdoodle.os.linux.UbuntuVersion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -75,11 +84,20 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private final PackageResolver known;
 
+    private final PackageFinder debianDirect;
+
+    private final PackageFinder ubuntuDirect;
+
+    private final PackageFinder redhatDirect;
+
     private final NavigableMap<MajorMinor, List<NumericVersion>> catalogByLine;
 
     ExactVersionPackageResolver(Command command) {
         PlatformPackageResolver catalog = new PlatformPackageResolver(command);
         this.known = catalog;
+        this.debianDirect = new DebianPackageFinder(command);
+        this.ubuntuDirect = new UbuntuPackageFinder(command);
+        this.redhatDirect = new RedhatPackageFinder(command);
         this.catalogByLine = indexCatalogVersions(catalog);
     }
 
@@ -121,9 +139,6 @@ final class ExactVersionPackageResolver implements PackageResolver {
      */
     private Package resolveFromSameLine(NumericVersion wanted, String wantedPath, Platform platform) {
         List<NumericVersion> candidates = new ArrayList<>();
-        if (wanted.build().isPresent()) {
-            candidates.add(NumericVersion.of(wanted.major(), wanted.minor(), wanted.patch()));
-        }
         if (wanted.patch() > 0) {
             candidates.add(NumericVersion.of(wanted.major(), wanted.minor(), wanted.patch() - 1));
         }
@@ -167,8 +182,18 @@ final class ExactVersionPackageResolver implements PackageResolver {
         return null;
     }
 
+    /**
+     * Resolves a template from earlier cataloged release lines, preferring a native platform
+     * template (zero OS-version downgrade distance) over an older-distribution compatibility
+     * fallback (such as Debian 12 falling back to {@code debian11} on {@code 7.1} when
+     * {@code 7.0} and {@code 7.3} provide native {@code debian12} builds), while preserving
+     * historical mid-line archive identifier disambiguation when a line renamed identifiers at
+     * the same platform tier.
+     */
     private Package resolveFromEarlierLines(NumericVersion wanted, String wantedPath, Platform platform) {
         MajorMinor wantedLine = MajorMinor.of(wanted);
+        ResolvedTemplate best = null;
+        List<NumericVersion> bestLineVersions = null;
         for (MajorMinor earlierLine : this.catalogByLine.headMap(wantedLine, false).descendingKeySet()) {
             List<NumericVersion> lineVersions = this.catalogByLine.getOrDefault(earlierLine, List.of());
             if (lineVersions.isEmpty()) {
@@ -178,28 +203,42 @@ final class ExactVersionPackageResolver implements PackageResolver {
             if (latest == null) {
                 continue;
             }
-            ResolvedTemplate earliest = resolveFirstUsable(lineVersions, platform, wanted);
-            if (earliest != null && !latest.pattern().equals(earliest.pattern())) {
-                String laterPattern = closestLaterLinePattern(wantedLine, platform, wanted);
-                if (laterPattern != null && !laterPattern.equals(latest.pattern())) {
-                    ResolvedTemplate historical = resolveLastMatchingPattern(lineVersions, platform, wanted,
-                            laterPattern);
-                    if (historical != null) {
-                        return substituteVersion(historical.pkg(), historical.version(), wantedPath);
-                    }
+            if (best == null || latest.downgradeDistance() < best.downgradeDistance()) {
+                best = latest;
+                bestLineVersions = lineVersions;
+                if (best.downgradeDistance() == 0) {
+                    break;
                 }
             }
-            return substituteVersion(latest.pkg(), latest.version(), wantedPath);
         }
-        return null;
+        if (best == null) {
+            return null;
+        }
+        ResolvedTemplate earliest = resolveFirstUsable(bestLineVersions, platform, wanted);
+        if (earliest != null &&
+                earliest.downgradeDistance() == best.downgradeDistance() &&
+                !best.pattern().equals(earliest.pattern())) {
+            ResolvedTemplate later = closestLaterLineTemplate(wantedLine, platform, wanted);
+            if (later != null &&
+                    later.downgradeDistance() <= best.downgradeDistance() &&
+                    !later.pattern().equals(best.pattern())) {
+                ResolvedTemplate historical = resolveLastMatchingPattern(bestLineVersions, platform, wanted,
+                        later.pattern());
+                if (historical != null) {
+                    return substituteVersion(historical.pkg(), historical.version(), wantedPath);
+                }
+            }
+        }
+        return substituteVersion(best.pkg(), best.version(), wantedPath);
     }
 
-    private String closestLaterLinePattern(MajorMinor wantedLine, Platform platform, NumericVersion wanted) {
+    private ResolvedTemplate closestLaterLineTemplate(MajorMinor wantedLine, Platform platform,
+            NumericVersion wanted) {
         for (MajorMinor laterLine : this.catalogByLine.tailMap(wantedLine, false).keySet()) {
             List<NumericVersion> lineVersions = this.catalogByLine.getOrDefault(laterLine, List.of());
             ResolvedTemplate earliest = resolveFirstUsable(lineVersions, platform, wanted);
             if (earliest != null) {
-                return earliest.pattern();
+                return earliest;
             }
         }
         return null;
@@ -211,7 +250,8 @@ final class ExactVersionPackageResolver implements PackageResolver {
             String version = candidate.asString();
             Package template = tryResolveUsable(version, platform, wanted);
             if (template != null) {
-                return new ResolvedTemplate(template, version, templatePattern(template, version));
+                return new ResolvedTemplate(template, version, templatePattern(template, version),
+                        downgradeDistance(version, platform));
             }
         }
         return null;
@@ -223,7 +263,8 @@ final class ExactVersionPackageResolver implements PackageResolver {
             String version = ascending.get(i).asString();
             Package template = tryResolveUsable(version, platform, wanted);
             if (template != null) {
-                return new ResolvedTemplate(template, version, templatePattern(template, version));
+                return new ResolvedTemplate(template, version, templatePattern(template, version),
+                        downgradeDistance(version, platform));
             }
         }
         return null;
@@ -235,10 +276,56 @@ final class ExactVersionPackageResolver implements PackageResolver {
             String version = ascending.get(i).asString();
             Package template = tryResolveUsable(version, platform, wanted);
             if (template != null && expectedPattern.equals(templatePattern(template, version))) {
-                return new ResolvedTemplate(template, version, expectedPattern);
+                return new ResolvedTemplate(template, version, expectedPattern,
+                        downgradeDistance(version, platform));
             }
         }
         return null;
+    }
+
+    /**
+     * Measures how many OS version steps Flapdoodle had to downgrade {@code platform} to find a
+     * package for {@code candidateVersion}: {@code 0} for a native match on the platform's own OS
+     * version, and positive values for compatibility fallbacks to older releases of the same
+     * Linux distribution.
+     */
+    private int downgradeDistance(String candidateVersion, Platform platform) {
+        if (platform.operatingSystem() != CommonOS.Linux || platform.version().isEmpty()) {
+            return 0;
+        }
+        de.flapdoodle.os.Version osVersion = platform.version().get();
+        if (osVersion instanceof DebianVersion debianVersion) {
+            if (platform.architecture().cpuType() == CPUType.ARM) {
+                return 0;
+            }
+            return enumDowngradeDistance(this.debianDirect, candidateVersion, platform, debianVersion,
+                    DebianVersion.values());
+        }
+        if (osVersion instanceof UbuntuVersion ubuntuVersion) {
+            return enumDowngradeDistance(this.ubuntuDirect, candidateVersion, platform, ubuntuVersion,
+                    UbuntuVersion.values());
+        }
+        if (osVersion instanceof RedhatVersion redhatVersion) {
+            return enumDowngradeDistance(this.redhatDirect, candidateVersion, platform, redhatVersion,
+                    RedhatVersion.values());
+        }
+        return 0;
+    }
+
+    private static <V extends Enum<V> & de.flapdoodle.os.Version> int enumDowngradeDistance(
+            PackageFinder directFinder, String candidateVersion, Platform platform, V requested, V[] allVersions) {
+        de.flapdoodle.embed.process.distribution.Version version =
+                de.flapdoodle.embed.process.distribution.Version.of(candidateVersion);
+        int requestedOrdinal = requested.ordinal();
+        for (int i = requestedOrdinal; i >= 0; i--) {
+            Platform probe = i == requestedOrdinal ?
+                    platform :
+                    ImmutablePlatform.copyOf(platform).withVersion(allVersions[i]);
+            if (directFinder.packageFor(Distribution.of(version, probe)).isPresent()) {
+                return requestedOrdinal - i;
+            }
+        }
+        return requestedOrdinal + 1;
     }
 
     private Package tryResolveUsable(String candidateVersion, Platform platform, NumericVersion wanted) {
@@ -305,9 +392,12 @@ final class ExactVersionPackageResolver implements PackageResolver {
     private static NavigableMap<MajorMinor, List<NumericVersion>> indexCatalogVersions(
             PlatformPackageResolver catalog) {
         Set<String> rawVersions = new HashSet<>();
-        Matcher matcher = CATALOG_VERSION.matcher(catalog.explain());
-        while (matcher.find()) {
-            rawVersions.add(matcher.group(1));
+        String explanation = catalog.explain();
+        if (explanation != null) {
+            Matcher matcher = CATALOG_VERSION.matcher(explanation);
+            while (matcher.find()) {
+                rawVersions.add(matcher.group(1));
+            }
         }
         for (Version version : Version.values()) {
             if (!LATEST_DOWNLOAD_PATH.equals(version.asInDownloadPath())) {
@@ -321,9 +411,14 @@ final class ExactVersionPackageResolver implements PackageResolver {
         }
         NavigableMap<MajorMinor, List<NumericVersion>> byLine = new TreeMap<>();
         for (String raw : rawVersions) {
-            NumericVersion parsed = NumericVersion.of(raw);
-            if (parsed.build().isEmpty()) {
-                byLine.computeIfAbsent(MajorMinor.of(parsed), key -> new ArrayList<>()).add(parsed);
+            try {
+                NumericVersion parsed = NumericVersion.of(raw);
+                if (parsed.build().isEmpty()) {
+                    byLine.computeIfAbsent(MajorMinor.of(parsed), key -> new ArrayList<>()).add(parsed);
+                }
+            }
+            catch (IllegalArgumentException ignored) {
+                // Skip non-numeric diagnostic tokens if Flapdoodle's explanation text changes.
             }
         }
         for (List<NumericVersion> versions : byLine.values()) {
@@ -346,7 +441,7 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     }
 
-    private record ResolvedTemplate(Package pkg, String version, String pattern) {
+    private record ResolvedTemplate(Package pkg, String version, String pattern, int downgradeDistance) {
 
     }
 

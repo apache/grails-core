@@ -158,6 +158,10 @@ class ExactVersionPackageResolverSpec extends Specification {
         'Amazon Linux 2023 x86_64' | '7.2.0' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-7.2.0.tgz'
         'Amazon Linux 2023 ARM64'  | '7.2.0' | 'Linux|ARM_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-aarch64-amazon2023-7.2.0.tgz'
         'Ubuntu 24.04 x86_64'      | '7.2.0' | 'Linux|X86_64|Ubuntu|Ubuntu_24_04'    || '/linux/mongodb-linux-x86_64-ubuntu2204-7.2.0.tgz'
+        'Debian 12 x86_64 (7.2.0)' | '7.2.0' | 'Linux|X86_64|Debian|DEBIAN_12'       || '/linux/mongodb-linux-x86_64-debian12-7.2.0.tgz'
+        'Debian 12 x86_64 (7.2.1)' | '7.2.1' | 'Linux|X86_64|Debian|DEBIAN_12'       || '/linux/mongodb-linux-x86_64-debian12-7.2.1.tgz'
+        'Debian 12 x86_64 (7.2.2)' | '7.2.2' | 'Linux|X86_64|Debian|DEBIAN_12'       || '/linux/mongodb-linux-x86_64-debian12-7.2.2.tgz'
+        'Debian 13 x86_64 (7.2.0)' | '7.2.0' | 'Linux|X86_64|Debian|DEBIAN_13'       || '/linux/mongodb-linux-x86_64-debian12-7.2.0.tgz'
         'Debian 11 x86_64 (7.2.0)' | '7.2.0' | 'Linux|X86_64|Debian|DEBIAN_11'       || '/linux/mongodb-linux-x86_64-debian11-7.2.0.tgz'
         'Debian 11 x86_64 (7.2.1)' | '7.2.1' | 'Linux|X86_64|Debian|DEBIAN_11'       || '/linux/mongodb-linux-x86_64-debian11-7.2.1.tgz'
         'Debian 11 x86_64 (7.2.2)' | '7.2.2' | 'Linux|X86_64|Debian|DEBIAN_11'       || '/linux/mongodb-linux-x86_64-debian11-7.2.2.tgz'
@@ -305,6 +309,7 @@ class ExactVersionPackageResolverSpec extends Specification {
         'Windows x86_64 ZIP'  | '9.0.9'  | 'Windows|X86_64'                   | minimalZip('mongodb-windows-x86_64-9.0.9/bin/mongod.exe') || '/windows/mongodb-windows-x86_64-9.0.9.zip'     | 'mongod.exe'
         'Ubuntu 24.04 TGZ'    | '9.0.9'  | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' | minimalTgz('mongodb-linux-x86_64-ubuntu2404-9.0.9/bin/mongod') || '/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz' | 'mongod'
         'Debian 12 7.0.33 TGZ' | '7.0.33' | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.0.33/bin/mongod') || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'  | 'mongod'
+        'Debian 12 7.2.0 TGZ'  | '7.2.0'  | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.2.0/bin/mongod')  || '/linux/mongodb-linux-x86_64-debian12-7.2.0.tgz'   | 'mongod'
     }
 
     private IllegalStateException initializeExpectingFailure(String osOverride, String version) {
