@@ -1929,6 +1929,50 @@ The filter skips the request cache for a request with another method, an Ajax ca
 
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
 
+==== The query cache follows the `cache` option of a criteria
+
+With Hibernate 5, some queries were put in the query cache against the `cache` argument or the `cache` call that was given for them, and some were put in it that no mapping or argument had asked for. A query is now cached when the mapping of its entity caches, or when `cache: true` or `cache(true)` asks for it, and an explicit `false` keeps it out. `hibernate.cache.queries`, set to `true`, also caches every query except a criteria query, of which it caches only the query that counts the rows of a page. With that setting, a static `list(cache: false)` and the query that counts the rows of a paged list are still put in the query cache, as before. The first two columns below say what changes.
+
+[cols="3,2,2"]
+|===
+|Query |Before |Now
+
+|`createCriteria().list([:]) { cache(false) }` on an entity whose mapping caches
+|cached
+|not cached
+
+|`list(max: 2, sort: 'author.name', cache: false)` or `cache(false)` in a criteria, when `author` is a cached entity
+|cached
+|not cached
+
+|`findAllWhere(props, [sort: 'author.name', cache: false])`
+|cached
+|not cached
+
+|`findWhere`, `findAllWhere`, `find(example, args)` and `findAll(example, args)` with `sort: 'author.name'`, on an entity whose mapping does not cache, when `author` is a cached entity
+|cached
+|not cached
+
+|a criteria list with `sort: 'author.name'` on an entity whose mapping does not cache, when `author` is a cached entity
+|cached
+|not cached
+
+|a criteria list with `lock: true` and `sort: 'author.name'`
+|cached
+|not cached
+
+|`createCriteria().list(max: 2, cache: true) { cache(false) }`
+|cached
+|not cached
+
+|`createCriteria().list(max: 2, cache: false) { cache(true) }`
+|not cached
+|cached
+
+|===
+
+To cache one of these queries again, other than the one with `lock: true`, ask for it on that query: pass `cache: true`, or call `cache(true)` in the criteria, and leave out the `cache: false` argument and the `cache(false)` call, which keep it out. A criteria query with `lock: true` is not put in the query cache, whatever `cache` says. The two sources do not combine: a `cache(false)` call in the closure wins over `cache: true`, so `list(max: 2, cache: true) { cache(false) }` stays out of the cache and `cache: true` does not restore the old result; remove the `cache(false)` call instead. In the other direction, `cache(true)` in the closure wins over `cache: false`, so `list(max: 2, cache: false) { cache(true) }` is cached now. A query that nothing asked to cache, whose entity does not cache, is no longer cached because of the entity it sorts through; `cache: true` or `cache(true)` on that query caches it.
+
 ==== Negated conditions on an embedded value in MongoDB
 
 A negated condition on a property of an embedded value, such as `address { ne('city', 'Paris') }`, `not { address { eq('city', 'Paris') } }` or `where { address.city != 'Paris' }`, also matches an owner that has no embedded value on MongoDB, because `$ne`, `$nin`, `$not` and `$nor` match a missing field (issue https://github.com/apache/grails-core/issues/17187[#17187]). Hibernate does not return such an owner. As of 7.0.19 an application can turn that off:

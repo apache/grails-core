@@ -1214,6 +1214,13 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - The success handler is still called after `onSuccessfulAuthentication`, once, for the requests that are redirected, so a subclass of `GrailsRememberMeAuthenticationFilter` that overrides `onSuccessfulAuthentication` behaves as it did, with or without `super`.
 - Search for a custom `authenticationSuccessHandler` that relied on a remember-me login of a non-GET or Ajax request: it is not called for such a request now. Override `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, for logic that such a login needs.
 
+## GORM for Hibernate 5: the query cache follows the `cache` option of a criteria
+
+- A query is put in the query cache when the mapping of its entity caches, or when `cache: true` or `cache(true)` asks for it; an explicit `false` keeps it out. `hibernate.cache.queries` also caches every query except a criteria query, of which it caches only the count query of a page, and with it a static `list(cache: false)` and the count query of a paged list are still cached, as before. With Hibernate 5, some queries were cached against `cache: false` or `cache(false)`, and some were cached only because of the mapping of an entity they sort through.
+- Search for `cache(false)`, `cache: false` and a `sort:` through an association (`sort: 'author.name'`) next to a cached entity. A criteria list with `cache(false)` in the closure, a `list`, `findAllWhere`, `findWhere`, `find(example, args)` or `findAll(example, args)` with `cache: false`, and a sort through a cached association on an entity that does not cache, are not cached now.
+- The closure speaks last: `cache(false)` in the closure wins over `cache: true`, so `list(max: 2, cache: true) { cache(false) }` stays out of the cache and `cache: true` does not restore the old result; remove the `cache(false)` call. `cache(true)` in the closure wins over `cache: false`, so `list(max: 2, cache: false) { cache(true) }` is cached now.
+- To cache a query again, ask for it on that query with `cache: true` or `cache(true)`, and leave out `cache: false` and `cache(false)`. A criteria query with `lock: true` is not put in the query cache, whatever `cache` says.
+
 ## Negated conditions on an embedded value in MongoDB
 
 - A negated condition on an embedded value (`address { ne('city', x) }`, `not { address { eq('city', x) } }`, `where { address.city != x }`) also matches an owner with no embedded value on MongoDB (issue #17187). This is unchanged by default.
