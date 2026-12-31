@@ -59,11 +59,7 @@ class FormFieldsTemplateService {
 
         @Override
         protected List<String> computeValue(Class<?> type) {
-            List<String> names = [toPropertyNameFormat(type)]
-            for (Class superclass : BeanPropertyAccessorImpl.getSuperclassesAndInterfaces(type)) {
-                names << toPropertyNameFormat(superclass)
-            }
-            return Collections.unmodifiableList(names)
+            return toTypeNames(type, BeanPropertyAccessorImpl.getSuperclassesAndInterfaces(type))
         }
     }
 
@@ -242,10 +238,38 @@ class FormFieldsTemplateService {
         // name would be cached separately for the same paths.
         String propertyName = controllerNamespace || controllerName || beanType != null ? propertyAccessor.propertyName : null
 
+        boolean builtInAccessor = usesBuiltInSuperclasses(propertyAccessor)
+        List<String> beanTypeNames = beanType == null
+                ? Collections.<String> emptyList()
+                : (builtInAccessor ? TYPE_NAMES.get(beanType) : toTypeNames(beanType, propertyAccessor.beanSuperclasses))
+        List<String> propertyTypeNames = propertyType == null
+                ? Collections.<String> emptyList()
+                : (builtInAccessor ? TYPE_NAMES.get(propertyType) : toTypeNames(propertyType, propertyAccessor.propertyTypeSuperclasses))
+
         return new TemplateLookup(controllerNamespace, controllerName, webRequest?.actionName, templateName, templatesFolder, theme,
-                beanType == null ? Collections.<String> emptyList() : TYPE_NAMES.get(beanType), propertyName,
-                propertyType == null ? Collections.<String> emptyList() : TYPE_NAMES.get(propertyType),
+                beanTypeNames, propertyName, propertyTypeNames,
                 getAssociationPath(propertyAccessor), getWidget(propertyAccessor.constraints, propertyType))
+    }
+
+    private static boolean usesBuiltInSuperclasses(BeanPropertyAccessor propertyAccessor) {
+        Class<?> accessorClass = propertyAccessor.getClass()
+        return accessorClass == BeanPropertyAccessorImpl ||
+                accessorClass == DelegatingBeanPropertyAccessorImpl ||
+                accessorClass == PropertyPathAccessor
+    }
+
+    private static List<String> toTypeNames(Class<?> type, List<Class> superclasses) {
+        if (!superclasses) {
+            return List.of(toPropertyNameFormat(type))
+        }
+        List<String> names = new ArrayList<>(superclasses.size() + 1)
+        names.add(toPropertyNameFormat(type))
+        for (Class superclass : superclasses) {
+            if (superclass != null) {
+                names.add(toPropertyNameFormat(superclass))
+            }
+        }
+        return List.copyOf(names)
     }
 
     private List<String> resolveCandidateTemplatePaths(TemplateLookup lookup) {

@@ -24,7 +24,12 @@ import grails.testing.services.ServiceUnitTest
 import org.grails.web.gsp.io.GrailsConventionGroovyPageLocator
 import org.grails.gsp.io.GroovyPageResourceScriptSource
 import org.springframework.core.io.ByteArrayResource
+import org.springframework.validation.FieldError
 import spock.lang.*
+
+import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.PersistentProperty
+import org.grails.scaffolding.model.property.Constrained
 
 @Issue('https://github.com/grails/fields/issues/5')
 class TemplateLookupCachingSpec extends BuildsAccessorFactory implements ServiceUnitTest<FormFieldsTemplateService> {
@@ -156,40 +161,40 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
 		0 * mockGroovyPageLocator.findTemplateByPath(_)
 	}
 
-	void 'that there is no template is only found out once'() {
-		given:
-		def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'otherProperty')
+    void 'that there is no template is only found out once'() {
+        given:
+        def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'otherProperty')
 
-		when:
-		def template = service.findTemplate(property, 'input', null, null)
+        when:
+        def template = service.findTemplate(property, 'input', null, null)
 
-		then:
-		!template
-		(1.._) * mockGroovyPageLocator.findTemplateByPath(_) >> null
+        then:
+        !template
+        (1.._) * mockGroovyPageLocator.findTemplateByPath(_) >> null
 
-		when:
-		template = service.findTemplate(property, 'input', null, null)
+        when:
+        template = service.findTemplate(property, 'input', null, null)
 
-		then:
-		!template
-		0 * mockGroovyPageLocator.findTemplateByPath(_)
-	}
+        then:
+        !template
+        0 * mockGroovyPageLocator.findTemplateByPath(_)
+    }
 
-	void 'the templates folder and the theme are part of what a template is cached for'() {
-		given:
-		def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'otherProperty')
-		mockGroovyPageLocator.findTemplateByPath(_) >> { String path ->
-			path in ['/_fields/folder/input', '/_fields/_themes/dark/default/input'] ?
-					new GroovyPageResourceScriptSource(path, new ByteArrayResource('TEMPLATE'.getBytes('UTF-8'))) : null
-		}
+    void 'the templates folder and the theme are part of what a template is cached for'() {
+        given:
+        def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'otherProperty')
+        mockGroovyPageLocator.findTemplateByPath(_) >> { String path ->
+            path in ['/_fields/folder/input', '/_fields/_themes/dark/default/input'] ?
+                    new GroovyPageResourceScriptSource(path, new ByteArrayResource('TEMPLATE'.getBytes('UTF-8'))) : null
+        }
 
-		expect:
-		2.times {
-			assert !service.findTemplate(property, 'input', null, null)
-			assert service.findTemplate(property, 'input', 'folder', null).path == '/_fields/folder/input'
-			assert service.findTemplate(property, 'input', null, 'dark').path == '/_fields/_themes/dark/default/input'
-		}
-	}
+        expect:
+        2.times {
+            assert !service.findTemplate(property, 'input', null, null)
+            assert service.findTemplate(property, 'input', 'folder', null).path == '/_fields/folder/input'
+            assert service.findTemplate(property, 'input', null, 'dark').path == '/_fields/_themes/dark/default/input'
+        }
+    }
 
     void 'there is no template name for a null property while the lookup cache is enabled'() {
         expect:
@@ -229,29 +234,29 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
         config.remove('grails.plugin.fields.wrapper')
     }
 
-	void 'a template added while the lookup cache is disabled is found'() {
-		given:
-		config.put(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE, true)
-		def templateResource = new GroovyPageResourceScriptSource('/_fields/templateLookupCachingCommand/addedProperty/_widget.gsp', new ByteArrayResource('ADDED'.getBytes('UTF-8')))
-		def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'addedProperty')
+    void 'a template added while the lookup cache is disabled is found'() {
+        given:
+        config.put(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE, true)
+        def templateResource = new GroovyPageResourceScriptSource('/_fields/templateLookupCachingCommand/addedProperty/_widget.gsp', new ByteArrayResource('ADDED'.getBytes('UTF-8')))
+        def property = beanPropertyAccessorFactory.accessorFor(new TemplateLookupCachingCommand(), 'addedProperty')
 
-		when:
-		def template = service.findTemplate(property, 'input', null, null)
+        when:
+        def template = service.findTemplate(property, 'input', null, null)
 
-		then:
-		!template
-		(1.._) * mockGroovyPageLocator.findTemplateByPath(_) >> null
+        then:
+        !template
+        (1.._) * mockGroovyPageLocator.findTemplateByPath(_) >> null
 
-		when:
-		template = service.findTemplate(property, 'input', null, null)
+        when:
+        template = service.findTemplate(property, 'input', null, null)
 
-		then:
-		template.path == '/_fields/templateLookupCachingCommand/addedProperty/input'
-		1 * mockGroovyPageLocator.findTemplateByPath(_) >> templateResource
+        then:
+        template.path == '/_fields/templateLookupCachingCommand/addedProperty/input'
+        1 * mockGroovyPageLocator.findTemplateByPath(_) >> templateResource
 
-		cleanup:
-		config.remove(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE)
-	}
+        cleanup:
+        config.remove(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE)
+    }
 
     void 'property names that are in none of the paths share the lookup when #scenario'() {
         given:
@@ -328,6 +333,78 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
         'property type' | 'self'
     }
 
+    void 'custom BeanPropertyAccessor beanSuperclasses ordering is honored when cacheDisabled is #cacheDisabled'() {
+        given:
+        if (cacheDisabled) {
+            config.put(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE, true)
+        }
+        String firstPath = '/_fields/customBeanSuperOne/stringProperty/wrapper'
+        String secondPath = '/_fields/customBeanSuperTwo/stringProperty/wrapper'
+        List<String> lookups = recordLookups([firstPath, secondPath])
+        BeanPropertyAccessor firstOrder = new CustomSuperclassBeanPropertyAccessor(
+                TemplateLookupCachingCommand, 'stringProperty', String,
+                [CustomBeanSuperOne, CustomBeanSuperTwo], [])
+        BeanPropertyAccessor secondOrder = new CustomSuperclassBeanPropertyAccessor(
+                TemplateLookupCachingCommand, 'stringProperty', String,
+                [CustomBeanSuperTwo, CustomBeanSuperOne], [])
+
+        when:
+        Map firstResult = service.findTemplate(firstOrder, 'wrapper', null, null)
+        Map secondResult = service.findTemplate(secondOrder, 'wrapper', null, null)
+        int lookupsAfterFirstPass = lookups.size()
+        Map firstRepeated = service.findTemplate(firstOrder, 'wrapper', null, null)
+        Map secondRepeated = service.findTemplate(secondOrder, 'wrapper', null, null)
+
+        then:
+        firstResult.path == firstPath
+        secondResult.path == secondPath
+        firstRepeated.path == firstPath
+        secondRepeated.path == secondPath
+        cacheDisabled ? lookups.size() == lookupsAfterFirstPass * 2 : lookups.size() == lookupsAfterFirstPass
+
+        cleanup:
+        config.remove(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE)
+
+        where:
+        cacheDisabled << [false, true]
+    }
+
+    void 'custom BeanPropertyAccessor propertyTypeSuperclasses ordering is honored when cacheDisabled is #cacheDisabled'() {
+        given:
+        if (cacheDisabled) {
+            config.put(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE, true)
+        }
+        String firstPath = '/_fields/customPropSuperOne/wrapper'
+        String secondPath = '/_fields/customPropSuperTwo/wrapper'
+        List<String> lookups = recordLookups([firstPath, secondPath])
+        BeanPropertyAccessor firstOrder = new CustomSuperclassBeanPropertyAccessor(
+                TemplateLookupCachingCommand, 'stringProperty', String,
+                [], [CustomPropSuperOne, CustomPropSuperTwo])
+        BeanPropertyAccessor secondOrder = new CustomSuperclassBeanPropertyAccessor(
+                TemplateLookupCachingCommand, 'stringProperty', String,
+                [], [CustomPropSuperTwo, CustomPropSuperOne])
+
+        when:
+        Map firstResult = service.findTemplate(firstOrder, 'wrapper', null, null)
+        Map secondResult = service.findTemplate(secondOrder, 'wrapper', null, null)
+        int lookupsAfterFirstPass = lookups.size()
+        Map firstRepeated = service.findTemplate(firstOrder, 'wrapper', null, null)
+        Map secondRepeated = service.findTemplate(secondOrder, 'wrapper', null, null)
+
+        then:
+        firstResult.path == firstPath
+        secondResult.path == secondPath
+        firstRepeated.path == firstPath
+        secondRepeated.path == secondPath
+        cacheDisabled ? lookups.size() == lookupsAfterFirstPass * 2 : lookups.size() == lookupsAfterFirstPass
+
+        cleanup:
+        config.remove(FormFieldsTemplateService.DISABLE_LOOKUP_CACHE)
+
+        where:
+        cacheDisabled << [false, true]
+    }
+
     private BeanPropertyAccessor accessorForReloaded(String superclass, String property) {
         Class type = loadClass("class $superclass { }\nclass ReloadedSubclass extends $superclass { Object count; ReloadedSubclass self }", 'ReloadedSubclass')
         beanPropertyAccessorFactory.accessorFor(type.getDeclaredConstructor().newInstance(), property)
@@ -352,6 +429,68 @@ class TemplateLookupCachingSpec extends BuildsAccessorFactory implements Service
 
 class TemplateLookupCachingCommand {
 	String stringProperty
-	String otherProperty
-	String addedProperty
+    String otherProperty
+    String addedProperty
+}
+
+class CustomBeanSuperOne {}
+
+class CustomBeanSuperTwo {}
+
+class CustomPropSuperOne {}
+
+class CustomPropSuperTwo {}
+
+class CustomSuperclassBeanPropertyAccessor implements BeanPropertyAccessor {
+
+    final Class beanType
+    final String propertyName
+    final Class propertyType
+    final List<Class> beanSuperclasses
+    final List<Class> propertyTypeSuperclasses
+
+    CustomSuperclassBeanPropertyAccessor(Class beanType, String propertyName, Class propertyType,
+                                         List<Class> beanSuperclasses, List<Class> propertyTypeSuperclasses) {
+        this.beanType = beanType
+        this.propertyName = propertyName
+        this.propertyType = propertyType
+        this.beanSuperclasses = beanSuperclasses
+        this.propertyTypeSuperclasses = propertyTypeSuperclasses
+    }
+
+    @Override
+    Object getRootBean() { null }
+
+    @Override
+    Class getRootBeanType() { beanType }
+
+    @Override
+    String getPathFromRoot() { propertyName }
+
+    @Override
+    PersistentEntity getEntity() { null }
+
+    @Override
+    Object getValue() { null }
+
+    @Override
+    PersistentProperty getDomainProperty() { null }
+
+    @Override
+    Constrained getConstraints() { null }
+
+    @Override
+    List<String> getLabelKeys() { Collections.emptyList() }
+
+    @Override
+    String getDefaultLabel() { propertyName }
+
+    @Override
+    List<FieldError> getErrors() { Collections.emptyList() }
+
+    @Override
+    boolean isRequired() { false }
+
+    @Override
+    boolean isInvalid() { false }
 }
