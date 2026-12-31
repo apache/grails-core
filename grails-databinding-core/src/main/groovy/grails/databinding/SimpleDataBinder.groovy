@@ -835,7 +835,7 @@ class SimpleDataBinder implements DataBinder {
         def propName = metaProperty.name
         if (listener == null || listener.beforeBinding(obj, propName, propertyValue, errors) != false) {
             try {
-                setPropertyValue(obj, source, metaProperty, propertyValue, listener)
+                assignProperty(obj, source, metaProperty, propertyValue, listener)
             } catch (Exception e) {
                 addBindingError(obj, propName, propertyValue, e, listener, errors)
             }
@@ -843,6 +843,10 @@ class SimpleDataBinder implements DataBinder {
             bindChild(obj[propName], new SimpleMapDataBindingSource(propertyValue))
         }
         listener?.afterBinding(obj, propName, errors)
+    }
+
+    protected void assignProperty(Object obj, DataBindingSource source, MetaProperty metaProperty, Object propertyValue, DataBindingListener listener) {
+        setPropertyValue(obj, source, metaProperty, propertyValue, listener)
     }
 
     protected addBindingError(obj, String propName, propertyValue, Exception e, DataBindingListener listener, errors) {

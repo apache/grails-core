@@ -970,6 +970,19 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     }
 
     @Override
+    protected void assignProperty(Object obj, DataBindingSource source, MetaProperty metaProperty, Object propertyValue, DataBindingListener listener) {
+        if (nestedBindingIncludeList.get() != null && (propertyValue instanceof Map || propertyValue instanceof DataBindingSource) &&
+                !(metaProperty instanceof MetaBeanProperty && !metaProperty.getter && !metaProperty.field)) {
+            Object child = getMetaPropertyValue(metaProperty, obj)
+            if (child != null) {
+                withChildIncludes(child) { setPropertyValue(obj, source, metaProperty, propertyValue, listener) }
+                return
+            }
+        }
+        super.assignProperty(obj, source, metaProperty, propertyValue, listener)
+    }
+
+    @Override
     protected setPropertyValue(obj, DataBindingSource source, MetaProperty metaProperty, propertyValue, DataBindingListener listener) {
         def propName = metaProperty.name
         boolean isSet = false

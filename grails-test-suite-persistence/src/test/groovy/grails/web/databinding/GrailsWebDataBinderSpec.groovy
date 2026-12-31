@@ -498,6 +498,29 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         !parent.child.admin
     }
 
+    void 'a property override translating an existing child source keeps the parent selection'() {
+        given:
+        grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)
+        def parent = new GeneratedBindingParent(child: new GeneratedBindingChild(name: 'Original'))
+        def translatingBinder = new GrailsWebDataBinder(grailsApplication) {
+            @Override
+            protected setPropertyValue(obj, DataBindingSource source, MetaProperty property, value, DataBindingListener listener) {
+                if (property.name == 'child') {
+                    super.bind(obj.child, new SimpleMapDataBindingSource([admin: value.alias, name: value.name]), listener)
+                } else {
+                    super.setPropertyValue(obj, source, property, value, listener)
+                }
+            }
+        }
+
+        when:
+        translatingBinder.bind(parent, new SimpleMapDataBindingSource([child: [alias: true, name: 'Changed']]), ['child.admin'])
+
+        then:
+        parent.child.admin
+        parent.child.name == 'Original'
+    }
+
     void 'the second pass of a child bind keeps the explicit parent selection: #includes'() {
         given:
         grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)
