@@ -175,12 +175,15 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
         // acquired in this scope loses its release callback when we clear synchronization.
         DataSource schemaTarget = dataSource instanceof MultiTenantDataSource tenant &&
                 tenant.getTarget() instanceof TransactionAwareDataSourceProxy proxy ? proxy.getTargetDataSource() : null;
-        boolean releaseSchemaTarget = schemaTarget != null && TransactionSynchronizationManager.isSynchronizationActive() &&
-                !TransactionSynchronizationManager.hasResource(schemaTarget);
+        SchemaTargetConnectionHolder scopedHolder = schemaTarget != null && TransactionSynchronizationManager.isSynchronizationActive() &&
+                !TransactionSynchronizationManager.hasResource(schemaTarget) ? new SchemaTargetConnectionHolder(schemaTarget) : null;
         Session newSession = null;
         try {
             strategy.suspendAndUnbind();
 
+            if (scopedHolder != null) {
+                scopedHolder.bind();
+            }
             newSession = sessionFactory.openSession();
             applyFlushMode(newSession, false);
             sessionHolder = new SessionHolder(newSession);
@@ -209,8 +212,9 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
                     strategy.restore();
                 }
                 finally {
-                    if (releaseSchemaTarget) {
-                        releaseSchemaTarget(schemaTarget);
+                    if (scopedHolder != null && TransactionSynchronizationManager.getResource(schemaTarget) == scopedHolder) {
+                        TransactionSynchronizationManager.unbindResource(schemaTarget);
+                        scopedHolder.detach();
                     }
                 }
             }
@@ -237,18 +241,6 @@ public class GrailsHibernateTemplate implements IHibernateTemplate {
 
     private static ConnectionHolder unbindConnectionHolder(DataSource source) {
         return (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(source);
-    }
-
-    private static void releaseSchemaTarget(DataSource source) {
-        ConnectionHolder holder = unbindConnectionHolder(source);
-        if (holder == null || !holder.isOpen()) {
-            releaseConnection(holder, source);
-            return;
-        }
-
-        // The synchronization that owned this holder was discarded. Existing schema
-        // borrowers retain the holder, but new checkouts must not find it on the thread.
-        holder.unbound();
     }
 
     private static void releaseConnection(ConnectionHolder holder, DataSource source) {

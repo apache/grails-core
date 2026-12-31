@@ -21,6 +21,7 @@ package org.grails.orm.hibernate
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.sql.DriverManager
 
 import org.hibernate.engine.spi.SessionImplementor
 import org.springframework.jdbc.CannotGetJdbcConnectionException
@@ -306,6 +307,82 @@ class WithNewSessionResourceOwnershipSpec extends Specification {
         cleanup:
         ConnectionHolder leaked = (ConnectionHolder) TransactionSynchronizationManager.unbindResourceIfPossible(target)
         leaked?.connectionHandle?.connection?.close()
+    }
+
+    @RestoreSystemProperties
+    void 'closing a default reader leaves the tenant request free to roll back with lazy=#lazy'() {
+        given:
+        def database = "defaultReader${lazy}"
+        def tenant = openSchemaTenant(database, ['dataSource.properties.maxActive': '1', 'dataSource.lazy': lazy])
+        def target = datastore.dataSource.targetDataSource
+        def jdbc = new JdbcTemplate(target)
+        jdbc.execute('create table public.request_write (id integer)')
+        requestSession = tenant.openSession()
+        requestSession.disconnect()
+        TransactionSynchronizationManager.bindResource(tenant.sessionFactory, new SessionHolder(requestSession))
+        def reader = datastore.openSession()
+
+        when:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            tenant.withNewSession {
+                assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
+                assert reader.createNativeQuery('select 1').uniqueResult() == 1
+                requestSession.beginTransaction()
+                requestSession.createNativeQuery('insert into public.request_write values (1)').executeUpdate()
+            }
+        }
+        reader.close()
+        def activeAfterClose = unwrap(target).pool.active
+        requestSession.transaction.rollback()
+        requestSession.close()
+        requestSession = null
+        def rowsAfterReuse = new TransactionTemplate(new DataSourceTransactionManager(target)).execute {
+            jdbc.queryForObject('select count(*) from public.request_write', Integer)
+        }
+
+        then:
+        activeAfterClose == 1
+        rowsAfterReuse == 0
+        DriverManager.getConnection(config(database)['dataSource.url']).withCloseable { connection ->
+            connection.createStatement().withCloseable { statement ->
+                statement.executeQuery('select count(*) from public.request_write').withCloseable { rows ->
+                    rows.next() && rows.getInt(1) == 0
+                }
+            }
+        }
+
+        cleanup:
+        if (reader?.open) {
+            reader.close()
+        }
+        TransactionSynchronizationManager.unbindResourceIfPossible(tenant.sessionFactory)
+        TransactionSynchronizationManager.unbindResourceIfPossible(target)
+
+        where:
+        lazy << [true, false]
+    }
+
+    @RestoreSystemProperties
+    void 'reobtaining connections leaves an outer target holder available for suspension'() {
+        given:
+        def tenant = openSchemaTenant('reobtainTarget', ['dataSource.properties.maxActive': '1'])
+        datastore.dataSource.setReobtainTransactionalConnections(true)
+        def target = datastore.dataSource.targetDataSource
+        def jdbc = new JdbcTemplate(target)
+
+        expect:
+        OwnershipTenantEntry.withTransaction(propagationBehavior: TransactionDefinition.PROPAGATION_SUPPORTS) {
+            assert jdbc.queryForObject('select 1', Integer) == 1
+            tenant.withNewSession {
+                assert new JdbcTemplate(tenant.dataSource).queryForObject('select 1', Integer) == 1
+            }
+            new TransactionTemplate(new DataSourceTransactionManager(target)).execute {
+                jdbc.queryForObject('select 1', Integer)
+            }
+        } == 1
+
+        cleanup:
+        TransactionSynchronizationManager.unbindResourceIfPossible(target)
     }
 
     private HibernateDatastore openSchemaTenant(String database, Map overrides) {
