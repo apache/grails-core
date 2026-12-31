@@ -28,6 +28,7 @@ import org.springframework.validation.Errors
 import spock.lang.Specification
 
 import grails.core.GrailsApplication
+import grails.gorm.validation.ConstrainedProperty
 import grails.gorm.validation.DefaultConstrainedProperty
 import grails.util.Environment
 import grails.util.Holders
@@ -39,6 +40,7 @@ import org.grails.core.support.GrailsApplicationDiscoveryStrategy
 import org.grails.datastore.gorm.validation.constraints.AbstractConstraint
 import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.eval.DefaultConstraintEvaluator
+import org.grails.datastore.gorm.validation.constraints.factory.DefaultConstraintFactory
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
 import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
@@ -296,6 +298,96 @@ class ValidationSupportSpec extends Specification {
 
         then:
         errorCounts == [0, 0]
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
+    void 'a constraint applies from the next lookup when #description registers it after the first'() {
+        given:
+        def messageSource = new StaticMessageSource()
+        def registry = new DefaultConstraintRegistry(messageSource)
+        useApplicationContext(new DefaultConstraintEvaluator(registry, new KeyValueMappingContext('test'), [:]))
+        ConfigurableCommand.rules = { name externalRule: true }
+
+        expect: 'the rule is not known yet'
+        nameErrorCodes('bad') == []
+
+        when:
+        register(registry, messageSource)
+
+        then:
+        nameErrorCodes('bad') == ['external.invalid']
+        nameErrorCodes('good') == []
+
+        cleanup:
+        ConfigurableCommand.rules = null
+
+        where:
+        description                | register
+        'addConstraint'            | { r, m -> r.addConstraint(ExternalRuleConstraint) }
+        'addConstraint with types' | { r, m -> r.addConstraint(ExternalRuleConstraint, [String]) }
+        'addConstraintFactory'     | { r, m -> r.addConstraintFactory(new DefaultConstraintFactory(ExternalRuleConstraint, m, [String])) }
+        'setConstraintFactories'   | { r, m -> r.setConstraintFactories(new DefaultConstraintFactory(ExternalRuleConstraint, m, [String])) }
+    }
+
+    void 'a default constraint of the application applies from the next lookup when it is registered after the first'() {
+        given: 'a default that is ignored, not kept as metadata, while its constraint is unknown'
+        def registry = new DefaultConstraintRegistry(new StaticMessageSource())
+        def defaults = ['*': [externalRule: true]]
+        useApplicationContext(new DefaultConstraintEvaluator(registry, new KeyValueMappingContext('test'), defaults))
+        ConfigurableCommand.rules = { name maxSize: 5 }
+
+        expect:
+        nameErrorCodes('bad') == []
+
+        when:
+        registry.addConstraint(ExternalRuleConstraint)
+
+        then:
+        nameErrorCodes('bad') == ['external.invalid']
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
+    void 'constraints with metadata are evaluated once until a constraint is registered'() {
+        given:
+        def registry = new DefaultConstraintRegistry(new StaticMessageSource())
+        useApplicationContext(new DefaultConstraintEvaluator(registry, new KeyValueMappingContext('test'), [:]))
+        ConfigurableCommand.rules = { name widget: 'textarea', example: true }
+
+        when:
+        3.times { ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand) }
+
+        then:
+        EvaluationCounter.count == 1
+
+        when:
+        registry.addConstraint(ExternalRuleConstraint)
+        3.times { ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand) }
+
+        then:
+        EvaluationCounter.count == 2
+
+        cleanup:
+        ConfigurableCommand.rules = null
+    }
+
+    void 'a constraint registered while the constraints are evaluated applies from the next lookup'() {
+        given:
+        def registry = new DefaultConstraintRegistry(new StaticMessageSource())
+        useApplicationContext(new DefaultConstraintEvaluator(registry, new KeyValueMappingContext('test'), [:]))
+        ConfigurableCommand.rules = {
+            name externalRule: true
+            if (EvaluationCounter.count == 1) {
+                registry.addConstraint(ExternalRuleConstraint)
+            }
+        }
+
+        expect:
+        nameErrorCodes('bad') == []
+        nameErrorCodes('bad') == ['external.invalid']
 
         cleanup:
         ConfigurableCommand.rules = null
@@ -634,7 +726,42 @@ class ValidationSupportSpec extends Specification {
         where:
         description              | newConstraint
         'a constraint delegate'  | { new ConstrainedDelegate(new CustomConstrainedProperty()) }
-        'a constrained property' | { new CustomConstrainedProperty() }
+        'a constrained property' | { newConstrainedProperty() }
+        'a property subclass'    | { new CustomConstrainedProperty() }
+    }
+
+    void 'validateInstance calls the validate method of a category for #description'() {
+        given:
+        def thing = new CustomConstraintThing(constraint: constraint, name: 'valid')
+
+        expect:
+        ValidationSupport.validateInstance(thing)
+
+        when:
+        def valid = use(RejectingCategory) { ValidationSupport.validateInstance(thing) }
+
+        then:
+        !valid
+        thing.errors.getFieldError('name').code == 'category.error'
+
+        where:
+        description              | constraint
+        'a constraint delegate'  | new ConstrainedDelegate(newConstrainedProperty())
+        'a constrained property' | newConstrainedProperty()
+    }
+
+    void 'validateInstance calls the validate method that a constrained property subclass #description'() {
+        given:
+        def thing = new CustomConstraintThing(constraint: constraint, name: 'forbidden')
+
+        expect:
+        !ValidationSupport.validateInstance(thing)
+        thing.errors.getFieldError('name').code == code
+
+        where:
+        description                    | constraint                           || code
+        'overloads for the value type' | new OverloadingConstrainedProperty() || 'overload.error'
+        'overrides'                    | new OverridingConstrainedProperty()  || 'override.error'
     }
 
     void 'validateInstance uses a property name added to the meta class of a constraint'() {
@@ -661,6 +788,17 @@ class ValidationSupportSpec extends Specification {
     void 'validateInstance accepts an object without constraints'() {
         expect:
         ValidationSupport.validateInstance(new Object())
+    }
+
+    private static DefaultConstrainedProperty newConstrainedProperty() {
+        new DefaultConstrainedProperty(CountedCommand, 'name', String, new DefaultConstraintRegistry(new StaticMessageSource()))
+    }
+
+    private static List<String> nameErrorCodes(String name) {
+        def command = new ConfigurableCommand(name: name)
+        def errors = new ValidationErrors(command)
+        ValidationSupport.getConstrainedPropertiesForClass(ConfigurableCommand).name.validate(command, command.name, errors)
+        errors.allErrors*.code
     }
 
     private static Errors priceErrors(Constrained constrained, BigDecimal price) {
@@ -841,6 +979,35 @@ class OnceConstraint extends AbstractConstraint {
     }
 }
 
+class ExternalRuleConstraint extends AbstractConstraint {
+
+    ExternalRuleConstraint(Class<?> owner, String propertyName, Object parameter, MessageSource messageSource) {
+        super(owner, propertyName, parameter, messageSource)
+    }
+
+    @Override
+    protected Object validateParameter(Object parameter) {
+        parameter
+    }
+
+    @Override
+    protected void processValidate(Object target, Object value, Errors errors) {
+        if (value == 'bad') {
+            errors.rejectValue(constraintPropertyName, 'external.invalid')
+        }
+    }
+
+    @Override
+    boolean supports(Class type) {
+        true
+    }
+
+    @Override
+    String getName() {
+        'externalRule'
+    }
+}
+
 class LimitingEvaluator extends DefaultConstraintEvaluator {
 
     int limit
@@ -899,6 +1066,28 @@ class CustomConstrainedProperty extends DefaultConstrainedProperty {
 
     CustomConstrainedProperty() {
         super(CountedCommand, 'name', String, [findConstraintFactories: { String name -> [] }] as ConstraintRegistry)
+    }
+}
+
+class OverloadingConstrainedProperty extends CustomConstrainedProperty {
+
+    void validate(CustomConstraintThing target, String value, Errors errors) {
+        errors.rejectValue(propertyName, 'overload.error')
+    }
+}
+
+class OverridingConstrainedProperty extends CustomConstrainedProperty {
+
+    @Override
+    void validate(Object target, Object value, Errors errors) {
+        errors.rejectValue(propertyName, 'override.error')
+    }
+}
+
+class RejectingCategory {
+
+    static void validate(ConstrainedProperty self, Object target, Object value, Errors errors) {
+        errors.rejectValue('name', 'category.error')
     }
 }
 

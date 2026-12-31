@@ -161,6 +161,8 @@ The result is kept only when it is safe to share. The block is still evaluated o
 * a constraint has a value that can change, such as the `Date` in `max: new Date()`
 * development reloading is enabled
 
+A plugin can register a custom constraint at any time. The next lookup evaluates the block again, so the constraint applies to classes that were looked up before.
+
 A value that cannot change itself, but is read from somewhere that can, is not detected. Here the first `Limits.maximum` stays in force:
 
 [source,groovy]

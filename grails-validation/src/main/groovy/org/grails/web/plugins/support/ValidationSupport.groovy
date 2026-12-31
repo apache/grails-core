@@ -37,6 +37,7 @@ import java.util.regex.Pattern
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
+import org.codehaus.groovy.runtime.GroovyCategorySupport
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import org.springframework.beans.factory.BeanFactory
@@ -165,7 +166,8 @@ class ValidationSupport {
     /**
      * The constraints of a class. They are evaluated once for each class when reloading is disabled, the application's
      * {@link ConstraintsEvaluator} bean is a plain {@link DefaultConstraintEvaluator} and all constraints and their
-     * values can be safely shared, and on every call otherwise.
+     * values can be safely shared, and on every call otherwise. Registering a constraint with the evaluator's registry
+     * evaluates them again.
      *
      * @return a new map, which the caller may change, as well as the constrained properties in it, without affecting
      * other callers
@@ -186,7 +188,9 @@ class ValidationSupport {
         }
 
         CachedConstraints cachedConstraints = CACHED_CONSTRAINTS.get(clazz)
-        Map<String, DefaultConstrainedProperty> cached = cachedConstraints.find(evaluator, defaultNullable)
+        // read before evaluating, so that a constraint registered meanwhile evaluates them again
+        long registrationCount = getRegistrationCount(evaluator)
+        Map<String, DefaultConstrainedProperty> cached = cachedConstraints.find(evaluator, registrationCount, defaultNullable)
         if (cached == null) {
             int startedIn = generation
             Map<String, ConstrainedProperty> constrainedProperties = evaluator.evaluate(clazz, defaultNullable)
@@ -194,7 +198,7 @@ class ValidationSupport {
             if (cached == null) {
                 return delegateTo(constrainedProperties)
             }
-            cache(cachedConstraints, new EvaluatedConstraints(evaluator, cached), defaultNullable, startedIn)
+            cache(cachedConstraints, new EvaluatedConstraints(evaluator, registrationCount, cached), defaultNullable, startedIn)
         }
         Map<String, Constrained> constraints = new LinkedHashMap<>()
         for (Map.Entry<String, DefaultConstrainedProperty> entry in cached.entrySet()) {
@@ -232,6 +236,13 @@ class ValidationSupport {
     private static boolean isStandard(ConstraintsEvaluator evaluator) {
         evaluator.getClass() == DefaultConstraintEvaluator &&
                 ((DefaultConstraintEvaluator) evaluator).getConstraintRegistry()?.getClass() == DefaultConstraintRegistry
+    }
+
+    /**
+     * @param evaluator A {@link #isStandard standard} evaluator
+     */
+    private static long getRegistrationCount(ConstraintsEvaluator evaluator) {
+        ((DefaultConstraintRegistry) ((DefaultConstraintEvaluator) evaluator).getConstraintRegistry()).getRegistrationCount()
     }
 
     private static ConstraintsEvaluator findConstraintsEvaluator() {
@@ -329,10 +340,13 @@ class ValidationSupport {
     }
 
     /**
-     * Whether a static call does what a dynamic one does, which it does not when methods were added to the meta class.
+     * Whether a static call does what a dynamic one does. It does not for a subclass, which can overload a method for
+     * the types of its own arguments, nor when a category is used or methods were added to the meta class.
      */
     private static boolean isStaticallyCallable(Object constraint) {
-        if (!(constraint instanceof ConstrainedProperty)) {
+        Class<?> type = constraint.getClass()
+        if (type != ConstrainedDelegate && type != DefaultConstrainedProperty ||
+                GroovyCategorySupport.hasCategoryInCurrentThread()) {
             return false
         }
         // not constraint.metaClass, for which Groovy creates a wrapper that hides whether there are changes
@@ -379,9 +393,11 @@ class ValidationSupport {
         private volatile EvaluatedConstraints defaultRequired
         private volatile EvaluatedConstraints defaultNullable
 
-        Map<String, DefaultConstrainedProperty> find(ConstraintsEvaluator evaluator, boolean nullable) {
+        Map<String, DefaultConstrainedProperty> find(ConstraintsEvaluator evaluator, long registrationCount, boolean nullable) {
             EvaluatedConstraints evaluated = nullable ? defaultNullable : defaultRequired
-            return evaluated != null && evaluated.evaluator.refersTo(evaluator) ? evaluated.constrainedProperties : null
+            return evaluated != null && evaluated.registrationCount == registrationCount && evaluated.evaluator.refersTo(evaluator) ?
+                    evaluated.constrainedProperties :
+                    null
         }
 
         void put(EvaluatedConstraints evaluated, boolean nullable) {
@@ -405,10 +421,16 @@ class ValidationSupport {
     private static final class EvaluatedConstraints {
 
         final WeakReference<ConstraintsEvaluator> evaluator
+
+        /** The registrations of the evaluator's registry before the constraints were evaluated */
+        final long registrationCount
+
         final Map<String, DefaultConstrainedProperty> constrainedProperties
 
-        EvaluatedConstraints(ConstraintsEvaluator evaluator, Map<String, DefaultConstrainedProperty> constrainedProperties) {
+        EvaluatedConstraints(ConstraintsEvaluator evaluator, long registrationCount,
+                             Map<String, DefaultConstrainedProperty> constrainedProperties) {
             this.evaluator = new WeakReference<>(evaluator)
+            this.registrationCount = registrationCount
             this.constrainedProperties = constrainedProperties
         }
     }

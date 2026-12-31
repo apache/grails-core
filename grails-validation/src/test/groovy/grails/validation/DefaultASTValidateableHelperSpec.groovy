@@ -43,6 +43,7 @@ import java.lang.reflect.Method
 class DefaultASTValidateableHelperSpec extends Specification {
 
     static widgetClass
+    static bookClass
 
     def setupSpec() {
         def gcl = new GrailsAwareClassLoader()
@@ -57,7 +58,9 @@ class DefaultASTValidateableHelperSpec extends Specification {
             }
 
             void performInjection(SourceUnit source, GeneratorContext context, ClassNode classNode) {
-                new DefaultASTValidateableHelper().injectValidateableCode(classNode, false)
+                if (classNode.name in ['Widget', 'Book']) {
+                    new DefaultASTValidateableHelper().injectValidateableCode(classNode, false)
+                }
             }
             boolean shouldInject(URL url) { true }
         }
@@ -75,6 +78,36 @@ class DefaultASTValidateableHelperSpec extends Specification {
             }
         }
         ''')
+
+        bookClass = gcl.parseClass('''
+        import org.springframework.context.support.StaticMessageSource
+        import org.springframework.validation.Errors
+
+        import grails.gorm.validation.DefaultConstrainedProperty
+        import org.grails.datastore.gorm.validation.constraints.registry.DefaultConstraintRegistry
+
+        class Book {
+            String title
+            String author
+
+            static getConstraints() {
+                [title: new TitleConstraint()]
+            }
+        }
+
+        class TitleConstraint extends DefaultConstrainedProperty {
+
+            TitleConstraint() {
+                super(Book, 'title', String, new DefaultConstraintRegistry(new StaticMessageSource()))
+            }
+
+            void validate(Book book, String value, Errors errors) {
+                if (value == 'forbidden') {
+                    errors.rejectValue('title', 'title.rejected')
+                }
+            }
+        }
+        ''').classLoader.loadClass('Book')
 
         def servletContext = new MockServletContext()
         def applicationContext = new GenericWebApplicationContext(servletContext)
@@ -295,6 +328,25 @@ class DefaultASTValidateableHelperSpec extends Specification {
         then:
             isValid
             0 == errorCount
+    }
+
+    void 'Test validate calls the overload of a constrained property for the type of the object, given #arguments'() {
+        given:
+            def book = bookClass.getDeclaredConstructor().newInstance()
+            book.title = title
+            book.author = 'forbidden'
+
+        expect:
+            book.validate(*arguments) == valid
+            book.errors.allErrors*.code == codes
+
+        where:
+            title       | arguments    || valid | codes
+            'forbidden' | []           || false | ['title.rejected']
+            'forbidden' | [['title']]  || false | ['title.rejected']
+            'forbidden' | [['author']] || true  | []
+            'allowed'   | []           || true  | []
+            'allowed'   | [['title']]  || true  | []
     }
 
     void 'Test validate method on an object that has had values rejected with an ObjectError'() {
