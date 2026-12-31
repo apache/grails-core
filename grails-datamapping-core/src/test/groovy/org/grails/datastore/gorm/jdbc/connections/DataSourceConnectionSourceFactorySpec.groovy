@@ -1214,7 +1214,7 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         cs?.close()
     }
 
-    void "create merges nested dataSourceProperties per normalized leaf key across map and flattened sources"() {
+    void "create merges nested dataSourceProperties per literal leaf key across map and flattened sources"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()
         def mapOverMap = new StandardEnvironment()
@@ -1517,6 +1517,81 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         'camelOverKebab'    | 'maximum-pool-size' | 'maximumPoolSize'   | false
         'kebabOverCamelMulti'| 'maximumPoolSize'  | 'maximum-pool-size' | true
         'camelOverKebabMulti'| 'maximum-pool-size'| 'maximumPoolSize'   | true
+    }
+
+    void "create retains literal driver property keys alongside relaxed pool settings (#scenario)"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        Map<String, Object> props = [
+                'dataSource.url': "jdbc:h2:mem:literalDriverKeys_${label};DB_CLOSE_DELAY=-1",
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.properties.maximum-pool-size': 4
+        ]
+        if (mapForm) {
+            Map<String, Object> driverProps = new LinkedHashMap<>()
+            driverProps.put('defaultNullOrdering', 'LOW')
+            driverProps.put('DEFAULT_NULL_ORDERING', 'HIGH')
+            driverProps.put('application.name', 'dotApp')
+            driverProps.put('application_name', 'underApp')
+            props['dataSource.properties.dataSourceProperties'] = driverProps
+        } else {
+            props['dataSource.properties.dataSourceProperties.defaultNullOrdering'] = 'LOW'
+            props['dataSource.properties.dataSourceProperties.DEFAULT_NULL_ORDERING'] = 'HIGH'
+            props['dataSource.properties.dataSourceProperties.application.name'] = 'dotApp'
+            props['dataSource.properties.dataSourceProperties.application_name'] = 'underApp'
+        }
+        if (withSecondDataSource) {
+            props['dataSources.books'] = [url: "jdbc:h2:mem:literalDriverKeysBooks_${label};DB_CLOSE_DELAY=-1"]
+        }
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', props))
+        def prepared = DatastoreUtils.preparePropertyResolver(environment, 'dataSource', 'hibernate', 'grails')
+
+        when:
+        def direct = factory.create(ConnectionSource.DEFAULT, environment)
+        def fromPrepared = factory.create(ConnectionSource.DEFAULT, prepared)
+        HikariDataSource directHikari = (HikariDataSource) unwrap(direct.source)
+        HikariDataSource preparedHikari = (HikariDataSource) unwrap(fromPrepared.source)
+        Object directFirst = directHikari.connection.withCloseable { conn ->
+            conn.createStatement().withCloseable { stmt ->
+                stmt.executeQuery('SELECT x FROM (VALUES (1), (NULL)) v(x) ORDER BY x FETCH FIRST ROW ONLY').withCloseable { rs ->
+                    rs.next() ? rs.getObject(1) : null
+                }
+            }
+        }
+        Object preparedFirst = preparedHikari.connection.withCloseable { conn ->
+            conn.createStatement().withCloseable { stmt ->
+                stmt.executeQuery('SELECT x FROM (VALUES (1), (NULL)) v(x) ORDER BY x FETCH FIRST ROW ONLY').withCloseable { rs ->
+                    rs.next() ? rs.getObject(1) : null
+                }
+            }
+        }
+
+        then:
+        directHikari.maximumPoolSize == 4
+        directHikari.dataSourceProperties.getProperty('defaultNullOrdering') == 'LOW'
+        directHikari.dataSourceProperties.getProperty('DEFAULT_NULL_ORDERING') == 'HIGH'
+        directHikari.dataSourceProperties.getProperty('application.name') == 'dotApp'
+        directHikari.dataSourceProperties.getProperty('application_name') == 'underApp'
+        directFirst == 1
+
+        preparedHikari.maximumPoolSize == 4
+        preparedHikari.dataSourceProperties.getProperty('defaultNullOrdering') == 'LOW'
+        preparedHikari.dataSourceProperties.getProperty('DEFAULT_NULL_ORDERING') == 'HIGH'
+        preparedHikari.dataSourceProperties.getProperty('application.name') == 'dotApp'
+        preparedHikari.dataSourceProperties.getProperty('application_name') == 'underApp'
+        preparedFirst == 1
+
+        cleanup:
+        direct?.close()
+        fromPrepared?.close()
+
+        where:
+        scenario                   | label        | mapForm | withSecondDataSource
+        'map single ds'            | 'mapSingle'  | true    | false
+        'map with second ds'       | 'mapMulti'   | true    | true
+        'flattened single ds'      | 'flatSingle' | false   | false
+        'flattened with second ds' | 'flatMulti'  | false   | true
     }
 
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {

@@ -1912,6 +1912,81 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         'camelOverKebab' | 'maximum-pool-size' | 'maximumPoolSize'
     }
 
+    @Unroll
+    def "HibernateDatastore retains literal driver property keys in dataSourceProperties (#scenario)"() {
+        given:
+        StandardEnvironment environment = new StandardEnvironment()
+        Map<String, Object> props = [
+                'dataSource.url': "jdbc:h2:mem:hibLiteralDriver_${label};DB_CLOSE_DELAY=-1",
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.properties.maximum-pool-size': 4
+        ]
+        if (mapForm) {
+            Map<String, Object> driverProps = new LinkedHashMap<>()
+            driverProps.put('defaultNullOrdering', 'LOW')
+            driverProps.put('DEFAULT_NULL_ORDERING', 'HIGH')
+            driverProps.put('application.name', 'dotApp')
+            driverProps.put('application_name', 'underApp')
+            props['dataSource.properties.dataSourceProperties'] = driverProps
+        } else {
+            props['dataSource.properties.dataSourceProperties.defaultNullOrdering'] = 'LOW'
+            props['dataSource.properties.dataSourceProperties.DEFAULT_NULL_ORDERING'] = 'HIGH'
+            props['dataSource.properties.dataSourceProperties.application.name'] = 'dotApp'
+            props['dataSource.properties.dataSourceProperties.application_name'] = 'underApp'
+        }
+        if (withNamedSource) {
+            props['dataSources.books.url'] = "jdbc:h2:mem:hibLiteralDriverBooks_${label};DB_CLOSE_DELAY=-1"
+            props['dataSources.books.properties.dataSourceProperties.extraKey'] = 'booksVal'
+        }
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', props))
+
+        when:
+        HibernateDatastore datastore = new HibernateDatastore(environment, new Class[0])
+        HikariDataSource defaultHikari = (HikariDataSource) unwrapDataSource(datastore.connectionSources.defaultConnectionSource.dataSource)
+        Object defaultFirst = defaultHikari.connection.withCloseable { conn ->
+            conn.createStatement().withCloseable { stmt ->
+                stmt.executeQuery('SELECT x FROM (VALUES (1), (NULL)) v(x) ORDER BY x FETCH FIRST ROW ONLY').withCloseable { rs ->
+                    rs.next() ? rs.getObject(1) : null
+                }
+            }
+        }
+        HikariDataSource booksHikari = withNamedSource ?
+                (HikariDataSource) unwrapDataSource(datastore.connectionSources.getConnectionSource('books').dataSource) :
+                null
+        Object booksFirst = booksHikari != null ? booksHikari.connection.withCloseable { conn ->
+            conn.createStatement().withCloseable { stmt ->
+                stmt.executeQuery('SELECT x FROM (VALUES (1), (NULL)) v(x) ORDER BY x FETCH FIRST ROW ONLY').withCloseable { rs ->
+                    rs.next() ? rs.getObject(1) : null
+                }
+            }
+        } : null
+
+        then:
+        defaultHikari.maximumPoolSize == 4
+        defaultHikari.dataSourceProperties.getProperty('defaultNullOrdering') == 'LOW'
+        defaultHikari.dataSourceProperties.getProperty('DEFAULT_NULL_ORDERING') == 'HIGH'
+        defaultHikari.dataSourceProperties.getProperty('application.name') == 'dotApp'
+        defaultHikari.dataSourceProperties.getProperty('application_name') == 'underApp'
+        defaultFirst == 1
+        !withNamedSource || booksHikari.maximumPoolSize == 4
+        !withNamedSource || booksHikari.dataSourceProperties.getProperty('defaultNullOrdering') == 'LOW'
+        !withNamedSource || booksHikari.dataSourceProperties.getProperty('DEFAULT_NULL_ORDERING') == 'HIGH'
+        !withNamedSource || booksHikari.dataSourceProperties.getProperty('application.name') == 'dotApp'
+        !withNamedSource || booksHikari.dataSourceProperties.getProperty('application_name') == 'underApp'
+        !withNamedSource || booksHikari.dataSourceProperties.getProperty('extraKey') == 'booksVal'
+        !withNamedSource || booksFirst == 1
+
+        cleanup:
+        datastore?.destroy()
+
+        where:
+        scenario                   | label        | mapForm | withNamedSource
+        'map single ds'            | 'mapSingle'  | true    | false
+        'map with named ds'        | 'mapMulti'   | true    | true
+        'flattened single ds'      | 'flatSingle' | false   | false
+        'flattened with named ds'  | 'flatMulti'  | false   | true
+    }
+
     void "HibernateDatastore resolves escaped literal placeholders once for default and named data sources"() {
         given:
         StandardEnvironment environment = new StandardEnvironment()

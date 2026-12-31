@@ -103,6 +103,12 @@ public final class DataSourceConnectionConfiguration {
             "dbproperties",
             "connectionproperties"
     );
+    private static final Set<String> NESTED_LITERAL_PROPERTY_MAP_KEYS = Set.of(
+            "datasourceproperties",
+            "dbproperties",
+            "connectionproperties",
+            "healthcheckproperties"
+    );
 
     private DataSourceConnectionConfiguration() {
     }
@@ -933,16 +939,12 @@ public final class DataSourceConnectionConfiguration {
             }
             else {
                 modified = true;
-                if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) &&
+                if (NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizedKey) &&
                         deduplicated.get(existingKey) instanceof Map<?, ?> existingNested &&
                         value instanceof Map<?, ?> lowerNested) {
-                    Map<Object, Object> mergedNested = new LinkedHashMap<>(existingNested);
-                    for (Map.Entry<?, ?> nestedEntry : lowerNested.entrySet()) {
-                        Object nestedKey = nestedEntry.getKey();
-                        if (nestedKey != null && !mergedNested.containsKey(nestedKey)) {
-                            mergedNested.put(nestedKey, nestedEntry.getValue());
-                        }
-                    }
+                    Map<Object, Object> mergedNested = new LinkedHashMap<>();
+                    flattenLiteralNestedMap(existingNested, "", mergedNested, true);
+                    flattenLiteralNestedMap(lowerNested, "", mergedNested, false);
                     deduplicated.put(existingKey, mergedNested);
                 }
             }
@@ -966,8 +968,10 @@ public final class DataSourceConnectionConfiguration {
             Object key = entry.getKey();
             Object value = entry.getValue();
             if (key != null && value instanceof Map<?, ?> nestedMap &&
-                    NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(key.toString()))) {
-                merged.put(key, new LinkedHashMap<>(nestedMap));
+                    NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizePoolKey(key.toString()))) {
+                Map<Object, Object> copiedNested = new LinkedHashMap<>();
+                flattenLiteralNestedMap(nestedMap, "", copiedNested, true);
+                merged.put(key, copiedNested);
             }
             else {
                 merged.put(key, value);
@@ -989,22 +993,12 @@ public final class DataSourceConnectionConfiguration {
             Object targetKey = existingKey != null ? existingKey : aliasKey;
             if (targetKey != null &&
                     normalizedKey != null &&
-                    NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) &&
+                    NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizedKey) &&
                     merged.get(targetKey) instanceof Map<?, ?> existingNested &&
                     value instanceof Map<?, ?> overlayNested) {
-                Map<Object, Object> mergedNested = new LinkedHashMap<>(existingNested);
-                for (Map.Entry<?, ?> nestedEntry : overlayNested.entrySet()) {
-                    Object nestedKey = nestedEntry.getKey();
-                    Object existingNestedKey = nestedKey != null ?
-                            findMatchingPoolKey(mergedNested, normalizePoolKey(nestedKey.toString())) :
-                            null;
-                    if (existingNestedKey != null) {
-                        mergedNested.put(existingNestedKey, nestedEntry.getValue());
-                    }
-                    else {
-                        mergedNested.put(nestedKey, nestedEntry.getValue());
-                    }
-                }
+                Map<Object, Object> mergedNested = new LinkedHashMap<>();
+                flattenLiteralNestedMap(existingNested, "", mergedNested, true);
+                flattenLiteralNestedMap(overlayNested, "", mergedNested, true);
                 if (aliasKey != null) {
                     merged.remove(aliasKey);
                     merged.put(key, mergedNested);
@@ -1025,6 +1019,31 @@ public final class DataSourceConnectionConfiguration {
             }
         }
         settings.setProperties(merged);
+    }
+
+    private static void flattenLiteralNestedMap(
+            Map<?, ?> source,
+            String prefix,
+            Map<Object, Object> target,
+            boolean overwriteExisting) {
+        for (Map.Entry<?, ?> entry : source.entrySet()) {
+            Object rawKey = entry.getKey();
+            Object value = entry.getValue();
+            if (rawKey == null || value == null) {
+                continue;
+            }
+            String keyStr = rawKey.toString();
+            if (keyStr.isEmpty()) {
+                continue;
+            }
+            String literalKey = prefix.isEmpty() ? keyStr : prefix + '.' + keyStr;
+            if (value instanceof Map<?, ?> subMap) {
+                flattenLiteralNestedMap(subMap, literalKey, target, overwriteExisting);
+            }
+            else if (overwriteExisting || !target.containsKey(literalKey)) {
+                target.put(literalKey, value);
+            }
+        }
     }
 
     @Nullable
@@ -1419,12 +1438,13 @@ public final class DataSourceConnectionConfiguration {
             Set<String> discoveredRelatives = discoverFlattenedPropertyRelatives(sources, propertiesKey, prefix);
             Map<String, Object> merged = new LinkedHashMap<>();
             Set<String> seenNormalizedKeys = new LinkedHashSet<>();
+            Map<String, Set<String>> committedDriverKeys = new LinkedHashMap<>();
             Object firstNonMapValue = null;
             for (PropertySource<?> source : sources) {
                 for (String relative : discoveredRelatives) {
                     Object value = source.getProperty(prefix + relative);
                     if (value != null) {
-                        mergePropertyEntry(merged, seenNormalizedKeys, relative, value);
+                        mergePropertyEntry(merged, seenNormalizedKeys, committedDriverKeys, relative, value);
                     }
                 }
                 Object candidate = lookupInPropertySource(source, propertiesKey);
@@ -1433,14 +1453,35 @@ public final class DataSourceConnectionConfiguration {
                         if (entry.getKey() == null || entry.getValue() == null) {
                             continue;
                         }
-                        mergePropertyEntry(merged, seenNormalizedKeys, entry.getKey().toString(), entry.getValue());
+                        mergePropertyEntry(
+                                merged, seenNormalizedKeys, committedDriverKeys,
+                                entry.getKey().toString(), entry.getValue());
                     }
                 }
                 else if (candidate != null && firstNonMapValue == null) {
                     firstNonMapValue = candidate;
                 }
+                snapshotCommittedDriverKeys(merged, committedDriverKeys);
             }
             return !merged.isEmpty() ? merged : firstNonMapValue;
+        }
+
+        private static void snapshotCommittedDriverKeys(
+                Map<String, Object> merged,
+                Map<String, Set<String>> committedDriverKeys) {
+            for (Map.Entry<String, Object> entry : merged.entrySet()) {
+                String normalizedKey = normalizePoolKey(entry.getKey());
+                if (NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizedKey) &&
+                        entry.getValue() instanceof Map<?, ?> nestedMap) {
+                    Set<String> committed = committedDriverKeys.computeIfAbsent(
+                            normalizedKey, ignored -> new LinkedHashSet<>());
+                    for (Object nestedKey : nestedMap.keySet()) {
+                        if (nestedKey != null) {
+                            committed.add(nestedKey.toString());
+                        }
+                    }
+                }
+            }
         }
 
         private static Set<String> discoverFlattenedPropertyRelatives(
@@ -1464,7 +1505,7 @@ public final class DataSourceConnectionConfiguration {
                                 int dot = relative.indexOf('.');
                                 if (dot > 0) {
                                     String parentKey = relative.substring(0, dot);
-                                    if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(parentKey))) {
+                                    if (NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizePoolKey(parentKey))) {
                                         discovered.add(parentKey);
                                     }
                                 }
@@ -1482,13 +1523,9 @@ public final class DataSourceConnectionConfiguration {
                         if (keyStr.isEmpty()) {
                             continue;
                         }
-                        if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(keyStr)) &&
+                        if (NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizePoolKey(keyStr)) &&
                                 entry.getValue() instanceof Map<?, ?> nestedMap) {
-                            for (Object nestedKey : nestedMap.keySet()) {
-                                if (nestedKey != null && !nestedKey.toString().isEmpty()) {
-                                    discovered.add(keyStr + '.' + nestedKey);
-                                }
-                            }
+                            collectNestedLiteralRelativeKeys(keyStr, nestedMap, discovered);
                         }
                         discovered.add(keyStr);
                     }
@@ -1497,32 +1534,46 @@ public final class DataSourceConnectionConfiguration {
             return discovered;
         }
 
+        private static void collectNestedLiteralRelativeKeys(
+                String prefix,
+                Map<?, ?> nestedMap,
+                Set<String> target) {
+            for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+                Object nestedKey = entry.getKey();
+                if (nestedKey == null) {
+                    continue;
+                }
+                String keyStr = nestedKey.toString();
+                if (keyStr.isEmpty()) {
+                    continue;
+                }
+                String combined = prefix + '.' + keyStr;
+                target.add(combined);
+                if (entry.getValue() instanceof Map<?, ?> subMap) {
+                    collectNestedLiteralRelativeKeys(combined, subMap, target);
+                }
+            }
+        }
+
         @SuppressWarnings("unchecked")
         private void mergePropertyEntry(
                 Map<String, Object> merged,
                 Set<String> seenNormalizedKeys,
+                Map<String, Set<String>> committedDriverKeys,
                 String keyStr,
                 Object value) {
             String normalizedKey = normalizePoolKey(keyStr);
             if (normalizedKey.isEmpty()) {
                 return;
             }
-            if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) && value instanceof Map<?, ?> nestedMap) {
+            if (NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(normalizedKey) && value instanceof Map<?, ?> nestedMap) {
                 Map<Object, Object> container = getOrCreateNestedDriverContainer(
                         merged, seenNormalizedKeys, keyStr, normalizedKey);
                 if (container == null) {
                     return;
                 }
-                for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
-                    if (entry.getKey() == null || entry.getValue() == null) {
-                        continue;
-                    }
-                    String childKey = entry.getKey().toString();
-                    String childNorm = normalizePoolKey(childKey);
-                    if (!childNorm.isEmpty() && findMatchingPoolKey(container, childNorm) == null) {
-                        container.put(childKey, resolvePlaceholderIfString(entry.getValue()));
-                    }
-                }
+                Set<String> committed = committedDriverKeys.getOrDefault(normalizedKey, Collections.emptySet());
+                mergeNestedLiteralEntries(container, committed, nestedMap, "");
                 return;
             }
             int dot = keyStr.indexOf('.');
@@ -1530,12 +1581,18 @@ public final class DataSourceConnectionConfiguration {
                 String parentKey = keyStr.substring(0, dot);
                 String childKey = keyStr.substring(dot + 1);
                 String parentNorm = normalizePoolKey(parentKey);
-                String childNorm = normalizePoolKey(childKey);
-                if (NESTED_DRIVER_PROPERTY_KEYS.contains(parentNorm) && !childNorm.isEmpty()) {
+                if (NESTED_LITERAL_PROPERTY_MAP_KEYS.contains(parentNorm) && !childKey.isEmpty()) {
                     Map<Object, Object> container = getOrCreateNestedDriverContainer(
                             merged, seenNormalizedKeys, parentKey, parentNorm);
-                    if (container != null && findMatchingPoolKey(container, childNorm) == null) {
-                        container.put(childKey, resolvePlaceholderIfString(value));
+                    if (container != null) {
+                        Set<String> committed = committedDriverKeys.getOrDefault(parentNorm, Collections.emptySet());
+                        if (value instanceof Map<?, ?> nestedValueMap) {
+                            mergeNestedLiteralEntries(container, committed, nestedValueMap, childKey);
+                        }
+                        else if (!container.containsKey(childKey) &&
+                                !isBlockedByEarlierDriverEntry(committed, childKey)) {
+                            container.put(childKey, resolvePlaceholderIfString(value));
+                        }
                     }
                     return;
                 }
@@ -1543,6 +1600,51 @@ public final class DataSourceConnectionConfiguration {
             if (seenNormalizedKeys.add(normalizedKey)) {
                 merged.put(keyStr, resolvePlaceholderIfString(value));
             }
+        }
+
+        private void mergeNestedLiteralEntries(
+                Map<Object, Object> container,
+                Set<String> committedKeys,
+                Map<?, ?> nestedMap,
+                String keyPrefix) {
+            for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) {
+                    continue;
+                }
+                String rawKey = entry.getKey().toString();
+                if (rawKey.isEmpty()) {
+                    continue;
+                }
+                String childKey = keyPrefix.isEmpty() ? rawKey : keyPrefix + '.' + rawKey;
+                Object entryValue = entry.getValue();
+                if (entryValue instanceof Map<?, ?> subMap) {
+                    mergeNestedLiteralEntries(container, committedKeys, subMap, childKey);
+                    continue;
+                }
+                if (!container.containsKey(childKey) && !isBlockedByEarlierDriverEntry(committedKeys, childKey)) {
+                    container.put(childKey, resolvePlaceholderIfString(entryValue));
+                }
+            }
+        }
+
+        private static boolean isBlockedByEarlierDriverEntry(Set<String> committedKeys, String childKey) {
+            if (committedKeys.isEmpty()) {
+                return false;
+            }
+            int dot = childKey.indexOf('.');
+            while (dot > 0) {
+                if (committedKeys.contains(childKey.substring(0, dot))) {
+                    return true;
+                }
+                dot = childKey.indexOf('.', dot + 1);
+            }
+            String prefix = childKey + '.';
+            for (String committed : committedKeys) {
+                if (committed.startsWith(prefix)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         @Nullable
