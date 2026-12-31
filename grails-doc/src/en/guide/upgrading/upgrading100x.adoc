@@ -144,3 +144,11 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+==== 5. Static Dispatch and Attribute Encoding in `ApplicationTagLib`
+
+`g:link` now invokes `createLink` statically on `ApplicationTagLib`. Subclassing `ApplicationTagLib` and overriding `createLink` continues to work, while replacing `ApplicationTagLib.metaClass.createLink` at runtime no longer intercepts `g:link`.
+
+`g:link` encodes standard value types (`String`, `GString`, `StringBuilder`, `StringBuffer`, boxed primitive types, `BigDecimal`, and `BigInteger`) directly through the configured HTML encoder rather than invoking `encodeAsHTML()` dynamically. Custom value types that define their own `encodeAsHTML()` method — including custom `CharSequence` and `Number` subclasses — continue to be invoked dynamically, while runtime overrides such as `String.metaClass.encodeAsHTML` are no longer consulted for those standard types.
+
+`g:img` and `ApplicationTagLib.attrsToString` already convert attribute values to `String` before HTML encoding and now pass that string directly to the HTML encoder, so runtime overrides such as `String.metaClass.encodeAsHTML` are no longer consulted there either.

@@ -18,6 +18,7 @@
  */
 package org.grails.taglib;
 
+import java.io.IOException;
 import java.io.Writer;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -28,6 +29,7 @@ import groovy.lang.Closure;
 
 import org.springframework.util.Assert;
 
+import org.grails.buffer.StreamCharBuffer;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputEncodingStack;
 
@@ -67,14 +69,68 @@ public class TagBodyClosure extends Closure {
 
     private Object captureClosureOutput(Object args, boolean hasArgument) {
         final GroovyPageTagWriter capturedOut = new GroovyPageTagWriter();
+        try {
+            pushCapturedOut(capturedOut);
+
+            Object bodyResult = executeInBinding(args, hasArgument);
+
+            if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
+                return bodyResult;
+            }
+            return capturedOut.getBuffer();
+        }
+        finally {
+            popCapturedOut();
+        }
+    }
+
+    /**
+     * Writes the body to a tag's output with the same semantics as {@code out << body()}, capturing into a
+     * fresh buffer backed by a pooled {@code char[]} chunk on the current output stack so the tag's output
+     * remains untouched until the body succeeds.
+     *
+     * @param out the writer to write the body to, usually the {@code out} of the tag the body belongs to
+     * @throws IOException when the writer throws it
+     * @since 10.0
+     */
+    public void writeTo(Writer out) throws IOException {
+        OutputEncodingStack outputStack = outputContext != null ?
+                OutputEncodingStack.currentStack(outputContext) :
+                OutputEncodingStack.currentStack();
+        char[] captureCharArray = outputStack.pollCaptureCharArray();
+        GroovyPageTagWriter capturedOut = captureCharArray != null ?
+                new GroovyPageTagWriter(captureCharArray) :
+                new GroovyPageTagWriter();
+        StreamCharBuffer captureBuffer = capturedOut.getBuffer();
+        Object bodyResult = null;
+        try {
+            outputStack.pushInherited(capturedOut);
+            try {
+                bodyResult = executeInBinding(null, false);
+            }
+            finally {
+                outputStack.pop();
+            }
+
+            if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
+                TagOutput.writeResult(out, bodyResult);
+            }
+            else if (!captureBuffer.isEmpty() || captureBuffer.hasSubBuffers() || captureBuffer.isPreferSubChunkWhenWritingToOtherBuffer()) {
+                TagOutput.writeResult(out, captureBuffer);
+            }
+        }
+        finally {
+            if (bodyResult != capturedOut && bodyResult != captureBuffer) {
+                outputStack.recycleCaptureCharArray(captureBuffer.detachReusableCharArray());
+            }
+        }
+    }
+
+    private Object executeInBinding(Object args, boolean hasArgument) {
         Binding currentBinding = outputContext.getBinding();
         Map<String, Object> savedVariablesMap = null;
         Object originalIt = null;
         try {
-            pushCapturedOut(capturedOut);
-
-            Object bodyResult;
-
             if (currentBinding != null) {
                 if (hasArgument) {
                     originalIt = saveItVariable(currentBinding, args);
@@ -104,12 +160,7 @@ public class TagBodyClosure extends Closure {
                     savedVariablesMap = addAndSaveVariables(currentBinding, (Map) args);
                 }
             }
-            bodyResult = executeClosure(args);
-
-            if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
-                return bodyResult;
-            }
-            return capturedOut.getBuffer();
+            return executeClosure(args);
         }
         finally {
             if (currentBinding != null) {
@@ -118,7 +169,6 @@ public class TagBodyClosure extends Closure {
                     restoreItVariable(currentBinding, originalIt);
                 }
             }
-            popCapturedOut();
         }
     }
 

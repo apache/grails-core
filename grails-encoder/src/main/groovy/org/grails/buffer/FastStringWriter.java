@@ -44,6 +44,12 @@ public class FastStringWriter extends GrailsPrintWriter {
         initOut();
     }
 
+    protected FastStringWriter(char[] initialBuffer) {
+        super(null);
+        streamBuffer = new StreamCharBuffer(initialBuffer);
+        initOut();
+    }
+
     public FastStringWriter(Object o) {
         this();
         print(o);

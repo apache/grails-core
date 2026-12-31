@@ -181,7 +181,7 @@ public class GrailsPrintWriter extends Writer implements GrailsWrappedWriter, En
         }
     }
 
-    boolean isTrouble() {
+    public boolean isTrouble() {
         return trouble;
     }
 

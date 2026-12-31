@@ -18,11 +18,10 @@
  */
 package org.grails.plugins.web.taglib
 
-import groovy.transform.CompileStatic
+import org.codehaus.groovy.runtime.GStringImpl
 import org.codehaus.groovy.runtime.InvokerHelper
 
 import jakarta.servlet.http.HttpServletRequest
-import jakarta.servlet.http.HttpServletResponse
 
 import org.springframework.beans.factory.InitializingBean
 import org.springframework.beans.factory.annotation.Autowired
@@ -31,6 +30,7 @@ import org.springframework.context.ApplicationContextAware
 import org.springframework.web.servlet.support.RequestDataValueProcessor
 
 import grails.artefact.TagLibrary
+import grails.compiler.GrailsCompileStatic
 import grails.config.Settings
 import grails.core.GrailsApplication
 import grails.core.support.GrailsApplicationAware
@@ -41,6 +41,10 @@ import grails.util.Metadata
 import grails.web.http.ContentSecurityPolicyNonce
 import grails.web.mapping.LinkGenerator
 import grails.web.mapping.UrlMappingsHolder
+import org.grails.buffer.GrailsPrintWriter
+import org.grails.encoder.CodecLookup
+import org.grails.encoder.Encoder
+import org.grails.taglib.TagOutput
 import org.grails.web.servlet.mvc.GrailsWebRequest
 
 /**
@@ -63,6 +67,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
     LinkGenerator linkGenerator
 
     RequestDataValueProcessor requestDataValueProcessor
+    CodecLookup codecLookup
 
     static final SCOPES = [page: 'pageScope',
                            application: 'servletContext',
@@ -206,7 +211,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
         def uri = attrs.uri ? processedUrl(attrs.uri, request) : resource(attrs)
 
         def excludes = ['dir', 'uri', 'file', 'plugin']
-        def attrsAsString = attrsToString(attrs.findAll { !(it.key in excludes) })
+        def attrsAsString = attributesToString(attrs.findAll { !(it.key in excludes) }, lookupHtmlEncoder())
         def imgSrc = uri.encodeAsHTML()
         return "<img src=\"${imgSrc}\"${attrsAsString} />"
     }
@@ -235,45 +240,111 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
      * @attr elementId DOM element id
      */
     Closure link = { attrs, body ->
+        writeLinkTag((Map) attrs, (Closure) body)
+    }
 
-        def writer = getOut()
-        def elementId = attrs.remove('elementId')
-        def linkAttrs
-        if (attrs.params instanceof Map && attrs.params.containsKey('attrs')) {
-            linkAttrs = attrs.params.remove('attrs').clone()
-        } else {
-            linkAttrs = [:]
+    // Protected rather than private, as the closure above does not find a private method when the tag library is a subclass
+    @GrailsCompileStatic
+    protected GrailsPrintWriter writeLinkTag(Map attrs, Closure body) {
+        GrailsPrintWriter writer = getOut()
+        Encoder htmlEncoder = lookupHtmlEncoder()
+        Object elementId = attrs.remove('elementId')
+        Object params = attrs.get(LinkGenerator.ATTRIBUTE_PARAMS)
+        // The params of a <link:mappingName> tag hold all of its attributes, so its HTML attributes are in an entry of them
+        Map linkAttrs = null
+        if (params instanceof Map && ((Map) params).containsKey('attrs')) {
+            linkAttrs = (Map) ((Map) params).remove('attrs')
         }
         writer << '<a href="'
-        writer << createLink(attrs).encodeAsHTML()
+        writer << encodeAsHtml(htmlEncoder, createLink(attrs))
         writer << '"'
         if (elementId) {
             writer << " id=\"${elementId}\""
         }
-        def remainingKeys = attrs.keySet() - LinkGenerator.LINK_ATTRIBUTES
-        for (key in remainingKeys) {
-            writer << ' ' << key << '="' << attrs[key]?.encodeAsHTML() << '"'
+        for (Object attribute : attrs.entrySet()) {
+            Map.Entry entry = (Map.Entry) attribute
+            if (!LinkGenerator.LINK_ATTRIBUTES.contains(entry.key)) {
+                writeLinkAttribute(writer, htmlEncoder, entry)
+            }
         }
-        for (entry in linkAttrs) {
-            writer << ' ' << entry.key << '="' << entry.value?.encodeAsHTML() << '"'
+        if (linkAttrs != null) {
+            for (Object attribute : linkAttrs.entrySet()) {
+                writeLinkAttribute(writer, htmlEncoder, (Map.Entry) attribute)
+            }
         }
         writer << '>'
-        writer << body()
+        TagOutput.writeBody(writer, body)
         writer << '</a>'
     }
 
-    @CompileStatic
+    @GrailsCompileStatic
+    private static void writeLinkAttribute(GrailsPrintWriter writer, Encoder htmlEncoder, Map.Entry attribute) {
+        writer << ' '
+        writer << attribute.key
+        writer << '="'
+        writer << encodeAsHtml(htmlEncoder, attribute.value)
+        writer << '"'
+    }
+
+    @GrailsCompileStatic
+    private Encoder lookupHtmlEncoder() {
+        codecLookup?.lookupEncoder('HTML')
+    }
+
+    /**
+     * Encodes a value as {@code encodeAsHTML()} does, using the HTML encoder directly for standard value types
+     * and falling back to dynamic {@code encodeAsHTML()} dispatch for custom types or when no encoder is available.
+     */
+    @GrailsCompileStatic
+    private static Object encodeAsHtml(Encoder htmlEncoder, Object value) {
+        if (value == null) {
+            return null
+        }
+        if (htmlEncoder != null && isStandardHtmlEncodeType(value.getClass())) {
+            return htmlEncoder.encode(value)
+        }
+        InvokerHelper.invokeMethod(value, 'encodeAsHTML', null)
+    }
+
+    @GrailsCompileStatic
+    private static boolean isStandardHtmlEncodeType(Class<?> clazz) {
+        clazz == String ||
+                clazz == GStringImpl ||
+                clazz == StringBuilder ||
+                clazz == StringBuffer ||
+                clazz == Integer ||
+                clazz == Long ||
+                clazz == Double ||
+                clazz == Float ||
+                clazz == Short ||
+                clazz == Byte ||
+                clazz == BigDecimal ||
+                clazz == BigInteger ||
+                clazz == Boolean ||
+                clazz == Character
+    }
+
+    @GrailsCompileStatic
     static String attrsToString(Map attrs) {
+        ApplicationContext context = GrailsWebRequest.lookup()?.applicationContext
+        CodecLookup lookup = context?.containsBean('codecLookup') ? context.getBean('codecLookup', CodecLookup) : null
+        attributesToString(attrs, lookup?.lookupEncoder('HTML'))
+    }
+
+    @GrailsCompileStatic
+    private static String attributesToString(Map attrs, Encoder htmlEncoder) {
+        if (!attrs) {
+            return ''
+        }
         // Output any remaining user-specified attributes
         StringBuilder sb = new StringBuilder()
-        // For some strange reason Groovy creates ClassCastExceptions internally in PogoMetaMethodSite.checkCall without this hack
-        for (Iterator i = InvokerHelper.asIterator(attrs); i.hasNext();) {
-            Map.Entry e = (Map.Entry) i.next()
-            if (e.value != null) {
+        for (Object attribute : attrs.entrySet()) {
+            Map.Entry entry = (Map.Entry) attribute
+            if (entry.value != null) {
                 sb.append(' ')
-                sb.append(e.key)
+                sb.append(entry.key)
                 sb.append('="')
-                sb.append(InvokerHelper.invokeMethod(String.valueOf(e.value), 'encodeAsHTML', null))
+                sb.append(encodeAsHtml(htmlEncoder, String.valueOf(entry.value)))
                 sb.append('"')
             }
         }
@@ -378,19 +449,18 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
      * @attr mapping The named URL mapping to use to rewrite the link
      * @attr event Webflow _eventId parameter
      */
+    @GrailsCompileStatic
     def createLink(Map attrs) {
         return doCreateLink(attrs instanceof Map ? (Map) attrs : Collections.emptyMap())
     }
 
-    @CompileStatic
+    @GrailsCompileStatic
     private String doCreateLink(Map attrs) {
         Map urlAttrs = attrs
         if (attrs.url instanceof Map) {
             urlAttrs = (Map) attrs.url
         }
-        Map params = urlAttrs.params && urlAttrs.params instanceof Map ? (Map) urlAttrs.params : [:]
-        HttpServletRequest req = (HttpServletRequest) getProperty('request')
-        HttpServletResponse res = (HttpServletResponse) getProperty('response')
+        HttpServletRequest req = getRequest()
         def flowExecutionKey = req.getAttribute('flowExecutionKey')
         if (flowExecutionKey) {
             if (attrs.controller == null && attrs.action == null && attrs.url == null && attrs.uri == null) {
@@ -398,6 +468,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
             }
         }
         if (urlAttrs.event) {
+            Map params = urlAttrs.params && urlAttrs.params instanceof Map ? (Map) urlAttrs.params : [:]
             params.'_eventId' = urlAttrs.remove('event')
             urlAttrs.params = params
         }
@@ -405,7 +476,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
         String generatedLink = linkGenerator.link(urlAttrs, req.getAttribute('characterEncoding')?.toString())
         generatedLink = processedUrl(generatedLink, req)
 
-        return useJsessionId ? res.encodeURL(generatedLink) : generatedLink
+        return useJsessionId ? getResponse().encodeURL(generatedLink) : generatedLink
     }
 
     /**
@@ -432,7 +503,7 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
             }
         }
         writer << '>'
-        writer << body()
+        TagOutput.writeBody(writer, body)
         writer << "</${attrs.name}>"
     }
 
@@ -472,7 +543,8 @@ class ApplicationTagLib implements ApplicationContextAware, InitializingBean, Gr
     /**
      * Filters the url through the RequestDataValueProcessor bean if it is registered.
      */
-    private String processedUrl(String link, request) {
+    @GrailsCompileStatic
+    private String processedUrl(String link, HttpServletRequest request) {
         if (requestDataValueProcessor == null) {
             return link
         }

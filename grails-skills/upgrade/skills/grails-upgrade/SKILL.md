@@ -42,7 +42,11 @@ Find the Grails version the application is on, the `grailsVersion` in its `gradl
 
 Each change is listed under the release that first carried it. A change that adds a configuration setting names the setting and its default. Where there is a way to keep the previous result, the entry gives it.
 
-No Grails 10 release has changed anything after 10.0.0 yet.
+### 10.0.0
+
+- **`g:link`** invokes `createLink` statically on `ApplicationTagLib`. Subclass overrides continue to work. Replacing `ApplicationTagLib.metaClass.createLink` at runtime no longer intercepts `g:link`.
+- **`g:link`** encodes standard value types (`String`, `GString`, `StringBuilder`, `StringBuffer`, boxed primitive types, `BigDecimal`, and `BigInteger`) directly through the HTML encoder. Custom types with their own `encodeAsHTML()` method — including custom `CharSequence` and `Number` subclasses — still use dynamic dispatch, while runtime overrides such as `String.metaClass.encodeAsHTML` are no longer consulted for standard types.
+- **`g:img` and `ApplicationTagLib.attrsToString`** continue converting attribute values to `String` before HTML encoding and now pass that string directly to the HTML encoder, so runtime overrides such as `String.metaClass.encodeAsHTML` are no longer consulted.
 
 ## Primary Sources
 

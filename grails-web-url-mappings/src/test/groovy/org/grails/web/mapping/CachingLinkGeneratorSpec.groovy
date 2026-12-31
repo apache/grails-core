@@ -19,10 +19,13 @@
 
 package org.grails.web.mapping
 
+import groovy.transform.PackageScope
+
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.util.GrailsWebMockUtil
 import grails.web.CamelCaseUrlConverter
+import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.support.MockApplicationContext
 import org.grails.web.mapping.CachingLinkGenerator
 import org.grails.web.servlet.mvc.DefaultRequestStateLookupStrategy
@@ -161,6 +164,210 @@ class CachingLinkGeneratorSpec extends Specification {
         fromBook == '/book/create'
     }
 
+    void "the key renders a value of each type as its text"() {
+        expect:
+        linkGenerator.linkKey([controller: 'book', action: 'show', id: value]) ==
+                "link[controller:book, action:show, id:${rendered}]target[controller:book, namespace:null, action:show, method:*]"
+
+        where:
+        value                     || rendered
+        'text'                    || 'text'
+        "text ${1}"               || 'text 1'
+        1                         || '1'
+        -1L                       || '-1'
+        1.50G                     || '1.50'
+        1.5d                      || '1.5'
+        true                      || 'true'
+        'c' as char               || 'c'
+        [1, 'two', null]          || '[1, two, null]'
+        [q: 'x', nested: [a: 1]]  || '[q:x, nested:[a:1]]'
+        [1, 2] as int[]           || '[1, 2]'
+        [q: null]                 || '[q:null]'
+    }
+
+    void "the key leaves out attributes that are null"() {
+        expect:
+        linkGenerator.linkKey([controller: 'book', action: 'show', id: null, params: [:]]) ==
+                'link[controller:book, action:show, params:[:]]target[controller:book, namespace:null, action:show, method:*]'
+    }
+
+    void "the key of a link to a URI holds no target"() {
+        expect:
+        linkGenerator.linkKey([uri: '/books']) == 'link[uri:/books]'
+        linkGenerator.linkKey([url: 'https://example.org']) == 'link[url:https://example.org]'
+    }
+
+    void "the key identifies a resource by its ident, and otherwise by its text"() {
+        expect:
+        linkGenerator.linkKey([resource: resource, action: 'show']).startsWith("link[resource:${rendered}, action:show]")
+
+        where:
+        resource                        || rendered
+        new Resource(id: 5)             || "${Resource.name}->5"
+        new Resource()                  || "${Resource.name}->widget"
+        new ResourceSubclass(id: 5)     || "${ResourceSubclass.name}->5"
+        new HiddenResource()            || "${HiddenResource.name}->7"
+        new UnidentifiedResource()      || "${UnidentifiedResource.name}->unidentified"
+        'widget'                        || 'java.lang.String->widget'
+        Resource                        || "java.lang.Class->class ${Resource.name}"
+    }
+
+    void 'cached and uncached resource links use the same overridden ident method'() {
+        given:
+        def mapping = new KeyValueMappingContext('')
+        mapping.addPersistentEntity(ReviewResource)
+        def uncached = configured(new DefaultLinkGenerator('http://localhost', ''))
+        def cached = configured(new CachingLinkGenerator('http://localhost', ''))
+        uncached.mappingContext = mapping
+        cached.mappingContext = mapping
+        assert cached.link(controller: 'book', action: 'show', resource: new ReviewResource(id: 1)) == '/book/show/1'
+        ReviewResource.metaClass.ident = { -> delegate.externalId }
+        def resources = [new ReviewResource(id: 1, externalId: 41), new ReviewResource(id: 1, externalId: 42)]
+
+        when:
+        def expected = resources.collect { uncached.link(controller: 'book', action: 'show', resource: it) }
+        def actual = resources.collect { cached.link(controller: 'book', action: 'show', resource: it) }
+
+        then:
+        expected == ['/book/show/41', '/book/show/42']
+        actual == expected
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(ReviewResource)
+    }
+
+    void 'cached and uncached resource links honor active Groovy categories in both orders'() {
+        given:
+        def mapping = new KeyValueMappingContext('')
+        mapping.addPersistentEntity(CategoryResource)
+        def resource = new CategoryResource(id: 1)
+
+        when: 'plain is called before use(SlugCategory)'
+        def uncachedPlainFirst = configured(new DefaultLinkGenerator('http://localhost', ''))
+        def cachedPlainFirst = configured(new CachingLinkGenerator('http://localhost', ''))
+        uncachedPlainFirst.mappingContext = mapping
+        cachedPlainFirst.mappingContext = mapping
+
+        def plain1 = cachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+        def expectedPlain1 = uncachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+        def cat1
+        def expectedCat1
+        use(SlugCategory) {
+            cat1 = cachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+            expectedCat1 = uncachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+        }
+        def plain1Again = cachedPlainFirst.link(controller: 'book', action: 'show', resource: resource)
+
+        then:
+        expectedPlain1 == '/book/show/1'
+        expectedCat1 == '/book/show/slug'
+        plain1 == expectedPlain1
+        cat1 == expectedCat1
+        plain1Again == expectedPlain1
+
+        when: 'use(SlugCategory) is called before plain'
+        def uncachedCatFirst = configured(new DefaultLinkGenerator('http://localhost', ''))
+        def cachedCatFirst = configured(new CachingLinkGenerator('http://localhost', ''))
+        uncachedCatFirst.mappingContext = mapping
+        cachedCatFirst.mappingContext = mapping
+
+        def cat2
+        def expectedCat2
+        use(SlugCategory) {
+            cat2 = cachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+            expectedCat2 = uncachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        }
+        def plain2 = cachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        def expectedPlain2 = uncachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        def cat2Again
+        use(SlugCategory) {
+            cat2Again = cachedCatFirst.link(controller: 'book', action: 'show', resource: resource)
+        }
+
+        then:
+        expectedCat2 == '/book/show/slug'
+        expectedPlain2 == '/book/show/1'
+        cat2 == expectedCat2
+        plain2 == expectedPlain2
+        cat2Again == expectedCat2
+    }
+
+    void "links to two instances of a resource are cached apart"() {
+        given:
+        def generator = configured(new CachingLinkGenerator('http://localhost', ''))
+
+        expect:
+        generator.link(resource: 'book', action: 'show', id: 1) == '/book/show/1'
+        generator.link(resource: 'book', action: 'show', id: 2) == '/book/show/2'
+        generator.link(resource: 'book', action: 'show', id: 1) == '/book/show/1'
+    }
+
+    void "a subclass that adds to the key of the superclass has its links cached by it"() {
+        given: 'a generator whose key and links depend on a tenant'
+        def generator = (TenantLinkGenerator) configured(new TenantLinkGenerator('http://localhost', ''))
+
+        when:
+        generator.tenant = 'one'
+        def key = generator.linkKey(controller: 'book', action: 'list')
+        def one = generator.link(controller: 'book', action: 'list')
+        generator.tenant = 'two'
+        def two = generator.link(controller: 'book', action: 'list')
+
+        then:
+        key == 'link[controller:book, action:list]tenant:onetarget[controller:book, namespace:null, action:list, method:*]'
+        one == '/book/list'
+        two == '/book/list'
+        generator.renderedKeys == ['one', 'one', 'two']
+    }
+
+    void "a subclass that renders the values of the key itself is called for each"() {
+        given:
+        def generator = new UpperCaseKeyLinkGenerator('http://localhost')
+        generator.requestStateLookupStrategy = new DefaultRequestStateLookupStrategy(request)
+
+        expect:
+        generator.linkKey(controller: 'book', action: 'list') ==
+                'link[controller=BOOK, action=LIST]target[controller:book, namespace:null, action:list, method:*]'
+    }
+
+    private DefaultLinkGenerator configured(DefaultLinkGenerator generator) {
+        def ctx = new MockApplicationContext()
+        ctx.registerMockBean(GrailsApplication.APPLICATION_ID, new DefaultGrailsApplication())
+        generator.grailsUrlConverter = new CamelCaseUrlConverter()
+        generator.urlMappingsHolder = new DefaultUrlMappingsHolder(new DefaultUrlMappingEvaluator(ctx).evaluateMappings {
+            "/$controller/$action?/$id?"()
+        })
+        generator
+    }
+
+    static class TenantLinkGenerator extends CachingLinkGenerator {
+
+        String tenant
+        List<String> renderedKeys = []
+
+        TenantLinkGenerator(String serverBaseURL, String contextPath) {
+            super(serverBaseURL, contextPath)
+        }
+
+        @Override
+        protected String makeKey(String prefix, Map attrs) {
+            renderedKeys << tenant
+            super.makeKey(prefix, attrs) + 'tenant:' + tenant
+        }
+    }
+
+    static class UpperCaseKeyLinkGenerator extends CachingLinkGenerator {
+
+        UpperCaseKeyLinkGenerator(String serverBaseURL) {
+            super(serverBaseURL)
+        }
+
+        @Override
+        protected void appendKeyValue(StringBuilder buffer, Map map, Object key, Object value) {
+            buffer.append(key).append('=').append(value.toString().toUpperCase())
+        }
+    }
+
     class MyCachingLinkGenerator extends CachingLinkGenerator {
         public MyCachingLinkGenerator(String serverBaseURL) {
             super(serverBaseURL)
@@ -184,7 +391,30 @@ class CachingLinkGeneratorSpec extends Specification {
         }
     }
 
-    class Resource {
+    static class ReviewResource {
+        Long id
+        Long externalId
+
+        Long ident() {
+            id
+        }
+    }
+
+    static class CategoryResource {
+        Long id
+
+        Long ident() {
+            id
+        }
+    }
+
+    static class SlugCategory {
+        static String ident(CategoryResource resource) {
+            'slug'
+        }
+    }
+
+    static class Resource {
         Long id
 
         Long ident() {
@@ -193,6 +423,25 @@ class CachingLinkGeneratorSpec extends Specification {
 
         String toString() {
             'widget'
+        }
+    }
+
+    static class ResourceSubclass extends Resource {
+    }
+
+    // Not a public class, so that its method cannot be called directly
+    @PackageScope
+    static class HiddenResource {
+
+        Long ident() {
+            7
+        }
+    }
+
+    static class UnidentifiedResource {
+
+        String toString() {
+            'unidentified'
         }
     }
 }

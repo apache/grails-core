@@ -492,6 +492,116 @@ public class StreamCharBufferTests {
         doRemoveChunksAfterReadingTesting(buf);
     }
 
+    @Test
+    public void testDetachReusableCharArrayDetachesCleanBufferAndIsolatesLaterWrites() throws IOException {
+        StreamCharBuffer first = new StreamCharBuffer(64);
+        Writer firstWriter = first.getWriter();
+        firstWriter.write("first");
+        assertEquals("first", first.toString());
+
+        char[] detached = first.detachReusableCharArray();
+        assertNotNull(detached);
+        assertEquals(64, detached.length);
+        assertTrue(first.isEmpty());
+        assertEquals("", first.toString());
+        assertNull(first.detachReusableCharArray());
+
+        char[] snapshot = Arrays.copyOf(detached, detached.length);
+
+        // Stale writes through the retained writer of the first buffer must allocate a fresh array
+        firstWriter.write("stale");
+        firstWriter.write('!');
+        assertEquals("stale!", first.toString());
+        assertArrayEquals(snapshot, detached);
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsBufferWithReader() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        buf.getWriter().write("hello");
+        try (Reader reader = buf.getReader()) {
+            assertEquals('h', reader.read());
+        }
+
+        assertNull(buf.detachReusableCharArray());
+        assertEquals("hello", buf.toString());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsConnectedBuffer() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        StringWriter target = new StringWriter();
+        buf.connectTo(target, true);
+        buf.getWriter().write("hello");
+
+        assertNull(buf.detachReusableCharArray());
+        buf.getWriter().flush();
+        assertEquals("hello", target.toString());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsBufferAttachedAsSubBuffer() throws IOException {
+        StreamCharBuffer parent = new StreamCharBuffer(64);
+        parent.setSubBufferChunkMinSize(4);
+        StreamCharBuffer child = new StreamCharBuffer(64);
+        child.getWriter().write("child-content");
+        child.writeTo(parent.getWriter());
+
+        assertNull(child.detachReusableCharArray());
+        assertEquals("child-content", parent.toString());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsBufferWithLinkedSubBuffer() throws IOException {
+        StreamCharBuffer parent = new StreamCharBuffer(64);
+        StreamCharBuffer child = new StreamCharBuffer(64);
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.writeTo(parent.getWriter());
+
+        assertTrue(parent.isEmpty());
+        assertTrue(parent.hasSubBuffers());
+        assertNull(parent.detachReusableCharArray());
+
+        child.getWriter().write("later");
+        child.getWriter().flush();
+        assertEquals("later", parent.toString());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsBufferWithGrownChunkCapacity() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(16, 100, 1024);
+        String content = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        buf.getWriter().write(content);
+
+        assertNull(buf.detachReusableCharArray());
+        assertEquals(content, buf.toString());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsPreferSubChunkBuffer() throws IOException {
+        StreamCharBuffer preferSub = new StreamCharBuffer(64);
+        preferSub.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        assertNull(preferSub.detachReusableCharArray());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayWorksAfterMixedChunksWithinInitialArray() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        buf.getWriter().write("abc");
+        buf.setSubStringChunkMinSize(2);
+        String large = "0123456789".repeat(7);
+        buf.getWriter().write(large);
+
+        char[] detached = buf.detachReusableCharArray();
+        assertNotNull(detached);
+        assertEquals(64, detached.length);
+
+        char[] snapshot = Arrays.copyOf(detached, detached.length);
+        buf.getWriter().write("stale");
+        assertArrayEquals(snapshot, detached);
+        assertEquals("stale", buf.toString());
+    }
+
     private int copy(Reader input, Writer output, int bufSize) throws IOException {
         char[] buffer = new char[bufSize];
         int count = 0;

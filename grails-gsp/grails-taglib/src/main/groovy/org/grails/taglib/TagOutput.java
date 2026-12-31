@@ -19,13 +19,16 @@
 
 package org.grails.taglib;
 
+import java.io.IOException;
 import java.io.Writer;
 import java.util.Map;
 
 import groovy.lang.Closure;
 import groovy.lang.GroovyObject;
+import org.codehaus.groovy.runtime.IOGroovyMethods;
 import org.codehaus.groovy.runtime.typehandling.DefaultTypeTransformation;
 
+import org.grails.buffer.GrailsPrintWriter;
 import org.grails.encoder.Encoder;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputEncodingStack;
@@ -172,6 +175,36 @@ public class TagOutput {
         }
 
         return new ConstantClosure(body1);
+    }
+
+    /**
+     * Writes the body of a tag to its output, as {@code out << body()} does. Prefer it in a tag that is rendered
+     * often: because the captured buffer does not need to be returned to the caller, its backing character array can
+     * be reused across invocations on the same output stack while keeping the tag's output isolated until the body
+     * completes.
+     *
+     * @param out the writer to write the body to, usually the {@code out} of the tag the body belongs to
+     * @param body the body, as it was passed to the tag
+     * @throws IOException when the writer throws it
+     * @since 10.0
+     */
+    public static void writeBody(Writer out, Closure<?> body) throws IOException {
+        if (body != null && body.getClass() == TagBodyClosure.class) {
+            ((TagBodyClosure) body).writeTo(out);
+        } else {
+            writeResult(out, body.call());
+        }
+    }
+
+    /**
+     * Writes a value as the left shift operator does.
+     */
+    static void writeResult(Writer out, Object value) throws IOException {
+        if (out instanceof GrailsPrintWriter) {
+            ((GrailsPrintWriter) out).leftShift(value);
+        } else {
+            IOGroovyMethods.leftShift(out, value);
+        }
     }
 
     public static Map<String, Object> createCodecSettings(String namespace, String tagName, @SuppressWarnings("rawtypes") Map attrs,

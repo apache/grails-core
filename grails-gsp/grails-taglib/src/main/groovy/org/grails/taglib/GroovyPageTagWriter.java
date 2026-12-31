@@ -35,4 +35,8 @@ public class GroovyPageTagWriter extends FastStringWriter {
         super(DEFAULT_CHUNK_SIZE);
     }
 
+    GroovyPageTagWriter(char[] initialBuffer) {
+        super(initialBuffer);
+    }
+
 }

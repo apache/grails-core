@@ -260,6 +260,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     private static final int SUB_STRINGCHUNK_MIN_SIZE = Integer.getInteger("streamcharbuffer.substringchunkminsize", 512);
     private static final int WRITE_DIRECT_MIN_SIZE = Integer.getInteger("streamcharbuffer.writedirectminsize", 1024);
     private static final int CHUNK_MIN_SIZE = Integer.getInteger("streamcharbuffer.chunkminsize", 256);
+    private static final char[] EMPTY_CHAR_ARRAY = new char[0];
 
     private final int firstChunkSize;
     private final int growProcent;
@@ -296,6 +297,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     boolean notifyParentBuffersEnabled = true;
     boolean subBuffersEnabled = true;
+    private boolean attachedAsSubBuffer = false;
+    private boolean charArrayExposed = false;
 
     public StreamCharBuffer() {
         this(DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_SIZE_GROW_PROCENT, DEFAULT_MAX_CHUNK_SIZE);
@@ -314,6 +317,18 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         this.growProcent = growProcent;
         this.maxChunkSize = maxChunkSize;
         writer = new StreamCharBufferWriter();
+        reset(true);
+    }
+
+    StreamCharBuffer(char[] initialBuffer) {
+        if (initialBuffer == null || initialBuffer.length == 0) {
+            throw new IllegalArgumentException("initialBuffer must not be null or empty");
+        }
+        this.firstChunkSize = initialBuffer.length;
+        this.growProcent = DEFAULT_CHUNK_SIZE_GROW_PROCENT;
+        this.maxChunkSize = DEFAULT_MAX_CHUNK_SIZE;
+        writer = new StreamCharBufferWriter();
+        allocBuffer = new AllocatedBuffer(initialBuffer);
         reset(true);
     }
 
@@ -378,6 +393,52 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     public final void clear() {
         reset();
         notifyBufferChange();
+    }
+
+    /**
+     * Returns {@code true} if this buffer currently links any child {@link StreamCharBuffer} sub-chunks.
+     *
+     * @return {@code true} when at least one sub-buffer chunk is attached to this buffer
+     * @since 10.0
+     */
+    public boolean hasSubBuffers() {
+        return dynamicChunkMap != null && !dynamicChunkMap.isEmpty();
+    }
+
+    /**
+     * Detaches and returns this buffer's initial {@code char[]} backing array for reuse when it is safe to do so.
+     * After detaching, this buffer is cleared and switches to an empty backing array so any future writes through
+     * retained writers allocate a fresh array rather than mutating the returned array.
+     *
+     * @return the detached initial {@code char[]} array, or {@code null} if this buffer cannot safely detach it
+     * @since 10.0
+     */
+    public char[] detachReusableCharArray() {
+        if (hasReaders ||
+                isConnectedMode() ||
+                attachedAsSubBuffer ||
+                (parentBuffers != null && !parentBuffers.isEmpty()) ||
+                hasSubBuffers() ||
+                preferSubChunkWhenWritingToOtherBuffer ||
+                charArrayExposed ||
+                allocatedBufferIdSequence != 1 ||
+                allocBuffer == null ||
+                allocBuffer.buffer == null ||
+                allocBuffer.buffer.length != firstChunkSize ||
+                firstChunkSize <= 0) {
+            return null;
+        }
+        char[] reusable = allocBuffer.buffer;
+        markBufferChanged();
+        firstChunk = null;
+        lastChunk = null;
+        totalCharsInList = 0;
+        totalCharsInDynamicChunks = -1;
+        sizeAtLeast = -1;
+        chunkSize = firstChunkSize;
+        totalChunkSize = 0;
+        allocBuffer = new AllocatedBuffer(EMPTY_CHAR_ARRAY);
+        return reusable;
     }
 
     /**
@@ -771,7 +832,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     public char[] toCharArray() {
         // check if there is a cached single charbuffer
         if (firstChunk == lastChunk && firstChunk instanceof CharBufferChunk && allocBuffer.charsUsed() == 0 && ((CharBufferChunk) firstChunk).isSingleBuffer()) {
-            return ((CharBufferChunk) firstChunk).buffer;
+            char[] buffer = ((CharBufferChunk) firstChunk).buffer;
+            if (allocBuffer != null && buffer == allocBuffer.buffer) {
+                charArrayExposed = true;
+            }
+            return buffer;
         }
 
         int initialReaderCount = readerCount;
@@ -968,6 +1033,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     public void appendStreamCharBufferChunk(StreamCharBuffer subBuffer, List<Encoder> encoders) throws IOException {
         appendCharBufferChunk(null, false, false);
+        subBuffer.attachedAsSubBuffer = true;
         addChunk(new StreamCharBufferSubChunk(subBuffer, encoders));
     }
 
@@ -1013,7 +1079,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     protected void resizeChunkSizeAsProcentageOfTotalSize() {
-        if (growProcent == 0) {
+        if (growProcent == 0 || totalChunkSize == 0) {
             return;
         }
 
@@ -1577,6 +1643,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         public AllocatedBuffer(int size) {
             this.size = size;
             buffer = new char[size];
+        }
+
+        AllocatedBuffer(char[] buffer) {
+            this.size = buffer.length;
+            this.buffer = buffer;
         }
 
         public void clear() {

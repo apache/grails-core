@@ -20,6 +20,7 @@ package org.grails.taglib.encoder;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.util.ArrayDeque;
 import java.util.Stack;
 
 import org.apache.commons.logging.Log;
@@ -28,6 +29,7 @@ import org.apache.commons.logging.LogFactory;
 import org.grails.buffer.CodecPrintWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter.DestinationFactory;
+import org.grails.buffer.GrailsPrintWriter;
 import org.grails.buffer.GrailsWrappedWriter;
 import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
@@ -124,6 +126,9 @@ public final class OutputEncodingStack {
         return null;
     }
 
+    private static final int MAX_POOLED_CAPTURE_CHAR_ARRAYS = 8;
+    private static final int CAPTURE_CHAR_ARRAY_SIZE = Integer.getInteger("groovypagetagwriter.chunksize", 512);
+
     private Stack<StackEntry> stack = new Stack<>();
     private OutputProxyWriter taglibWriter;
     private OutputProxyWriter outWriter;
@@ -132,6 +137,7 @@ public final class OutputEncodingStack {
     private boolean autoSync;
     private EncodingStateRegistry encodingStateRegistry;
     private OutputProxyWriterGroup writerGroup = new OutputProxyWriterGroup();
+    private ArrayDeque<char[]> captureCharArrayPool;
 
     private static class StackEntry implements Cloneable {
         Writer originalTarget;
@@ -141,6 +147,10 @@ public final class OutputEncodingStack {
         Encoder defaultTaglibEncoder;
         Encoder outEncoder;
         Encoder expressionEncoder;
+        Writer activatedOutWriter;
+        Writer activatedStaticWriter;
+        Writer activatedExpressionWriter;
+        Writer activatedTaglibWriter;
 
         StackEntry(Writer originalTarget, Writer unwrappedTarget) {
             this.originalTarget = originalTarget;
@@ -224,28 +234,42 @@ public final class OutputEncodingStack {
         outWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.outEncoder, encodingStateRegistry, OutputEncodingSettings.OUT_CODEC_NAME);
+                if (!isReusableCachedWriter(stackEntry.activatedOutWriter)) {
+                    stackEntry.activatedOutWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.outEncoder, encodingStateRegistry, OutputEncodingSettings.OUT_CODEC_NAME);
+                }
+                return stackEntry.activatedOutWriter;
             }
         });
         staticWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                if (stackEntry.staticEncoder == null) {
-                    return stackEntry.unwrappedTarget;
+                if (!isReusableCachedWriter(stackEntry.activatedStaticWriter)) {
+                    if (stackEntry.staticEncoder == null) {
+                        stackEntry.activatedStaticWriter = stackEntry.unwrappedTarget;
+                    }
+                    else {
+                        stackEntry.activatedStaticWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.staticEncoder, encodingStateRegistry, OutputEncodingSettings.STATIC_CODEC_NAME);
+                    }
                 }
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.staticEncoder, encodingStateRegistry, OutputEncodingSettings.STATIC_CODEC_NAME);
+                return stackEntry.activatedStaticWriter;
             }
         });
         expressionWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.expressionEncoder, encodingStateRegistry, OutputEncodingSettings.EXPRESSION_CODEC_NAME);
+                if (!isReusableCachedWriter(stackEntry.activatedExpressionWriter)) {
+                    stackEntry.activatedExpressionWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.expressionEncoder, encodingStateRegistry, OutputEncodingSettings.EXPRESSION_CODEC_NAME);
+                }
+                return stackEntry.activatedExpressionWriter;
             }
         });
         taglibWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                return createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder, encodingStateRegistry, OutputEncodingSettings.TAGLIB_CODEC_NAME);
+                if (!isReusableCachedWriter(stackEntry.activatedTaglibWriter)) {
+                    stackEntry.activatedTaglibWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder, encodingStateRegistry, OutputEncodingSettings.TAGLIB_CODEC_NAME);
+                }
+                return stackEntry.activatedTaglibWriter;
             }
         });
         this.autoSync = attributes.isAutoSync();
@@ -347,6 +371,10 @@ public final class OutputEncodingStack {
         taglibWriter.setDestinationActivated(false);
     }
 
+    private static boolean isReusableCachedWriter(Writer writer) {
+        return writer != null && (!(writer instanceof GrailsPrintWriter) || !((GrailsPrintWriter) writer).isTrouble());
+    }
+
     private Writer createEncodingWriter(Writer out, Encoder encoder, EncodingStateRegistry encodingStateRegistry, String codecWriterName) {
         Writer encodingWriter;
         if (out instanceof EncodedAppenderWriterFactory) {
@@ -389,6 +417,80 @@ public final class OutputEncodingStack {
 
     public OutputProxyWriter getTaglibWriter() {
         return taglibWriter;
+    }
+
+    /**
+     * Pushes a writer inheriting all encoders from the current stack level without allocating an attributes builder.
+     *
+     * @param newWriter the writer to push
+     * @since 10.0
+     */
+    public void pushInherited(final Writer newWriter) {
+        writerGroup.reset();
+
+        StackEntry previousStackEntry = stack.isEmpty() ? null : stack.peek();
+        Writer topWriter = newWriter;
+        Writer unwrappedWriter;
+        if (topWriter != null) {
+            if (topWriter instanceof OutputProxyWriter) {
+                topWriter = ((OutputProxyWriter) topWriter).getOut();
+            }
+            unwrappedWriter = unwrapTargetWriter(topWriter);
+        }
+        else if (previousStackEntry != null) {
+            topWriter = previousStackEntry.originalTarget;
+            unwrappedWriter = previousStackEntry.unwrappedTarget;
+        }
+        else {
+            throw new NullPointerException("newWriter is null and there is no previous stack item");
+        }
+
+        StackEntry stackEntry = new StackEntry(topWriter, unwrappedWriter);
+        if (previousStackEntry != null) {
+            stackEntry.outEncoder = previousStackEntry.outEncoder;
+            stackEntry.staticEncoder = previousStackEntry.staticEncoder;
+            stackEntry.expressionEncoder = previousStackEntry.expressionEncoder;
+            stackEntry.taglibEncoder = previousStackEntry.taglibEncoder;
+            stackEntry.defaultTaglibEncoder = previousStackEntry.defaultTaglibEncoder;
+        }
+
+        stack.push(stackEntry);
+
+        resetWriters();
+
+        if (autoSync) {
+            applyWriterThreadLocals(newWriter);
+        }
+    }
+
+    /**
+     * Returns a previously recycled capture buffer backing array from this stack's pool, or {@code null} if none is available.
+     *
+     * @return a reusable {@code char[]} backing array, or {@code null}
+     * @since 10.0
+     */
+    public char[] pollCaptureCharArray() {
+        return captureCharArrayPool != null ? captureCharArrayPool.pollFirst() : null;
+    }
+
+    /**
+     * Returns a detached capture buffer backing array to this stack's pool when it matches the default capture chunk size
+     * and the pool has remaining capacity.
+     *
+     * @param buffer the detached {@code char[]} backing array to recycle
+     * @since 10.0
+     */
+    public void recycleCaptureCharArray(char[] buffer) {
+        if (buffer == null || buffer.length != CAPTURE_CHAR_ARRAY_SIZE) {
+            return;
+        }
+        if (captureCharArrayPool == null) {
+            captureCharArrayPool = new ArrayDeque<>(4);
+        }
+        if (captureCharArrayPool.size() >= MAX_POOLED_CAPTURE_CHAR_ARRAYS) {
+            return;
+        }
+        captureCharArrayPool.addFirst(buffer);
     }
 
     public Encoder getOutEncoder() {
