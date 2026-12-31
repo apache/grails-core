@@ -22,9 +22,10 @@ import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
 import grails.plugins.quartz.JobArtefactHandler
-import grails.spring.BeanBuilder
 import org.grails.config.PropertySourcesConfig
 import org.quartz.Scheduler
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import quartz.jobs.ContextSpecJob
@@ -33,8 +34,9 @@ import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
 /**
- * Builds a real Spring context from the bean definitions the plugin contributes, so that the scheduler
- * under test is an actual {@link Scheduler} produced by a {@code SchedulerFactoryBean} rather than a mock.
+ * Builds a real Spring context from the beans the plugin contributes through its registrar, so that the
+ * scheduler under test is an actual {@link Scheduler} produced by a {@code SchedulerFactoryBean} rather
+ * than a mock.
  */
 class QuartzSchedulerContextSpec extends Specification {
 
@@ -128,17 +130,16 @@ class QuartzSchedulerContextSpec extends Specification {
         grailsApplication.registerArtefactHandler(new JobArtefactHandler())
         grailsApplication.initialise()
 
-        GenericApplicationContext parent = new GenericApplicationContext()
-        parent.beanFactory.registerSingleton('grailsApplication', grailsApplication)
-        parent.refresh()
-
         QuartzGrailsPlugin plugin = new QuartzGrailsPlugin()
         plugin.grailsApplication = grailsApplication
         plugin.pluginManager = Stub(GrailsPluginManager)
 
-        BeanBuilder beanBuilder = new BeanBuilder(parent)
-        beanBuilder.beans plugin.doWithSpring()
-        applicationContext = beanBuilder.createApplicationContext() as ConfigurableApplicationContext
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.beanFactory.registerSingleton('grailsApplication', grailsApplication)
+        BeanRegistrar registrar = plugin.beanRegistrar()
+        new BeanRegistryAdapter(context, context.beanFactory, context.environment, registrar.getClass()).register(registrar)
+        context.refresh()
+        applicationContext = context
         plugin.applicationContext = applicationContext
         plugin
     }

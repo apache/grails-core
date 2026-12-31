@@ -21,17 +21,28 @@ package quartz
 import grails.core.DefaultGrailsApplication
 import grails.core.GrailsApplication
 import grails.plugins.GrailsPluginManager
+import grails.plugins.quartz.GrailsJobFactory
 import grails.plugins.quartz.JobArtefactHandler
+import grails.plugins.quartz.cleanup.JdbcCleanup
 import grails.plugins.quartz.listeners.ExceptionPrinterJobListener
 import grails.plugins.quartz.listeners.SessionBinderJobListener
-import grails.spring.BeanBuilder
 import grails.util.Metadata
 import org.grails.config.PropertySourcesConfig
 import org.quartz.Scheduler
 import org.quartz.impl.matchers.GroupMatcher
+import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.MethodInvokingFactoryBean
 import org.springframework.beans.factory.config.RuntimeBeanReference
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
+import org.springframework.beans.factory.support.BeanRegistryAdapter
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.env.StandardEnvironment
+import org.springframework.scheduling.quartz.SchedulerFactoryBean
+import quartz.jobs.ContextSpecJob
 import spock.lang.Specification
 
 /**
@@ -259,6 +270,85 @@ class QuartzGrailsPluginSpec extends Specification {
             beans.containsKey(SessionBinderJobListener.NAME)
     }
 
+    void 'the #beanName bean is a #beanClass.simpleName'() {
+        when:
+            AbstractBeanDefinition definition = (AbstractBeanDefinition) beanDefinitionsFor(
+                    ['quartz.jdbcStore': true, 'quartz.purgeQuartzTablesOnStartup': true], true).get(beanName)
+
+        then:
+            definition.beanClassName == beanClass.name
+            definition.singleton
+            definition.autowireMode == autowireMode
+
+        and: 'eager, so that a context made lazy throughout leaves it as it is'
+            definition.getLazyInit() == Boolean.FALSE
+
+        where:
+            beanName                         | beanClass                    || autowireMode
+            'quartzScheduler'                | SchedulerFactoryBean         || AbstractBeanDefinition.AUTOWIRE_NO
+            'quartzJobFactory'               | GrailsJobFactory             || AbstractBeanDefinition.AUTOWIRE_NO
+            ExceptionPrinterJobListener.NAME | ExceptionPrinterJobListener  || AbstractBeanDefinition.AUTOWIRE_NO
+            SessionBinderJobListener.NAME    | SessionBinderJobListener     || AbstractBeanDefinition.AUTOWIRE_BY_NAME
+            'purgeTablesBean'                | JdbcCleanup                  || AbstractBeanDefinition.AUTOWIRE_BY_NAME
+    }
+
+    void 'the tables are purged through the jdbc job store data source'() {
+        when:
+            BeanDefinition purgeTables = beanDefinitionsFor(
+                    ['quartz.jdbcStore': true, 'quartz.purgeQuartzTablesOnStartup': true, 'quartz.jdbcStoreDataSource': 'quartzDataSource'],
+                    true).get('purgeTablesBean')
+
+        then:
+            beanReferenceName(purgeTables, 'dataSource') == 'quartzDataSource'
+    }
+
+    void 'the scheduler creates its jobs with the job factory and reports their exceptions'() {
+        when:
+            BeanDefinition scheduler = beanDefinitionsFor([:]).get('quartzScheduler')
+
+        then:
+            beanReferenceName(scheduler, 'jobFactory') == 'quartzJobFactory'
+            (scheduler.propertyValues.getPropertyValue('globalJobListeners').value as List<RuntimeBeanReference>)*.beanName ==
+                    [ExceptionPrinterJobListener.NAME]
+    }
+
+    void 'every job is looked up through the application and created afresh for each execution'() {
+        when:
+            Map<String, BeanDefinition> beans = beanDefinitionsFor([:], false, [ContextSpecJob])
+            BeanDefinition jobClass = beans.get(ContextSpecJob.name + 'Class')
+            AbstractBeanDefinition job = (AbstractBeanDefinition) beans.get(ContextSpecJob.name)
+
+        then: 'the job class is the artefact the application holds'
+            jobClass.beanClassName == MethodInvokingFactoryBean.name
+            ((RuntimeBeanReference) jobClass.propertyValues.getPropertyValue('targetObject').value).beanName == 'grailsApplication'
+            jobClass.propertyValues.getPropertyValue('targetMethod').value == 'getArtefact'
+            jobClass.propertyValues.getPropertyValue('arguments').value == [JobArtefactHandler.TYPE, ContextSpecJob.name]
+
+        and: 'the job is a new instance of it, autowired by name'
+            job.factoryBeanName == ContextSpecJob.name + 'Class'
+            job.factoryMethodName == 'newInstance'
+            job.prototype
+            job.autowireMode == AbstractBeanDefinition.AUTOWIRE_BY_NAME
+    }
+
+    void 'a bean already registered as #beanName is kept'() {
+        given: 'what a plugin registered from doWithSpring, which runs before the registrars'
+            RootBeanDefinition existing = new RootBeanDefinition(Object)
+
+        when:
+            Map<String, BeanDefinition> beans = beanDefinitionsFor(
+                    ['quartz.jdbcStore': true, 'quartz.purgeQuartzTablesOnStartup': true], true, [ContextSpecJob]) {
+                it.registerBeanDefinition(beanName, existing)
+            }
+
+        then:
+            beans.get(beanName).is(existing)
+
+        where:
+            beanName << ['quartzScheduler', 'quartzJobFactory', ExceptionPrinterJobListener.NAME, SessionBinderJobListener.NAME,
+                         'purgeTablesBean', ContextSpecJob.name, ContextSpecJob.name + 'Class']
+    }
+
     void 'the scheduler is started on startup'() {
         given:
             Scheduler scheduler = Mock(Scheduler)
@@ -343,17 +433,27 @@ class QuartzGrailsPluginSpec extends Specification {
         (beanDefinition.propertyValues.getPropertyValue(propertyName).value as RuntimeBeanReference).beanName
     }
 
-    private Map<String, BeanDefinition> beanDefinitionsFor(Map<String, Object> config, boolean hibernate = false) {
-        BeanBuilder beanBuilder = new BeanBuilder()
-        beanBuilder.beans pluginFor(config, hibernate).doWithSpring()
-        beanBuilder.beanDefinitions
+    /**
+     * The beans of the plugin: its registrar applied to a bean factory, then the post-processors it
+     * registered, the way an application's context does before it reads its configuration classes.
+     */
+    private Map<String, BeanDefinition> beanDefinitionsFor(Map<String, Object> config, boolean hibernate = false,
+                                                         List<Class> jobClasses = [], Closure<?> before = null) {
+        DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory()
+        before?.call(beanFactory)
+        BeanRegistrar registrar = pluginFor(config, hibernate, null, jobClasses).beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+        beanFactory.getBeansOfType(BeanDefinitionRegistryPostProcessor).values()*.postProcessBeanDefinitionRegistry(beanFactory)
+        beanFactory.beanDefinitionNames.collectEntries { String name -> [(name): beanFactory.getBeanDefinition(name)] }
     }
 
-    private QuartzGrailsPlugin pluginFor(Map<String, Object> config, boolean hibernate = false, Scheduler scheduler = null) {
+    private QuartzGrailsPlugin pluginFor(Map<String, Object> config, boolean hibernate = false, Scheduler scheduler = null,
+                                         List<Class> jobClasses = []) {
         GrailsApplication grailsApplication = new DefaultGrailsApplication()
         grailsApplication.config = new PropertySourcesConfig(config)
         grailsApplication.registerArtefactHandler(new JobArtefactHandler())
         grailsApplication.initialise()
+        jobClasses.each { grailsApplication.addArtefact(JobArtefactHandler.TYPE, it) }
 
         QuartzGrailsPlugin plugin = new QuartzGrailsPlugin()
         plugin.grailsApplication = grailsApplication
