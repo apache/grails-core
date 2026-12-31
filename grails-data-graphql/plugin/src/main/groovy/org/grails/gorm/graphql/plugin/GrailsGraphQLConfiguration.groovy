@@ -70,7 +70,8 @@ class GrailsGraphQLConfiguration {
 
         /**
          * Whether to cache documents. When unset, they are cached unless the schema has custom field visibility or the
-         * application has an instrumentation of its own.
+         * application has an instrumentation of its own, and except for those with a literal that a scalar of the
+         * application coerces.
          */
         Boolean enabled
 

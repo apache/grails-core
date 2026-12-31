@@ -111,12 +111,17 @@ Clients get the most out of the cache when they pass the values that change from
 }
 ----
 
-Unless `grails.gorm.graphql.documentCache.enabled` is set, the plugin caches documents only where one request cannot affect the next. It does not cache them when:
+Unless `grails.gorm.graphql.documentCache.enabled` is set, the plugin caches documents only where one request cannot affect the next. It does not cache any when:
 
 * the schema has a custom `GraphqlFieldVisibility`, which can hide a field from one user and show it to another. A document that is valid for the first user would be executed for the second without being validated for them.
 * the `GraphQL` has an `Instrumentation` that the application adds, for example to the `graphQLBuilder` bean, or a bean of the application is an `Instrumentation`. graphql-java calls the `beginParse`, `beginValidation` and `instrumentDocumentAndVariables` methods of an `Instrumentation` only when it parses a document, so not for one that comes from the cache.
 
-Set `grails.gorm.graphql.documentCache.enabled` to `true` to cache documents all the same, if the visibility and validation rules are the same for every request and no `Instrumentation` needs to see or change every document. Set it to `false` to never cache them.
+Nor does it cache a document with a literal value that a scalar of the application coerces, such as `{ price(item: "tea") }` where `item` is of a scalar `SKU` that the application defines. graphql-java calls the `parseLiteral` method of the `Coercing` of the scalar when it validates the document, and that method may reject a value it accepted before, for example once an item is no longer sold. This applies to a literal anywhere in a document: in an argument of a field or directive, in a list or input object, and in the default value of a variable. Other documents are cached for the same schema:
+
+* those that pass the value as a variable, such as `query($item: SKU) { price(item: $item) }`, since the value of a variable is coerced for each request, and
+* those whose literals are all of enums, of the scalars of the GraphQL specification, or of the scalars the plugin registers for the types it supports, such as `Long`, `UUID` and `LocalDate`. A scalar an application registers in place of one of these is one of the application.
+
+Set `grails.gorm.graphql.documentCache.enabled` to `true` to cache documents all the same, if the visibility and validation rules are the same for every request, every scalar always accepts the same literals, and no `Instrumentation` needs to see or change every document. Set it to `false` to never cache them.
 
 The cache holds up to `grails.gorm.graphql.documentCache.maxSize` documents, and fewer when they are longer than 4,096 characters on average, so that long documents do not use memory without limit. When it is full, the least recently used documents make room for new ones.
 
@@ -137,7 +142,7 @@ An application that supplies its own `graphQLBuilder` bean has no document cache
 GraphQL.newGraphQL(schema).preparsedDocumentProvider(graphQLPreparsedDocumentProvider)
 ----
 
-The plugin builds the `graphQL` bean from that builder and adds the `DocumentCacheInstrumentation` that tells the cache which schema each request is executed against. An application that supplies the `graphQL` bean itself, or creates another `GraphQL`, adds it with `DocumentCacheInstrumentation.install`. Without it, the cache keeps nothing:
+The plugin builds the `graphQL` bean from that builder and adds the `DocumentCacheInstrumentation` that tells the cache which schema each request is executed against. An application that supplies the `graphQL` bean itself, or creates another `GraphQL`, adds it with `DocumentCacheInstrumentation.install`. Without it, the cache keeps nothing. A `DefaultGraphQLPreparsedDocumentProvider` that an application creates caches as if `grails.gorm.graphql.documentCache.enabled` were `true`:
 
 [source,groovy]
 ----

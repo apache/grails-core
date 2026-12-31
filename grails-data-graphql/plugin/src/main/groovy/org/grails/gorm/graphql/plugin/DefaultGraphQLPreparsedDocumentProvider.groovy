@@ -102,8 +102,9 @@ class DefaultGraphQLPreparsedDocumentProvider implements PreparsedDocumentProvid
 
     /**
      * @param maxSize the number of documents to keep
-     * @param automatic whether documents are cached without the application asking for it, so only for a schema whose
-     * validation cannot depend on the request
+     * @param automatic whether documents are cached without the application asking for it, so only those whose
+     * validation cannot depend on the request: none for a schema with a field visibility of its own, and none with a
+     * literal that a scalar of the application coerces
      */
     @PackageScope
     DefaultGraphQLPreparsedDocumentProvider(int maxSize, boolean automatic) {
@@ -143,8 +144,9 @@ class DefaultGraphQLPreparsedDocumentProvider implements PreparsedDocumentProvid
             // the same document at the same time each parse it
             entry = parseAndValidateFunction.apply(executionInput)
             // errors are not kept, as whoever they are answered to can change them, and neither is a document that was
-            // parsed while the rules changed
-            if (!entry.hasErrors() && scope.isCurrentFor(schema)) {
+            // parsed while the rules changed, nor one that a scalar of the application may not accept the next time
+            if (!entry.hasErrors() && scope.isCurrentFor(schema) &&
+                    !(automatic && ApplicationScalarLiterals.areIn(entry.document, schema))) {
                 keep(key, entry)
             }
         }

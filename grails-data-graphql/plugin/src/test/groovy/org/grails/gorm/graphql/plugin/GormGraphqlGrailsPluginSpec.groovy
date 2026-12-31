@@ -18,6 +18,13 @@
  */
 package org.grails.gorm.graphql.plugin
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.OffsetTime
+import java.time.ZonedDateTime
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
@@ -41,7 +48,9 @@ import graphql.ErrorType
 import graphql.ExecutionInput
 import graphql.ExecutionResult
 import graphql.GraphQL
+import graphql.GraphQLContext
 import graphql.Scalars
+import graphql.execution.CoercedVariables
 import graphql.execution.ValueUnboxer
 import graphql.execution.instrumentation.ChainedInstrumentation
 import graphql.execution.instrumentation.DocumentAndVariables
@@ -50,20 +59,36 @@ import graphql.execution.instrumentation.InstrumentationState
 import graphql.execution.instrumentation.SimplePerformantInstrumentation
 import graphql.execution.instrumentation.parameters.InstrumentationExecutionParameters
 import graphql.execution.preparsed.PreparsedDocumentProvider
+import graphql.introspection.Introspection
+import graphql.language.StringValue
+import graphql.language.Value
+import graphql.schema.Coercing
+import graphql.schema.CoercingParseLiteralException
+import graphql.schema.CoercingParseValueException
 import graphql.schema.DataFetcher
 import graphql.schema.FieldCoordinates
+import graphql.schema.GraphQLArgument
 import graphql.schema.GraphQLCodeRegistry
+import graphql.schema.GraphQLDirective
 import graphql.schema.GraphQLFieldDefinition
 import graphql.schema.GraphQLFieldsContainer
+import graphql.schema.GraphQLInputObjectField
+import graphql.schema.GraphQLInputObjectType
+import graphql.schema.GraphQLList
+import graphql.schema.GraphQLNonNull
 import graphql.schema.GraphQLObjectType
+import graphql.schema.GraphQLScalarType
 import graphql.schema.GraphQLSchema
+import graphql.schema.GraphQLTypeReference
 import graphql.schema.visibility.BlockedFields
 import graphql.schema.visibility.DefaultGraphqlFieldVisibility
 import graphql.schema.visibility.GraphqlFieldVisibility
 import org.apache.grails.datamapping.core.querytail.QueryTailRecord
 import org.apache.grails.datamapping.core.querytail.QueryTailRequestAttribution
 import org.apache.grails.datastore.core.querytail.QueryTailSettings
+import org.grails.gorm.graphql.Schema
 import org.grails.gorm.graphql.types.DefaultGraphQLTypeManager
+import org.grails.gorm.graphql.types.scalars.coercing.DateCoercion
 
 import spock.lang.Specification
 import spock.lang.Unroll
@@ -249,6 +274,248 @@ class GormGraphqlGrailsPluginSpec extends Specification {
         [:]                                                   | 2
         ['grails.gorm.graphql.documentCache.enabled': 'true']  | 1
         ['grails.gorm.graphql.documentCache.enabled': 'false'] | 2
+    }
+
+    @Unroll
+    void "a literal a scalar no longer accepts is rejected by default when #document is sent again to a fetcher that #fetches"() {
+        given:
+        Set<String> catalog = ['tea', 'milk'] as Set
+        GenericApplicationContext context = applicationContext([:], catalogSchema(catalog, fetcher))
+        GraphQL graphQL = context.getBean('graphQL', GraphQL)
+        // take the place of the default values of the variables, which are then coerced only to validate the document
+        ExecutionInput.Builder input = ExecutionInput.newExecutionInput(document).variables([item: 'milk', line: [item: 'milk']])
+
+        when:
+        ExecutionResult sold = graphQL.execute(input.build())
+
+        then:
+        sold.errors.empty
+        sold.data.values() as List == [10]
+
+        when:
+        catalog.remove('tea')
+        ExecutionResult retired = graphQL.execute(input.build())
+
+        then:
+        !retired.errors.empty
+        retired.errors.every { it.errorType == ErrorType.ValidationError }
+        !retired.dataPresent
+
+        cleanup:
+        context.close()
+
+        where:
+        [document, [fetches, fetcher]] << [
+            [
+                '{ price(item: "tea") }',
+                '{ prices(items: ["milk", "tea"]) }',
+                '{ prices(items: "tea") }',
+                '{ order(line: {note: "hot", item: "tea"}) }',
+                '{ order(line: {more: [{item: "milk"}, {item: "tea"}]}) }',
+                '{ order @offer(item: "tea") }',
+                'query($item: SKU = "tea") { price(item: $item) }',
+                'query($line: Line = {item: "tea"}) { order(line: $line) }',
+                '{ ... on Query { price(item: "tea") } }',
+                'query { ...Price } fragment Price on Query { price(item: "tea") }'
+            ],
+            [
+                ['reads its arguments', { env -> env.arguments.toString() ? 10 : 0 } as DataFetcher<Integer>],
+                ['has a fixed price', { env -> 10 } as DataFetcher<Integer>]
+            ]
+        ].combinations()
+    }
+
+    @Unroll
+    void "a schema with a scalar of the application caches #document by default"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        GenericApplicationContext context = applicationContext([:], catalogSchema(['tea'] as Set))
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+        ExecutionInput.Builder input = ExecutionInput.newExecutionInput(document).variables([item: 'tea'])
+
+        when:
+        List<ExecutionResult> results = (1..2).collect { graphQL.execute(input.build()) }
+
+        then:
+        results.every { it.errors.empty && it.dataPresent }
+        parsed.count == 1
+
+        cleanup:
+        context.close()
+
+        where:
+        document << [
+            '{ __typename }',
+            '{ price }',
+            '{ price(item: null) }',
+            'query($item: SKU) { price(item: $item) }',
+            'query($item: SKU!) { prices(items: [$item]) }',
+            'query($item: SKU) { order(line: {item: $item, note: "hot"}) }',
+            'query($item: SKU) { order @offer(item: $item) }',
+            '{ order(line: {note: "hot"}) @include(if: true) }',
+            '{ prices(items: []) }'
+        ]
+    }
+
+    void "a variable whose value a scalar no longer accepts is rejected although its document is cached"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        Set<String> catalog = ['tea'] as Set
+        GenericApplicationContext context = applicationContext([:], catalogSchema(catalog))
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+        ExecutionInput.Builder input = ExecutionInput.newExecutionInput('query($item: SKU) { price(item: $item) }').variables([item: 'tea'])
+
+        when:
+        ExecutionResult sold = graphQL.execute(input.build())
+        catalog.remove('tea')
+        ExecutionResult retired = graphQL.execute(input.build())
+
+        then:
+        sold.data == [price: 10]
+        retired.errors.size() == 1
+        !retired.dataPresent
+        parsed.count == 1
+
+        cleanup:
+        context.close()
+    }
+
+    void "literals of a scalar of the application are cached only with explicit opt-in under #settings"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        GenericApplicationContext context = applicationContext(settings, catalogSchema(['tea'] as Set))
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+
+        expect:
+        graphQL.execute('{ price(item: "tea") }').data == [price: 10]
+        graphQL.execute('{ price(item: "tea") }').data == [price: 10]
+        parsed.count == parses
+
+        cleanup:
+        context.close()
+
+        where:
+        settings                                               | parses
+        [:]                                                    | 2
+        ['grails.gorm.graphql.documentCache.enabled': 'true']  | 1
+        ['grails.gorm.graphql.documentCache.enabled': 'false'] | 2
+    }
+
+    @Unroll
+    void "a literal of the scalar the plugin registers for #type.simpleName is cached by default"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        Schema generator = new Schema()
+        generator.dateFormats = ["yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss", 'yyyy-MM-dd', 'HH:mm:ssXXX', 'HH:mm:ss']
+        generator.initialize()
+        GenericApplicationContext context = applicationContext([:], echoSchema((GraphQLScalarType) generator.typeManager.getType(type)))
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+        String document = "{ echo(value: $literal) }"
+
+        when:
+        List<ExecutionResult> results = (1..2).collect { graphQL.execute(document) }
+
+        then:
+        results.every { it.errors.empty && it.data == [echo: true] }
+        parsed.count == 1
+
+        cleanup:
+        context.close()
+
+        where:
+        type               | literal
+        Integer            | '1'
+        Long               | '1'
+        Short              | '1'
+        Byte               | '1'
+        Byte[]             | '[1, 2]'
+        Double             | '1.5'
+        Float              | '1.5'
+        BigInteger         | '1'
+        BigDecimal         | '1.5'
+        String             | '"a"'
+        Boolean            | 'true'
+        Character          | '"a"'
+        Character[]        | '["a", "b"]'
+        UUID               | '"7b2d8c1e-52a3-4f0e-9d53-0b8f2d6f1a11"'
+        URL                | '"https://grails.apache.org"'
+        URI                | '"https://grails.apache.org"'
+        java.sql.Time      | '"10:15:30"'
+        java.sql.Date      | '"2026-01-31"'
+        java.sql.Timestamp | '"2026-01-31 10:15:30"'
+        Currency           | '"USD"'
+        TimeZone           | '"UTC"'
+        Date               | '"2026-01-31"'
+        Instant            | '"2026-01-31T10:15:30Z"'
+        LocalDate          | '"2026-01-31"'
+        LocalDateTime      | '"2026-01-31T10:15:30"'
+        LocalTime          | '"10:15:30"'
+        OffsetDateTime     | '"2026-01-31T10:15:30+01:00"'
+        OffsetTime         | '"10:15:30+01:00"'
+        ZonedDateTime      | '"2026-01-31T10:15:30+01:00"'
+    }
+
+    void "a literal of an ID is cached by default, and one of a scalar that extends one of the plugin is not"() {
+        given:
+        ParseCounter parsed = new ParseCounter()
+        GenericApplicationContext context = applicationContext([:], echoSchema(scalar))
+        GraphQL graphQL = counted(context.getBean('graphQL', GraphQL), parsed)
+
+        expect:
+        (1..2).every { graphQL.execute('{ echo(value: "2026-01-31") }').data == [echo: true] }
+        parsed.count == parses
+
+        cleanup:
+        context.close()
+
+        where:
+        scalar                                                                                                        | parses
+        Scalars.GraphQLID                                                                                             | 1
+        GraphQLScalarType.newScalar().name('Date').coercing(new DateCoercion(['yyyy-MM-dd'], false)).build()          | 1
+        GraphQLScalarType.newScalar().name('Date').coercing(new DateCoercion(['yyyy-MM-dd'], false) { }).build()      | 2
+    }
+
+    /**
+     * @return a schema whose fields take a scalar {@code SKU} of the application, which accepts the items in the catalog
+     */
+    private static GraphQLSchema catalogSchema(Set<String> catalog, DataFetcher<Integer> fetcher = { env -> 10 } as DataFetcher<Integer>) {
+        GraphQLScalarType sku = GraphQLScalarType.newScalar().name('SKU').coercing(new CatalogCoercing(catalog)).build()
+        GraphQLInputObjectType line = GraphQLInputObjectType.newInputObject().name('Line')
+                .field(GraphQLInputObjectField.newInputObjectField().name('item').type(sku))
+                .field(GraphQLInputObjectField.newInputObjectField().name('note').type(Scalars.GraphQLString))
+                .field(GraphQLInputObjectField.newInputObjectField().name('more').type(GraphQLList.list(GraphQLTypeReference.typeRef('Line'))))
+                .build()
+        Map<String, GraphQLArgument> arguments = [
+            price: GraphQLArgument.newArgument().name('item').type(sku).build(),
+            prices: GraphQLArgument.newArgument().name('items').type(GraphQLList.list(GraphQLNonNull.nonNull(sku))).build(),
+            order: GraphQLArgument.newArgument().name('line').type(line).build()
+        ]
+        GraphQLObjectType.Builder query = GraphQLObjectType.newObject().name('Query')
+        GraphQLCodeRegistry.Builder registry = GraphQLCodeRegistry.newCodeRegistry()
+        arguments.each { String field, GraphQLArgument argument ->
+            query.field(GraphQLFieldDefinition.newFieldDefinition().name(field).type(Scalars.GraphQLInt).argument(argument))
+            registry.dataFetcher(FieldCoordinates.coordinates('Query', field), fetcher)
+        }
+        GraphQLSchema.newSchema()
+                .query(query)
+                .additionalDirective(GraphQLDirective.newDirective().name('offer')
+                        .validLocation(Introspection.DirectiveLocation.FIELD)
+                        .argument(GraphQLArgument.newArgument().name('item').type(sku)).build())
+                .codeRegistry(registry.build())
+                .build()
+    }
+
+    /**
+     * @return a schema whose field {@code echo} answers whether its argument {@code value}, of the scalar, has a value
+     */
+    private static GraphQLSchema echoSchema(GraphQLScalarType scalar) {
+        GraphQLSchema.newSchema()
+                .query(GraphQLObjectType.newObject().name('Query')
+                        .field(GraphQLFieldDefinition.newFieldDefinition().name('echo').type(Scalars.GraphQLBoolean)
+                                .argument(GraphQLArgument.newArgument().name('value').type(scalar))))
+                .codeRegistry(GraphQLCodeRegistry.newCodeRegistry()
+                        .dataFetcher(FieldCoordinates.coordinates('Query', 'echo'), { env -> env.getArgument('value') != null } as DataFetcher<Boolean>).build())
+                .build()
     }
 
     void "the documents come from the provider an application registers in place of the one of the plugin"() {
@@ -483,6 +750,34 @@ class GormGraphqlGrailsPluginSpec extends Specification {
     private static void applyRegistrar(DefaultListableBeanFactory beanFactory, ConfigurableEnvironment environment) {
         def registrar = new GormGraphqlGrailsPlugin().beanRegistrar()
         new BeanRegistryAdapter(beanFactory, environment, registrar.getClass()).register(registrar)
+    }
+
+    /**
+     * Accepts the items that are in the catalog when it is asked
+     */
+    private static class CatalogCoercing implements Coercing<String, String> {
+
+        private final Set<String> catalog
+
+        CatalogCoercing(Set<String> catalog) {
+            this.catalog = catalog
+        }
+
+        @Override
+        String parseValue(Object input, GraphQLContext context, Locale locale) {
+            if (!catalog.contains(input)) {
+                throw new CoercingParseValueException("$input is not sold")
+            }
+            input
+        }
+
+        @Override
+        String parseLiteral(Value<?> input, CoercedVariables variables, GraphQLContext context, Locale locale) {
+            if (!(input instanceof StringValue) || !catalog.contains(input.value)) {
+                throw new CoercingParseLiteralException("$input is not sold")
+            }
+            input.value
+        }
     }
 
     /**
