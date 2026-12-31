@@ -39,6 +39,9 @@ ext {
     pomTitle = 'Grails Wrapper Downloader'
     pomDescription = 'Downloads necessary libraries for the Grails Wrapper'
     cliProject = true
+    // the wrapper jar runs on its own, with no Groovy on its classpath, and must be published without dependencies,
+    // also by the -PgrailsIndy=false lane, which otherwise declares groovy-callsite on every source set
+    sourceSetsWithoutGroovyCallSite = ['main']
     startMainClass = 'grails.init.Start'
     sbomProjectType = org.cyclonedx.model.Component.Type.APPLICATION.name()
 }
