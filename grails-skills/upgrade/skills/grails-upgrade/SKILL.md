@@ -2133,6 +2133,12 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
+## `unique` constraint on a domain class mapped to several connections
+
+- **The `unique` constraint checks the connection a save runs on.** For a domain class mapped to several data sources, `validate()` and `save()` inside a connection block (`Book.second.withTransaction { }`, a method annotated `@Transactional(connection = 'second')`) checked the default data source, whichever connection the block named. The check now runs on the connection of the block, on the connection a `save()` names (`book.third.save()`, `Book.second.save(book)`) even inside a block for another, and on the default connection outside any block. A subclass and a cascaded instance are checked where they are saved.
+  - A value that existed only on the default data source is no longer reported as a duplicate while saving to the second, and one that existed only on the second is now found. With a session for the second data source and none for the default, the check no longer fails with `No Session found for current thread`.
+  - Search for code that relied on one value being unique across every data source and enforce that yourself, for example with a check in a service that queries each connection.
+
 # After the Upgrade
 
 ## Verification Checklist

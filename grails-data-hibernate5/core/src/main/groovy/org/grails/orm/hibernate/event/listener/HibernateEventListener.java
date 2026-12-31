@@ -21,8 +21,11 @@ package org.grails.orm.hibernate.event.listener;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import groovy.lang.Closure;
+
 import org.hibernate.Hibernate;
 import org.hibernate.HibernateException;
+import org.hibernate.SessionFactory;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.spi.EventSource;
 import org.hibernate.event.spi.PostDeleteEvent;
@@ -38,8 +41,11 @@ import org.hibernate.event.spi.SaveOrUpdateEvent;
 import org.springframework.context.ApplicationEvent;
 
 import grails.gorm.MultiTenant;
+import org.grails.datastore.gorm.internal.ValidationConnection;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.gorm.timestamp.TimestampProvider;
+import org.grails.datastore.mapping.core.connections.ConnectionSource;
+import org.grails.datastore.mapping.core.connections.ConnectionSources;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.engine.event.ValidationEvent;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -108,6 +114,20 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         }
     }
 
+    /**
+     * The connection whose session factory raised the event, so that the validation at the flush and at the commit checks that
+     * connection, as the validation of a save that names it does.
+     */
+    private String connectionOf(SessionFactory sessionFactory) {
+        ConnectionSources<?, ?> sources = getDatastore().getConnectionSources();
+        for (ConnectionSource<?, ?> source : sources.getAllConnectionSources()) {
+            if (source.getSource() == sessionFactory) {
+                return source.getName();
+            }
+        }
+        return null;
+    }
+
     public void onSaveOrUpdate(SaveOrUpdateEvent event) throws HibernateException {
         Object entity = event.getObject();
         if (entity != null) {
@@ -115,7 +135,14 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
             EventSource session = event.getSession();
             eventListener = findEventListener(entity, (SessionFactoryImplementor) session.getSessionFactory());
             if (eventListener != null) {
-                eventListener.onSaveOrUpdate(event);
+                final ClosureEventListener listener = eventListener;
+                ValidationConnection.callNamed(connectionOf(session.getSessionFactory()), entity, new Closure<Object>(this) {
+                    @Override
+                    public Object call() {
+                        listener.onSaveOrUpdate(event);
+                        return null;
+                    }
+                });
             }
         }
     }
@@ -146,7 +173,13 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         boolean evict = false;
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
-            evict = eventListener.onPreInsert(event);
+            final ClosureEventListener listener = eventListener;
+            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+                @Override
+                public Boolean call() {
+                    return listener.onPreInsert(event);
+                }
+            });
         }
         return evict;
     }
@@ -155,7 +188,13 @@ public class HibernateEventListener extends AbstractHibernateEventListener {
         boolean evict = false;
         ClosureEventListener eventListener = findEventListener(event.getEntity(), event.getPersister().getFactory());
         if (eventListener != null) {
-            evict = eventListener.onPreUpdate(event);
+            final ClosureEventListener listener = eventListener;
+            evict = ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+                @Override
+                public Boolean call() {
+                    return listener.onPreUpdate(event);
+                }
+            });
         }
         return evict;
     }

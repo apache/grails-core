@@ -23,9 +23,12 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import groovy.lang.Closure;
+
 import jakarta.annotation.Nonnull;
 
 import org.hibernate.Hibernate;
+import org.hibernate.SessionFactory;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.spi.EventSource;
 import org.hibernate.event.spi.MergeEvent;
@@ -42,8 +45,11 @@ import org.hibernate.event.spi.PreUpdateEvent;
 import org.springframework.context.ApplicationEvent;
 
 import grails.gorm.MultiTenant;
+import org.grails.datastore.gorm.internal.ValidationConnection;
 import org.grails.datastore.gorm.timestamp.DefaultTimestampProvider;
 import org.grails.datastore.gorm.timestamp.TimestampProvider;
+import org.grails.datastore.mapping.core.connections.ConnectionSource;
+import org.grails.datastore.mapping.core.connections.ConnectionSources;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEvent;
 import org.grails.datastore.mapping.engine.event.AbstractPersistenceEventListener;
 import org.grails.datastore.mapping.engine.event.ValidationEvent;
@@ -138,6 +144,16 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
         }
     }
 
+    private String connectionOf(SessionFactory sessionFactory) {
+        ConnectionSources<?, ?> sources = getDatastore().getConnectionSources();
+        for (ConnectionSource<?, ?> source : sources.getAllConnectionSources()) {
+            if (source.getSource() == sessionFactory) {
+                return source.getName();
+            }
+        }
+        return null;
+    }
+
     protected void onPersistEvent(PersistEvent event) {
         Object entity = event.getObject();
         if (entity != null) {
@@ -145,7 +161,14 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
             EventSource session = event.getSession();
             eventListener = findEventListener(entity, session.getSessionFactory());
             if (eventListener != null) {
-                eventListener.onPersist(event);
+                final ClosureEventListener listener = eventListener;
+                ValidationConnection.callNamed(connectionOf(session.getSessionFactory()), entity, new Closure<Object>(this) {
+                    @Override
+                    public Object call() {
+                        listener.onPersist(event);
+                        return null;
+                    }
+                });
             }
         }
     }
@@ -157,7 +180,14 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
             EventSource session = event.getSession();
             eventListener = findEventListener(entity, session.getSessionFactory());
             if (eventListener != null) {
-                eventListener.onMerge(event);
+                final ClosureEventListener listener = eventListener;
+                ValidationConnection.callNamed(connectionOf(session.getSessionFactory()), entity, new Closure<Object>(this) {
+                    @Override
+                    public Object call() {
+                        listener.onMerge(event);
+                        return null;
+                    }
+                });
             }
         }
     }
@@ -190,13 +220,29 @@ public class HibernateEventListener extends AbstractPersistenceEventListener {
     public boolean onPreInsert(PreInsertEvent event) {
         ClosureEventListener eventListener =
                 findEventListener(event.getEntity(), event.getPersister().getFactory());
-        return eventListener != null && eventListener.onPreInsert(event);
+        if (eventListener == null) {
+            return false;
+        }
+        return ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+            @Override
+            public Boolean call() {
+                return eventListener.onPreInsert(event);
+            }
+        });
     }
 
     public boolean onPreUpdate(PreUpdateEvent event) {
         ClosureEventListener eventListener =
                 findEventListener(event.getEntity(), event.getPersister().getFactory());
-        return eventListener != null && eventListener.onPreUpdate(event);
+        if (eventListener == null) {
+            return false;
+        }
+        return ValidationConnection.callNamed(connectionOf(event.getPersister().getFactory()), event.getEntity(), new Closure<Boolean>(this) {
+            @Override
+            public Boolean call() {
+                return eventListener.onPreUpdate(event);
+            }
+        });
     }
 
     public void onPostUpdate(PostUpdateEvent event) {
