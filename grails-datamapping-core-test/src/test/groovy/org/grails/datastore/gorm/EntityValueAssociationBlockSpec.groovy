@@ -34,7 +34,7 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
 
     @Override
     void setupSpec() {
-        manager.domainClasses.addAll([EntityValueBlockTown, EntityValueBlockAddress, EntityValueBlockHolder, EntityValueBlockAnnexHolder, EntityValueBlockOwner])
+        manager.domainClasses.addAll([EntityValueBlockTown, EntityValueBlockAddress, EntityValueBlockHolder, EntityValueBlockAnnexHolder, EntityValueBlockRoute, EntityValueBlockOwner])
     }
 
     /** The identifiers differ between the levels: the holder in town A is the third holder, town A the second town. */
@@ -167,6 +167,70 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         new DetachedCriteria(EntityValueBlockOwner).build { holder { eq('annex', townA) } }.list()*.label == ['linked']
         new DetachedCriteria(EntityValueBlockOwner).build { holder { ne('annex', townA) } }.list()*.label == ['other']
     }
+
+    void "eq and ne on an entity in a block inside a block return what they returned before, also for a count and an update"() {
+        given: 'route 1 with a holder in town A, route 2 with a holder in town B, and the only owner, on route 2'
+        EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
+        EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)
+        EntityValueBlockHolder inA = new EntityValueBlockHolder(name: 'inA', town: a).save(failOnError: true)
+        EntityValueBlockHolder inB = new EntityValueBlockHolder(name: 'inB', town: b).save(failOnError: true)
+        EntityValueBlockRoute first = new EntityValueBlockRoute(holder: inA).save(failOnError: true)
+        EntityValueBlockRoute second = new EntityValueBlockRoute(holder: inB).save(failOnError: true)
+        EntityValueBlockOwner owner = new EntityValueBlockOwner(label: 'onB', holder: inB, route: second).save(flush: true, failOnError: true)
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect: 'the route that the owner is not on has the identifier of the owner, and the town of the owner is B'
+        first.id == owner.id
+        EntityValueBlockOwner.get(owner.id).route.holder.town.name == 'B'
+        EntityValueBlockOwner.createCriteria().list { route { holder { eq('town', townA) } } }*.label == []
+        EntityValueBlockOwner.createCriteria().list { route { holder { ne('town', townA) } } }*.label == ['onB']
+
+        when: 'the same eq selects the owners to count and to update'
+        Number counted = new DetachedCriteria(EntityValueBlockOwner).build { route { holder { eq('town', townA) } } }.count()
+        Number updated = new DetachedCriteria(EntityValueBlockOwner).build { route { holder { eq('town', townA) } } }.updateAll(label: 'unexpected')
+        manager.session.flush()
+        manager.session.clear()
+
+        then: 'the stored owner keeps its label'
+        counted == 0
+        updated == 0
+        EntityValueBlockOwner.get(owner.id).label == 'onB'
+    }
+
+    void "eq on an entity next to another criterion in a block on a to-many association returns what it returned before, also for a count and an update"() {
+        given: 'one owner with a red holder in town A and a blue holder in town B: no holder meets two of the criteria'
+        EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
+        EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)
+        EntityValueBlockHolder red = new EntityValueBlockHolder(name: 'red', town: a).save(failOnError: true)
+        EntityValueBlockHolder blue = new EntityValueBlockHolder(name: 'blue', town: b).save(failOnError: true)
+        EntityValueBlockOwner owner = new EntityValueBlockOwner(label: 'redAndBlue', holder: red).addToHolders(red).addToHolders(blue).save(flush: true, failOnError: true)
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+        EntityValueBlockTown townB = EntityValueBlockTown.findByName('B')
+
+        expect:
+        EntityValueBlockOwner.get(owner.id).holders.collect { "$it.name in $it.town.name".toString() }.sort() == ['blue in B', 'red in A']
+        EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA); eq('name', 'blue') } }*.label == []
+        EntityValueBlockOwner.createCriteria().list { holders { eq('town', townA); eq('town', townB) } }*.label == []
+
+        when: 'the same criteria select the owners to count and to update'
+        List<Number> counted = [
+                new DetachedCriteria(EntityValueBlockOwner).build { holders { eq('town', townA); eq('name', 'blue') } }.count(),
+                new DetachedCriteria(EntityValueBlockOwner).build { holders { eq('town', townA); eq('town', townB) } }.count()
+        ]
+        List<Number> updated = [
+                new DetachedCriteria(EntityValueBlockOwner).build { holders { eq('town', townA); eq('name', 'blue') } }.updateAll(label: 'unexpected'),
+                new DetachedCriteria(EntityValueBlockOwner).build { holders { eq('town', townA); eq('town', townB) } }.updateAll(label: 'unexpected')
+        ]
+        manager.session.flush()
+        manager.session.clear()
+
+        then: 'the stored owner keeps its label'
+        counted == [0, 0]
+        updated == [0, 0]
+        EntityValueBlockOwner.get(owner.id).label == 'redAndBlue'
+    }
 }
 
 @Entity
@@ -202,16 +266,23 @@ class EntityValueBlockAnnexHolder extends EntityValueBlockHolder {
 }
 
 @Entity
+class EntityValueBlockRoute {
+    EntityValueBlockHolder holder
+}
+
+@Entity
 class EntityValueBlockOwner {
     String label
     EntityValueBlockHolder holder
     EntityValueBlockHolder keyedHolder
+    EntityValueBlockRoute route
     Set holders
 
     static hasMany = [holders: EntityValueBlockHolder]
 
     static constraints = {
         keyedHolder nullable: true
+        route nullable: true
     }
 
     static mapping = {
