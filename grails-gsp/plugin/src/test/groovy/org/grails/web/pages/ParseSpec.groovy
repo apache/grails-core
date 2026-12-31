@@ -49,7 +49,7 @@ import spock.lang.Specification
 class ParseSpec extends Specification {
     static final String GSP_FOOTER = """public static final Map JSP_TAGS = new HashMap()
 protected void init() {
-\tthis.jspTags = JSP_TAGS
+\tsetJspTags(JSP_TAGS)
 }
 public static final String CONTENT_TYPE = 'text/html;charset=UTF-8'
 public static final String SOURCE_CHECKSUM = null

@@ -19,6 +19,9 @@
 
 package org.grails.scaffolding.model.property
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
+
 import groovy.transform.CompileStatic
 
 import org.springframework.validation.Validator
@@ -40,6 +43,12 @@ import static grails.gorm.validation.ConstrainedProperty.BLANK_CONSTRAINT
  */
 @CompileStatic
 class DomainPropertyImpl implements DomainProperty {
+
+    private static final Pattern INDEX_PATTERN = Pattern.compile(/\[(.+)\]/)
+
+    // Instances are built for every lookup, so the natural names are kept here. Keyed by the names of
+    // persistent properties, which are fixed by the mapping.
+    private static final Map<String, String> NATURAL_NAMES = new ConcurrentHashMap<>()
 
     @Delegate PersistentProperty<Property> persistentProperty
     PersistentProperty rootProperty
@@ -113,16 +122,29 @@ class DomainPropertyImpl implements DomainProperty {
     }
 
     List<String> getLabelKeys() {
-        List<String> labelKeys = []
-        labelKeys.add("${GrailsNameUtils.getPropertyName(beanType.simpleName)}.${name}.label".toString())
-        if (rootProperty) {
-            labelKeys.add("${GrailsNameUtils.getPropertyName(rootBeanType.simpleName)}.${pathFromRoot}.label".replaceAll(/\[(.+)\]/, '').toString())
+        List<String> labelKeys = new ArrayList<>(2)
+        String labelKey = GrailsNameUtils.getPropertyName(beanType.simpleName) + '.' + name + '.label'
+        labelKeys.add(labelKey)
+        if (rootProperty != null) {
+            String rootLabelKey = GrailsNameUtils.getPropertyName(rootBeanType.simpleName) + '.' + pathFromRoot + '.label'
+            if (rootLabelKey.indexOf('[') >= 0) {
+                rootLabelKey = INDEX_PATTERN.matcher(rootLabelKey).replaceAll('')
+            }
+            if (rootLabelKey != labelKey) {
+                labelKeys.add(rootLabelKey)
+            }
         }
-        labelKeys.unique()
+        labelKeys
     }
 
     String getDefaultLabel() {
-        GrailsNameUtils.getNaturalName(name)
+        String propertyName = name
+        String defaultLabel = NATURAL_NAMES.get(propertyName)
+        if (defaultLabel == null) {
+            defaultLabel = GrailsNameUtils.getNaturalName(propertyName)
+            NATURAL_NAMES.put(propertyName, defaultLabel)
+        }
+        defaultLabel
     }
 
     int compareTo(DomainProperty o2) {

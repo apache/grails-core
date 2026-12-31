@@ -20,10 +20,10 @@
 package org.grails.taglib
 
 import groovy.transform.CompileStatic
-import groovy.transform.TypeCheckingMode
 import org.apache.commons.logging.Log
 import org.apache.commons.logging.LogFactory
 import org.codehaus.groovy.reflection.CachedMethod
+import org.codehaus.groovy.runtime.ScriptBytecodeAdapter
 import org.codehaus.groovy.runtime.metaclass.MethodSelectionException
 
 import org.springframework.context.ApplicationContext
@@ -239,6 +239,7 @@ class TagLibraryMetaUtils {
      * @param args the arguments the call was made with
      * @return true when the call can be treated as a tag invocation
      */
+    @CompileStatic
     private static boolean matchesTagShape(Object[] args) {
         switch (args.length) {
             case 0:
@@ -251,57 +252,72 @@ class TagLibraryMetaUtils {
         }
     }
 
+    @CompileStatic
     private static Object[] makeObjectArray(Object args) {
-        args instanceof Object[] ? (Object[]) args : [args] as Object[]
+        args instanceof Object[] ? (Object[]) args : new Object[] { args }
     }
 
-    @CompileStatic(TypeCheckingMode.SKIP) // workaround for GROOVY-6147 bug
+    @CompileStatic
     static Object methodMissingForTagLib(MetaClass mc, Class type, TagLibraryLookup gspTagLibraryLookup, String namespace, String name, Object argsParam, boolean addMethodsToMetaClass) {
         Object[] args = makeObjectArray(argsParam)
-        final GroovyObject tagBean = gspTagLibraryLookup.lookupTagLibrary(namespace, name)
-        if (tagBean != null) {
-            Object tagLibProp = TagMethodInvoker.getClosureTagProperty(tagBean, name)
-            if ((tagLibProp instanceof Closure || TagMethodInvoker.hasInvokableTagMethod(tagBean, name)) &&
-                    matchesTagShape(args)) {
-                Map attrs = [:]
-                Object body = null
-                switch (args.length) {
-                    case 0:
-                        break
-                    case 1:
-                        if (args[0] instanceof Map) {
-                            attrs = (Map) args[0]
-                        } else if (args[0] instanceof Closure || args[0] instanceof CharSequence) {
-                            body = args[0]
-                        } else {
-                            attrs = [(name): args[0]]
-                        }
-                        break
-                    case 2:
-                        if (args[0] instanceof Map) {
-                            attrs = (Map) args[0]
-                            body = args[1]
-                        }
-                        break
-                }
-                if (addMethodsToMetaClass) {
-                    registerMethodMissingForTags(mc, gspTagLibraryLookup, namespace, name)
-                }
-                return captureTagOutputForMethodCall(gspTagLibraryLookup, namespace, name, attrs, body)
-            }
-            MetaClass tagBeanMc = tagBean.getMetaClass()
-            final MetaMethod method = tagBeanMc.respondsTo(tagBean, name, args).find { it }
-            if (method != null) {
-                if (addMethodsToMetaClass) {
-                    // add all methods with the same name to metaclass at once to prevent "wrong number of arguments" exception
-                    for (MetaMethod m in tagBeanMc.respondsTo(tagBean, name)) {
-                        addTagLibMethodToMetaClass(tagBean, m, mc)
+        try {
+            GroovyObject tagBean = gspTagLibraryLookup.lookupTagLibrary(namespace, name)
+            if (tagBean != null) {
+                if ((TagMethodInvoker.getClosureTagProperty(tagBean, name) instanceof Closure || TagMethodInvoker.hasInvokableTagMethod(tagBean, name)) &&
+                        matchesTagShape(args)) {
+                    if (addMethodsToMetaClass) {
+                        registerMethodMissingForTags(mc, gspTagLibraryLookup, namespace, name)
                     }
+                    return invokeTagForMethodCall(gspTagLibraryLookup, namespace, name, args)
                 }
-                return method.invoke(tagBean, args)
+                MetaClass tagBeanMc = tagBean.getMetaClass()
+                List<MetaMethod> candidates = tagBeanMc.respondsTo((Object) tagBean, name, args)
+                if (!candidates.isEmpty()) {
+                    MetaMethod method = candidates.get(0)
+                    if (addMethodsToMetaClass) {
+                        // add all methods with the same name to metaclass at once to prevent "wrong number of arguments" exception
+                        for (MetaMethod m : tagBeanMc.respondsTo((Object) tagBean, name)) {
+                            addTagLibMethodToMetaClass(tagBean, m, mc)
+                        }
+                    }
+                    return method.invoke(tagBean, args)
+                }
             }
         }
+        catch (GroovyRuntimeException e) {
+            // Callers are compiled statically, so unwrap here what a dynamic call site would have unwrapped
+            throw ScriptBytecodeAdapter.unwrap(e)
+        }
         throw new MissingMethodException(name, type, args)
+    }
+
+    /**
+     * Reads the arguments of a call that {@link #matchesTagShape} accepts as attributes and a body.
+     *
+     * <p>A tag may write to its attributes, so a call without any still gets a map of its own.
+     */
+    @CompileStatic
+    private static Object invokeTagForMethodCall(TagLibraryLookup gspTagLibraryLookup, String namespace, String name, Object[] args) {
+        Map attrs = null
+        Object body = null
+        if (args.length == 2) {
+            attrs = (Map) args[0]
+            body = args[1]
+        } else if (args.length == 1) {
+            Object argument = args[0]
+            if (argument instanceof Map) {
+                attrs = (Map) argument
+            } else if (argument instanceof Closure || argument instanceof CharSequence) {
+                body = argument
+            } else {
+                attrs = new LinkedHashMap<String, Object>()
+                attrs.put(name, argument)
+            }
+        }
+        if (attrs == null) {
+            attrs = new LinkedHashMap<String, Object>()
+        }
+        captureTagOutputForMethodCall(gspTagLibraryLookup, namespace, name, attrs, body)
     }
 
     @Deprecated(since = '8.0.0')

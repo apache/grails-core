@@ -162,6 +162,59 @@ class DomainPropertySpec extends Specification implements MocksDomain {
         property.labelKeys == ["embeddedClass.name.label", "scaffoldedDomain.props.name.label"]
     }
 
+    void "getLabelKeys removes indexes from the path of the root label key"() {
+        given:
+        DomainProperty property = new DomainPropertyImpl(props, name, mappingContext)
+
+        when:
+        property.pathFromRoot = "props[0].name"
+
+        then:
+        property.labelKeys == ["embeddedClass.name.label", "scaffoldedDomain.props.name.label"]
+    }
+
+    void "getLabelKeys does not repeat a key when the root key matches the bean key"() {
+        given:
+        DomainProperty property = new DomainPropertyImpl(address, mappingContext)
+        property.rootProperty = address
+
+        when:
+        property.pathFromRoot = path
+
+        then:
+        property.labelKeys == ["scaffoldedDomain.address.label"]
+
+        where:
+        path << ["address", "address[0]"]
+    }
+
+    void "getLabelKeys reflects a root property set after the keys were first read"() {
+        given:
+        DomainProperty property = new DomainPropertyImpl(name, mappingContext)
+
+        expect:
+        property.labelKeys == ["embeddedClass.name.label"]
+
+        when:
+        property.rootProperty = props
+
+        then:
+        property.labelKeys == ["embeddedClass.name.label", "scaffoldedDomain.props.name.label"]
+    }
+
+    void "getDefaultLabel is derived from the name of each property"() {
+        given:
+        DomainProperty first = new DomainPropertyImpl(Stub(PersistentProperty) { getName() >> "firstLabel" }, mappingContext)
+        DomainProperty second = new DomainPropertyImpl(Stub(PersistentProperty) { getName() >> "secondLabel" }, mappingContext)
+
+        expect:
+        first.defaultLabel == "First Label"
+        second.defaultLabel == "Second Label"
+        first.defaultLabel == "First Label"
+        new DomainPropertyImpl(address, mappingContext).defaultLabel == "Address"
+        new DomainPropertyImpl(address, mappingContext).defaultLabel == "Address"
+    }
+
     void "test getDefaultLabel"() {
         given:
         DomainProperty property

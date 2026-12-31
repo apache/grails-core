@@ -105,15 +105,18 @@ class DelegatingBeanPropertyAccessorImpl implements BeanPropertyAccessor {
 
     @Override
     List<String> getLabelKeys() {
-        List labelKeys = []
+        List<String> labelKeys = new ArrayList<>(4)
         if (rootBean) {
-            labelKeys.add("${GrailsNameUtils.getPropertyName(rootBeanType.simpleName)}.${pathFromRoot}.label".replaceAll(/\[(.+)\]/, ''))
+            BeanPropertyAccessorImpl.addLabelKey(labelKeys,
+                    BeanPropertyAccessorImpl.stripIndexes(GrailsNameUtils.getPropertyName(rootBeanType.simpleName) + '.' + pathFromRoot + '.label'))
             if (addPathFromRoot) {
-                labelKeys.add("${pathFromRoot}.label".replaceAll(/\[(.+)\]/, ''))
+                BeanPropertyAccessorImpl.addLabelKey(labelKeys, BeanPropertyAccessorImpl.stripIndexes(pathFromRoot + '.label'))
             }
         }
-        labelKeys.addAll(domainProperty.labelKeys)
-        labelKeys.unique() as List<String>
+        for (String labelKey : domainProperty.labelKeys) {
+            BeanPropertyAccessorImpl.addLabelKey(labelKeys, labelKey)
+        }
+        labelKeys
     }
 
     @Override

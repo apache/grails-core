@@ -23,6 +23,11 @@ import groovy.transform.CompileStatic
 import spock.lang.Specification
 
 import grails.core.GrailsApplication
+import grails.plugin.formfields.mock.Address
+import grails.plugin.formfields.mock.Author
+import grails.plugin.formfields.mock.Book
+import grails.plugin.formfields.mock.Person
+import org.grails.config.PropertySourcesConfig
 
 class BeanPropertyAccessorImplSpec extends Specification {
 
@@ -72,6 +77,32 @@ class BeanPropertyAccessorImplSpec extends Specification {
         accessor.propertyName == 'name'
         accessor.propertyType == String
         accessor.rootBean == null
+    }
+
+    void 'label keys for #path are #expected when addPathFromRoot is #addPathFromRoot'() {
+        given:
+        def accessor = new BeanPropertyAccessorImpl(
+                rootBeanType: rootBeanType, beanType: beanType, pathFromRoot: path, propertyName: propertyName,
+                grailsApplication: applicationWith(addPathFromRoot))
+
+        expect:
+        accessor.labelKeys == expected
+
+        where:
+        rootBeanType | beanType | path             | propertyName | addPathFromRoot || expected
+        Person       | Person   | 'name'           | 'name'       | false           || ['person.name.label']
+        Person       | Person   | 'name'           | 'name'       | true            || ['person.name.label', 'name.label']
+        Person       | Address  | 'address.city'   | 'city'       | false           || ['person.address.city.label', 'address.city.label']
+        Author       | Book     | 'books[0].title' | 'title'      | false           || ['author.books.title.label', 'book.title.label']
+        Author       | Book     | 'books[0].title' | 'title'      | true            || ['author.books.title.label', 'books.title.label', 'book.title.label']
+        Address      | Address  | 'address.city'   | 'city'       | true            || ['address.address.city.label', 'address.city.label']
+    }
+
+    private GrailsApplication applicationWith(boolean addPathFromRoot) {
+        def config = new PropertySourcesConfig(['grails.plugin.fields.i18n.addPathFromRoot': addPathFromRoot])
+        Stub(GrailsApplication) {
+            getConfig() >> config
+        }
     }
 
     @CompileStatic
