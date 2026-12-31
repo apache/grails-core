@@ -18,66 +18,175 @@
  */
 package grails.plugin.hibernate
 
+import javax.sql.DataSource
+
 import grails.core.DefaultGrailsApplication
+import grails.core.GrailsApplication
+import grails.core.support.proxy.DefaultProxyHandler
+import grails.core.support.proxy.ProxyHandler
 import grails.gorm.annotation.Entity
+import grails.plugins.GrailsPlugin
 import org.grails.config.PropertySourcesConfig
+import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultApplicationEventPublisher
+import org.grails.datastore.gorm.proxy.ProxyHandlerAdapter
+import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.orm.hibernate.HibernateDatastore
+import org.grails.orm.hibernate.proxy.HibernateProxyHandler
+import org.grails.plugins.CoreAutoConfiguration
+import org.grails.plugins.CoreGrailsPlugin
 import org.grails.plugins.DefaultGrailsPlugin
-import org.grails.spring.DefaultRuntimeSpringConfiguration
-import org.grails.spring.RuntimeSpringConfiguration
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.support.BeanRegistryAdapter
+import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
 /**
- * Drives {@link HibernateGrailsPlugin#doWithSpring()} the same way the real {@code GrailsPluginManager} does: via
- * {@link org.grails.plugins.DefaultGrailsPlugin#doWithRuntimeConfiguration}, followed by merging the accumulated
- * bean definitions into a fresh {@link GenericApplicationContext} and refreshing it - exactly what
- * {@link RuntimeSpringConfiguration#registerBeansWithContext} exists for, and how a real Grails Boot application
- * merges plugin-registered beans into the application's own context. Refreshing the plugin's own internal
- * {@code GrailsApplicationContext} directly doesn't work here: it renames Spring's "environment" bean to
- * "springEnvironment" (a long-standing workaround for GRAILS-7851) which breaks the SpEL datasource expressions
- * that {@code HibernateDatastoreConnectionSourcesRegistrar} registers.
+ * Drives {@link HibernateGrailsPlugin#beanRegistrar()} the way the plugin lifecycle does: after the
+ * beans of every plugin's {@code doWithSpring}, through the adapter Spring applies a
+ * {@link BeanRegistrar} with, against the context the plugin is given. The contexts here do not allow
+ * a bean to be defined twice, so a name the plugin registered twice fails them.
  */
 class HibernateGrailsPluginSpec extends Specification {
 
     @AutoCleanup
-    GenericApplicationContext applicationContext
+    GenericApplicationContext applicationContext = new GenericApplicationContext()
 
-    void "doWithSpring registers the Hibernate beans and prepares the config for class conversion"() {
+    void setup() {
+        applicationContext.allowBeanDefinitionOverriding = false
+    }
+
+    void "beanRegistrar registers the Hibernate beans once and prepares the config for class conversion"() {
         given: "a Grails application with one domain class and an H2 test datasource"
-        def app = new DefaultGrailsApplication([PluginSpecBook] as Class[], getClass().classLoader)
-        app.initialise()
-        def config = new PropertySourcesConfig((Map<String, Object>) [
-                'dataSource.url'        : 'jdbc:h2:mem:hibernateGrailsPluginSpec;LOCK_TIMEOUT=10000',
-                'dataSource.dialect'    : H2Dialect.name,
-                'hibernate.hbm2ddl.auto': 'create-drop',
-                'some.class'            : PluginSpecBook.name
-        ])
-        app.setConfig(config)
+        def config = config('hibernateGrailsPluginSpec', ['some.class': PluginSpecBook.name])
+        GrailsPlugin grailsPlugin = hibernatePlugin(config)
 
-        and: "the plugin driven the same way the real GrailsPluginManager drives it"
-        def grailsPlugin = new DefaultGrailsPlugin(HibernateGrailsPlugin, app)
-        RuntimeSpringConfiguration springConfig = new DefaultRuntimeSpringConfiguration()
-        grailsPlugin.applicationContext = springConfig.unrefreshedApplicationContext
-
-        expect: "the class value cannot be resolved before doWithSpring runs"
+        expect: "the class value cannot be resolved before the plugin registers its beans"
         config.getProperty('some.class', Class) == null
 
-        when: "the plugin is configured, then its beans merged into the application's real context"
-        grailsPlugin.doWithRuntimeConfiguration(springConfig)
-        applicationContext = new GenericApplicationContext()
-        springConfig.registerBeansWithContext(applicationContext)
+        when: "the plugin registers its beans and the context starts"
+        register(grailsPlugin)
         applicationContext.refresh()
 
         then: "the Hibernate beans registered by the plugin are present"
         applicationContext.getBean('sessionFactory', SessionFactory).metamodel.entities.size() == 1
-        applicationContext.getBean(PlatformTransactionManager)
+        applicationContext.getBean(PlatformTransactionManager).is(applicationContext.getBean(HibernateDatastore).transactionManager)
+        applicationContext.getBean('grailsDatastoreEventPublisher') instanceof ConfigurableApplicationContextEventPublisher
+        applicationContext.getBean('grailsDomainClassMappingContext').is(applicationContext.getBean(HibernateDatastore).mappingContext)
+        applicationContext.getBean('dataSource', DataSource).is(applicationContext.getBean(HibernateDatastore).dataSource)
+
+        and: "the factory-method beans keep their factory method and primary flag"
+        applicationContext.getBeanDefinition('sessionFactory').factoryBeanName == 'hibernateDatastore'
+        applicationContext.getBeanDefinition('sessionFactory').factoryMethodName == 'getSessionFactory'
+        applicationContext.getBeanDefinition('sessionFactory').primary
+        applicationContext.getBeanDefinition('transactionManager').primary
+
+        and: "the proxy handler unwraps Hibernate's proxies"
+        applicationContext.getBean('proxyHandler') instanceof ProxyHandlerAdapter
+        applicationContext.getBean('hibernateProxyHandler') instanceof HibernateProxyHandler
 
         and: "the config can now resolve a String value as a Class"
         config.getProperty('some.class', Class) == PluginSpecBook
+
+        and: "the plugin recorded the configured data source names"
+        (grailsPlugin.instance as HibernateGrailsPlugin).dataSourceNames == [ConnectionSource.DEFAULT] as Set
+    }
+
+    void "beanRegistrar registers the beans of an additional data source once"() {
+        given:
+        def config = config('hibernateGrailsPluginSpecPeople',
+                ['dataSources.books.url': 'jdbc:h2:mem:hibernateGrailsPluginSpecBooks;LOCK_TIMEOUT=10000'])
+        GrailsPlugin grailsPlugin = hibernatePlugin(config)
+
+        when:
+        register(grailsPlugin)
+        applicationContext.refresh()
+
+        then:
+        def datastore = applicationContext.getBean(HibernateDatastore).getDatastoreForConnection('books')
+        applicationContext.getBean('sessionFactory_books', SessionFactory).is(datastore.sessionFactory)
+        applicationContext.getBean('transactionManager_books', PlatformTransactionManager).is(datastore.transactionManager)
+        applicationContext.getBean('dataSource_books', DataSource).connection.withCloseable { it.metaData.URL } ==
+                'jdbc:h2:mem:hibernateGrailsPluginSpecBooks'
+        (grailsPlugin.instance as HibernateGrailsPlugin).dataSourceNames == [ConnectionSource.DEFAULT, 'books'] as Set
+    }
+
+    void "a #beanName bean registered before the plugin's, as a doWithSpring bean is, is kept"() {
+        given: "the bean another plugin or the application provides under one of the names"
+        applicationContext.registerBeanDefinition(beanName, new RootBeanDefinition(type, { provided }))
+
+        when:
+        register(hibernatePlugin(config("hibernateGrailsPluginSpecKeeps${beanName.capitalize()}")))
+        applicationContext.refresh()
+
+        then: "the context starts, and the name is the provided bean"
+        applicationContext.getBean(beanName).is(provided)
+
+        and: "the Hibernate beans are there all the same"
+        applicationContext.getBean('sessionFactory', SessionFactory).metamodel.entities.size() == 1
+
+        where:
+        beanName                        | type                             | provided
+        'proxyHandler'                  | ProxyHandler                     | new DefaultProxyHandler()
+        'hibernateProxyHandler'         | HibernateProxyHandler            | new HibernateProxyHandler()
+        'grailsDatastoreEventPublisher' | DefaultApplicationEventPublisher | new DefaultApplicationEventPublisher()
+    }
+
+    void "the proxy handler of a Hibernate application is Hibernate's, though Hibernate registers it after core"() {
+        given: "a context with the core auto-configuration, as Spring Boot imports it"
+        GrailsApplication application = new DefaultGrailsApplication([PluginSpecBook] as Class[], getClass().classLoader)
+        application.initialise()
+        application.config = config('hibernateGrailsPluginSpecCore')
+        def context = new AnnotationConfigApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        application.mainContext = context
+        context.beanFactory.registerSingleton(GrailsApplication.APPLICATION_ID, application)
+        context.register(CoreAutoConfiguration)
+        applicationContext = context
+
+        and: "the core plugin and the Hibernate plugin registering their beans in that order"
+        def core = new DefaultGrailsPlugin(CoreGrailsPlugin, application)
+        core.applicationContext = context
+        register(core)
+        def hibernate = new DefaultGrailsPlugin(HibernateGrailsPlugin, application)
+        hibernate.applicationContext = context
+        register(hibernate)
+
+        when:
+        context.refresh()
+
+        then: "the proxy handler unwraps Hibernate's proxies, and the default backed off"
+        context.getBean('proxyHandler') instanceof ProxyHandlerAdapter
+        context.getBeanNamesForType(DefaultProxyHandler).length == 0
+    }
+
+    private static PropertySourcesConfig config(String database, Map<String, Object> settings = [:]) {
+        new PropertySourcesConfig((Map<String, Object>) ([
+                'dataSource.url'        : "jdbc:h2:mem:${database};LOCK_TIMEOUT=10000".toString(),
+                'dataSource.dialect'    : H2Dialect.name,
+                'hibernate.hbm2ddl.auto': 'create-drop'
+        ] + settings))
+    }
+
+    private GrailsPlugin hibernatePlugin(PropertySourcesConfig config) {
+        def app = new DefaultGrailsApplication([PluginSpecBook] as Class[], getClass().classLoader)
+        app.initialise()
+        app.setConfig(config)
+        def grailsPlugin = new DefaultGrailsPlugin(HibernateGrailsPlugin, app)
+        grailsPlugin.applicationContext = applicationContext
+        grailsPlugin
+    }
+
+    private void register(GrailsPlugin grailsPlugin) {
+        BeanRegistrar registrar = grailsPlugin.beanRegistrar
+        new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
+                .register(registrar)
     }
 }
 

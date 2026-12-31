@@ -21,8 +21,11 @@ package grails.plugin.hibernate
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.core.env.Environment
 import org.springframework.core.env.PropertyResolver
 
 import grails.config.Config
@@ -30,8 +33,9 @@ import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import grails.orm.bootstrap.HibernateDatastoreSpringInitializer
 import grails.plugins.Plugin
-import grails.util.Environment
+import grails.util.Environment as GrailsEnvironment
 import org.grails.core.artefact.DomainClassArtefactHandler
+import org.grails.datastore.gorm.plugin.support.BeanDefinitionsSupport
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
 
 /**
@@ -64,9 +68,16 @@ class HibernateGrailsPlugin extends Plugin {
 
     Set<String> dataSourceNames
 
-    Closure doWithSpring() {
-        { ->
-            ConfigurableApplicationContext applicationContext = (ConfigurableApplicationContext) applicationContext
+    /**
+     * Registers the beans {@link HibernateDatastoreSpringInitializer} defines. Their definitions use
+     * factory methods, autowiring and expressions, which a {@code BeanRegistry} cannot express, so they
+     * are registered as the bean definitions the initializer describes, under every name the context
+     * does not already have: a bean a plugin or the application provides under one of them is kept.
+     */
+    @Override
+    BeanRegistrar beanRegistrar() {
+        return { BeanRegistry registry, Environment environment ->
+            ConfigurableApplicationContext applicationContext = applicationContext
 
             GrailsApplication grailsApplication = grailsApplication
             Config config = grailsApplication.config
@@ -76,12 +87,11 @@ class HibernateGrailsPlugin extends Plugin {
                                                  .collect() { GrailsClass cls -> cls.clazz }
 
             def springInitializer = new HibernateDatastoreSpringInitializer((PropertyResolver) config, domainClasses)
-            springInitializer.enableReload = Environment.isDevelopmentMode()
+            springInitializer.enableReload = GrailsEnvironment.isDevelopmentMode()
             dataSourceNames = springInitializer.dataSources
-            def beans = springInitializer.getBeanDefinitions((BeanDefinitionRegistry) applicationContext)
-
-            beans.delegate = delegate
-            beans.call()
+            BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
+            BeanDefinitionsSupport.registerMissing(definitionRegistry,
+                    springInitializer.getBeanDefinitions(definitionRegistry), grailsApplication.classLoader)
         }
     }
 
