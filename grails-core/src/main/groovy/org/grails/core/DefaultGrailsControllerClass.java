@@ -134,15 +134,16 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
      * Adds the actions a class inherits from the default methods of an interface and of the interfaces that one extends.
      * They are read for every controller, from the interface that declares them, because a class reloading agent can move
      * an annotation without replacing the interface. Neither a cache kept for the interface nor
-     * {@link Class#getMethods()} of an interface that extends it would notice.
+     * {@link Class#getMethods()} of an interface that extends it would notice. {@link Class#getDeclaredMethods()} would,
+     * but it also resolves the types of private methods, which an absent optional dependency may have to provide.
      */
     private static void addDefaultMethodActions(Map<String, MethodHandle> methodNames, MethodHandles.Lookup lookup,
             Class<?> type, Class<?> iface) {
         if (iface == GroovyObject.class) {
             return;
         }
-        for (Method method : iface.getDeclaredMethods()) {
-            if (method.isDefault() && isAction(method) &&
+        for (Method method : iface.getMethods()) {
+            if (method.getDeclaringClass() == iface && method.isDefault() && isAction(method) &&
                     method.equals(ClassUtils.getMethodIfAvailable(type, method.getName(), method.getParameterTypes()))) {
                 methodNames.put(method.getName(), actionHandle(lookup, method));
             }

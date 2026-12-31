@@ -236,6 +236,43 @@ class DefaultGrailsControllerClassSpec extends Specification {
         'implements an interface that extends it' | 'ExtendedReports'
     }
 
+    void 'an interface action is found next to a private method that needs an absent class when the controller #description'() {
+        given: 'a class loader that does not have the optional dependency'
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def classes = compile("""
+            class OptionalDependency {}
+
+            interface Exports {
+                @grails.web.Action
+                default String export() { 'export result' }
+
+                private OptionalDependency convert(OptionalDependency dependency) { dependency }
+            }
+
+            interface ExtendedExports extends Exports {}
+
+            class ExportController implements $implemented {}
+        """)
+        def exports = loader.defineClass('Exports', classes.Exports)
+        loader.defineClass('ExtendedExports', classes.ExtendedExports)
+        def exportController = loader.defineClass('ExportController', classes.ExportController)
+
+        when: 'the types of the private method are resolved'
+        exports.getDeclaredMethods()
+
+        then: 'the optional dependency is missing'
+        def error = thrown(NoClassDefFoundError)
+        error.message == 'OptionalDependency'
+
+        and: 'the public action works without it'
+        assertOnlyAction(exportController, 'export')
+
+        where:
+        description                               | implemented
+        'implements it'                           | 'Exports'
+        'implements an interface that extends it' | 'ExtendedExports'
+    }
+
     private static void assertOnlyAction(Class<?> controller, String action) {
         def controllerClass = new DefaultGrailsControllerClass(controller)
         assert controllerClass.actions == [action] as Set
@@ -245,8 +282,7 @@ class DefaultGrailsControllerClassSpec extends Specification {
     }
 
     private static Map<String, byte[]> reportClasses(String action, String implemented) {
-        def unit = new CompilationUnit()
-        unit.addSource('Reports.groovy', """
+        compile("""
             interface Reports {
                 ${action == 'export' ? '@grails.web.Action' : ''}
                 default String export() { 'export result' }
@@ -261,6 +297,11 @@ class DefaultGrailsControllerClassSpec extends Specification {
 
             class FreshReportController implements $implemented {}
         """)
+    }
+
+    private static Map<String, byte[]> compile(String source) {
+        def unit = new CompilationUnit()
+        unit.addSource('Source.groovy', source)
         unit.compile(Phases.CLASS_GENERATION)
         unit.classes.collectEntries { [it.name, it.bytes] }
     }
