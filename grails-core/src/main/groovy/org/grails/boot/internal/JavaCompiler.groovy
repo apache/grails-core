@@ -101,6 +101,7 @@ class JavaCompiler {
         if (config.classpath) {
             classpathEntries.addAll(config.classpath)
         }
+        addClassLoaderEntries(Thread.currentThread().contextClassLoader, classpathEntries)
         String systemClasspath = System.getProperty('java.class.path')
         if (systemClasspath) {
             classpathEntries.add(systemClasspath)
@@ -110,6 +111,22 @@ class JavaCompiler {
             options.add(classpathEntries.join(File.pathSeparator))
         }
         options
+    }
+
+    private static void addClassLoaderEntries(ClassLoader loader, Set<String> classpathEntries) {
+        for (ClassLoader current = loader; current != null; current = current.parent) {
+            if (current instanceof URLClassLoader) {
+                for (URL url : ((URLClassLoader) current).URLs) {
+                    if (url != null && url.protocol == 'file') {
+                        try {
+                            classpathEntries.add(new File(url.toURI()).absolutePath)
+                        }
+                        catch (URISyntaxException | IllegalArgumentException ignored) {
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @CompileStatic

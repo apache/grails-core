@@ -18,8 +18,11 @@
  */
 package grails.boot
 
+import java.lang.management.ManagementFactory
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
@@ -348,6 +351,31 @@ class GrailsAppRecompileSpec extends Specification {
         then:
         !Files.exists(staleFile)
         Files.exists(liveSiblingFile)
+    }
+
+    void 'a pending file reusing the current PID from an earlier JVM start time is rejected and cleaned up'() {
+        given:
+        Path application = project('app')
+        Path buildDir = Files.createDirectories(application.resolve('build'))
+        long currentPid = ProcessHandle.current().pid()
+        String scopeKey = "${application.toFile().canonicalPath}\n${application.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalPath}"
+        byte[] hash = MessageDigest.getInstance('SHA-256').digest(scopeKey.getBytes(StandardCharsets.UTF_8))
+        String scopeDigest = (0..<8).collect { int i -> String.format(Locale.ROOT, '%02x', hash[i] & 0xff) }.join('')
+        Path reusedPidFile = buildDir.resolve(".grails-pending-recompile-${currentPid}-${scopeDigest}")
+        Path service = Files.createDirectories(application.resolve('grails-app/services/demo')).resolve('ReusedPidService.groovy')
+        Files.writeString(service, 'package demo\nclass ReusedPidService {}\n')
+        Files.write(reusedPidFile, [
+                "${ManagementFactory.runtimeMXBean.name}:${ManagementFactory.runtimeMXBean.startTime - 60_000L}".toString(),
+                application.toFile().canonicalPath,
+                application.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalPath,
+                service.toFile().canonicalPath
+        ])
+
+        when:
+        watching(application)
+
+        then:
+        !Files.exists(reusedPidFile)
     }
 
     void 'an options file that cannot be read does not stop reloading'() {

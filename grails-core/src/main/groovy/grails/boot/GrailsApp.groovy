@@ -393,10 +393,13 @@ class GrailsApp extends SpringApplication {
                         }
 
                         // Workaround for some IDE / OS combos - 2 events (new + update) for the same file
-                        def uniqueChangedFiles = changedFiles as Set<File>
+                        Set<File> uniqueChangedFiles = new LinkedHashSet<>()
+                        File polled
+                        while ((polled = changedFiles.poll()) != null) {
+                            uniqueChangedFiles.add(polled)
+                        }
 
                         if (uniqueChangedFiles && watcherActive.get()) {
-                            changedFiles.clear()
                             // Groovy files within the 'conf' directory are not compiled
                             String confPath = "${File.separator}grails-app${File.separator}conf${File.separator}"
                             List<File> changed = uniqueChangedFiles.findAll { File file -> !file.path.contains(confPath) }.toList()
@@ -578,8 +581,11 @@ class GrailsApp extends SpringApplication {
             javaFiles = []
         }
 
+        List<File> extraClasspathDirs = watchedPlugins.values().findAll { File dir -> dir != null && dir != targetDirectory }.toList()
+        CompilerConfiguration javaBaseConfig = javaConfig(compilerConfig, targetDirectory, extraClasspathDirs)
+
         if (!groovyFiles) {
-            refused.putAll(compileJavaTogether(javaFiles, compilerConfig))
+            refused.putAll(compileJavaTogether(javaFiles, javaBaseConfig))
             return refused
         }
 
@@ -588,41 +594,102 @@ class GrailsApp extends SpringApplication {
             return refused
         }
 
-        // Stage both languages into temporary directories so only mutually compatible bytecode is published
-        // to the live target directory.
+        // Stage both languages into temporary directories and revalidate until accepted sets converge,
+        // so only mutually compatible bytecode is published to the live target directory.
         Path stagingRoot = Files.createTempDirectory('grails-recompile')
         try {
-            File stagedJavaPass1 = Files.createDirectories(stagingRoot.resolve('java-pass1')).toFile()
-            File stagedGroovy = Files.createDirectories(stagingRoot.resolve('groovy-pass1')).toFile()
-            File stagedJavaFinal = Files.createDirectories(stagingRoot.resolve('java-final')).toFile()
+            int pass = 0
+            File stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
+            File stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
 
-            Map<File, String> pass1JavaRefused = compileJavaTogether(
-                    javaFiles, javaConfig(compilerConfig, stagedJavaPass1, [targetDirectory]))
+            Map<File, Object> observedFailures = new LinkedHashMap<>()
+            Map<File, String> previousJavaRefused = compileJavaTogether(
+                    javaFiles, javaConfig(compilerConfig, stagedJava, [targetDirectory] + extraClasspathDirs))
+            observedFailures.putAll(previousJavaRefused)
+
             Map<File, CompilationFailedException> groovyRefused = compileTogether(
-                    groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJavaPass1, targetDirectory])
-            Map<File, String> finalJavaRefused = compileJavaTogether(
-                    javaFiles, javaConfig(compilerConfig, stagedJavaFinal, [stagedGroovy, targetDirectory]))
+                    groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJava, targetDirectory])
+            observedFailures.putAll(groovyRefused)
 
-            if (pass1JavaRefused.keySet() != finalJavaRefused.keySet()) {
-                // Either a previously failing Java file compiled or a preliminary Java success failed:
-                // recompile Groovy against only the final Java outputs and the live target directory.
-                Set<File> previousGroovyRefused = new LinkedHashSet<>(groovyRefused.keySet())
-                stagedGroovy = Files.createDirectories(stagingRoot.resolve('groovy-final')).toFile()
-                groovyRefused = compileTogether(
-                        groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJavaFinal, targetDirectory])
+            stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
+            Map<File, String> javaRefused = compileJavaTogether(
+                    javaFiles, javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs))
+            observedFailures.putAll(javaRefused)
 
-                if (previousGroovyRefused != groovyRefused.keySet()) {
-                    stagedJavaFinal = Files.createDirectories(stagingRoot.resolve('java-revalidated')).toFile()
-                    finalJavaRefused = compileJavaTogether(
-                            javaFiles, javaConfig(compilerConfig, stagedJavaFinal, [stagedGroovy, targetDirectory]))
+            if (javaRefused.keySet() != previousJavaRefused.keySet()) {
+                List<Set<File>> currentState = [
+                        new LinkedHashSet<>(groovyRefused.keySet()),
+                        new LinkedHashSet<>(javaRefused.keySet())
+                ]
+                Set<List<Set<File>>> seenStates = new LinkedHashSet<>()
+                seenStates.add(currentState)
+
+                while (true) {
+                    stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
+                    groovyRefused = compileTogether(
+                            groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJava, targetDirectory])
+                    observedFailures.putAll(groovyRefused)
+
+                    stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
+                    javaRefused = compileJavaTogether(
+                            javaFiles, javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs))
+                    observedFailures.putAll(javaRefused)
+
+                    List<Set<File>> nextState = [
+                            new LinkedHashSet<>(groovyRefused.keySet()),
+                            new LinkedHashSet<>(javaRefused.keySet())
+                    ]
+                    if (nextState == currentState) {
+                        break
+                    }
+                    if (!seenStates.add(nextState)) {
+                        // Oscillating mutual dependency cycle: drop every file that failed during validation
+                        // and recompile only the stable subset until it converges.
+                        List<File> stableGroovy = groovyFiles.findAll { File f -> !observedFailures.containsKey(f) }
+                        List<File> stableJava = javaFiles.findAll { File f -> !observedFailures.containsKey(f) }
+                        stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
+                        stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
+                        groovyRefused = new LinkedHashMap<>()
+                        javaRefused = new LinkedHashMap<>()
+                        groovyFiles.findAll { File f -> observedFailures.containsKey(f) }.each { File f ->
+                            groovyRefused[f] = (CompilationFailedException) observedFailures[f]
+                        }
+                        javaFiles.findAll { File f -> observedFailures.containsKey(f) }.each { File f ->
+                            javaRefused[f] = observedFailures[f].toString()
+                        }
+                        if (stableGroovy || stableJava) {
+                            Map<File, String> stableJavaPass1 = compileJavaTogether(
+                                    stableJava, javaConfig(compilerConfig, stagedJava, [targetDirectory] + extraClasspathDirs))
+                            Map<File, CompilationFailedException> stableGroovyRefused = compileTogether(
+                                    stableGroovy, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJava, targetDirectory])
+                            stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
+                            Map<File, String> stableJavaFinal = compileJavaTogether(
+                                    stableJava, javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs))
+                            if (stableJavaPass1.keySet() != stableJavaFinal.keySet() || stableGroovyRefused || stableJavaFinal) {
+                                // Conservative fallback: do not publish partially incompatible classes from a cyclic batch
+                                stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
+                                stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
+                                groovyRefused.putAll(stableGroovyRefused)
+                                javaRefused.putAll(stableJavaFinal)
+                                stableGroovy.findAll { File f -> !groovyRefused.containsKey(f) }.each { File f ->
+                                    groovyRefused.putAll(compileTogether([f], groovyConfig(compilerConfig, options, stagedGroovy), [targetDirectory]))
+                                }
+                                stableJava.findAll { File f -> !javaRefused.containsKey(f) }.each { File f ->
+                                    javaRefused.putAll(compileJavaTogether([f], javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs)))
+                                }
+                            }
+                        }
+                        break
+                    }
+                    currentState = nextState
                 }
             }
 
             copyDirectory(stagedGroovy.toPath(), targetDirectory.toPath())
-            copyDirectory(stagedJavaFinal.toPath(), targetDirectory.toPath())
+            copyDirectory(stagedJava.toPath(), targetDirectory.toPath())
 
             refused.putAll(groovyRefused)
-            refused.putAll(finalJavaRefused)
+            refused.putAll(javaRefused)
         }
         finally {
             deleteRecursively(stagingRoot)
@@ -887,7 +954,7 @@ class GrailsApp extends SpringApplication {
 
         private static final String FILE_PREFIX = '.grails-pending-recompile-'
         private static final long CURRENT_PID = ProcessHandle.current().pid()
-        private static final String JVM_ID = ManagementFactory.runtimeMXBean.name
+        private static final String JVM_ID = "${ManagementFactory.runtimeMXBean.name}:${ManagementFactory.runtimeMXBean.startTime}".toString()
         private static final Map<String, Set<String>> IN_MEMORY = new ConcurrentHashMap<>()
         private static final Object LOCK = new Object()
 
@@ -959,6 +1026,9 @@ class GrailsApp extends SpringApplication {
             try {
                 List<String> lines = Files.readAllLines(storageFile.toPath(), StandardCharsets.UTF_8)
                 if (lines.size() < 3 || lines[0] != JVM_ID || lines[1] != applicationPath || lines[2] != classesPath) {
+                    if (lines && lines[0] != JVM_ID) {
+                        Files.deleteIfExists(storageFile.toPath())
+                    }
                     return paths
                 }
                 for (int i = 3; i < lines.size(); i++) {

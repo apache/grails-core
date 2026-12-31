@@ -99,6 +99,7 @@ class DevelopmentReloadSpec extends Specification {
         sources << write('src/main/groovy/demo/Counter.groovy', 'int count() { 1 }')
         sources << write('src/main/groovy/demo/JavaLaterTarget.groovy', 'String one() { "one" }')
         sources << write('grails-app/services/demo/DropTargetService.groovy', 'String oldMethod() { "old" }')
+        sources << write('grails-app/services/demo/CycleGroovyService.groovy', 'String oldMethod() { "v1" }\n    String run() { "v1" }')
         sources << write('grails-app/services/demo/ReverseService.groovy', 'ReverseInterceptor used\n    def run() { used.toString() }')
         sources << write('grails-app/controllers/demo/ReverseInterceptor.groovy', 'boolean before() { true }')
         CompilerConfiguration configuration = new CompilerConfiguration()
@@ -110,7 +111,8 @@ class DevelopmentReloadSpec extends Specification {
         File callerJava = write('src/main/groovy/demo/Caller.java', 'public long run() { return 0L; }', 'public ')
         File javaHelper = write('src/main/groovy/demo/JavaHelper.java', 'public int count() { return 1; }', 'public ')
         File dropJava = write('grails-app/services/demo/DropJava.java', 'public String stable() { return "v1"; }', 'public ')
-        compileJava(classes, callerJava, javaHelper, dropJava)
+        File cycleJava = write('grails-app/services/demo/CycleJava.java', 'public String run() { return "v1"; }', 'public ')
+        compileJava(classes, callerJava, javaHelper, dropJava, cycleJava)
 
         File dropConsumer = write('grails-app/services/demo/DropConsumerService.groovy', 'String run() { new DropJava().stable() }')
         CompilerConfiguration consumerConfig = new CompilerConfiguration()
@@ -120,7 +122,7 @@ class DevelopmentReloadSpec extends Specification {
         consumerUnit.addSources(dropConsumer)
         consumerUnit.compile()
 
-        List<String> initialClasses = sources*.name*.replace('.groovy', '') + ['Caller', 'JavaHelper', 'DropJava', 'DropConsumerService']
+        List<String> initialClasses = sources*.name*.replace('.groovy', '') + ['Caller', 'JavaHelper', 'DropJava', 'CycleJava', 'DropConsumerService']
         process = new ProcessBuilder(
                 Path.of(System.getProperty('java.home'), 'bin', 'java').toString(),
                 "-D${Environment.KEY}=development".toString(),
@@ -252,6 +254,22 @@ class DevelopmentReloadSpec extends Specification {
         !log.text.contains('RELOADED DropJava')
         !log.text.contains('RELOADED DropConsumerService')
         run('DropConsumerService') == 'v1'
+    }
+
+    void 'an oscillating mixed Java/Groovy dependency cycle refuses both sides without publishing broken bytecode'() {
+        when: 'CycleGroovyService removes oldMethod and calls CycleJava.added() while CycleJava adds added() and calls CycleGroovyService.oldMethod()'
+        write('grails-app/services/demo/CycleGroovyService.groovy', 'String run() { new CycleJava().added() }')
+        write('grails-app/services/demo/CycleJava.java', 'public String run() { return new CycleGroovyService().oldMethod(); }\n    public String added() { return "v2"; }', 'public ')
+
+        then: 'neither incompatible side is published and both existing classes remain runnable'
+        eventually {
+            assert log.text.contains('CycleJava.java')
+            assert log.text.contains('Cannot find matching method demo.CycleJava#added()')
+        }
+        !log.text.contains('RELOADED CycleGroovyService')
+        !log.text.contains('RELOADED CycleJava')
+        run('CycleGroovyService') == 'v1'
+        run('CycleJava') == 'v1'
     }
 
     void 'a Groovy class saved together with a changed Java return type compiles against the new Java signature'() {
@@ -449,6 +467,7 @@ class DevelopmentReloadSpec extends Specification {
                 writeIn(appDir, interceptor('AppDynamic'), 'boolean before() { true }\n    def run() { "initial" }')
         ]
         compileGroovy(appClasses, appSources)
+        Files.createDirectories(appDir.resolve('src/main/groovy/demo'))
 
         Process restartProcess = startRestartableApp(appDir, appLog, [appClasses, pluginClasses], 'AppTriggerService', ['reports'])
         eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
@@ -491,6 +510,13 @@ class DevelopmentReloadSpec extends Specification {
         }
         !Files.exists(pluginDir.resolve('build'))
         runFrom(pluginClasses, appLog, 'ReportsInterceptor') == 'from-plugin'
+
+        when: 'an application Java class calls the external-build plugin service loaded only on the restart classloader'
+        writeIn(appDir, 'src/main/groovy/demo/PluginJavaCaller.java', 'public String run() { return new ReportsService().two(); }', 'public ')
+
+        then: 'javac resolves the external plugin class directory from the context classloader and compiles the Java caller'
+        eventuallyIn(appLog) { assert appLog.text.contains('RELOADED PluginJavaCaller') }
+        runFrom([appClasses, pluginClasses], appLog, 'PluginJavaCaller') == 'from-plugin'
 
         cleanup:
         stopProcess(restartProcess)
@@ -586,8 +612,13 @@ class DevelopmentReloadSpec extends Specification {
     }
 
     private String runFrom(Path classesDir, File targetLog, String className) {
+        runFrom([classesDir], targetLog, className)
+    }
+
+    private String runFrom(List<Path> classDirs, File targetLog, String className) {
         withLog(targetLog) {
-            new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader).withCloseable {
+            URL[] urls = classDirs.collect { Path dir -> dir.toUri().toURL() } as URL[]
+            new URLClassLoader(urls, getClass().classLoader).withCloseable {
                 it.loadClass("demo.${className}").getDeclaredConstructor().newInstance().run().toString()
             }
         }
