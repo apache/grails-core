@@ -65,14 +65,22 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
         this.scheduler = scheduler
     }
 
+    /**
+     * @return a promise that holds {@code null} until {@code accept} gives it a value, like the one the default
+     * factory returns
+     */
     @Override
     <T> Promise<T> createPromise(Class<T> returnType) {
-        new ReactorPromise<T>(this, Mono.just(ReactorPromise.NULL_VALUE))
+        new BoundPromise<T>(null)
     }
 
+    /**
+     * @return a promise that holds {@code null} until {@code accept} gives it a value, like the one the default
+     * factory returns
+     */
     @Override
     Promise<Object> createPromise() {
-        new ReactorPromise<Object>(this, Mono.just(ReactorPromise.NULL_VALUE))
+        new BoundPromise<Object>(null)
     }
 
     @Override

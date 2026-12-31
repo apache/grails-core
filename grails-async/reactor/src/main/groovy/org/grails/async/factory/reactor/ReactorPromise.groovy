@@ -33,7 +33,6 @@ import reactor.core.publisher.Mono
 import reactor.core.scheduler.Scheduler
 
 import grails.async.Promise
-import org.grails.async.factory.BoundPromise
 
 /**
  * Promise based on Project Reactor
@@ -117,9 +116,14 @@ class ReactorPromise<T> implements Promise<T> {
         return result
     }
 
+    /**
+     * Gives this promise the value when it has no result yet, as the promise of the default factory does. A task
+     * that is still running then finishes without its result being used, and a promise that has a result keeps it.
+     */
     @Override
     Promise<T> accept(T value) {
-        return new BoundPromise<T>(value)
+        future.complete(wrap(value))
+        return this
     }
 
     @Override

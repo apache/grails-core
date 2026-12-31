@@ -538,4 +538,63 @@ class ReactorPromiseSpec extends Specification {
             factory.createPromise([task: { 'task' }, value: 'value', promise: existing], [explicit]).get() ==
                     [task: 'lookup-explicit-task', value: 'value', promise: 'promise']
     }
+
+    void 'accept gives a promise created without a task its value'() {
+        given:
+            Promise<String> promise = Promises.createPromise(String)
+            def valueBefore = promise.get(30, TimeUnit.SECONDS)
+
+        when:
+            Promise<String> accepted = promise.accept('accepted')
+
+        then: 'the same promise now holds the value'
+            valueBefore == null
+            accepted.is(promise)
+            promise.get(30, TimeUnit.SECONDS) == 'accepted'
+    }
+
+    void 'accept gives a task that has not finished its value, which its callbacks receive'() {
+        given: 'a task that has not finished, with a callback chained to it'
+            def scheduler = Schedulers.newSingle('accept')
+            def factory = new ReactorPromiseFactory(scheduler)
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            Promise<String> promise = factory.createPromise {
+                started.countDown()
+                release.await(60, TimeUnit.SECONDS)
+                'task'
+            }
+            Promise<String> chained = promise.then { "$it callback".toString() }
+            assert started.await(30, TimeUnit.SECONDS)
+
+        when: 'the promise is given a value, and the task then finishes'
+            Promise<String> accepted = promise.accept('accepted')
+            boolean doneAtOnce = promise.done
+            release.countDown()
+            factory.createPromise { true }.get(30, TimeUnit.SECONDS)
+
+        then: 'the same promise holds the value it was given, not what the task returned'
+            accepted.is(promise)
+            doneAtOnce
+            !promise.cancelled
+            promise.get(30, TimeUnit.SECONDS) == 'accepted'
+            chained.get(30, TimeUnit.SECONDS) == 'accepted callback'
+
+        cleanup:
+            release.countDown()
+            scheduler.dispose()
+    }
+
+    void 'accept leaves a promise that has finished as it is'() {
+        given:
+            Promise<String> promise = Promises.createPromise { 'task' }
+            promise.get(30, TimeUnit.SECONDS)
+
+        when:
+            Promise<String> accepted = promise.accept('accepted')
+
+        then:
+            accepted.is(promise)
+            promise.get(30, TimeUnit.SECONDS) == 'task'
+    }
 }
