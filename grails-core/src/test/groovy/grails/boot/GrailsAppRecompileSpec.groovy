@@ -316,16 +316,29 @@ class GrailsAppRecompileSpec extends Specification {
         'false'          | 'true'
     }
 
-    void 'a stale pending recompilations file from another JVM process is cleaned up when watching starts'() {
+    void 'stale pending recompilation files from exited JVMs are cleaned up without deleting live sibling JVM files'() {
         given:
         Path application = project('app')
-        Path staleFile = Files.createDirectories(application.resolve('build')).resolve('.grails-pending-recompile')
+        Path buildDir = Files.createDirectories(application.resolve('build'))
+        long deadPid = 999_999_999L
+        while (ProcessHandle.of(deadPid).present) {
+            deadPid++
+        }
+        long liveSiblingPid = ProcessHandle.current().parent().map { ProcessHandle handle -> handle.pid() }.orElse(ProcessHandle.current().pid())
+        Path staleFile = buildDir.resolve(".grails-pending-recompile-${deadPid}-deadscope")
+        Path liveSiblingFile = buildDir.resolve(".grails-pending-recompile-${liveSiblingPid}-otherscope")
         Path service = Files.createDirectories(application.resolve('grails-app/services/demo')).resolve('StaleService.groovy')
         Files.writeString(service, 'package demo\nclass StaleService {}\n')
         Files.write(staleFile, [
-                '0@previous-jvm',
+                "${deadPid}@previous-jvm".toString(),
                 application.toFile().canonicalPath,
                 application.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalPath,
+                service.toFile().canonicalPath
+        ])
+        Files.write(liveSiblingFile, [
+                "${liveSiblingPid}@other-live-jvm".toString(),
+                application.toFile().canonicalPath,
+                application.resolve('other-classes').toFile().canonicalPath,
                 service.toFile().canonicalPath
         ])
 
@@ -334,6 +347,7 @@ class GrailsAppRecompileSpec extends Specification {
 
         then:
         !Files.exists(staleFile)
+        Files.exists(liveSiblingFile)
     }
 
     void 'an options file that cannot be read does not stop reloading'() {

@@ -21,9 +21,11 @@ package grails.boot
 
 import java.lang.management.ManagementFactory
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -883,7 +885,8 @@ class GrailsApp extends SpringApplication {
     @CompileStatic
     private static final class PendingRecompilations {
 
-        private static final String FILE_NAME = '.grails-pending-recompile'
+        private static final String FILE_PREFIX = '.grails-pending-recompile-'
+        private static final long CURRENT_PID = ProcessHandle.current().pid()
         private static final String JVM_ID = ManagementFactory.runtimeMXBean.name
         private static final Map<String, Set<String>> IN_MEMORY = new ConcurrentHashMap<>()
         private static final Object LOCK = new Object()
@@ -891,17 +894,20 @@ class GrailsApp extends SpringApplication {
         private final String applicationPath
         private final String classesPath
         private final String scopeKey
+        private final File buildDirectory
         private final File storageFile
 
         PendingRecompilations(File applicationDir, File buildDir, File classesDir) {
             this.applicationPath = applicationDir.canonicalPath
             this.classesPath = classesDir.canonicalPath
             this.scopeKey = "${applicationPath}\n${classesPath}".toString()
-            this.storageFile = new File(buildDir.canonicalFile, FILE_NAME)
+            this.buildDirectory = buildDir.canonicalFile
+            this.storageFile = new File(this.buildDirectory, "${FILE_PREFIX}${CURRENT_PID}-${scopeDigest(this.scopeKey)}")
         }
 
         void pruneMissing() {
             synchronized (LOCK) {
+                cleanDeadJvmFilesLocked()
                 Set<String> paths = loadLocked()
                 if (paths.removeIf { String path -> !new File(path).exists() }) {
                     saveLocked(paths)
@@ -953,9 +959,6 @@ class GrailsApp extends SpringApplication {
             try {
                 List<String> lines = Files.readAllLines(storageFile.toPath(), StandardCharsets.UTF_8)
                 if (lines.size() < 3 || lines[0] != JVM_ID || lines[1] != applicationPath || lines[2] != classesPath) {
-                    if (lines && lines[0] != JVM_ID) {
-                        Files.deleteIfExists(storageFile.toPath())
-                    }
                     return paths
                 }
                 for (int i = 3; i < lines.size(); i++) {
@@ -978,6 +981,7 @@ class GrailsApp extends SpringApplication {
                 return
             }
             IN_MEMORY.put(scopeKey, new LinkedHashSet<>(paths))
+            Path tempFile = null
             try {
                 File parent = storageFile.parentFile
                 if (parent != null && !parent.exists()) {
@@ -985,26 +989,82 @@ class GrailsApp extends SpringApplication {
                 }
                 List<String> lines = [JVM_ID, applicationPath, classesPath]
                 lines.addAll(paths)
-                Files.write(storageFile.toPath(), lines, StandardCharsets.UTF_8)
+                tempFile = Files.createTempFile(parent.toPath(), FILE_PREFIX, '.tmp')
+                Files.write(tempFile, lines, StandardCharsets.UTF_8)
+                try {
+                    Files.move(tempFile, storageFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                }
+                catch (AtomicMoveNotSupportedException ignored) {
+                    Files.move(tempFile, storageFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+                tempFile = null
             }
             catch (IOException e) {
                 log.debug('Could not persist pending recompilations to [{}]: {}', storageFile, e.message)
             }
+            finally {
+                if (tempFile != null) {
+                    try {
+                        Files.deleteIfExists(tempFile)
+                    }
+                    catch (IOException ignored) {
+                    }
+                }
+            }
         }
 
         private void deleteStorage() {
-            if (!storageFile.file) {
-                return
-            }
             try {
-                List<String> lines = Files.readAllLines(storageFile.toPath(), StandardCharsets.UTF_8)
-                if (lines.size() < 3 || (lines[0] == JVM_ID && lines[1] == applicationPath && lines[2] == classesPath)) {
-                    Files.deleteIfExists(storageFile.toPath())
-                }
+                Files.deleteIfExists(storageFile.toPath())
             }
             catch (IOException e) {
                 log.debug('Could not delete pending recompilations file [{}]: {}', storageFile, e.message)
             }
+        }
+
+        private void cleanDeadJvmFilesLocked() {
+            if (!buildDirectory.directory) {
+                return
+            }
+            File[] candidates = buildDirectory.listFiles({ File dir, String name ->
+                name.startsWith(FILE_PREFIX) && !name.endsWith('.tmp')
+            } as FilenameFilter)
+            if (!candidates) {
+                return
+            }
+            for (File candidate : candidates) {
+                Long pid = parsePid(candidate.name)
+                if (pid != null && pid != CURRENT_PID && ProcessHandle.of(pid).isEmpty()) {
+                    try {
+                        Files.deleteIfExists(candidate.toPath())
+                    }
+                    catch (IOException ignored) {
+                    }
+                }
+            }
+        }
+
+        private static Long parsePid(String fileName) {
+            String remainder = fileName.substring(FILE_PREFIX.length())
+            int dash = remainder.indexOf('-')
+            if (dash <= 0) {
+                return null
+            }
+            try {
+                return Long.valueOf(remainder.substring(0, dash))
+            }
+            catch (NumberFormatException ignored) {
+                return null
+            }
+        }
+
+        private static String scopeDigest(String scopeKey) {
+            byte[] hash = MessageDigest.getInstance('SHA-256').digest(scopeKey.getBytes(StandardCharsets.UTF_8))
+            StringBuilder hex = new StringBuilder(16)
+            for (int i = 0; i < 8; i++) {
+                hex.append(String.format(Locale.ROOT, '%02x', hash[i] & 0xff))
+            }
+            hex.toString()
         }
     }
 

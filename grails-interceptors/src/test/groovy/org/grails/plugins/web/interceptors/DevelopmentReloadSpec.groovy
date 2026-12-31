@@ -373,49 +373,47 @@ class DevelopmentReloadSpec extends Specification {
         compileGroovy(classesDir, initialSources)
 
         Process restartProcess = startRestartableApp(appDir, appLog, [classesDir], 'RestartTriggerService', [])
-        try {
-            eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+        eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
 
-            when: 'a broken interceptor is saved alongside an unrelated valid edit that triggers a DevTools restart'
-            writeIn(appDir, interceptor('DevtoolsLater'), calling('DevtoolsLater', 'two'))
-            writeIn(appDir, service('RestartTrigger'), 'String one() { "restarted" }')
+        when: 'a broken interceptor is saved alongside an unrelated valid edit that triggers a DevTools restart'
+        writeIn(appDir, interceptor('DevtoolsLater'), calling('DevtoolsLater', 'two'))
+        writeIn(appDir, service('RestartTrigger'), 'String one() { "restarted" }')
 
-            then: 'the interceptor is refused, the valid service triggers a context replacement, and pending work is persisted'
-            eventuallyIn(appLog) {
-                assert appLog.text.contains('Cannot find matching method demo.DevtoolsLaterService#two()')
-                assert appLog.text.contains('RELOADED RestartTriggerService')
-                assert appLog.text.contains('RESTARTED')
-            }
-            !appLog.text.contains('RELOADED DevtoolsLaterInterceptor')
-            appDir.resolve('build/.grails-pending-recompile').toFile().file
-
-            when: 'the missing service method is added after restart without touching the interceptor again'
-            String beforeFix = appLog.text
-            writeIn(appDir, service('DevtoolsLater'), 'String one() { "one" }\n    String two() { "two" }')
-
-            then: 'both the service and the previously refused interceptor reload in the new context'
-            eventuallyIn(appLog) {
-                String afterFix = appLog.text.substring(beforeFix.length())
-                assert afterFix.contains('RELOADED DevtoolsLaterService')
-                assert afterFix.contains('RELOADED DevtoolsLaterInterceptor')
-            }
-            runFrom(classesDir, appLog, 'DevtoolsLaterInterceptor') == 'two'
-            !appDir.resolve('build/.grails-pending-recompile').toFile().exists()
-
-            when: 'a refused file is deleted instead of fixed and another file changes'
-            File doomed = writeIn(appDir, interceptor('DeletedLater'), calling('DevtoolsLater', 'neverAdded'))
-            eventuallyIn(appLog) { assert appLog.text.contains('Cannot find matching method demo.DevtoolsLaterService#neverAdded()') }
-            assert appDir.resolve('build/.grails-pending-recompile').toFile().file
-            Files.delete(doomed.toPath())
-            writeIn(appDir, service('UnrelatedValid'), 'String one() { "updated" }')
-
-            then: 'the deleted entry is cleared and valid changes still reload cleanly'
-            eventuallyIn(appLog) { assert appLog.text.contains('RELOADED UnrelatedValidService') }
-            !appDir.resolve('build/.grails-pending-recompile').toFile().exists()
+        then: 'the interceptor is refused, the valid service triggers a context replacement, and pending work is persisted'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('Cannot find matching method demo.DevtoolsLaterService#two()')
+            assert appLog.text.contains('RELOADED RestartTriggerService')
+            assert appLog.text.contains('RESTARTED')
         }
-        finally {
-            stopProcess(restartProcess)
+        !appLog.text.contains('RELOADED DevtoolsLaterInterceptor')
+        pendingRecompileFiles(appDir.resolve('build')).size() == 1
+
+        when: 'the missing service method is added after restart without touching the interceptor again'
+        String beforeFix = appLog.text
+        writeIn(appDir, service('DevtoolsLater'), 'String one() { "one" }\n    String two() { "two" }')
+
+        then: 'both the service and the previously refused interceptor reload in the new context'
+        eventuallyIn(appLog) {
+            String afterFix = appLog.text.substring(beforeFix.length())
+            assert afterFix.contains('RELOADED DevtoolsLaterService')
+            assert afterFix.contains('RELOADED DevtoolsLaterInterceptor')
         }
+        runFrom(classesDir, appLog, 'DevtoolsLaterInterceptor') == 'two'
+        pendingRecompileFiles(appDir.resolve('build')).isEmpty()
+
+        when: 'a refused file is deleted instead of fixed and another file changes'
+        File doomed = writeIn(appDir, interceptor('DeletedLater'), calling('DevtoolsLater', 'neverAdded'))
+        eventuallyIn(appLog) { assert appLog.text.contains('Cannot find matching method demo.DevtoolsLaterService#neverAdded()') }
+        assert pendingRecompileFiles(appDir.resolve('build')).size() == 1
+        Files.delete(doomed.toPath())
+        writeIn(appDir, service('UnrelatedValid'), 'String one() { "updated" }')
+
+        then: 'the deleted entry is cleared and valid changes still reload cleanly'
+        eventuallyIn(appLog) { assert appLog.text.contains('RELOADED UnrelatedValidService') }
+        pendingRecompileFiles(appDir.resolve('build')).isEmpty()
+
+        cleanup:
+        stopProcess(restartProcess)
     }
 
     void 'alternating application and external-build exploded plugin edits retain project ownership across retries and restarts'() {
@@ -453,51 +451,49 @@ class DevelopmentReloadSpec extends Specification {
         compileGroovy(appClasses, appSources)
 
         Process restartProcess = startRestartableApp(appDir, appLog, [appClasses, pluginClasses], 'AppTriggerService', ['reports'])
-        try {
-            eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+        eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
 
-            when: 'the plugin interceptor calls a not-yet-added plugin service method'
-            writeIn(pluginDir, interceptor('Reports'), calling('Reports', 'two'))
+        when: 'the plugin interceptor calls a not-yet-added plugin service method'
+        writeIn(pluginDir, interceptor('Reports'), calling('Reports', 'two'))
 
-            then: 'the external-build plugin enforces its own compileStatic=true option and does not fall back to plugins/reports/build'
-            eventuallyIn(appLog) { assert appLog.text.contains('Cannot find matching method demo.ReportsService#two()') }
-            !appLog.text.contains('RELOADED ReportsInterceptor')
-            !Files.exists(pluginDir.resolve('build'))
+        then: 'the external-build plugin enforces its own compileStatic=true option and does not fall back to plugins/reports/build'
+        eventuallyIn(appLog) { assert appLog.text.contains('Cannot find matching method demo.ReportsService#two()') }
+        !appLog.text.contains('RELOADED ReportsInterceptor')
+        !Files.exists(pluginDir.resolve('build'))
 
-            when: 'an application interceptor with a dynamic call is saved in the application'
-            writeIn(appDir, interceptor('AppDynamic'), 'boolean before() { true }\n    def run() { "dynamic" }\n    def check() { Integer n = 5; n.noSuchMethodHere() }')
+        when: 'an application interceptor with a dynamic call is saved in the application'
+        writeIn(appDir, interceptor('AppDynamic'), 'boolean before() { true }\n    def run() { "dynamic" }\n    def check() { Integer n = 5; n.noSuchMethodHere() }')
 
-            then: 'the application compiles dynamically with interceptors=false while the retried plugin interceptor keeps its static ownership'
-            eventuallyIn(appLog) { assert appLog.text.contains('RELOADED AppDynamicInterceptor') }
-            !appLog.text.contains('RELOADED ReportsInterceptor')
-            runFrom(appClasses, appLog, 'AppDynamicInterceptor') == 'dynamic'
+        then: 'the application compiles dynamically with interceptors=false while the retried plugin interceptor keeps its static ownership'
+        eventuallyIn(appLog) { assert appLog.text.contains('RELOADED AppDynamicInterceptor') }
+        !appLog.text.contains('RELOADED ReportsInterceptor')
+        runFrom(appClasses, appLog, 'AppDynamicInterceptor') == 'dynamic'
 
-            when: 'another valid application edit triggers a DevTools context restart while the plugin interceptor is still pending'
-            writeIn(appDir, service('AppTrigger'), 'String one() { "trigger" }')
+        when: 'another valid application edit triggers a DevTools context restart while the plugin interceptor is still pending'
+        writeIn(appDir, service('AppTrigger'), 'String one() { "trigger" }')
 
-            then: 'the context restarts and the pending plugin interceptor remains refused'
-            eventuallyIn(appLog) {
-                assert appLog.text.contains('RELOADED AppTriggerService')
-                assert appLog.text.contains('RESTARTED')
-            }
-            !appLog.text.contains('RELOADED ReportsInterceptor')
-
-            when: 'the plugin service adds the missing method after the restart without touching ReportsInterceptor again'
-            String beforePluginFix = appLog.text
-            writeIn(pluginDir, service('Reports'), 'String one() { "one" }\n    String two() { "from-plugin" }')
-
-            then: 'both plugin classes reload into the external classes directory and ReportsInterceptor runs against the updated service'
-            eventuallyIn(appLog) {
-                String afterPluginFix = appLog.text.substring(beforePluginFix.length())
-                assert afterPluginFix.contains('RELOADED ReportsService')
-                assert afterPluginFix.contains('RELOADED ReportsInterceptor')
-            }
-            !Files.exists(pluginDir.resolve('build'))
-            runFrom(pluginClasses, appLog, 'ReportsInterceptor') == 'from-plugin'
+        then: 'the context restarts and the pending plugin interceptor remains refused'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('RELOADED AppTriggerService')
+            assert appLog.text.contains('RESTARTED')
         }
-        finally {
-            stopProcess(restartProcess)
+        !appLog.text.contains('RELOADED ReportsInterceptor')
+
+        when: 'the plugin service adds the missing method after the restart without touching ReportsInterceptor again'
+        String beforePluginFix = appLog.text
+        writeIn(pluginDir, service('Reports'), 'String one() { "one" }\n    String two() { "from-plugin" }')
+
+        then: 'both plugin classes reload into the external classes directory and ReportsInterceptor runs against the updated service'
+        eventuallyIn(appLog) {
+            String afterPluginFix = appLog.text.substring(beforePluginFix.length())
+            assert afterPluginFix.contains('RELOADED ReportsService')
+            assert afterPluginFix.contains('RELOADED ReportsInterceptor')
         }
+        !Files.exists(pluginDir.resolve('build'))
+        runFrom(pluginClasses, appLog, 'ReportsInterceptor') == 'from-plugin'
+
+        cleanup:
+        stopProcess(restartProcess)
     }
 
     private static String service(String name) {
@@ -563,6 +559,18 @@ class DevelopmentReloadSpec extends Specification {
                 extraPluginClassNames.join(',')
         ]
         new ProcessBuilder(command).directory(appDir.toFile()).redirectErrorStream(true).redirectOutput(appLog).start()
+    }
+
+    private static List<Path> pendingRecompileFiles(Path buildDir) {
+        if (!Files.isDirectory(buildDir)) {
+            return []
+        }
+        Files.list(buildDir).withCloseable { paths ->
+            paths.filter { Path path ->
+                String name = path.fileName.toString()
+                name.startsWith('.grails-pending-recompile-') && !name.endsWith('.tmp')
+            }.toList()
+        }
     }
 
     private static void stopProcess(Process target) {
