@@ -160,7 +160,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         String unresolvedCatalog = unresolvedCatalogPackage(failure);
         if (unresolvedCatalog != null) {
             String message = EmbeddedMongoInitializer.VERSION + "=" + versionName +
-                    ": no MongoDB package could be resolved for " + unresolvedCatalog + ".";
+                    ": no MongoDB package could be resolved for " + sanitizeUrls(unresolvedCatalog) + ".";
             return redactCause ?
                     new IllegalStateException(message) :
                     new IllegalStateException(message, failure);
@@ -173,6 +173,12 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
             return redactCause ?
                     new IllegalStateException(message) :
                     new IllegalStateException(message, failure);
+        }
+        if (redactCause) {
+            String detail = failure.getMessage() != null ?
+                    sanitizeUrls(failure.getMessage()) :
+                    failure.getClass().getSimpleName();
+            return new RuntimeException(detail);
         }
         return failure;
     }
@@ -209,6 +215,9 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
      * that is already in use, which is the usual reason a server does not start.
      */
     private static String failedDownload(RuntimeException failure) {
+        if (hasFileSystemException(failure)) {
+            return null;
+        }
         String archiveTransitionFallback = null;
         Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
@@ -227,7 +236,6 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
                 return sanitized;
             }
             if (archiveTransitionFallback == null &&
-                    !hasFileSystemException(failure) &&
                     message.startsWith("rollback after error on transition to State(Archive)")) {
                 Matcher urlMatcher = HTTP_URL.matcher(message);
                 if (urlMatcher.find()) {
