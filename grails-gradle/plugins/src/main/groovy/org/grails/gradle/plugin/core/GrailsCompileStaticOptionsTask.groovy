@@ -25,7 +25,6 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
@@ -46,18 +45,12 @@ import grails.util.BuildSettings
 @DisableCachingByDefault(because = 'Writing a short file is cheaper than a cache round trip')
 abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
 
-    @Nested
-    abstract Property<GrailsCompileStaticArtefactsProvider> getArtefacts()
-
     /**
-     * Effective {@code -Dgrails.compile.artefacts.*.static} values supplied directly on
-     * {@code compileGroovy.groovyOptions.forkOptions.jvmArgs}. Applied beneath explicit DSL
-     * values from {@link #getArtefacts()} so compiler-only flags still reach development reloading
-     * without shadowing an ambient JVM property when neither the DSL nor compiler JVM args set a type.
+     * The opt-ins of {@code compileStatic} and of the compiler's fork options, by the name of their system property. There
+     * are none when the compiler is not forked, because it is not given any.
      */
-    @Optional
     @Input
-    abstract MapProperty<String, Boolean> getCompilerOptIns()
+    abstract MapProperty<String, Boolean> getOptIns()
 
     /**
      * The directory of the project, with forward slashes. A build directory can be configured to be one that another
@@ -84,9 +77,7 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
         if (classesDir) {
             lines.add("${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir}".toString())
         }
-        Map<String, Boolean> effective = new LinkedHashMap<>(compilerOptIns.getOrElse([:]))
-        effective.putAll(artefacts.get().configuredOptIns)
-        effective.each { String property, Boolean optedIn ->
+        optIns.get().each { String property, Boolean optedIn ->
             lines.add("${property}=${optedIn}".toString())
         }
         outputFile.get().asFile.setText(lines.join('\n') + '\n', 'UTF-8')

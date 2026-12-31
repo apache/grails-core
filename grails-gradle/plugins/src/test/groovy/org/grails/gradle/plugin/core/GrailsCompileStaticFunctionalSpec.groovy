@@ -143,6 +143,8 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         'unset DSL, compiler-only JVM arg true'                 | ['-PfixtureJvmServices=true']                            | true       | 'true'
         'unset DSL, compiler JVM arg ignored when fork = false' | ['-PfixtureFork=false', '-PfixtureJvmServices=true']     | false      | null
         'explicit false, compiler-only JVM arg true'            | ['-PfixtureServices=false', '-PfixtureJvmServices=true'] | false      | 'false'
+        'explicit true when fork = false'                       | ['-PfixtureFork=false', '-PfixtureServices=true']        | false      | null
+        'all when fork = false'                                 | ['-PfixtureFork=false', '-PfixtureAll=true']             | false      | null
         'explicit true, no compiler JVM arg'                    | ['-PfixtureServices=true']                               | true       | 'true'
     }
 

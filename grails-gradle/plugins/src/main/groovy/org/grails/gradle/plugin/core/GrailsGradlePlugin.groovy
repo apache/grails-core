@@ -412,12 +412,15 @@ class GrailsGradlePlugin implements Plugin<Project> {
         TaskProvider<GrailsCompileStaticOptionsTask> optionsTask = project.tasks.register('generateCompileStaticOptions',
                 GrailsCompileStaticOptionsTask) { GrailsCompileStaticOptionsTask t ->
             t.description = 'Records the compileStatic options of the project for development reloading'
-            t.artefacts.set(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic))
-            t.compilerOptIns.set(project.providers.provider {
+            t.optIns.set(project.providers.provider {
                 GroovyCompile compile = (GroovyCompile) project.tasks.findByName('compileGroovy')
-                compile?.groovyOptions?.fork
-                        ? extractCompileStaticJvmArgs(compile.groovyOptions.forkOptions?.jvmArgs)
-                        : Collections.<String, Boolean> emptyMap()
+                Map<String, Boolean> optIns = [:]
+                // the options are arguments of the compiler's own JVM, so a compiler that is not forked has none
+                if (compile?.groovyOptions?.fork) {
+                    optIns.putAll(extractCompileStaticJvmArgs(compile.groovyOptions.forkOptions.jvmArgs))
+                    optIns.putAll(new GrailsCompileStaticArtefactsProvider(grailsExtension.compileStatic).configuredOptIns)
+                }
+                optIns
             })
             t.projectDirectory.set(project.projectDir.absolutePath.replace(File.separator, '/'))
             t.classesDirectory.set(project.providers.provider {
