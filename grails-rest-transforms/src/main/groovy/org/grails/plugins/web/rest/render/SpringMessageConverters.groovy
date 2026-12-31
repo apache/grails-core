@@ -23,11 +23,15 @@ import java.util.concurrent.ConcurrentMap
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.BeanFactoryUtils
+import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.MethodParameter
 import org.springframework.http.MediaType
 import org.springframework.http.converter.HttpMessageConverter
@@ -64,14 +68,22 @@ class SpringMessageConverters implements ApplicationContextAware {
     /** How many converters, and types of each, are kept; a response beyond that builds what it writes with. */
     private static final int MAX_CACHED = 64
 
-    /** The holder of each context, weakly referenced, so that a response does not look it up in the bean factory. */
-    private static final Map<ApplicationContext, SpringMessageConverters> HOLDERS =
-            new ConcurrentReferenceHashMap<ApplicationContext, SpringMessageConverters>(
+    private static final String MVC_HANDLER_ADAPTER = 'requestMappingHandlerAdapter'
+
+    /**
+     * The singleton holder of each bean factory, weakly referenced, so that a response does not look it up. It is kept
+     * for the bean factory rather than for the context, since a context that is refreshed may get a new one.
+     */
+    private static final Map<BeanFactory, SpringMessageConverters> HOLDERS =
+            new ConcurrentReferenceHashMap<BeanFactory, SpringMessageConverters>(
                     16, ConcurrentReferenceHashMap.ReferenceType.WEAK)
 
     private ObjectProvider<RequestMappingHandlerAdapter> handlerAdapter
 
-    /** The adapter once the provider has one: until then, as before MVC is initialized, the provider is asked again. */
+    /**
+     * The adapter once the provider has one that is a singleton: until then, as before MVC is initialized or where the
+     * adapter is of another scope, the provider is asked again.
+     */
     private volatile RequestMappingHandlerAdapter resolvedHandlerAdapter
 
     private volatile AdapterConverters adapterConverters
@@ -95,19 +107,22 @@ class SpringMessageConverters implements ApplicationContextAware {
 
     private volatile List<Object> responseBodyAdvice
 
+    /** Whether the advice stays the same, so that a handler may keep it: a subclass may give other advice each time. */
+    private final boolean stableAdvice = getClass() == SpringMessageConverters
+
     ObjectProvider<RequestMappingHandlerAdapter> getHandlerAdapter() {
         return handlerAdapter
     }
 
     @Autowired(required = false)
-    void setHandlerAdapter(@Qualifier('requestMappingHandlerAdapter') ObjectProvider<RequestMappingHandlerAdapter> handlerAdapter) {
+    void setHandlerAdapter(@Qualifier(MVC_HANDLER_ADAPTER) ObjectProvider<RequestMappingHandlerAdapter> handlerAdapter) {
         this.handlerAdapter = handlerAdapter
         this.resolvedHandlerAdapter = null
         this.adapterConverters = null
     }
 
     /**
-     * The holder a context declares, looked up once for the context.
+     * The holder a context declares, looked up once for each bean factory of the context where it is a singleton.
      *
      * @param context the context, which may be {@code null}
      * @return the holder, or {@code null} where the context has none
@@ -116,14 +131,23 @@ class SpringMessageConverters implements ApplicationContextAware {
         if (context == null) {
             return null
         }
-        SpringMessageConverters holder = HOLDERS.get(context)
+        // fails, as the lookup does, where the context is not refreshed yet or is closed, and so has no bean factory
+        ListableBeanFactory beanFactory = context instanceof ConfigurableApplicationContext ?
+                ((ConfigurableApplicationContext) context).getBeanFactory() : null
+        SpringMessageConverters holder = beanFactory != null ? HOLDERS.get(beanFactory) : null
         if (holder == null) {
             holder = context.getBeanProvider(SpringMessageConverters).getIfAvailable()
-            if (holder != null) {
-                HOLDERS.put(context, holder)
+            if (holder != null && beanFactory != null && declaresOnlySingletonHolders(beanFactory)) {
+                HOLDERS.put(beanFactory, holder)
             }
         }
         return holder
+    }
+
+    private static boolean declaresOnlySingletonHolders(ListableBeanFactory beanFactory) {
+        return BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory, SpringMessageConverters).every { String name ->
+            beanFactory.isSingleton(name)
+        }
     }
 
     @Override
@@ -190,13 +214,16 @@ class SpringMessageConverters implements ApplicationContextAware {
     /**
      * The handler that writes a value with a converter, in a type, with the response body advice of the application. It
      * keeps no state of a response, so it is shared by the responses the converter writes in the type, as Spring MVC's
-     * handler adapter shares its own.
+     * handler adapter shares its own. A subclass, whose advice may differ for each response, gets a new handler for each.
      *
      * @param converter the converter, which is not one made for a single response
      * @param type the type
      * @return the handler
      */
     RequestResponseBodyMethodProcessor responseBodyHandler(HttpMessageConverter<?> converter, MediaType type) {
+        if (!stableAdvice) {
+            return newResponseBodyHandler(converter, type, getResponseBodyAdvice())
+        }
         ConverterKey key = new ConverterKey(converter)
         ConcurrentMap<MediaType, RequestResponseBodyMethodProcessor> byType = responseBodyHandlers.get(key)
         RequestResponseBodyMethodProcessor handler = byType != null ? byType.get(type) : null
@@ -287,9 +314,22 @@ class SpringMessageConverters implements ApplicationContextAware {
         RequestMappingHandlerAdapter adapter = resolvedHandlerAdapter
         if (adapter == null) {
             adapter = handlerAdapter?.getIfAvailable()
-            resolvedHandlerAdapter = adapter
+            if (adapter != null && isSingletonHandlerAdapter(adapter)) {
+                resolvedHandlerAdapter = adapter
+            }
         }
         return adapter
+    }
+
+    /**
+     * Whether an adapter is the singleton of the conventional name, as Spring MVC's own is, rather than one of another
+     * scope, or one that another bean the provider selects gives.
+     */
+    private boolean isSingletonHandlerAdapter(RequestMappingHandlerAdapter adapter) {
+        return applicationContext != null &&
+                applicationContext.containsBean(MVC_HANDLER_ADAPTER) &&
+                applicationContext.isSingleton(MVC_HANDLER_ADAPTER) &&
+                applicationContext.getBean(MVC_HANDLER_ADAPTER).is(adapter)
     }
 
     /** A processor retains the exact converter it was built with, even if another converter compares equal. */
