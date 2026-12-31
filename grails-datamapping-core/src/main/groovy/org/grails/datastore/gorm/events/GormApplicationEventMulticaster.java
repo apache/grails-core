@@ -25,14 +25,23 @@ import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.aop.scope.ScopedObject;
+import org.springframework.aop.scope.ScopedProxyFactoryBean;
+import org.springframework.aop.scope.ScopedProxyUtils;
 import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.BeanFactoryUtils;
+import org.springframework.beans.factory.HierarchicalBeanFactory;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.GenericApplicationListener;
 import org.springframework.context.event.SimpleApplicationEventMulticaster;
 import org.springframework.context.event.SmartApplicationListener;
 import org.springframework.core.ResolvableType;
+import org.springframework.core.SimpleAliasRegistry;
 
 /**
  * Spring's {@link SimpleApplicationEventMulticaster}, which in addition tells GORM which listeners receive an event.
@@ -56,7 +65,10 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
     // never miss one it has.
     private final Set<String> listenerBeanNames = new CopyOnWriteArraySet<>();
 
-    private final Object listenerBeansMonitor = new Object();
+    // Scoped proxies registered directly as listener instances rather than by bean name.
+    private final Set<ApplicationListener<?>> scopedListeners = new CopyOnWriteArraySet<>();
+
+    private final Object listenersMonitor = new Object();
 
     @Nullable
     private volatile BeanFactory beanFactory;
@@ -85,13 +97,14 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
     }
 
     /**
-     * A listener bean that is not a singleton, such as a prototype, is created for each event it receives. It is not
-     * created to answer this: when there may be one for the event, the answer is {@code true} without testing any
-     * listener, so that the event is published and creates the bean once.
+     * A listener bean that is not a singleton, such as a prototype, is created for each event it receives, and a
+     * scoped proxy or factory bean of unknown type cannot be inspected without resolving its target or initializing
+     * the factory. None of them is resolved to answer this: when there may be one for the event, the answer is
+     * {@code true} without testing any listener, so that the event is published and resolves the bean once.
      *
      * @param event an event of the type and source that would be published; it is not delivered to any listener
      * @param predicate tested against the listeners that would receive the event
-     * @return whether any of them matches, or may match as it is a bean that would have to be created
+     * @return whether any of them matches, or may match as it is a bean that would have to be created or resolved
      */
     public boolean hasListener(ApplicationEvent event, Predicate<? super ApplicationListener<?>> predicate) {
         ResolvableType eventType = ResolvableType.forInstance(event);
@@ -108,13 +121,20 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
 
     @Override
     public void addApplicationListener(ApplicationListener<?> listener) {
-        super.addApplicationListener(listener);
+        if (listener instanceof ScopedObject) {
+            synchronized (this.listenersMonitor) {
+                this.scopedListeners.add(listener);
+                super.addApplicationListener(listener);
+            }
+        } else {
+            super.addApplicationListener(listener);
+        }
         listenersChanged();
     }
 
     @Override
     public void addApplicationListenerBean(String listenerBeanName) {
-        synchronized (this.listenerBeansMonitor) {
+        synchronized (this.listenersMonitor) {
             this.listenerBeanNames.add(listenerBeanName);
             super.addApplicationListenerBean(listenerBeanName);
         }
@@ -123,13 +143,20 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
 
     @Override
     public void removeApplicationListener(ApplicationListener<?> listener) {
-        super.removeApplicationListener(listener);
+        if (listener instanceof ScopedObject) {
+            synchronized (this.listenersMonitor) {
+                super.removeApplicationListener(listener);
+                this.scopedListeners.remove(listener);
+            }
+        } else {
+            super.removeApplicationListener(listener);
+        }
         listenersChanged();
     }
 
     @Override
     public void removeApplicationListenerBean(String listenerBeanName) {
-        synchronized (this.listenerBeansMonitor) {
+        synchronized (this.listenersMonitor) {
             super.removeApplicationListenerBean(listenerBeanName);
             this.listenerBeanNames.remove(listenerBeanName);
         }
@@ -138,13 +165,23 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
 
     @Override
     public void removeApplicationListeners(Predicate<ApplicationListener<?>> predicate) {
-        super.removeApplicationListeners(predicate);
+        synchronized (this.listenersMonitor) {
+            Set<ApplicationListener<?>> removed = new HashSet<>();
+            super.removeApplicationListeners(listener -> {
+                boolean remove = predicate.test(listener);
+                if (remove && listener instanceof ScopedObject) {
+                    removed.add(listener);
+                }
+                return remove;
+            });
+            this.scopedListeners.removeAll(removed);
+        }
         listenersChanged();
     }
 
     @Override
     public void removeApplicationListenerBeans(Predicate<String> predicate) {
-        synchronized (this.listenerBeansMonitor) {
+        synchronized (this.listenersMonitor) {
             Set<String> removed = new HashSet<>();
             super.removeApplicationListenerBeans(listenerBeanName -> {
                 boolean remove = predicate.test(listenerBeanName);
@@ -160,26 +197,31 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
 
     @Override
     public void removeAllListeners() {
-        synchronized (this.listenerBeansMonitor) {
+        synchronized (this.listenersMonitor) {
             super.removeAllListeners();
             this.listenerBeanNames.clear();
+            this.scopedListeners.clear();
         }
         listenersChanged();
     }
 
     /**
-     * Whether looking up the listeners of an event would create one that is not kept. Decided by the types of the
-     * listener beans, without creating any listener.
+     * Whether looking up the listeners of an event would create one that is not kept, eagerly initialize a factory
+     * bean of unknown type, or resolve a scoped proxy target. Decided without instantiating any listener or factory.
      */
     private boolean mayCreateListener(ResolvableType eventType) {
+        for (ApplicationListener<?> listener : this.scopedListeners) {
+            if (maySupportEvent(listener.getClass(), eventType)) {
+                return true;
+            }
+        }
         BeanFactory factory = this.beanFactory;
         if (factory == null) {
             return false;
         }
         for (String listenerBeanName : this.listenerBeanNames) {
             try {
-                if (maySupportEvent(factory.getType(listenerBeanName, false), eventType) &&
-                        !factory.isSingleton(listenerBeanName)) {
+                if (mayCreateListener(factory, listenerBeanName, eventType)) {
                     return true;
                 }
             } catch (NoSuchBeanDefinitionException ex) {
@@ -189,11 +231,80 @@ public class GormApplicationEventMulticaster extends SimpleApplicationEventMulti
         return false;
     }
 
-    private boolean maySupportEvent(@Nullable Class<?> listenerType, ResolvableType eventType) {
-        // These can only be decided with an instance: the type is unknown when a factory bean does not declare it, and
-        // the last two declare the events they support with a method
-        return listenerType == null ||
-                GenericApplicationListener.class.isAssignableFrom(listenerType) ||
+    private boolean mayCreateListener(BeanFactory factory, String listenerBeanName, ResolvableType eventType) {
+        // Walk the hierarchy ourselves so parent lookups still pass allowFactoryBeanInit = false;
+        // AbstractBeanFactory.getType(name, false) delegates to parent.getType(name), which allows eager init.
+        BeanFactory targetFactory = factory;
+        String targetBeanName = listenerBeanName;
+        while (targetFactory instanceof HierarchicalBeanFactory hierarchical &&
+                !hierarchical.containsLocalBean(targetBeanName)) {
+            BeanFactory parent = hierarchical.getParentBeanFactory();
+            if (parent == null) {
+                break;
+            }
+            targetBeanName = originalBeanName(targetFactory, targetBeanName);
+            targetFactory = parent;
+        }
+
+        // Check the type before isSingleton(): calling isSingleton() on an unresolved FactoryBean initializes it,
+        // and a singleton product of unknown type would then be eagerly constructed by getApplicationListeners().
+        Class<?> listenerType = targetFactory.getType(targetBeanName, false);
+        if (listenerType == null || listenerType == Object.class) {
+            return true;
+        }
+        if (!maySupportEvent(listenerType, eventType)) {
+            return false;
+        }
+        return isScopedProxy(targetFactory, targetBeanName, listenerType) ||
+                !targetFactory.isSingleton(targetBeanName);
+    }
+
+    private boolean isScopedProxy(BeanFactory factory, String beanName, Class<?> listenerType) {
+        if (BeanFactoryUtils.isFactoryDereference(beanName)) {
+            return false;
+        }
+        if (ScopedObject.class.isAssignableFrom(listenerType)) {
+            return true;
+        }
+        String canonicalName = canonicalBeanName(factory, beanName);
+        if (factory instanceof ConfigurableBeanFactory configurableFactory) {
+            try {
+                BeanDefinition beanDefinition = configurableFactory.getMergedBeanDefinition(canonicalName);
+                if (ScopedProxyFactoryBean.class.getName().equals(beanDefinition.getBeanClassName())) {
+                    return true;
+                }
+                if (beanDefinition instanceof AbstractBeanDefinition abstractBeanDefinition &&
+                        abstractBeanDefinition.hasBeanClass() &&
+                        ScopedProxyFactoryBean.class.isAssignableFrom(abstractBeanDefinition.getBeanClass())) {
+                    return true;
+                }
+            } catch (NoSuchBeanDefinitionException ex) {
+                // Programmatically registered singleton without a bean definition
+            }
+        }
+        return !ScopedProxyUtils.isScopedTarget(canonicalName) &&
+                factory.containsBean(ScopedProxyUtils.getTargetBeanName(canonicalName));
+    }
+
+    private static String canonicalBeanName(BeanFactory factory, String beanName) {
+        String transformed = BeanFactoryUtils.transformedBeanName(beanName);
+        if (factory instanceof SimpleAliasRegistry aliasRegistry) {
+            return aliasRegistry.canonicalName(transformed);
+        }
+        return transformed;
+    }
+
+    private static String originalBeanName(BeanFactory factory, String beanName) {
+        String canonical = canonicalBeanName(factory, beanName);
+        if (!beanName.isEmpty() && beanName.charAt(0) == BeanFactory.FACTORY_BEAN_PREFIX_CHAR) {
+            return BeanFactory.FACTORY_BEAN_PREFIX + canonical;
+        }
+        return canonical;
+    }
+
+    private boolean maySupportEvent(Class<?> listenerType, ResolvableType eventType) {
+        // The first two declare the events they support with a method, so they can only be decided with an instance
+        return GenericApplicationListener.class.isAssignableFrom(listenerType) ||
                 SmartApplicationListener.class.isAssignableFrom(listenerType) ||
                 supportsEvent(listenerType, eventType);
     }

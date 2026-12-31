@@ -23,8 +23,12 @@ import java.util.function.Supplier
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
+import org.springframework.aop.scope.ScopedObject
+import org.springframework.aop.scope.ScopedProxyUtils
 import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.config.BeanDefinitionCustomizer
+import org.springframework.beans.factory.config.BeanDefinitionHolder
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
 import org.springframework.context.PayloadApplicationEvent
@@ -32,8 +36,14 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.event.ContextClosedEvent
 import org.springframework.context.event.ContextRefreshedEvent
 import org.springframework.context.event.EventListener
+import org.springframework.context.event.GenericApplicationListener
 import org.springframework.context.event.SimpleApplicationEventMulticaster
 import org.springframework.context.event.SmartApplicationListener
+import org.springframework.core.ResolvableType
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.RequestScope
+import org.springframework.web.context.request.ServletRequestAttributes
 
 class GormApplicationEventMulticasterSpec extends Specification {
 
@@ -296,6 +306,177 @@ class GormApplicationEventMulticasterSpec extends Specification {
         !used.hasListener(event, { true })
     }
 
+    void "an untyped #description singleton factory bean in #location factory is not eagerly initialized during hasListener"() {
+        given:
+        int factoryInitialized = 0
+        AnnotationConfigApplicationContext parentContext = null
+        AnnotationConfigApplicationContext targetContext = context
+        if (inParent) {
+            parentContext = new AnnotationConfigApplicationContext()
+            targetContext = parentContext
+        }
+        def registerFactoryBean = {
+            targetContext.registerBean('untypedSingletonListener', UntypedSingletonListenerFactory, {
+                factoryInitialized++
+                new UntypedSingletonListenerFactory(newListener)
+            } as Supplier, { it.lazyInit = !eager } as BeanDefinitionCustomizer)
+        }
+        if (eager) {
+            registerFactoryBean()
+        }
+        if (parentContext != null) {
+            parentContext.refresh()
+            context.parent = parentContext
+        }
+        def used = startWith(GormApplicationEventMulticaster)
+        if (!eager) {
+            registerFactoryBean()
+        }
+        used.addApplicationListenerBean('untypedSingletonListener')
+        int expectedInitialFactoryCount = eager ? 1 : 0
+
+        expect: 'hasListener does not initialize an uninitialized FactoryBean or eagerly construct its singleton product'
+        factoryInitialized == expectedInitialFactoryCount
+        constructed == 0
+        used.hasListener(new ContextClosedEvent(context), { true })
+        used.hasListener(event, { false })
+        factoryInitialized == expectedInitialFactoryCount
+        constructed == 0
+
+        when: 'matching events are published'
+        used.multicastEvent(event)
+        used.hasListener(event, { false })
+        used.multicastEvent(event)
+
+        then: 'the factory bean and singleton listener are constructed once on actual delivery'
+        factoryInitialized == 1
+        constructed == 1
+        delivered == 2
+
+        cleanup:
+        parentContext?.close()
+
+        where:
+        description     | location | inParent | eager
+        'uninitialized' | 'local'  | false    | false
+        'eager'         | 'local'  | false    | true
+        'uninitialized' | 'parent' | true     | false
+        'eager'         | 'parent' | true     | true
+    }
+
+    void "a request-scoped GenericApplicationListener behind a #proxyKind (#initKind) scoped proxy is not resolved during hasListener"() {
+        given:
+        def used = startWith(GormApplicationEventMulticaster)
+        context.beanFactory.registerScope('request', new RequestScope())
+        def targetDef = new RootBeanDefinition(GenericPayloadListener, {
+            constructed++
+            new GenericPayloadListener(onDelivery)
+        } as Supplier)
+        targetDef.scope = 'request'
+        def proxyHolder = ScopedProxyUtils.createScopedProxy(
+                new BeanDefinitionHolder(targetDef, 'requestListener'), context, proxyTargetClass)
+        proxyHolder.beanDefinition.lazyInit = lazyProxy
+        context.registerBeanDefinition(proxyHolder.beanName, proxyHolder.beanDefinition)
+        if (!lazyProxy) {
+            assert context.getBean('requestListener') instanceof ScopedObject
+        }
+        used.addApplicationListenerBean('requestListener')
+        RequestContextHolder.resetRequestAttributes()
+
+        expect: 'without an active request scope, hasListener falls back without ScopeNotActiveException or target creation'
+        used.hasListener(event, { false })
+        used.hasListener(new ContextClosedEvent(context), { true })
+        constructed == 0
+
+        when: 'a request scope becomes active and eligibility is checked before publication'
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()))
+        boolean eligibleInFirstRequest = used.hasListener(event, { false })
+        int constructedBeforeFirstPublish = constructed
+        used.multicastEvent(event)
+        used.hasListener(event, { false })
+        used.multicastEvent(event)
+
+        then: 'the target is not instantiated by hasListener and is constructed once in the request'
+        eligibleInFirstRequest
+        constructedBeforeFirstPublish == 0
+        constructed == 1
+        delivered == 2
+
+        when: 'a second request begins, eligibility is checked, and the event is published'
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()))
+        boolean eligibleInSecondRequest = used.hasListener(event, { false })
+        int constructedBeforeSecondPublish = constructed
+        used.multicastEvent(event)
+
+        then: 'the new request target is created only upon publication'
+        eligibleInSecondRequest
+        constructedBeforeSecondPublish == 1
+        constructed == 2
+        delivered == 3
+
+        when: 'the request scope ends again'
+        RequestContextHolder.resetRequestAttributes()
+
+        then: 'hasListener still succeeds without throwing ScopeNotActiveException'
+        used.hasListener(event, { false })
+        constructed == 2
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        proxyKind | proxyTargetClass | initKind | lazyProxy
+        'JDK'     | false            | 'eager'  | false
+        'CGLIB'   | true             | 'eager'  | false
+        'JDK'     | false            | 'lazy'   | true
+        'CGLIB'   | true             | 'lazy'   | true
+    }
+
+    void "a request-scoped GenericApplicationListener #proxyKind proxy registered directly is not resolved during hasListener"() {
+        given:
+        def used = startWith(GormApplicationEventMulticaster)
+        context.beanFactory.registerScope('request', new RequestScope())
+        def targetDef = new RootBeanDefinition(GenericPayloadListener, {
+            constructed++
+            new GenericPayloadListener(onDelivery)
+        } as Supplier)
+        targetDef.scope = 'request'
+        def proxyHolder = ScopedProxyUtils.createScopedProxy(
+                new BeanDefinitionHolder(targetDef, 'directRequestListener'), context, proxyTargetClass)
+        context.registerBeanDefinition(proxyHolder.beanName, proxyHolder.beanDefinition)
+        ApplicationListener<?> proxy = context.getBean('directRequestListener', ApplicationListener)
+        used.addApplicationListener(proxy)
+        RequestContextHolder.resetRequestAttributes()
+
+        expect:
+        proxy instanceof ScopedObject
+        used.hasListener(event, { false })
+        constructed == 0
+
+        when:
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()))
+        used.multicastEvent(event)
+
+        then:
+        constructed == 1
+        delivered == 1
+
+        when:
+        RequestContextHolder.resetRequestAttributes()
+        used.removeApplicationListener(proxy)
+
+        then:
+        !used.hasListener(event, { true })
+
+        cleanup:
+        RequestContextHolder.resetRequestAttributes()
+
+        where:
+        proxyKind | proxyTargetClass
+        'JDK'     | false
+        'CGLIB'   | true
+    }
+
     private SimpleApplicationEventMulticaster startWith(Class<? extends SimpleApplicationEventMulticaster> type) {
         context.registerBean('applicationEventMulticaster', type)
         context.refresh()
@@ -359,6 +540,25 @@ class GormApplicationEventMulticasterSpec extends Specification {
         }
     }
 
+    static class GenericPayloadListener implements GenericApplicationListener {
+
+        private final Closure<?> onDelivery
+
+        GenericPayloadListener(Closure<?> onDelivery) {
+            this.onDelivery = onDelivery
+        }
+
+        @Override
+        boolean supportsEventType(ResolvableType eventType) {
+            eventType.rawClass != null && PayloadApplicationEvent.isAssignableFrom(eventType.rawClass)
+        }
+
+        @Override
+        void onApplicationEvent(ApplicationEvent event) {
+            onDelivery.call()
+        }
+    }
+
     static class ListenerFactory implements FactoryBean<PayloadListener> {
 
         private final Closure<PayloadListener> newListener
@@ -392,6 +592,30 @@ class GormApplicationEventMulticasterSpec extends Specification {
         @Override
         Class<?> getObjectType() {
             null
+        }
+    }
+
+    static class UntypedSingletonListenerFactory implements FactoryBean {
+
+        private final Closure<PayloadListener> newListener
+
+        UntypedSingletonListenerFactory(Closure<PayloadListener> newListener) {
+            this.newListener = newListener
+        }
+
+        @Override
+        Object getObject() {
+            newListener.call()
+        }
+
+        @Override
+        Class<?> getObjectType() {
+            null
+        }
+
+        @Override
+        boolean isSingleton() {
+            true
         }
     }
 
