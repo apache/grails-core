@@ -1102,7 +1102,8 @@ In 7.0.19, the datastore rejects the mapping at startup with a `MappingException
 
 - Check `findBy` calls with more than one match. They now select the first document in the requested order, or in the domain class's mapped default order when no explicit sort is given. Both sorts used to be ignored, so the selected document can change even without an offset. Use an order that distinguishes the matches if the choice matters.
 - Also check `Plant.createCriteria().get { order('name', 'desc') }` and `Plant.where { }.sort('name').offset(2).find()`: the former now takes the first match by descending name, and the latter takes the third by ascending name. Check plain `Plant.where { }.find()` on classes with a mapped default sort: it now uses that sort and can select a different document.
-- Check single-result queries with an offset, such as `Plant.where { goesInPatch == true }.offset(1).find()`. They now skip that many matches and return `null` if none remain. Remove the offset if the first match was intended.
+- Check `where` queries ending in `find()` with an offset, such as `Plant.where { goesInPatch == true }.offset(1).find()`. They now skip that many matches and return `null` if none remain. Remove the offset if the first match was intended.
+- Review `findOrSaveBy` and `findOrCreateBy` calls with either MongoDB mapping engine. With one plant named `mint`, `Plant.findOrSaveByName('mint', [offset: 1])` now skips it and saves a second `mint` instead of reusing the first. With the same starting data and offset, `findOrCreateByName` returns a new, unsaved plant. Remove the offset to reuse the existing plant. When several documents match, check which one each finder selects under the requested or mapped default sort.
 
 ## In-memory datastore: a block on an association that is mapped under another key
 
