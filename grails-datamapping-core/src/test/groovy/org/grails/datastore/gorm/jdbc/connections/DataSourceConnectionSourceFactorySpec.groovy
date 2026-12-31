@@ -1397,6 +1397,88 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         preparedBooks?.close()
     }
 
+    void "create inherits default URL, driver, and ordinary pool settings for named data sources while isolating credentials"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:namedInheritMain;DB_CLOSE_DELAY=-1',
+                'dataSource.driverClassName': 'org.h2.Driver',
+                'dataSource.username': 'mainuser',
+                'dataSource.password': 'mainpass',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.properties.maximumPoolSize': 3,
+                'dataSource.properties.connectionTimeout': 1250,
+                'dataSource.properties.username': 'mainPropUser',
+                'dataSource.properties.password': 'mainPropPass',
+                'dataSource.properties.dataSourceProperties.MODE': 'PostgreSQL',
+                'dataSource.properties.dataSourceProperties.user': 'mainDriverUser',
+                'dataSource.properties.dataSourceProperties.password': 'mainDriverPass',
+                'dataSources.readOnlyBooks.readOnly': true,
+                'dataSources.explicitBooks.url': 'jdbc:h2:mem:namedInheritExplicitBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.partialPoolOverride.url': 'jdbc:h2:mem:namedInheritPartialOverride;DB_CLOSE_DELAY=-1',
+                'dataSources.partialPoolOverride.properties.maximumPoolSize': 7
+        ]))
+
+        when:
+        def readOnlyBooks = factory.create('readOnlyBooks', environment)
+        def explicitBooks = factory.create('explicitBooks', environment)
+        def partialOverride = factory.create('partialPoolOverride', environment)
+        HikariDataSource readOnlyHikari = (HikariDataSource) unwrap(readOnlyBooks.source)
+        HikariDataSource explicitHikari = (HikariDataSource) unwrap(explicitBooks.source)
+        HikariDataSource partialHikari = (HikariDataSource) unwrap(partialOverride.source)
+        String explicitMode = explicitHikari.connection.withCloseable { conn ->
+            conn.createStatement().withCloseable { stmt ->
+                stmt.executeQuery("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'").withCloseable { rs ->
+                    rs.next() ? rs.getString(1) : null
+                }
+            }
+        }
+        String explicitUser = explicitHikari.connection.withCloseable { it.metaData.userName }
+
+        then: 'a named source without its own URL inherits the default URL, driver, and pool settings without credentials'
+        readOnlyBooks.settings.url == 'jdbc:h2:mem:namedInheritMain;DB_CLOSE_DELAY=-1'
+        readOnlyBooks.settings.driverClassName == 'org.h2.Driver'
+        readOnlyBooks.settings.readOnly
+        readOnlyBooks.settings.username == null
+        readOnlyBooks.settings.password == null
+        readOnlyHikari.jdbcUrl == 'jdbc:h2:mem:namedInheritMain;DB_CLOSE_DELAY=-1'
+        readOnlyHikari.driverClassName == 'org.h2.Driver'
+        readOnlyHikari.maximumPoolSize == 3
+        readOnlyHikari.connectionTimeout == 1250
+        readOnlyHikari.username == null
+        readOnlyHikari.password == null
+        readOnlyHikari.dataSourceProperties.getProperty('MODE') == 'PostgreSQL'
+        readOnlyHikari.dataSourceProperties.getProperty('user') == null
+        readOnlyHikari.dataSourceProperties.getProperty('password') == null
+
+        and: 'a named source with an explicit URL preserves driver and ordinary pool/driver settings while isolating credentials'
+        explicitBooks.settings.url == 'jdbc:h2:mem:namedInheritExplicitBooks;DB_CLOSE_DELAY=-1'
+        explicitBooks.settings.driverClassName == 'org.h2.Driver'
+        explicitBooks.settings.username == null
+        explicitBooks.settings.password == null
+        explicitHikari.jdbcUrl == 'jdbc:h2:mem:namedInheritExplicitBooks;DB_CLOSE_DELAY=-1'
+        explicitHikari.driverClassName == 'org.h2.Driver'
+        explicitHikari.maximumPoolSize == 3
+        explicitHikari.connectionTimeout == 1250
+        explicitHikari.username == null
+        explicitHikari.password == null
+        explicitMode == 'PostgreSQL'
+        explicitUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+        explicitUser?.toUpperCase(Locale.ROOT) != 'MAINPROPUSER'
+        explicitUser?.toUpperCase(Locale.ROOT) != 'MAINDRIVERUSER'
+
+        and: 'a named source overriding one pool property still inherits remaining default pool and driver settings'
+        partialHikari.maximumPoolSize == 7
+        partialHikari.connectionTimeout == 1250
+        partialHikari.dataSourceProperties.getProperty('MODE') == 'PostgreSQL'
+
+        cleanup:
+        readOnlyBooks?.close()
+        explicitBooks?.close()
+        partialOverride?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

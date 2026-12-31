@@ -175,9 +175,9 @@ public final class DataSourceConnectionConfiguration {
 
     /**
      * Builds effective {@link DataSourceSettings} for a named JDBC data source. Cross-connection inheritance
-     * (whether from the default configuration or an explicit {@code fallbackSettings}) is restricted strictly to
-     * proxy and pool settings ({@code transactionAware}, {@code lazy}, {@code pooled}, {@code readOnly},
-     * {@code type}) so credentials, URLs, and JNDI names never leak across connections.
+     * (whether from the default configuration or an explicit {@code fallbackSettings}) preserves documented
+     * URL, driver, proxy, and ordinary pool/driver property fallbacks while keeping credentials ({@code username},
+     * {@code password}, and credential/destination entries in {@code properties}) and {@code jndiName} isolated.
      */
     public static DataSourceSettings buildNamedSettings(
             String name,
@@ -190,10 +190,9 @@ public final class DataSourceConnectionConfiguration {
 
     /**
      * Builds effective {@link DataSourceSettings} for a named Hibernate connection prefix
-     * ({@code dataSources.<name>}). Inherits Hibernate schema/SQL settings (when supplied via
-     * {@code fallbackSettings}) and proxy/pool settings (defaulting to the default data source when
-     * {@code fallbackSettings} is {@code null}), while stripping default credentials and JNDI names so they
-     * never leak across connections.
+     * ({@code dataSources.<name>}). Inherits Hibernate schema/SQL settings along with documented URL, driver,
+     * proxy, and ordinary pool/driver property fallbacks (defaulting to the default data source when
+     * {@code fallbackSettings} is {@code null}), while keeping default credentials and {@code jndiName} isolated.
      */
     public static DataSourceSettings buildHibernateNamedSettings(
             String prefix,
@@ -214,8 +213,10 @@ public final class DataSourceConnectionConfiguration {
             @Nullable DataSourceSettings fallbackSettings) {
         String nestedPrefix = prefix + '.' + Settings.SETTING_DATASOURCE;
         PropertyResolver effectiveResolver = withAncestorMapSupport(configuration, prefix, nestedPrefix);
+        Map<?, ?> fallbackProperties = fallbackSettings != null ? fallbackSettings.getProperties() : null;
         DataSourceSettings settings = new DataSourceSettingsBuilder(
                 effectiveResolver, prefix, fallbackSettings).build();
+        mergePoolProperties(fallbackProperties, settings);
         applySystemEnvPoolProperties(configuration, prefix, settings);
         if (hasPrefixConfiguration(configuration, nestedPrefix)) {
             Map<?, ?> namedProperties = settings.getProperties();
@@ -538,7 +539,15 @@ public final class DataSourceConnectionConfiguration {
                     continue;
                 }
             }
-            sanitized.put(key, value);
+            if (value instanceof Map<?, ?> subMap) {
+                sanitized.put(key, new LinkedHashMap<>(subMap));
+            }
+            else if (value instanceof List<?> subList) {
+                sanitized.put(key, new ArrayList<>(subList));
+            }
+            else {
+                sanitized.put(key, value);
+            }
         }
         return sanitized;
     }
@@ -553,7 +562,16 @@ public final class DataSourceConnectionConfiguration {
             if (DESTINATION_AND_CREDENTIAL_PROPERTY_KEYS.contains(normalizePoolKey(key.toString()))) {
                 continue;
             }
-            sanitized.put(key, entry.getValue());
+            Object value = entry.getValue();
+            if (value instanceof Map<?, ?> subMap) {
+                Map<Object, Object> sanitizedSub = sanitizeNestedDriverMap(subMap);
+                if (!sanitizedSub.isEmpty()) {
+                    sanitized.put(key, sanitizedSub);
+                }
+            }
+            else {
+                sanitized.put(key, value);
+            }
         }
         return sanitized;
     }
@@ -591,32 +609,34 @@ public final class DataSourceConnectionConfiguration {
             PropertyResolver configuration) {
         DataSourceSettings source = fallback != null ? fallback : buildDefaultSettings(configuration, null);
         DataSourceSettings restricted = new DataSourceSettings();
-        copyProxyAndPoolSettings(source, restricted);
+        copyInheritedNamedSettings(source, restricted);
         return restricted;
     }
 
     private static DataSourceSettings restrictHibernateNamedFallback(
             @Nullable DataSourceSettings fallback,
             PropertyResolver configuration) {
-        if (fallback == null) {
-            return restrictNamedFallback(null, configuration);
-        }
+        DataSourceSettings source = fallback != null ? fallback : buildDefaultSettings(configuration, null);
         DataSourceSettings restricted = new DataSourceSettings();
-        copyProxyAndPoolSettings(fallback, restricted);
-        restricted.setDialect(fallback.getDialect());
-        restricted.setSchemaHandler(fallback.getSchemaHandler());
-        restricted.setLogSql(fallback.isLogSql());
-        restricted.setFormatSql(fallback.isFormatSql());
-        restricted.setDbCreate(fallback.getDbCreate());
+        copyInheritedNamedSettings(source, restricted);
+        restricted.setDialect(source.getDialect());
+        restricted.setSchemaHandler(source.getSchemaHandler());
+        restricted.setLogSql(source.isLogSql());
+        restricted.setFormatSql(source.isFormatSql());
+        restricted.setDbCreate(source.getDbCreate());
         return restricted;
     }
 
-    private static void copyProxyAndPoolSettings(DataSourceSettings source, DataSourceSettings target) {
+    private static void copyInheritedNamedSettings(DataSourceSettings source, DataSourceSettings target) {
+        target.setUrl(source.getUrl());
+        target.setDriverClassName(source.getDriverClassName());
         target.setTransactionAware(source.isTransactionAware());
         target.setLazy(source.isLazy());
         target.setPooled(source.isPooled());
         target.setReadOnly(source.isReadOnly());
         target.setType(source.getType());
+        Map<Object, Object> sanitizedProperties = sanitizeDestinationAndCredentialProperties(source.getProperties());
+        target.setProperties(sanitizedProperties != null ? sanitizedProperties : new LinkedHashMap<>());
     }
 
     private static List<String> buildDefaultPrefixes(PropertyResolver configuration) {
@@ -907,10 +927,20 @@ public final class DataSourceConnectionConfiguration {
             Object key = entry.getKey();
             Object value = entry.getValue();
             String keyStr = key != null ? key.toString() : null;
-            Object existingKey = keyStr != null ? findMatchingPoolKey(merged, normalizePoolKey(keyStr)) : null;
-            if (existingKey != null &&
-                    NESTED_DRIVER_PROPERTY_KEYS.contains(normalizePoolKey(keyStr)) &&
-                    merged.get(existingKey) instanceof Map<?, ?> existingNested &&
+            String normalizedKey = keyStr != null ? normalizePoolKey(keyStr) : null;
+            Object existingKey = normalizedKey != null ? findMatchingPoolKey(merged, normalizedKey) : null;
+            Object aliasKey = null;
+            if (existingKey == null && normalizedKey != null) {
+                String aliasNorm = driverPropertyAlias(normalizedKey);
+                if (aliasNorm != null) {
+                    aliasKey = findMatchingPoolKey(merged, aliasNorm);
+                }
+            }
+            Object targetKey = existingKey != null ? existingKey : aliasKey;
+            if (targetKey != null &&
+                    normalizedKey != null &&
+                    NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) &&
+                    merged.get(targetKey) instanceof Map<?, ?> existingNested &&
                     value instanceof Map<?, ?> overlayNested) {
                 Map<Object, Object> mergedNested = new LinkedHashMap<>(existingNested);
                 for (Map.Entry<?, ?> nestedEntry : overlayNested.entrySet()) {
@@ -925,7 +955,17 @@ public final class DataSourceConnectionConfiguration {
                         mergedNested.put(nestedKey, nestedEntry.getValue());
                     }
                 }
-                merged.put(existingKey, mergedNested);
+                if (aliasKey != null) {
+                    merged.remove(aliasKey);
+                    merged.put(key, mergedNested);
+                }
+                else {
+                    merged.put(targetKey, mergedNested);
+                }
+            }
+            else if (aliasKey != null) {
+                merged.remove(aliasKey);
+                merged.put(key, value);
             }
             else if (existingKey != null) {
                 merged.put(existingKey, value);
@@ -935,6 +975,17 @@ public final class DataSourceConnectionConfiguration {
             }
         }
         settings.setProperties(merged);
+    }
+
+    @Nullable
+    private static String driverPropertyAlias(String normalizedKey) {
+        if ("datasourceproperties".equals(normalizedKey)) {
+            return "dbproperties";
+        }
+        if ("dbproperties".equals(normalizedKey)) {
+            return "datasourceproperties";
+        }
+        return null;
     }
 
     private static void flattenPropertySources(PropertySource<?> propertySource, List<PropertySource<?>> target) {

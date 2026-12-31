@@ -1768,6 +1768,121 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         context?.close()
     }
 
+    void "HibernateDatastore named data source inherits default HikariCP URL, driver, pool, and H2 mode settings"() {
+        given:
+        StandardEnvironment readOnlyEnv = new StandardEnvironment()
+        readOnlyEnv.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:hibHikariInheritMain;DB_CLOSE_DELAY=-1',
+                'dataSource.driverClassName': 'org.h2.Driver',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.properties.maximumPoolSize': 3,
+                'dataSource.properties.connectionTimeout': 1250,
+                'dataSource.properties.dataSourceProperties.MODE': 'PostgreSQL',
+                'dataSources.books.readOnly': true
+        ]))
+
+        StandardEnvironment explicitUrlEnv = new StandardEnvironment()
+        explicitUrlEnv.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:hibHikariExplicitMain;DB_CLOSE_DELAY=-1',
+                'dataSource.driverClassName': 'org.h2.Driver',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.properties.maximumPoolSize': 3,
+                'dataSource.properties.connectionTimeout': 1250,
+                'dataSource.properties.dataSourceProperties.MODE': 'PostgreSQL',
+                'dataSources.books.url': 'jdbc:h2:mem:hibHikariExplicitBooks;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        HibernateDatastore readOnlyDatastore = new HibernateDatastore(readOnlyEnv, new Class[0])
+        HibernateDatastore explicitDatastore = new HibernateDatastore(explicitUrlEnv, new Class[0])
+        def readOnlyBooksSource = readOnlyDatastore.connectionSources.getConnectionSource('books')
+        def explicitBooksSource = explicitDatastore.connectionSources.getConnectionSource('books')
+        HikariDataSource readOnlyHikari = (HikariDataSource) unwrapDataSource(readOnlyBooksSource.dataSource)
+        HikariDataSource explicitHikari = (HikariDataSource) unwrapDataSource(explicitBooksSource.dataSource)
+        String readOnlyUrl = readOnlyHikari.connection.withCloseable { it.metaData.URL }
+        String explicitUrl = explicitHikari.connection.withCloseable { it.metaData.URL }
+        String readOnlyMode = queryH2Mode(readOnlyHikari)
+        String explicitMode = queryH2Mode(explicitHikari)
+
+        then:
+        readOnlyUrl == 'jdbc:h2:mem:hibHikariInheritMain'
+        readOnlyBooksSource.settings.dataSource.driverClassName == 'org.h2.Driver'
+        readOnlyHikari.driverClassName == 'org.h2.Driver'
+        readOnlyHikari.maximumPoolSize == 3
+        readOnlyHikari.connectionTimeout == 1250
+        readOnlyMode == 'PostgreSQL'
+
+        explicitUrl == 'jdbc:h2:mem:hibHikariExplicitBooks'
+        explicitBooksSource.settings.dataSource.driverClassName == 'org.h2.Driver'
+        explicitHikari.driverClassName == 'org.h2.Driver'
+        explicitHikari.maximumPoolSize == 3
+        explicitHikari.connectionTimeout == 1250
+        explicitMode == 'PostgreSQL'
+
+        cleanup:
+        readOnlyDatastore?.destroy()
+        explicitDatastore?.destroy()
+    }
+
+    void "HibernateDatastore named data source inherits default Tomcat pool URL and maxActive settings"() {
+        given:
+        StandardEnvironment readOnlyEnv = new StandardEnvironment()
+        readOnlyEnv.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:hibTomcatZzmain;MODE=PostgreSQL;DB_CLOSE_DELAY=-1',
+                'dataSource.type': org.apache.tomcat.jdbc.pool.DataSource.name,
+                'dataSource.properties.maxActive': 3,
+                'dataSources.books.readOnly': true
+        ]))
+
+        StandardEnvironment explicitUrlEnv = new StandardEnvironment()
+        explicitUrlEnv.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.url': 'jdbc:h2:mem:hibTomcatExplicitMain;MODE=PostgreSQL;DB_CLOSE_DELAY=-1',
+                'dataSource.type': org.apache.tomcat.jdbc.pool.DataSource.name,
+                'dataSource.properties.maxActive': 3,
+                'dataSources.books.url': 'jdbc:h2:mem:hibTomcatExplicitBooks;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        HibernateDatastore readOnlyDatastore = new HibernateDatastore(readOnlyEnv, new Class[0])
+        HibernateDatastore explicitDatastore = new HibernateDatastore(explicitUrlEnv, new Class[0])
+        def readOnlyBooksSource = readOnlyDatastore.connectionSources.getConnectionSource('books')
+        def explicitBooksSource = explicitDatastore.connectionSources.getConnectionSource('books')
+        org.apache.tomcat.jdbc.pool.DataSource readOnlyTomcat = (org.apache.tomcat.jdbc.pool.DataSource) unwrapDataSource(readOnlyBooksSource.dataSource)
+        org.apache.tomcat.jdbc.pool.DataSource explicitTomcat = (org.apache.tomcat.jdbc.pool.DataSource) unwrapDataSource(explicitBooksSource.dataSource)
+        String readOnlyUrl = readOnlyTomcat.connection.withCloseable { it.metaData.URL }
+        String explicitUrl = explicitTomcat.connection.withCloseable { it.metaData.URL }
+
+        then:
+        readOnlyUrl == 'jdbc:h2:mem:hibTomcatZzmain'
+        readOnlyTomcat.maxActive == 3
+        explicitUrl == 'jdbc:h2:mem:hibTomcatExplicitBooks'
+        explicitTomcat.maxActive == 3
+
+        cleanup:
+        readOnlyDatastore?.destroy()
+        explicitDatastore?.destroy()
+    }
+
+    private static DataSource unwrapDataSource(DataSource dataSource) {
+        DataSource current = dataSource
+        while (current instanceof TransactionAwareDataSourceProxy || current instanceof LazyConnectionDataSourceProxy) {
+            current = current instanceof TransactionAwareDataSourceProxy ?
+                    ((TransactionAwareDataSourceProxy) current).targetDataSource :
+                    ((LazyConnectionDataSourceProxy) current).targetDataSource
+        }
+        return current
+    }
+
+    private static String queryH2Mode(DataSource dataSource) {
+        dataSource.connection.withCloseable { conn ->
+            conn.createStatement().withCloseable { stmt ->
+                stmt.executeQuery("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'").withCloseable { rs ->
+                    rs.next() ? rs.getString(1) : null
+                }
+            }
+        }
+    }
+
     void "HibernateDatastore resolves escaped literal placeholders once for default and named data sources"() {
         given:
         StandardEnvironment environment = new StandardEnvironment()

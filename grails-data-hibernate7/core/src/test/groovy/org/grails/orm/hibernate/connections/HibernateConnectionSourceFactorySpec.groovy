@@ -255,43 +255,73 @@ class HibernateConnectionSourceFactorySpec extends HibernateGormDatastoreSpec {
         settings.dataSource.lazy
     }
 
-    void "buildSettings for named datasource strips default credentials and jndiName while inheriting Hibernate and proxy settings"() {
+    void "buildSettings for named datasource strips default credentials and jndiName while inheriting Hibernate, URL, driver, and pool settings"() {
         given:
         def factory = new HibernateConnectionSourceFactory(Foo)
         def environment = new org.springframework.core.env.StandardEnvironment()
         environment.propertySources.addFirst(new org.springframework.core.env.MapPropertySource('application.yml', [
                 'dataSource.url': 'jdbc:h2:mem:hibNamedMain;DB_CLOSE_DELAY=-1',
+                'dataSource.driverClassName': 'org.h2.Driver',
                 'dataSource.username': 'mainuser',
                 'dataSource.password': 'mainpass',
                 'dataSource.transactionAware': false,
                 'dataSource.dbCreate': 'create-drop',
                 'dataSource.dialect': H2Dialect.name,
-                'dataSources.books.url': 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1'
+                'dataSource.properties.maximumPoolSize': 3,
+                'dataSource.properties.connectionTimeout': 1250,
+                'dataSource.properties.dataSourceProperties.MODE': 'PostgreSQL',
+                'dataSources.books.url': 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1',
+                'dataSources.readOnlyBooks.readOnly': true
         ]))
         def defaultFallback = new HibernateConnectionSourceSettings()
+        defaultFallback.dataSource.url = 'jdbc:h2:mem:hibNamedMain;DB_CLOSE_DELAY=-1'
+        defaultFallback.dataSource.driverClassName = 'org.h2.Driver'
         defaultFallback.dataSource.username = 'mainuser'
         defaultFallback.dataSource.password = 'mainpass'
         defaultFallback.dataSource.jndiName = 'java:comp/env/jdbc/mainOnly'
         defaultFallback.dataSource.transactionAware = false
         defaultFallback.dataSource.dbCreate = 'create-drop'
         defaultFallback.dataSource.dialect = H2Dialect
+        defaultFallback.dataSource.properties = [
+                maximumPoolSize: 3,
+                connectionTimeout: 1250,
+                username: 'propuser',
+                password: 'proppass',
+                dataSourceProperties: [MODE: 'PostgreSQL', user: 'driveruser', password: 'driverpass']
+        ]
 
         when:
         def withFallback = factory.buildSettings('books', environment, defaultFallback, false)
         def withoutFallback = factory.buildSettings('books', environment, null, false)
+        def readOnlyWithoutUrl = factory.buildSettings('readOnlyBooks', environment, defaultFallback, false)
 
         then:
         withFallback.dataSource.url == 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1'
+        withFallback.dataSource.driverClassName == 'org.h2.Driver'
         withFallback.dataSource.username == null
         withFallback.dataSource.password == null
         withFallback.dataSource.jndiName == null
         !withFallback.dataSource.transactionAware
         withFallback.dataSource.dbCreate == 'create-drop'
         withFallback.dataSource.dialect == H2Dialect
+        withFallback.dataSource.properties['maximumPoolSize'] == 3
+        withFallback.dataSource.properties['connectionTimeout'] == 1250
+        withFallback.dataSource.properties['username'] == null
+        withFallback.dataSource.properties['password'] == null
+        withFallback.dataSource.properties['dataSourceProperties'] == [MODE: 'PostgreSQL']
         withoutFallback.dataSource.url == 'jdbc:h2:mem:hibNamedBooks;DB_CLOSE_DELAY=-1'
+        withoutFallback.dataSource.driverClassName == 'org.h2.Driver'
         withoutFallback.dataSource.username == null
         withoutFallback.dataSource.password == null
         !withoutFallback.dataSource.transactionAware
+        withoutFallback.dataSource.properties['maximumPoolSize'] == 3
+        withoutFallback.dataSource.properties['connectionTimeout'] == 1250
+        readOnlyWithoutUrl.dataSource.url == 'jdbc:h2:mem:hibNamedMain;DB_CLOSE_DELAY=-1'
+        readOnlyWithoutUrl.dataSource.driverClassName == 'org.h2.Driver'
+        readOnlyWithoutUrl.dataSource.readOnly
+        readOnlyWithoutUrl.dataSource.username == null
+        readOnlyWithoutUrl.dataSource.password == null
+        readOnlyWithoutUrl.dataSource.jndiName == null
     }
 
     void "buildSettings for named datasource builds settings with datasource prefix"() {
