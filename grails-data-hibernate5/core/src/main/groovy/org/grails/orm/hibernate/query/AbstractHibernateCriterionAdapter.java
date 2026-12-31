@@ -587,8 +587,8 @@ public abstract class AbstractHibernateCriterionAdapter {
     }
 
     private Criterion toJunctionCriterion(PersistentEntity entity, AbstractHibernateQuery query, Query.Criterion criterion, String alias) {
-        if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion)
-                && !(pc.getValue() instanceof QueryableCriteria<?>)) {
+        if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion) &&
+                !(pc.getValue() instanceof QueryableCriteria<?>)) {
             AbstractHibernateQuery.doTypeConversionIfNeccessary(entity, pc);
         }
         if (criterion instanceof FunctionCallingCriterion function) {
@@ -601,8 +601,8 @@ public abstract class AbstractHibernateCriterionAdapter {
         final CriterionAdaptor criterionAdaptor = criterionAdaptors.get(criterion.getClass());
         if (criterionAdaptor != null) {
             // Typed subquery adapters consume the original GORM query themselves.
-            if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion)
-                    && pc.getValue() instanceof QueryableCriteria<?> subquery) {
+            if (criterion instanceof Query.PropertyCriterion pc && !(pc instanceof Query.SubqueryCriterion) &&
+                    pc.getValue() instanceof QueryableCriteria<?> subquery) {
                 pc.setValue(toHibernateDetachedCriteria(hibernateQuery, subquery));
                 try {
                     return criterionAdaptor.toHibernateCriterion(hibernateQuery, pc, alias);
