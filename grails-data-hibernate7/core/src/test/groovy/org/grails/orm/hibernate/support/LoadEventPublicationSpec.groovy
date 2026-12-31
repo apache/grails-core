@@ -18,9 +18,12 @@
  */
 package org.grails.orm.hibernate.support
 
+import java.util.function.Supplier
+
 import spock.lang.AutoCleanup
 import spock.lang.Specification
 
+import org.springframework.beans.factory.config.BeanDefinitionCustomizer
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationListener
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
@@ -189,6 +192,46 @@ class LoadEventPublicationSpec extends Specification {
         loadEvents() == [PostLoadEvent]
     }
 
+    void "a prototype listener bean is created once for each load, across listener changes, with #description"() {
+        given:
+        int constructed = 0
+        def received = []
+        context.registerBean('prototypeListener', PrototypePostLoadListener, {
+            constructed++
+            new PrototypePostLoadListener(received)
+        } as Supplier, { it.scope = 'prototype' } as BeanDefinitionCustomizer)
+        if (gormMulticaster) {
+            startWithGormMulticaster()
+        } else {
+            context.refresh()
+            datastore = createDatastore(new ConfigurableApplicationContextEventPublisher(context))
+        }
+        Long id = savePlain()
+        ApplicationListener<ContextRefreshedEvent> other = new RefreshedListener()
+
+        expect: 'saving does not load anything'
+        constructed == 0
+
+        when:
+        def constructions = []
+        def loaded = [{ }, { }, { context.addApplicationListener(other) }, { context.removeApplicationListener(other) }].collect { change ->
+            change()
+            def book = loadPlain(id)
+            constructions << constructed
+            book
+        }
+
+        then:
+        constructions == [1, 2, 3, 4]
+        received.size() == 4
+        (0..3).every { received[it].is(loaded[it]) }
+
+        where:
+        description              | gormMulticaster
+        'the multicaster of GORM'   | true
+        'the multicaster of Spring' | false
+    }
+
     void "every load event is published when the context has another multicaster"() {
         given:
         context.refresh()
@@ -312,6 +355,27 @@ class LoadEventPublicationSpec extends Specification {
         void multicastEvent(ApplicationEvent event, ResolvableType eventType) {
             published << event.getClass()
             super.multicastEvent(event, eventType)
+        }
+    }
+
+    static class PrototypePostLoadListener implements ApplicationListener<PostLoadEvent> {
+
+        private final List<Object> received
+
+        PrototypePostLoadListener(List<Object> received) {
+            this.received = received
+        }
+
+        @Override
+        void onApplicationEvent(PostLoadEvent event) {
+            received << event.entityObject
+        }
+    }
+
+    static class RefreshedListener implements ApplicationListener<ContextRefreshedEvent> {
+
+        @Override
+        void onApplicationEvent(ContextRefreshedEvent event) {
         }
     }
 

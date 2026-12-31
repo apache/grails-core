@@ -113,6 +113,8 @@ Without `dataSource.type`, Grails 10 selects HikariCP ahead of Tomcat JDBC Pool,
 - To keep Tomcat JDBC Pool, set `dataSource.type` (and the `type` of each additional data source) to `org.apache.tomcat.jdbc.pool.DataSource`.
 - To move to HikariCP, remove `org.apache.tomcat:tomcat-jdbc` and set `maximumPoolSize`, whose default is 10 where Tomcat's `maxActive` is 100. Use `minimumIdle`, `connectionTimeout`, `maxLifetime` and `registerMbeans` (instead of `dataSource.jmxExport`).
 - Search for `org.apache.tomcat.jdbc` in code and tests: a cast to the Tomcat data source fails on HikariCP.
+- Applications that already used HikariCP are affected too: for a data source with pool settings under `properties`, `dataSource.readOnly` (and `dataSources.<name>.readOnly`) now sets HikariCP's `readOnly`, as it already did for Tomcat JDBC Pool, where Grails 9 left HikariCP's connections writable. Search for `readOnly: true` on data sources the application writes to, and remove it there.
+- An explicit `dataSource.properties.readOnly` still takes precedence. To keep `dataSource.readOnly: true` without read-only connections, set `dataSource.properties.readOnly: false`.
 
 ## Hibernate 7 Load Events Are Published Only When Something Receives Them
 

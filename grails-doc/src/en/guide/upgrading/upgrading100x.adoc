@@ -170,6 +170,22 @@ To move to HikariCP instead, remove `org.apache.tomcat:tomcat-jdbc` and review t
 * `dataSource.jmxExport` only applies to Tomcat JDBC Pool. Use `properties.registerMbeans = true` with HikariCP.
 * Code that casts the data source to a Tomcat JDBC Pool class fails with a `ClassCastException`.
 
+One change also affects an application that already used HikariCP: for a data source with pool settings under `dataSource.properties`, `dataSource.readOnly` now sets HikariCP's `readOnly`, as it already made the connections of a Tomcat JDBC Pool read-only.
+In Grails 9, HikariCP ignored it, so a data source configured with `readOnly: true` still handed out connections that were not read-only, and writes through it that succeeded before may now be rejected by the driver or the database.
+Remove `readOnly` from a data source the application writes to.
+An explicit `dataSource.properties.readOnly` still sets HikariCP's `readOnly` and takes precedence over `dataSource.readOnly`, so an application that needs `dataSource.readOnly` without read-only connections sets both:
+
+[source,yaml]
+.application.yml
+----
+dataSource:
+    readOnly: true
+    properties:
+        readOnly: false
+----
+
+The same applies to each additional data source, with `dataSources.<name>.readOnly` and `dataSources.<name>.properties.readOnly`.
+
 ==== 6. Load Events Are Published Only When Something Receives Them
 
 With Hibernate 7, GORM publishes `PreLoadEvent` and `PostLoadEvent` for an entity only when its domain class has the matching load callback (`beforeLoad`, `onLoad` or `afterLoad`) or a listener in the application would receive the event.
