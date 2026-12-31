@@ -76,7 +76,7 @@ class JakartaValidatorRegistrySpec extends Specification {
                 SequencedChild, SequencedGrandchild, AuditedRecord, AuditedRecordAuditor, ProvidedMember, LinkedAccount, LinkedRegion,
                 LinkedOffice, FeaturedHolder, FeaturedItem, FeaturedAuthor, AnnotatedDocument, AnnotatedReport, AnnotatedFolder,
                 UnannotatedDocument, AnnotatedMemo, UnannotatedFolder, SequencedRecord, TrackedBoard, TrackedTask, ProvidedRoster,
-                ReinstatedMember, RangedStock)
+                ReinstatedMember, RangedStock, GuardedBook, GuardedItem, GuardedShelf)
         mappingContext.initialize()
         registry = new JakartaValidatorRegistry(mappingContext, new ConnectionSourceSettings())
         mappingContext.validatorRegistry = registry
@@ -219,6 +219,63 @@ class JakartaValidatorRegistrySpec extends Specification {
         'whole'   || 1   | 10   | true
         'typed'   || 1L  | 10L  | true
         'floored' || 1L  | null | false
+    }
+
+    /**
+     * A {@code validator} of the block is handed a null value unless {@code nullable: false} stops the validation
+     * of the property first. Bean Validation reporting the null in its place, the null still stops the block:
+     *
+     * <pre>
+     * property                                  | value | errors
+     * &#64;NotNull title, nullable: false, validator  | null  | NotNull, the validator not called
+     * &#64;NotNull title, nullable: false, validator  | 'ab'  | validator.invalid
+     * &#64;NotBlank code, nullable: false, validator  | null  | NotBlank, the validator not called
+     * &#64;NotBlank code, nullable: false, validator  | 'ab'  | validator.invalid
+     * &#64;NotNull summary, nullable: true, validator | null  | NotNull and the error of the validator, called with null
+     * &#64;NotNull label of a superclass, as title    | null  | NotNull, the validator not called
+     * &#64;NotNull label of a superclass, as title    | 'ab'  | validator.invalid
+     * </pre>
+     */
+    @Unroll
+    void "a #type.simpleName with #property #value violates #codes, a null an annotation reports not reaching a validator of the block that nullable: false guards"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object guarded = type == GuardedBook ? new GuardedBook(title: 'title', code: 'code', summary: 'summary') : new GuardedItem(label: 'label')
+        guarded[property] = value
+        Errors errors = new ValidationErrors(guarded)
+
+        when:
+        validator.validate(guarded, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.getFieldErrors(property)*.code as Set == codes as Set
+
+        where:
+        type        | property  | value   || codes
+        GuardedBook | 'title'   | 'title' || []
+        GuardedBook | 'title'   | null    || ['NotNull']
+        GuardedBook | 'title'   | 'ab'    || ['validator.invalid']
+        GuardedBook | 'code'    | null    || ['NotBlank']
+        GuardedBook | 'code'    | 'ab'    || ['validator.invalid']
+        GuardedBook | 'summary' | null    || ['NotNull', 'summary.missing']
+        GuardedItem | 'label'   | null    || ['NotNull']
+        GuardedItem | 'label'   | 'ab'    || ['validator.invalid']
+    }
+
+    void "a null an annotation reports does not reach a guarded validator of the block of an associated instance"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(GuardedShelf.name))
+        GuardedShelf shelf = new GuardedShelf(name: 'shelf', books: [new GuardedBook(summary: 'summary')])
+        Errors errors = new ValidationErrors(shelf)
+
+        when:
+        validator.validate(shelf, errors)
+
+        then:
+        errors.errorCount == 2
+        errors.getFieldErrors('books[0].title')*.code == ['NotNull']
+        errors.getFieldErrors('books[0].code')*.code == ['NotBlank']
     }
 
     void "validation cascades to an annotated association, checking its annotations and its constraints block once"() {
@@ -1113,6 +1170,46 @@ class RangedStock {
         typed range: 0L..10L
         floored min: 0L
     }
+}
+
+/**
+ * Validators of the block that do not expect null, guarded by {@code nullable: false}, and one that does.
+ */
+@Entity
+class GuardedBook {
+    @NotNull
+    String title
+    @NotBlank
+    String code
+    @NotNull
+    String summary
+
+    static constraints = {
+        title nullable: false, validator: { String value -> value.size() > 2 }
+        code nullable: false, validator: { String value -> value.trim().size() > 2 }
+        summary nullable: true, validator: { String value -> value != null ?: 'summary.missing' }
+    }
+}
+
+abstract class GuardedBase {
+    @NotNull
+    String label
+}
+
+@Entity
+class GuardedItem extends GuardedBase {
+
+    static constraints = {
+        label nullable: false, validator: { String value -> value.size() > 2 }
+    }
+}
+
+@Entity
+class GuardedShelf {
+    String name
+    List<GuardedBook> books
+
+    static hasMany = [books: GuardedBook]
 }
 
 @Entity

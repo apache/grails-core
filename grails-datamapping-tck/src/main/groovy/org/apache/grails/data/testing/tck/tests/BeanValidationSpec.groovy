@@ -32,6 +32,7 @@ import org.apache.grails.data.testing.tck.domains.BeanValidatedBasketLine
 import org.apache.grails.data.testing.tck.domains.BeanValidatedBrief
 import org.apache.grails.data.testing.tck.domains.BeanValidatedBulletin
 import org.apache.grails.data.testing.tck.domains.BeanValidatedChapter
+import org.apache.grails.data.testing.tck.domains.BeanValidatedCoupon
 import org.apache.grails.data.testing.tck.domains.BeanValidatedCounterpart
 import org.apache.grails.data.testing.tck.domains.BeanValidatedDocument
 import org.apache.grails.data.testing.tck.domains.BeanValidatedDossier
@@ -89,7 +90,7 @@ class BeanValidationSpec extends GrailsDataTckSpec {
                 BeanValidatedCounterpart, BeanValidatedMember, BeanValidatedAccount, BeanValidatedRegion, BeanValidatedOffice,
                 BeanValidatedHolder, BeanValidatedFeatured, BeanValidatedFeaturedAuthor, BeanValidatedDocument, BeanValidatedReport,
                 BeanValidatedFolder, BeanValidatedBrief, BeanValidatedTask, BeanValidatedRoster, BeanValidatedReturnee,
-                BeanValidatedStock)
+                BeanValidatedStock, BeanValidatedCoupon)
     }
 
     void 'the annotations and the constraints block are validated, each violation once'() {
@@ -729,5 +730,31 @@ class BeanValidationSpec extends GrailsDataTckSpec {
         constraints.capacity.min == 0L
         constraints.capacity.max == 9L
         constraints.capacity.max instanceof Long
+    }
+
+    void 'a null an annotation reports does not reach a validator of the constraints block that nullable: false guards'() {
+        given:
+        def coupon = new BeanValidatedCoupon()
+
+        expect: 'the annotation reports the null, once, and the validator is not called with it'
+        !coupon.validate()
+        coupon.errors.errorCount == 1
+        coupon.errors.getFieldError('code').code == 'NotNull'
+        coupon.save() == null
+
+        when: 'the code is too short for the validator'
+        coupon.code = 'ab'
+
+        then:
+        !coupon.validate()
+        coupon.errors.errorCount == 1
+        coupon.errors.getFieldError('code').code == 'validator.invalid'
+
+        when:
+        coupon.code = 'abc'
+
+        then:
+        coupon.validate()
+        coupon.save(flush: true) != null
     }
 }

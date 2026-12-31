@@ -30,6 +30,7 @@ import jakarta.validation.groups.Default
 import jakarta.validation.metadata.CascadableDescriptor
 import jakarta.validation.metadata.GroupConversionDescriptor
 
+import org.codehaus.groovy.runtime.InvokerHelper
 import org.springframework.context.MessageSource
 import org.springframework.validation.Errors
 
@@ -83,7 +84,8 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
     private final JakartaConstraintsTranslator translator
     private final ConstraintsEvaluator constraintsEvaluator
     private final Map<String, ConstrainedProperty> describedConstrainedProperties
-    private final Map<List<Object>, Map<String, ConstrainedProperty>> validatedConstrainedPropertiesByGroups = new ConcurrentHashMap<>()
+    private final Set<String> nullGuardedProperties
+    private final Map<List<Object>, ValidatedConstraints> validatedConstraintsByGroups = new ConcurrentHashMap<>()
 
     /**
      * @param entity The entity
@@ -101,7 +103,7 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
         this.constraintsEvaluator = constraintsEvaluator
         this.translator = new JakartaConstraintsTranslator(this.beanValidator, targetClass)
         Map<String, ConstrainedProperty> validated = super.constrainedProperties
-        translator.delegateNullabilityToBeanValidation(validated)
+        this.nullGuardedProperties = translator.delegateNullabilityToBeanValidation(validated)
         this.describedConstrainedProperties = Collections.unmodifiableMap(translator.translate(validated, constraintRegistry))
     }
 
@@ -119,7 +121,9 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
      * The constraints of the block, with the nullability of the properties an annotation of the groups the object
      * is validated in checks for null left to Bean Validation. The default group among them stands for the groups
      * the class redefines it with, for the object when a group sequence provider chooses them per instance, see
-     * {@link JakartaConstraintsTranslator#findDefaultGroups}.
+     * {@link JakartaConstraintsTranslator#findDefaultGroups}. A property the block declares {@code nullable: false}
+     * is left out while it is null: Bean Validation reports the null, and the block does not validate the property
+     * any further, as {@code nullable: false} stops it, so that a {@code validator} it guards is not handed a null.
      */
     @Override
     protected Map<String, ConstrainedProperty> getValidatedConstrainedProperties(Object obj, Object[] hints) {
@@ -127,14 +131,31 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
         Set<Class<?>> excluded = excludedGroupsOf(hints)
         Set<Class<?>> defaultGroups = translator.findDefaultGroups(obj)
         if (groups.isEmpty() && excluded.isEmpty() && defaultGroups == translator.defaultGroups) {
-            return super.getValidatedConstrainedProperties(obj, hints)
+            return withoutNullGuardedProperties(obj, super.getValidatedConstrainedProperties(obj, hints), nullGuardedProperties)
         }
         List<Object> key = [groups, excluded, defaultGroups] as List<Object>
-        return validatedConstrainedPropertiesByGroups.computeIfAbsent(key, { List<Object> k ->
+        ValidatedConstraints validated = validatedConstraintsByGroups.computeIfAbsent(key, { List<Object> k ->
             Map<String, ConstrainedProperty> evaluated = constraintsEvaluator.evaluate(targetClass)
-            translator.delegateNullabilityToBeanValidation(evaluated, groups ?: DEFAULT_GROUP_LIST, excluded, defaultGroups)
-            return Collections.unmodifiableMap(evaluated)
-        } as Function<List<Object>, Map<String, ConstrainedProperty>>)
+            Set<String> nullGuarded = translator.delegateNullabilityToBeanValidation(evaluated, groups ?: DEFAULT_GROUP_LIST, excluded, defaultGroups)
+            return new ValidatedConstraints(Collections.unmodifiableMap(evaluated), nullGuarded)
+        } as Function<List<Object>, ValidatedConstraints>)
+        return withoutNullGuardedProperties(obj, validated.constrainedProperties, validated.nullGuardedProperties)
+    }
+
+    private static Map<String, ConstrainedProperty> withoutNullGuardedProperties(Object obj, Map<String, ConstrainedProperty> constrainedProperties,
+            Set<String> nullGuardedProperties) {
+        Map<String, ConstrainedProperty> validated = constrainedProperties
+        if (obj != null) {
+            for (String propertyName in nullGuardedProperties) {
+                if (InvokerHelper.getProperty(obj, propertyName) == null) {
+                    if (validated.is(constrainedProperties)) {
+                        validated = new LinkedHashMap<>(constrainedProperties)
+                    }
+                    validated.remove(propertyName)
+                }
+            }
+        }
+        return validated
     }
 
     /**
@@ -367,6 +388,22 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
         @Override
         String toString() {
             return "excluding ${groups*.simpleName}"
+        }
+    }
+
+    /**
+     * The constraints of the block validated in given groups, and the properties among them whose
+     * {@code nullable: false} gave way to an annotation
+     */
+    @CompileStatic
+    private static final class ValidatedConstraints {
+
+        final Map<String, ConstrainedProperty> constrainedProperties
+        final Set<String> nullGuardedProperties
+
+        ValidatedConstraints(Map<String, ConstrainedProperty> constrainedProperties, Set<String> nullGuardedProperties) {
+            this.constrainedProperties = constrainedProperties
+            this.nullGuardedProperties = nullGuardedProperties
         }
     }
 }

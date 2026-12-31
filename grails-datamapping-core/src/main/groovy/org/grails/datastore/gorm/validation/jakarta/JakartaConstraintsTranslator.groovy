@@ -492,9 +492,12 @@ class JakartaConstraintsTranslator {
      *
      * @param constraints The evaluated GORM constraints of the class
      * @param groups The groups the class is validated in, the default group when there are none
+     * @return The properties whose {@code nullable: false} was relaxed: a null value of one of them stopped the
+     * validation of the property by the block, so its other constraints, such as a {@code validator}, were not
+     * handed the null
      */
-    void delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Class<?>... groups) {
-        delegateNullabilityToBeanValidation(constraints, Arrays.asList(groups), Collections.<Class<?>> emptySet())
+    Set<String> delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Class<?>... groups) {
+        return delegateNullabilityToBeanValidation(constraints, Arrays.asList(groups), Collections.<Class<?>> emptySet())
     }
 
     /**
@@ -504,9 +507,10 @@ class JakartaConstraintsTranslator {
      * @param constraints The evaluated GORM constraints of the class
      * @param groups The groups the class is validated in, the default group when there are none
      * @param excludedGroups The groups validated with them, as groups they extend, whose constraints are not reported
+     * @return The properties whose {@code nullable: false} was relaxed
      */
-    void delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Collection<Class<?>> groups, Set<Class<?>> excludedGroups) {
-        delegateNullabilityToBeanValidation(constraints, groups, excludedGroups, defaultGroups)
+    Set<String> delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Collection<Class<?>> groups, Set<Class<?>> excludedGroups) {
+        return delegateNullabilityToBeanValidation(constraints, groups, excludedGroups, defaultGroups)
     }
 
     /**
@@ -518,15 +522,21 @@ class JakartaConstraintsTranslator {
      * @param groups The groups the class is validated in, the default group when there are none
      * @param excludedGroups The groups validated with them, as groups they extend, whose constraints are not reported
      * @param defaultGroups The groups the default group stands for, see {@link #findDefaultGroups}
+     * @return The properties whose {@code nullable: false} was relaxed
      */
-    void delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Collection<Class<?>> groups, Set<Class<?>> excludedGroups,
+    Set<String> delegateNullabilityToBeanValidation(Map<String, ConstrainedProperty> constraints, Collection<Class<?>> groups, Set<Class<?>> excludedGroups,
             Set<Class<?>> defaultGroups) {
+        Set<String> relaxed = new LinkedHashSet<>()
         for (String propertyName in findNullabilityConstrainedProperties(groups, excludedGroups, defaultGroups)) {
             ConstrainedProperty constrained = constraints.get(propertyName)
             if (constrained != null && constrained.hasAppliedConstraint(ConstrainedProperty.NULLABLE_CONSTRAINT)) {
+                if (!constrained.nullable) {
+                    relaxed.add(propertyName)
+                }
                 constrained.applyConstraint(ConstrainedProperty.NULLABLE_CONSTRAINT, true)
             }
         }
+        return relaxed
     }
 
     /**
