@@ -230,15 +230,22 @@ trait Validateable {
         if (clearErrors) {
             return localErrors
         }
-        // The retained errors were visible to validators but already belong to originalErrors.
-        if (localErrors.errorCount > retainedCount) {
+        Errors currentErrors = getErrors()
+        def errorsToAppend = localErrors.allErrors.drop(retainedCount)
+        if (!currentErrors.is(originalErrors)) {
+            // A nested validate() may have retained some of the same errors; clearErrors() retained none.
+            def missing = localErrors.allErrors.take(retainedCount)
+            currentErrors.allErrors.each { missing.remove(it) }
+            errorsToAppend = missing + errorsToAppend
+        }
+        if (errorsToAppend) {
             ValidationErrors newErrors = new ValidationErrors(this, localErrors.objectName)
-            for (error in localErrors.allErrors.drop(retainedCount)) {
+            for (error in errorsToAppend) {
                 newErrors.addError(error)
             }
-            originalErrors.addAllErrors(newErrors)
+            currentErrors.addAllErrors(newErrors)
         }
-        originalErrors
+        currentErrors
     }
 
     @CompileDynamic

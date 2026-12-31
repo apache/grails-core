@@ -1719,6 +1719,12 @@ The string and list forms of the constraint, such as `url: /pattern/`, also acce
 [[grails-9-0-0]]
 === Grails 9.0.0
 
+==== Command Validation Retains Binding and Global Errors
+
+When a `Validateable` command has no evaluated constraints, `validate()` no longer discards binding failures or global errors and returns `true`. For example, if a command declares `Integer count = 7`, has no constraints and returns `true` from `defaultNullable()`, binding `count: 'abc'` leaves `count` at `7`. Validation now returns `false`, and the `count` error retains the code `typeMismatch` and the rejected value `'abc'`. A pre-existing global error also makes validation return `false`.
+
+On a constrained command, `validate(clearErrors: false)` no longer adds a second copy of an existing binding failure or global error. Update tests that counted those copies, and handle rejected input rather than relying on the property's initial value.
+
 ==== The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
 
 A sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, with GORM for Hibernate 5 and with GORM for Hibernate 7, so the query returns and counts the books without an author. That is what the `grails.gorm.leftJoinAssociationSort` setting selected, which Grails 7.0.18 and 8.0.1 added and Grails 8.1 and 9.0.0-M1 turned on by default. The setting is removed, and a value configured for it is ignored. This applies to `list`, to `findWhere` and `findAllWhere`, to dynamic finders, to criteria queries, including `order('author.name')`, and to where queries and detached criteria.
