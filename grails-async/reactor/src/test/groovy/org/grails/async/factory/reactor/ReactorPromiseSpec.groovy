@@ -30,6 +30,8 @@ import spock.util.concurrent.PollingConditions
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
@@ -173,7 +175,8 @@ class ReactorPromiseSpec extends Specification {
             def value = promise.get()
 
         then: 'the chain is executed'
-            thrown RuntimeException
+            def failure = thrown(ExecutionException)
+            failure.cause.message == 'bad'
             !value
     }
 
@@ -231,32 +234,75 @@ class ReactorPromiseSpec extends Specification {
             runs.get() == 1
     }
 
-    void 'a failure reaches get as the exception the task threw'() {
+    void 'direct and chained get preserve the original failure with its cause'() {
         given:
-            def failure = new IllegalStateException('bad')
-            Promise<Object> promise = Promises.createPromise { throw failure }
+            def original = checked ? new IOException('outer', new IOException('inner')) : new IllegalStateException('outer', new IOException('inner'))
+            def promise = Promises.createPromise { throw original }
+            if (chained) {
+                promise = promise.then { it }
+            }
 
         when:
-            promise.get(30, TimeUnit.SECONDS)
+            if (timed) {
+                promise.get(30, TimeUnit.SECONDS)
+            }
+            else {
+                promise.get()
+            }
 
         then:
-            IllegalStateException e = thrown()
-            e.is(failure)
+            def failure = thrown(ExecutionException)
+            failure.cause.is(original)
             promise.done
             !promise.cancelled
+
+        where:
+            [chained, timed, checked] << [[false, true], [false, true], [false, true]].combinations()
     }
 
-    void 'a checked exception reaches get as the exception the task threw'() {
+    void 'a single onError recovers with the callback result'() {
         given:
-            def failure = new IOException('bad')
-            Promise<Object> promise = Promises.createPromise { throw failure }
+            Throwable observed = null
 
         when:
-            promise.get()
+            def result = Promises.createPromise { throw new IllegalStateException('bad') }
+                    .onError { Throwable failure ->
+                        observed = failure
+                        return 42
+                    }.get(30, TimeUnit.SECONDS)
 
         then:
-            IOException e = thrown()
-            e.is(failure)
+            result == 42
+            observed instanceof IllegalStateException
+    }
+
+    void 'onError passes on the value of a promise that did not fail'() {
+        expect:
+            Promises.createPromise { 1 }.onError { 42 }.get(30, TimeUnit.SECONDS) == 1
+    }
+
+    void 'single and aggregate error callbacks receive the same original failure'() {
+        given:
+            def original = checked ? new IOException('outer', new IOException('inner')) : new IllegalStateException('outer', new IOException('inner'))
+            def promise = Promises.createPromise { throw original }
+            def single = new LinkedBlockingQueue<Throwable>()
+            def aggregate = new LinkedBlockingQueue<Throwable>()
+
+        when:
+            promise.onError { single.add(it) }
+            Promises.onError([promise]) { aggregate.add(it) }
+
+        then:
+            single.poll(30, TimeUnit.SECONDS).is(original)
+            aggregate.poll(30, TimeUnit.SECONDS).is(original)
+
+        where:
+            checked << [false, true]
+    }
+
+    void 'a callback is chained with the left shift operator'() {
+        expect:
+            (Promises.createPromise { 1 } << { it + 1 }).get(30, TimeUnit.SECONDS) == 2
     }
 
     void 'a cancelled promise is done, and reading it fails'() {
@@ -336,8 +382,8 @@ class ReactorPromiseSpec extends Specification {
             promise(failure).get(30, TimeUnit.SECONDS)
 
         then:
-            NoClassDefFoundError e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
 
         where:
             source              | promise
@@ -346,18 +392,19 @@ class ReactorPromiseSpec extends Specification {
             'an error callback' | { Throwable error -> Promises.createPromise { throw new IllegalStateException() }.onError { throw error } }
     }
 
-    void 'a failing error callback fails the promise with its own failure and keeps the original as suppressed'() {
+    void 'a failing recovery callback preserves its own failure'() {
         given:
-            def original = new IllegalStateException('task')
-            def later = new IllegalArgumentException('callback')
+            def original = checked ? new IOException('callback', new IOException('inner')) : new IllegalStateException('callback', new IOException('inner'))
 
         when:
-            Promises.createPromise { throw original }.onError { throw later }.get(30, TimeUnit.SECONDS)
+            Promises.createPromise { throw new IOException('task') }.onError { throw original }.get(30, TimeUnit.SECONDS)
 
         then:
-            IllegalArgumentException e = thrown()
-            e.is(later)
-            e.suppressed.toList() == [original]
+            def failure = thrown(ExecutionException)
+            failure.cause.is(original)
+
+        where:
+            checked << [false, true]
     }
 
     void 'waitAll fails when the list takes longer than the timeout, although each promise takes less'() {
@@ -506,22 +553,18 @@ class ReactorPromiseSpec extends Specification {
             Closure observer = { it.message }
             Closure listObserver = { it.message }
 
-        when: 'a task is chained, a list is completed, and a failed task and a failed list are observed'
+        when: 'a task is chained, a list is completed, a failed task is recovered and a failed list is observed'
             def chained = factory.createPromise(task).then(next).get(30, TimeUnit.SECONDS)
             def completed = factory.onComplete([factory.createBoundPromise(1)], all).get(30, TimeUnit.SECONDS)
             def failed = factory.createPromise(failing)
-            failed.onError(observer).get(30, TimeUnit.SECONDS)
-
-        then:
-            thrown(IllegalStateException)
-            chained == 2
-            completed == 1
-
-        when:
+            def recovered = failed.onError(observer).get(30, TimeUnit.SECONDS)
             factory.onError([failed], listObserver).get(30, TimeUnit.SECONDS)
 
         then: 'the decorator ran each of them once'
-            thrown(IllegalStateException)
+            thrown(ExecutionException)
+            chained == 2
+            completed == 1
+            recovered == 'bad'
             [task, next, all, failing, observer, listObserver].collect { Closure expected -> ran.count { it.is(expected) } } == [1, 1, 1, 1, 1, 1]
             ran.size() == 6
     }
@@ -539,18 +582,35 @@ class ReactorPromiseSpec extends Specification {
                     [task: 'lookup-explicit-task', value: 'value', promise: 'promise']
     }
 
-    void 'accept gives a promise created without a task its value'() {
+    void 'a promise created without a task is completed by accept, and its callback receives the value'() {
         given:
             Promise<String> promise = Promises.createPromise(String)
-            def valueBefore = promise.get(30, TimeUnit.SECONDS)
+            def observed = new LinkedBlockingQueue<String>()
+            promise.onComplete { observed.add(it) }
+            boolean doneBefore = promise.done
 
         when:
             Promise<String> accepted = promise.accept('accepted')
 
         then: 'the same promise now holds the value'
-            valueBefore == null
+            !doneBefore
             accepted.is(promise)
+            promise.done
             promise.get(30, TimeUnit.SECONDS) == 'accepted'
+            observed.poll(30, TimeUnit.SECONDS) == 'accepted'
+    }
+
+    void 'a promise created without a task accepts one value'() {
+        given:
+            Promise<String> promise = Promises.createPromise(String)
+            promise.accept('first')
+
+        when:
+            promise.accept('second')
+
+        then:
+            thrown(IllegalStateException)
+            promise.get(30, TimeUnit.SECONDS) == 'first'
     }
 
     void 'accept gives a task that has not finished its value, which its callbacks receive'() {

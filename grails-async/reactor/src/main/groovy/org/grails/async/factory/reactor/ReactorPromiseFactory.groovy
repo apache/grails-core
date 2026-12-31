@@ -35,6 +35,7 @@ import grails.async.PromiseMap
 import grails.async.decorator.PromiseDecorator
 import grails.async.factory.AbstractPromiseFactory
 import org.grails.async.factory.BoundPromise
+import org.grails.async.factory.future.CompletableFuturePromise
 
 /**
  * A Project Reactor {@link grails.async.PromiseFactory} implementation
@@ -66,21 +67,19 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
     }
 
     /**
-     * @return a promise that holds {@code null} until {@code accept} gives it a value, like the one the default
-     * factory returns
+     * @return a promise without a task, which has no value until {@code accept} gives it one
      */
     @Override
     <T> Promise<T> createPromise(Class<T> returnType) {
-        new BoundPromise<T>(null)
+        new ReactorPromise<T>(this)
     }
 
     /**
-     * @return a promise that holds {@code null} until {@code accept} gives it a value, like the one the default
-     * factory returns
+     * @return a promise without a task, which has no value until {@code accept} gives it one
      */
     @Override
     Promise<Object> createPromise() {
-        new BoundPromise<Object>(null)
+        new ReactorPromise<Object>(this)
     }
 
     @Override
@@ -147,7 +146,7 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
 
     @Override
     <T> Promise<List<T>> onError(List<Promise<T>> promises, Closure<?> callable) {
-        new ReactorPromise(this, values(promises)).onError(callable) as Promise<List<T>>
+        new ReactorPromise(this, values(promises)).observeError(callable) as Promise<List<T>>
     }
 
     /**
@@ -155,10 +154,10 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
      * from the sentinel it travels through the stream as. A promise this factory did not create contributes its
      * result through {@code get()}, so a bound promise that holds a failure fails the list, as it does with the
      * default and synchronous factories. What {@code get()} throws is caught here and signalled as the failure of
-     * the list: Reactor rethrows an error it considers fatal to the JVM, such as a {@link LinkageError}, on the
-     * thread that reads the promise instead of signalling it, which would leave the list without a result for ever.
-     * Only a bound promise is read on the subscribing thread, since it never blocks; any other is read on the
-     * scheduler.
+     * the list, without the {@link java.util.concurrent.ExecutionException} another factory wraps it in: Reactor
+     * rethrows an error it considers fatal to the JVM, such as a {@link LinkageError}, on the thread that reads the
+     * promise instead of signalling it, which would leave the list without a result for ever. Only a bound promise
+     * is read on the subscribing thread, since it never blocks; any other is read on the scheduler.
      */
     private <T> Mono<List<T>> values(List<Promise<T>> promises) {
         List<Mono<Object>> sources = promises.collect { Promise<T> p ->
@@ -170,7 +169,7 @@ class ReactorPromiseFactory extends AbstractPromiseFactory {
                     return Mono.just(ReactorPromise.wrap(p.get()))
                 }
                 catch (Throwable failure) {
-                    return Mono.<Object>error(failure)
+                    return Mono.<Object>error(CompletableFuturePromise.unwrap(failure))
                 }
             }
             return p instanceof BoundPromise ? value : value.subscribeOn(scheduler)

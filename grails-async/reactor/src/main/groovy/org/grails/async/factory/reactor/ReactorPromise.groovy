@@ -29,6 +29,7 @@ import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
 import reactor.core.Disposable
+import reactor.core.Disposables
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Scheduler
 
@@ -39,6 +40,10 @@ import grails.async.Promise
  *
  * <p>The promise subscribes to its source when it is created, so a task starts at once and runs once however many
  * callbacks are chained to it.
+ *
+ * <p>A failure is reported as the default promise factory reports it: {@link #get()} throws an
+ * {@link ExecutionException} whose cause is the failure, and {@link #onError(Closure)} gives the returned promise the
+ * result of its callback.
  *
  * <p>Reactor does not allow {@code null} to travel through a stream, so a {@code null} value is carried through the
  * stream as {@link #NULL_VALUE} and turned back into {@code null} wherever a value leaves it: in {@link #get()} and in
@@ -59,12 +64,14 @@ class ReactorPromise<T> implements Promise<T> {
 
     protected final ReactorPromiseFactory promiseFactory
     private volatile boolean started
+    private final boolean withoutTask
     private final Disposable subscription
     protected final CompletableFuture<Object> future = new CompletableFuture<>()
     protected final Mono<Object> result
 
     ReactorPromise(ReactorPromiseFactory promiseFactory, Closure callable, Scheduler scheduler) {
         this.promiseFactory = promiseFactory
+        this.withoutTask = false
         this.result = Mono.fromFuture(future, true)
         this.subscription = subscribe(Mono.fromCallable {
             started = true
@@ -74,7 +81,18 @@ class ReactorPromise<T> implements Promise<T> {
 
     ReactorPromise(ReactorPromiseFactory promiseFactory, Mono<?> source) {
         this.promiseFactory = promiseFactory
+        this.withoutTask = false
         this.subscription = subscribe(source)
+        this.result = Mono.fromFuture(future, true)
+    }
+
+    /**
+     * Creates a promise without a task, which has no value until {@link #accept(Object)} gives it one.
+     */
+    ReactorPromise(ReactorPromiseFactory promiseFactory) {
+        this.promiseFactory = promiseFactory
+        this.withoutTask = true
+        this.subscription = Disposables.disposed()
         this.result = Mono.fromFuture(future, true)
     }
 
@@ -117,12 +135,15 @@ class ReactorPromise<T> implements Promise<T> {
     }
 
     /**
-     * Gives this promise the value when it has no result yet, as the promise of the default factory does. A task
-     * that is still running then finishes without its result being used, and a promise that has a result keeps it.
+     * Gives this promise the value when it has no result yet. A promise created without a task takes its one value
+     * this way, so giving it another fails, as with the Groovy promise factory. A task that is still running
+     * finishes without its result being used, and a task that has finished keeps its result.
      */
     @Override
     Promise<T> accept(T value) {
-        future.complete(wrap(value))
+        if (!future.complete(wrap(value)) && withoutTask) {
+            throw new IllegalStateException('The promise already has a value')
+        }
         return this
     }
 
@@ -134,17 +155,31 @@ class ReactorPromise<T> implements Promise<T> {
         })
     }
 
+    /**
+     * Calls the given closure with the failure of this promise, and gives the returned promise what the closure
+     * returns, so the closure recovers from the failure, as with the default promise factory. A closure that
+     * throws fails the returned promise with what it threw.
+     */
     @Override
     Promise<T> onError(Closure<T> callable) {
         Closure<T> decoratedCallable = promiseFactory.applyDecorators(callable, null)
+        return new ReactorPromise<T>(promiseFactory, result.onErrorResume { Throwable failure ->
+            Mono.just(outcome { decoratedCallable.call(failure) })
+        })
+    }
+
+    /**
+     * Calls the given closure with the failure of this promise and leaves the returned promise failed, which is
+     * what the error callback of a list of promises does with the default promise factory. A closure that throws
+     * fails the returned promise with what it threw.
+     */
+    Promise<T> observeError(Closure<?> callable) {
+        Closure<?> decoratedCallable = promiseFactory.applyDecorators(callable, null)
         return new ReactorPromise<T>(promiseFactory, result.onErrorResume { Throwable failure ->
             try {
                 decoratedCallable.call(failure)
             }
             catch (Throwable callbackFailure) {
-                if (!callbackFailure.is(failure)) {
-                    callbackFailure.addSuppressed(failure)
-                }
                 return Mono.<Object>just(new Failure(callbackFailure))
             }
             return Mono.<Object>error(failure)
@@ -154,6 +189,10 @@ class ReactorPromise<T> implements Promise<T> {
     @Override
     Promise<T> then(Closure<T> callable) {
         return onComplete(callable)
+    }
+
+    Promise<T> leftShift(Closure<T> callable) {
+        return then(callable)
     }
 
     @Override
@@ -179,20 +218,12 @@ class ReactorPromise<T> implements Promise<T> {
 
     @Override
     T get() throws InterruptedException, ExecutionException {
-        try {
-            return (T) unwrap(future.get())
-        } catch (ExecutionException e) {
-            throw e.cause ?: e
-        }
+        return (T) unwrap(future.get())
     }
 
     @Override
     T get(long timeout, TimeUnit unit) throws InterruptedException, ExecutionException, TimeoutException {
-        try {
-            return (T) unwrap(future.get(timeout, unit))
-        } catch (ExecutionException e) {
-            throw e.cause ?: e
-        }
+        return (T) unwrap(future.get(timeout, unit))
     }
 
     /**

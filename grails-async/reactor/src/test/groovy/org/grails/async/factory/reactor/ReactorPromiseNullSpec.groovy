@@ -33,10 +33,21 @@ import grails.async.Promises
  */
 class ReactorPromiseNullSpec extends Specification {
 
-    void 'an unbound promise resolves to null'() {
-        expect: 'both unbound forms, which Promises.createPromise() and WebPromises.createPromise() call, hold null'
-            Promises.createPromise().get() == null
-            Promises.createPromise(String).get() == null
+    void 'a promise created without a task has no value until it accepts one, null included'() {
+        given: 'both forms, which Promises.createPromise() and WebPromises.createPromise() call'
+            Promise<Object> untyped = Promises.createPromise()
+            Promise<String> typed = Promises.createPromise(String)
+            boolean doneBefore = untyped.done || typed.done
+
+        when:
+            untyped.accept(null)
+            typed.accept('value')
+
+        then:
+            !doneBefore
+            untyped.done
+            untyped.get(30, TimeUnit.SECONDS) == null
+            typed.get(30, TimeUnit.SECONDS) == 'value'
     }
 
     void 'a task that returns null resolves to null'() {

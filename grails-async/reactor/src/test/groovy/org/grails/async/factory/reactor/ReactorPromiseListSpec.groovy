@@ -19,6 +19,7 @@
 package org.grails.async.factory.reactor
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -95,10 +96,10 @@ class ReactorPromiseListSpec extends Specification {
             list.onError { error = it }.get()
             list.get()
 
-        then: 'the onError handler is invoked with the exception'
-            thrown(RuntimeException)
+        then: 'the onError handler is invoked with the exception, and the list stays failed'
+            ExecutionException failure = thrown()
+            failure.cause.is(error)
             !result
-            error
             error.message == 'bad'
     }
 
@@ -153,8 +154,8 @@ class ReactorPromiseListSpec extends Specification {
             Promises.onError([Promises.createPromise { 1 }, failed]) { observed = it }.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the error callback received it'
-            IllegalStateException e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
             observed.is(failure)
     }
 
@@ -168,9 +169,24 @@ class ReactorPromiseListSpec extends Specification {
             Promises.onComplete([Promises.createPromise { 1 }, failed]) { completed = it }.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the completion callback never ran'
-            IllegalStateException e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
             completed == null
+    }
+
+    void 'bridging a promise of another factory preserves the original checked failure'() {
+        given: 'a bound promise that holds a failure as another factory reports it'
+            def original = new IOException('io')
+            Promise<Object> bound = Promises.createBoundPromise(new ExecutionException(original))
+            Throwable observed = null
+
+        when:
+            Promises.onError([bound]) { observed = it }.get(30, TimeUnit.SECONDS)
+
+        then:
+            def failure = thrown(ExecutionException)
+            failure.cause.is(original)
+            observed.is(original)
     }
 
     void 'onError over a list reports an error Reactor treats as fatal that #holder holds, #position'() {
@@ -194,8 +210,8 @@ class ReactorPromiseListSpec extends Specification {
             read.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the error callback received it once'
-            NoClassDefFoundError e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
             observed.size() == 1
             observed[0].is(failure)
 
@@ -231,8 +247,8 @@ class ReactorPromiseListSpec extends Specification {
             read.get(30, TimeUnit.SECONDS)
 
         then: 'the aggregate throws the failure and the completion callback never ran'
-            NoClassDefFoundError e = thrown()
-            e.is(failure)
+            ExecutionException e = thrown()
+            e.cause.is(failure)
             completed == null
 
         cleanup:

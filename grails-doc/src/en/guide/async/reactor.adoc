@@ -31,15 +31,13 @@ runtimeOnly 'org.apache.grails.async:grails-async-reactor'
 
 A task starts when its promise is created and runs once, however many callbacks are chained to it. Tasks run on link:{reactordocs}/reactor/core/scheduler/Schedulers.html#boundedElastic()[Schedulers.boundedElastic()], the scheduler Reactor provides for work that may block, so a task can call GORM or another blocking API. Like every service-loaded factory, it does not use Boot's `applicationTaskExecutor`; the size of the scheduler is set with Reactor's `reactor.schedulers.defaultBoundedElasticSize` and `reactor.schedulers.defaultBoundedElasticQueueSize` system properties. The scheduler has a limited number of threads, so a task that waits for the result of another task holds a thread while it waits; chain the tasks with `then`, or wait for them with `Promises.waitAll` outside a task.
 
-The factory keeps to the following contract:
+The factory follows the failure contract of the default factory, which <<asyncPromises,Promises>> describes: `get()`, with or without a timeout, throws an `ExecutionException` whose cause is the failure of the task, the `onError` of a promise recovers with the result of its callback, and the `onError` of a list of promises observes the failure and leaves the returned promise failed. It also keeps to the following:
 
-* `get()`, with or without a timeout, throws the failure of the task itself, not an `ExecutionException` that wraps it.
-* For a failed task, `onError` observes the failure and returns a promise that stays failed. For a bound promise created with `Promises.createBoundPromise(failure)`, the callback's return value becomes the value of the new bound promise.
 * The timeout passed to `waitAll` applies to the whole list.
-* `cancel(false)` skips a queued task and lets a running task finish without interruption.
+* `cancel(false)` skips a queued task and lets a running task finish without interruption. `cancel(true)` also interrupts a running task.
 * A cancelled promise is done, and `get()` on it throws a `java.util.concurrent.CancellationException`.
 * A promise that holds `null` resolves to `null`, as with every other factory, although a Reactor stream cannot carry `null` itself.
-* `accept` gives a promise that has no result yet its value and returns that promise, as with the default factory. The result of a task that is still running is then not used, and a promise that already has a result keeps it.
+* A promise created without a task, with `Promises.createPromise()` or `Promises.createPromise(Class)`, has no value until `accept` gives it one, and takes only one, as with the Groovy factory. `accept` also gives a task that is still running its value, and the result of the task is then not used. A task that has finished keeps its result.
 
 Add only one promise factory module to an application: the first `PromiseFactory` found on the classpath is used. See <<asyncPromises,Promises>>.
 
