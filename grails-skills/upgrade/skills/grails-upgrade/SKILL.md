@@ -661,6 +661,20 @@ Grails 8 failed at startup when the configuration defined a property under `grai
 - Search `application.yml`, `application.groovy`, system properties and other external configuration for `grails.controllers.upload`, and environment variables for `GRAILS_CONTROLLERS_UPLOAD_`.
 - Move each value to `spring.servlet.multipart`, such as `maxFileSize` and `maxRequestSize`, and remove the old property. Nothing reports one that is left behind; its limit is simply not applied.
 
+## Removed RxJava 1 and RxJava 2 Modules
+
+`grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2` are removed, and the Grails BOM no longer manages `io.reactivex:rxjava` (RxJava 1) or `io.reactivex.rxjava2:rxjava` (RxJava 2). Grails 9.0.0-M1 still published the four modules, deprecated, with a warning when their promise factory or event bus was created. A build that still declares one of them fails with `Could not find org.apache.grails.async:grails-async-rxjava` or the like.
+
+- Search the build files for `grails-async-rxjava`, `grails-events-rxjava`, `io.reactivex:rxjava` and `io.reactivex.rxjava2:rxjava`.
+- Replace `org.apache.grails.async:grails-async-rxjava` or `grails-async-rxjava2` with `grails-async-rxjava3`, or with `grails-async-reactor` to run promises on Project Reactor.
+- Replace `org.apache.grails.events:grails-events-rxjava` or `grails-events-rxjava2` with `grails-events-rxjava3`, or with `grails-events-reactor` to deliver events through Project Reactor.
+- Add only one promise factory module and only one event bus module: the first `PromiseFactory` found is used, and the application does not start with two `EventBus` implementations.
+- The `Promise` and `EventBus` APIs are the same for every implementation, so an application that only uses the Grails APIs needs no code change. The RxJava 3 and Reactor promise factories carry a `null` value as the RxJava 1 one did: `createPromise()` resolves to `null`, a task that returns `null` resolves to `null`, and a `null` keeps its place in the list `onComplete` and `waitAll` deliver. The RxJava 2 factory did not: it failed with a `NullPointerException` or resolved to the `java.lang.Void` class instead.
+- Code that names the removed classes moves to `org.grails.async.factory.rxjava3.RxPromiseFactory` and `org.grails.events.rxjava3.RxEventBus`, or to `org.grails.async.factory.reactor.ReactorPromiseFactory` and `org.grails.events.reactor.ReactorEventBus`.
+- Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types in the import table of [RxGORM on RxJava 3](#rxgorm-on-rxjava-3). `ReactorEventBus` and `ReactorPromiseFactory` take a `reactor.core.scheduler.Scheduler`.
+- Configure RxJava 3 scheduling through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`. The Reactor modules run on `Schedulers.boundedElastic()`, sized with the `reactor.schedulers.defaultBoundedElasticSize` system property.
+- An application that uses RxJava 1 or RxJava 2 in its own code declares the version of `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` itself, since the Grails BOM no longer manages one.
+
 ## Subqueries in MongoDB where queries
 
 - `where { age > avg(age) }` and the other aggregate subqueries returned no rows on MongoDB, because the subquery was compared as an object. MongoDB runs the subquery first now: `==`, `!=`, `>`, `>=`, `<`, `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against an empty subquery returned every row, and `notIn` threw; both give the SQL result now. Search the application for `where` queries with an aggregate on the right of a comparison and review what each returns.
@@ -707,20 +721,6 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - Search `build.gradle` for `nativeMetadata`. An application that does not trace needs no change.
 - A trace that now fails to start shows what the image would fail on, such as a circular dependency between beans. Fix that.
 - To keep the previous result, set `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
-
-## Removed RxJava 1 and RxJava 2 Modules
-
-`grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2` are removed, and the Grails BOM no longer manages `io.reactivex:rxjava` (RxJava 1) or `io.reactivex.rxjava2:rxjava` (RxJava 2). Grails 9.0.0-M1 still published the four modules, deprecated, with a warning when their promise factory or event bus was created. A build that still declares one of them fails with `Could not find org.apache.grails.async:grails-async-rxjava` or the like.
-
-- Search the build files for `grails-async-rxjava`, `grails-events-rxjava`, `io.reactivex:rxjava` and `io.reactivex.rxjava2:rxjava`.
-- Replace `org.apache.grails.async:grails-async-rxjava` or `grails-async-rxjava2` with `grails-async-rxjava3`, or with `grails-async-reactor` to run promises on Project Reactor.
-- Replace `org.apache.grails.events:grails-events-rxjava` or `grails-events-rxjava2` with `grails-events-rxjava3`, or with `grails-events-reactor` to deliver events through Project Reactor.
-- Add only one promise factory module and only one event bus module: the first `PromiseFactory` found is used, and the application does not start with two `EventBus` implementations.
-- The `Promise` and `EventBus` APIs are the same for every implementation, so an application that only uses the Grails APIs needs no code change. The RxJava 3 and Reactor promise factories carry a `null` value as the RxJava 1 one did: `createPromise()` resolves to `null`, a task that returns `null` resolves to `null`, and a `null` keeps its place in the list `onComplete` and `waitAll` deliver. The RxJava 2 factory did not: it failed with a `NullPointerException` or resolved to the `java.lang.Void` class instead.
-- Code that names the removed classes moves to `org.grails.async.factory.rxjava3.RxPromiseFactory` and `org.grails.events.rxjava3.RxEventBus`, or to `org.grails.async.factory.reactor.ReactorPromiseFactory` and `org.grails.events.reactor.ReactorEventBus`.
-- Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types in the import table of [RxGORM on RxJava 3](#rxgorm-on-rxjava-3). `ReactorEventBus` and `ReactorPromiseFactory` take a `reactor.core.scheduler.Scheduler`.
-- Configure RxJava 3 scheduling through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`. The Reactor modules run on `Schedulers.boundedElastic()`, sized with the `reactor.schedulers.defaultBoundedElasticSize` system property.
-- An application that uses RxJava 1 or RxJava 2 in its own code declares the version of `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` itself, since the Grails BOM no longer manages one.
 
 # After the Upgrade
 
