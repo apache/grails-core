@@ -18,21 +18,29 @@
  */
 package grails.boot.config
 
+import java.io.IOException
 import java.io.InputStream
 import java.lang.annotation.Retention
 import java.lang.annotation.RetentionPolicy
 import java.lang.reflect.Field
 import java.net.URL
 import java.net.URLClassLoader
+import java.util.Collections
+import java.util.Enumeration
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
+import groovy.io.FileType
+import groovy.lang.GString
 import groovy.transform.CompileStatic
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 
 import ch.qos.logback.classic.Level
 
 import grails.boot.config.excluded.ExcludedArtefact
 import grails.boot.config.indexed.IncludedArtefact
+import grails.boot.config.tools.ClassPathScanner
 import grails.core.DefaultGrailsApplication
 import org.apache.grails.core.testing.support.LogCapture
 import org.grails.compiler.injection.AbstractGrailsArtefactTransformer
@@ -205,13 +213,14 @@ grails.boot.config.IndexedSecondArtefact
 
     void 'skips trailing and whitespace-only lines without rejecting the index'() {
         given:
-        Class<?> applicationClass = applicationClass("DefaultPackageArtefact\n\n   \n\n", null, null, null, true)
+        Class<?> applicationClass = applicationClass("${IndexedFirstArtefact.name}\n\n   \n\n", null, null, null, true)
 
         when:
-        Collection<Class> classes = ApplicationArtefactScanner.scanApplicationClasses(applicationClass, [''])
+        Collection<Class> classes = ApplicationArtefactScanner.scanApplicationClasses(applicationClass)
 
         then:
-        classes*.name.contains('DefaultPackageArtefact')
+        indexedClassNames(classes) == [IndexedFirstArtefact.name]
+        !classes*.name.contains(FallbackArtefact.name)
     }
 
     void 'logs at debug when the artefact index is used'() {
@@ -350,8 +359,10 @@ ${ExcludedArtefact.name}
         !classes*.name.contains(ExcludedArtefact.name)
     }
 
-    void 'filters indexed artefacts declared in the default package'() {
+    void 'falls back to classpath scanning for an empty package name'() {
         given:
+        LogCapture indexLogs = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+        LogCapture scannerLogs = new LogCapture(ClassPathScanner, Level.WARN)
         Class<?> applicationClass = applicationClass("""
 DefaultPackageArtefact
 ${IndexedFirstArtefact.name}
@@ -363,6 +374,12 @@ ${IndexedFirstArtefact.name}
         then:
         classes*.name.contains('DefaultPackageArtefact')
         !classes*.name.contains(IndexedFirstArtefact.name)
+        !indexLogs.events.any { it.formattedMessage.contains('Using artefact index') }
+        scannerLogs.events.any { it.level == Level.WARN && it.formattedMessage.contains('default package') }
+
+        cleanup:
+        indexLogs?.close()
+        scannerLogs?.close()
     }
 
     void 'ignores null package names when filtering indexed artefacts'() {
@@ -529,9 +546,297 @@ ${IndexedFirstArtefact.name}
         !classes*.name.contains(UnannotatedIndexedArtefact.name)
     }
 
+    @RestoreSystemProperties
+    void 'Groovy interpolated packageNames work in a packaged Boot JAR with and without an index: indexed=#withIndex'() {
+        given:
+        File classesDir = compileGroovySources([
+                'Marker.groovy': '''
+                    package grails.review
+                    import java.lang.annotation.Retention
+                    import java.lang.annotation.RetentionPolicy
+                    @Retention(RetentionPolicy.RUNTIME)
+                    @interface Marker {}
+                '''.stripIndent(),
+                'Entry.groovy': '''
+                    package local.books
+                    import grails.review.Marker
+                    @Marker
+                    class Entry {}
+                '''.stripIndent(),
+                'OtherEntry.groovy': '''
+                    package local.other
+                    import grails.review.Marker
+                    @Marker
+                    class OtherEntry {}
+                '''.stripIndent(),
+                'InterpolatedApp.groovy': '''
+                    package local.app
+                    import grails.boot.config.GrailsAutoConfiguration
+                    class InterpolatedApp extends GrailsAutoConfiguration {
+                        @Override
+                        Collection<String> packageNames() {
+                            def root = 'local'
+                            ["${root}.books"]
+                        }
+                    }
+                '''.stripIndent()
+        ])
+        if (withIndex) {
+            writeIndex(classesDir, 'local.books.Entry\nlocal.other.OtherEntry')
+        }
+        File archive = packageJar(classesDir, 'BOOT-INF/classes/')
+        URL root = URI.create("jar:${archive.toURI()}!/BOOT-INF/classes/").toURL()
+        URLClassLoader loader = new URLClassLoader([root] as URL[], getClass().classLoader)
+        classLoaders << loader
+        Class<?> appType = loader.loadClass('local.app.InterpolatedApp')
+        GrailsAutoConfiguration application = appType.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+
+        when:
+        Collection<String> declaredPackages = application.packageNames()
+        Collection<Class> discovered = application.classes()
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> scanned = application.classes()
+
+        then:
+        declaredPackages.first() instanceof GString
+        discovered*.name.contains('local.books.Entry')
+        !discovered*.name.contains('local.other.OtherEntry')
+        (discovered as Set) == (scanned as Set)
+        logCapture.events.any { it.formattedMessage.contains('Using artefact index') } == withIndex
+
+        cleanup:
+        logCapture?.close()
+
+        where:
+        withIndex << [true, false]
+    }
+
+    @RestoreSystemProperties
+    void 'path-style and trailing-dot package selections match disabled index through a JAR class loader'() {
+        given:
+        File classesDir = compileGroovySources([
+                'Marker.groovy': '''
+                    package grails.review
+                    import java.lang.annotation.Retention
+                    import java.lang.annotation.RetentionPolicy
+                    @Retention(RetentionPolicy.RUNTIME)
+                    @interface Marker {}
+                '''.stripIndent(),
+                'Entry.groovy': '''
+                    package local.reviewbooks.nested
+                    import grails.review.Marker
+                    @Marker
+                    class Entry {}
+                '''.stripIndent(),
+                'ReviewApp.groovy': '''
+                    package local.reviewbooks
+                    import grails.boot.config.GrailsAutoConfiguration
+                    class ReviewApp extends GrailsAutoConfiguration {}
+                '''.stripIndent()
+        ])
+        writeIndex(classesDir, 'local.reviewbooks.nested.Entry')
+        File archive = packageJar(classesDir)
+        URLClassLoader loader = new URLClassLoader([archive.toURI().toURL()] as URL[], getClass().classLoader)
+        classLoaders << loader
+        Class<?> appType = loader.loadClass('local.reviewbooks.ReviewApp')
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+
+        when:
+        Collection<Class> dottedEnabled = ApplicationArtefactScanner.scanApplicationClasses(appType, ['local.reviewbooks'])
+        boolean dottedUsedIndex = logCapture.events.any { it.formattedMessage.contains('Using artefact index') }
+        logCapture.events.clear()
+        Collection<Class> pathStyleEnabled = ApplicationArtefactScanner.scanApplicationClasses(appType, ['local/reviewbooks'])
+        boolean pathStyleUsedIndex = logCapture.events.any { it.formattedMessage.contains('Using artefact index') }
+        logCapture.events.clear()
+        Collection<Class> trailingDotEnabled = ApplicationArtefactScanner.scanApplicationClasses(appType, ['local.reviewbooks.'])
+        boolean trailingDotUsedIndex = logCapture.events.any { it.formattedMessage.contains('Using artefact index') }
+
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> dottedDisabled = ApplicationArtefactScanner.scanApplicationClasses(appType, ['local.reviewbooks'])
+        Collection<Class> pathStyleDisabled = ApplicationArtefactScanner.scanApplicationClasses(appType, ['local/reviewbooks'])
+        Collection<Class> trailingDotDisabled = ApplicationArtefactScanner.scanApplicationClasses(appType, ['local.reviewbooks.'])
+
+        then:
+        dottedUsedIndex
+        !pathStyleUsedIndex
+        !trailingDotUsedIndex
+        dottedEnabled*.name.contains('local.reviewbooks.nested.Entry')
+        pathStyleEnabled*.name.contains('local.reviewbooks.nested.Entry')
+        (dottedEnabled as Set) == (dottedDisabled as Set)
+        (pathStyleEnabled as Set) == (pathStyleDisabled as Set)
+        (trailingDotEnabled as Set) == (trailingDotDisabled as Set)
+
+        cleanup:
+        logCapture?.close()
+    }
+
+    @RestoreSystemProperties
+    void 'non-standard package selections match disabled index in a classes directory: #packageSelection'() {
+        given:
+        File classesDir = compileGroovySources([
+                'Marker.groovy': '''
+                    package grails.review
+                    import java.lang.annotation.Retention
+                    import java.lang.annotation.RetentionPolicy
+                    @Retention(RetentionPolicy.RUNTIME)
+                    @interface Marker {}
+                '''.stripIndent(),
+                'Entry.groovy': '''
+                    package local.reviewbooks.nested
+                    import grails.review.Marker
+                    @Marker
+                    class Entry {}
+                '''.stripIndent(),
+                'ReviewApp.groovy': '''
+                    package local.reviewbooks
+                    import grails.boot.config.GrailsAutoConfiguration
+                    class ReviewApp extends GrailsAutoConfiguration {}
+                '''.stripIndent()
+        ])
+        writeIndex(classesDir, 'local.reviewbooks.nested.Entry')
+        URLClassLoader loader = new URLClassLoader([classesDir.toURI().toURL()] as URL[], getClass().classLoader)
+        classLoaders << loader
+        Class<?> appType = loader.loadClass('local.reviewbooks.ReviewApp')
+        LogCapture logCapture = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+
+        when:
+        Collection<Class> enabled = ApplicationArtefactScanner.scanApplicationClasses(appType, [packageSelection])
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> disabled = ApplicationArtefactScanner.scanApplicationClasses(appType, [packageSelection])
+
+        then:
+        !logCapture.events.any { it.formattedMessage.contains('Using artefact index') }
+        enabled*.name.contains('local.reviewbooks.nested.Entry') == expectEntry
+        (enabled as Set) == (disabled as Set)
+
+        cleanup:
+        logCapture?.close()
+
+        where:
+        packageSelection      || expectEntry
+        'local/reviewbooks'   || true
+        'local.reviewbooks.'  || true
+        '.local.reviewbooks'  || true
+        'local..reviewbooks'  || true
+        'local.reviewbooks.*' || true
+        'local/nonexistent'   || false
+    }
+
+    @RestoreSystemProperties
+    void 'empty package name in a packaged application falls back and discovers default-package dependency classes'() {
+        given:
+        File appClassesDir = compileGroovySources([
+                'Marker.groovy': '''
+                    package grails.review
+                    import java.lang.annotation.Retention
+                    import java.lang.annotation.RetentionPolicy
+                    @Retention(RetentionPolicy.RUNTIME)
+                    @interface Marker {}
+                '''.stripIndent(),
+                'AppEntry.groovy': '''
+                    import grails.review.Marker
+                    @Marker
+                    class AppEntry {}
+                '''.stripIndent(),
+                'PackagedEntry.groovy': '''
+                    package local.defaultpkg
+                    import grails.review.Marker
+                    @Marker
+                    class PackagedEntry {}
+                '''.stripIndent(),
+                'DefaultPackageApp.groovy': '''
+                    package local.defaultpkg
+                    import grails.boot.config.GrailsAutoConfiguration
+                    class DefaultPackageApp extends GrailsAutoConfiguration {
+                        @Override
+                        Collection<String> packageNames() {
+                            ['']
+                        }
+                    }
+                '''.stripIndent()
+        ])
+        writeIndex(appClassesDir, 'AppEntry\nlocal.defaultpkg.PackagedEntry')
+        File depClassesDir = compileGroovySources([
+                'LibraryEntry.groovy': '''
+                    import grails.review.Marker
+                    @Marker
+                    class LibraryEntry {}
+                '''.stripIndent()
+        ], appClassesDir)
+        File appArchive = packageJar(appClassesDir, 'BOOT-INF/classes/')
+        File depArchive = packageJar(depClassesDir)
+        URL appRoot = URI.create("jar:${appArchive.toURI()}!/BOOT-INF/classes/").toURL()
+        URL depRoot = URI.create("jar:${depArchive.toURI()}!/").toURL()
+        URLClassLoader loader = new PackagedBootJarClassLoader(appRoot, depArchive.toURI().toURL(), depRoot, getClass().classLoader)
+        classLoaders << loader
+        Class<?> appType = loader.loadClass('local.defaultpkg.DefaultPackageApp')
+        GrailsAutoConfiguration application = appType.getDeclaredConstructor().newInstance() as GrailsAutoConfiguration
+        LogCapture indexLogs = new LogCapture(IndexedClassPathScanner, Level.DEBUG)
+        LogCapture scannerLogs = new LogCapture(ClassPathScanner, Level.WARN)
+
+        when:
+        Collection<Class> enabled = application.classes()
+        System.setProperty(DISABLED_PROPERTY, 'true')
+        Collection<Class> disabled = application.classes()
+
+        then:
+        !indexLogs.events.any { it.formattedMessage.contains('Using artefact index') }
+        scannerLogs.events.any { it.level == Level.WARN && it.formattedMessage.contains('default package') }
+        enabled*.name.containsAll(['AppEntry', 'LibraryEntry'])
+        !enabled*.name.contains('local.defaultpkg.PackagedEntry')
+        (enabled as Set) == (disabled as Set)
+
+        cleanup:
+        indexLogs?.close()
+        scannerLogs?.close()
+    }
+
     void cleanup() {
         classLoaders.each { URLClassLoader classLoader -> classLoader.close() }
         temporaryDirectories.each { File directory -> directory.deleteDir() }
+    }
+
+    private File compileGroovySources(Map<String, String> sources, File... classpathEntries) {
+        File targetDirectory = File.createTempDir()
+        temporaryDirectories << targetDirectory
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = targetDirectory
+        if (classpathEntries) {
+            configuration.classpathList = classpathEntries.collect { File entry -> entry.absolutePath }
+        }
+        CompilationUnit unit = new CompilationUnit(configuration)
+        sources.each { String name, String code ->
+            unit.addSource(name, code)
+        }
+        unit.compile()
+        return targetDirectory
+    }
+
+    private File packageJar(File classesDir, String prefix = '') {
+        File output = File.createTempDir()
+        temporaryDirectories << output
+        File archive = new File(output, 'test-archive.jar')
+        Set<String> addedEntries = new LinkedHashSet<>()
+        new JarOutputStream(archive.newOutputStream()).withCloseable { JarOutputStream jar ->
+            classesDir.eachFileRecurse(FileType.FILES) { File file ->
+                String path = classesDir.toURI().relativize(file.toURI()).path
+                String fullPath = "${prefix}${path}"
+                int slash = fullPath.indexOf('/')
+                while (slash > 0) {
+                    String dirEntry = fullPath.substring(0, slash + 1)
+                    if (addedEntries.add(dirEntry)) {
+                        jar.putNextEntry(new JarEntry(dirEntry))
+                        jar.closeEntry()
+                    }
+                    slash = fullPath.indexOf('/', slash + 1)
+                }
+                jar.putNextEntry(new JarEntry(fullPath))
+                jar.write(file.bytes)
+                jar.closeEntry()
+            }
+        }
+        return archive
     }
 
     private Class<?> applicationClass(String index, String dependencyIndex = null, String linkageErrorClassName = null, String runtimeExceptionClassName = null, boolean preserveIndexWhitespace = false) {
@@ -709,5 +1014,24 @@ class TestApplicationClassLoader extends URLClassLoader {
 
     private static boolean isFixtureClassResource(String name) {
         name.endsWith('.class') && isFixtureClass(name.substring(0, name.length() - '.class'.length()).replace('/', '.'))
+    }
+}
+
+@CompileStatic
+class PackagedBootJarClassLoader extends URLClassLoader {
+
+    private final List<URL> archiveRoots
+
+    PackagedBootJarClassLoader(URL appRoot, URL dependencyJarUrl, URL dependencyRoot, ClassLoader parent) {
+        super([appRoot, dependencyJarUrl] as URL[], parent)
+        this.archiveRoots = [appRoot, dependencyRoot]
+    }
+
+    @Override
+    Enumeration<URL> getResources(String name) throws IOException {
+        if (name == '') {
+            return Collections.enumeration(archiveRoots)
+        }
+        return super.getResources(name)
     }
 }

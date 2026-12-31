@@ -26,9 +26,11 @@ import java.io.InputStreamReader;
 import java.lang.annotation.Annotation;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -56,15 +58,18 @@ final class IndexedClassPathScanner extends ClassPathScanner {
     private static final String HEADER = "grails-artefacts-v1 ";
 
     Collection<Class> scanApplication(Class<?> applicationClass, Collection<String> packageNames) {
+        Collection<String> normalizedPackageNames = normalizePackageNames(packageNames);
         if (Boolean.getBoolean(DISABLED_PROPERTY)) {
             LOG.debug("Artefact index disabled via {}", DISABLED_PROPERTY);
-        } else if (packageNames.stream().anyMatch(IndexedClassPathScanner::isPattern)) {
-            LOG.debug("Using classpath scanning for package patterns");
+        } else if (normalizedPackageNames == null) {
+            LOG.debug("Using classpath scanning for null package names");
+        } else if (hasNonStandardPackageName(normalizedPackageNames)) {
+            LOG.debug("Using classpath scanning for non-standard package names");
         } else {
             try {
                 URL resource = ResourceUtils.toRelativeURL(
                         IOUtils.findRootResource(applicationClass), "META-INF/grails/artefacts.idx");
-                Set<Class> classes = read(resource, applicationClass.getClassLoader(), packageNames);
+                Set<Class> classes = read(resource, applicationClass.getClassLoader(), normalizedPackageNames);
                 LOG.debug("Using artefact index at {} ({} classes)", resource, classes.size());
                 return classes;
             } catch (FileNotFoundException e) {
@@ -74,7 +79,7 @@ final class IndexedClassPathScanner extends ClassPathScanner {
             }
         }
         Set<Class> classes = new HashSet<>();
-        classes.addAll(scan(applicationClass, packageNames));
+        classes.addAll(scan(applicationClass, normalizedPackageNames));
         return classes;
     }
 
@@ -82,7 +87,6 @@ final class IndexedClassPathScanner extends ClassPathScanner {
             throws IOException, ClassNotFoundException {
         Set<String> packages = new LinkedHashSet<>(packageNames);
         packages.removeAll(ignoredRootPackages());
-        packages.remove(null);
         Set<Class> classes = new LinkedHashSet<>();
         byte[] content;
         try (var input = resource.openStream()) {
@@ -119,6 +123,19 @@ final class IndexedClassPathScanner extends ClassPathScanner {
         return classes;
     }
 
+    private static Collection<String> normalizePackageNames(Collection<?> packageNames) {
+        if (packageNames == null) {
+            return null;
+        }
+        List<String> normalized = new ArrayList<>(packageNames.size());
+        for (Object packageName : packageNames) {
+            if (packageName != null) {
+                normalized.add(packageName.toString());
+            }
+        }
+        return normalized;
+    }
+
     private static boolean hasVisibleGrailsAnnotation(Class<?> type) {
         for (Annotation annotation : type.getDeclaredAnnotations()) {
             if (annotation.annotationType().getName().startsWith("grails.")) {
@@ -128,13 +145,44 @@ final class IndexedClassPathScanner extends ClassPathScanner {
         return false;
     }
 
-    private static boolean isPattern(String name) {
-        return name != null && (name.contains("*") || name.contains("?") || name.contains("{"));
+    private static boolean hasNonStandardPackageName(Collection<String> packageNames) {
+        for (String packageName : packageNames) {
+            if (!isStandardPackageName(packageName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isStandardPackageName(String name) {
+        if (name.isEmpty()) {
+            return false;
+        }
+        boolean segmentStart = true;
+        int index = 0;
+        while (index < name.length()) {
+            int codePoint = name.codePointAt(index);
+            index += Character.charCount(codePoint);
+            if (codePoint == '.') {
+                if (segmentStart) {
+                    return false;
+                }
+                segmentStart = true;
+            } else if (segmentStart) {
+                if (!Character.isJavaIdentifierStart(codePoint)) {
+                    return false;
+                }
+                segmentStart = false;
+            } else if (!Character.isJavaIdentifierPart(codePoint) || Character.isIdentifierIgnorable(codePoint)) {
+                return false;
+            }
+        }
+        return !segmentStart;
     }
 
     private static boolean inPackage(String className, Set<String> packages) {
         for (String name : packages) {
-            if (name.isEmpty() ? !className.contains(".") : className.startsWith(name + ".")) {
+            if (className.startsWith(name + ".")) {
                 return true;
             }
         }
