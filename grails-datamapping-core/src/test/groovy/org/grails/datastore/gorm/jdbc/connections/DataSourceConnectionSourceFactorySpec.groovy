@@ -1594,6 +1594,70 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         'flattened with second ds' | 'flatMulti'  | false   | true
     }
 
+    void "create sanitizes embedded credentials from inherited default URL for named data sources"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def h2Env = new StandardEnvironment()
+        h2Env.propertySources.addFirst(new MapPropertySource('app', [
+                'dataSource.url': 'jdbc:h2:mem:embeddedCredMain;USER=admin;PASSWORD=secret;MODE=PostgreSQL;DB_CLOSE_DELAY=-1',
+                'dataSources.books.readOnly': true
+        ]))
+        def urlQueryEnv = new StandardEnvironment()
+        urlQueryEnv.propertySources.addFirst(new MapPropertySource('app', [
+                'dataSource.url': 'jdbc:postgresql://admin:secret@localhost:5432/main?user=admin&password=secret&sslmode=require',
+                'dataSources.books.readOnly': true
+        ]))
+
+        when:
+        def h2Books = factory.create('books', h2Env)
+        def pgBooksSettings = DataSourceConnectionConfiguration.buildNamedSettings('books', urlQueryEnv, null)
+
+        then:
+        h2Books.settings.url == 'jdbc:h2:mem:embeddedCredMain;MODE=PostgreSQL;DB_CLOSE_DELAY=-1'
+        pgBooksSettings.url == 'jdbc:postgresql://localhost:5432/main?sslmode=require'
+
+        cleanup:
+        h2Books?.close()
+    }
+
+    void "qualified pool jdbcUrl override clears base jndiName and credentials in both creation and product-type prediction"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'dataSource.jndiName': 'java:comp/env/jdbc/legacyMain',
+                'dataSource.username': 'mainuser',
+                'dataSource.password': 'mainpass',
+                'dataSource.type': HikariDataSource.name,
+                'dataSource.lazy': false,
+                'dataSource.transactionAware': false
+        ]))
+        environment.propertySources.addFirst(new SystemEnvironmentPropertySource('testSysEnv', [
+                'DATASOURCES_DATASOURCE_PROPERTIES_JDBCURL': 'jdbc:h2:mem:envJdbcUrlOverridesJndi;DB_CLOSE_DELAY=-1'
+        ]))
+
+        when:
+        Class<? extends DataSource> predicted = DataSourceConnectionConfiguration.resolveProductType(
+                ConnectionSource.DEFAULT, environment, getClass().classLoader)
+        def connectionSource = factory.create(ConnectionSource.DEFAULT, environment)
+        HikariDataSource hikari = (HikariDataSource) connectionSource.source
+        String actualUrl = hikari.connection.withCloseable { it.metaData.URL }
+        String actualUser = hikari.connection.withCloseable { it.metaData.userName }
+
+        then:
+        predicted == HikariDataSource
+        connectionSource.settings.jndiName == null
+        connectionSource.settings.username == null
+        connectionSource.settings.password == null
+        hikari.username == null
+        hikari.password == null
+        actualUrl == 'jdbc:h2:mem:envJdbcUrlOverridesJndi'
+        actualUser?.toUpperCase(Locale.ROOT) != 'MAINUSER'
+
+        cleanup:
+        connectionSource?.close()
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()

@@ -314,6 +314,7 @@ class HibernateConnectionSourceFactorySpec extends HibernateGormDatastoreSpec {
         withoutFallback.dataSource.username == null
         withoutFallback.dataSource.password == null
         !withoutFallback.dataSource.transactionAware
+        withoutFallback.dataSource.dbCreate == 'none'
         withoutFallback.dataSource.properties['maximumPoolSize'] == 3
         withoutFallback.dataSource.properties['connectionTimeout'] == 1250
         readOnlyWithoutUrl.dataSource.url == 'jdbc:h2:mem:hibNamedMain;DB_CLOSE_DELAY=-1'

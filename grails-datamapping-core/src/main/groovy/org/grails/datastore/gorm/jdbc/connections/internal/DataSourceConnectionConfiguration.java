@@ -96,7 +96,16 @@ public final class DataSourceConnectionConfiguration {
             "jdbcurl",
             "username",
             "user",
-            "password"
+            "password",
+            "passwd",
+            "accesstoken"
+    );
+    private static final Set<String> URL_CREDENTIAL_PARAM_KEYS = Set.of(
+            "user",
+            "username",
+            "password",
+            "passwd",
+            "accesstoken"
     );
     private static final Set<String> NESTED_DRIVER_PROPERTY_KEYS = Set.of(
             "datasourceproperties",
@@ -170,7 +179,8 @@ public final class DataSourceConnectionConfiguration {
         deduplicatePoolProperties(settings);
         applySystemEnvPoolProperties(configuration, Settings.SETTING_DATASOURCE, settings);
         if (hasQualifiedDefaultConfiguration(configuration)) {
-            DataSourceSettings qualifiedFallback = prepareQualifiedDefaultFallback(effectiveResolver, settings);
+            DataSourceSettings qualifiedFallback = prepareQualifiedDefaultFallback(
+                    configuration, effectiveResolver, settings);
             Map<?, ?> baseProperties = qualifiedFallback.getProperties();
             settings = new DataSourceSettingsBuilder(
                     effectiveResolver, QUALIFIED_DEFAULT_PREFIX, qualifiedFallback).build();
@@ -330,7 +340,7 @@ public final class DataSourceConnectionConfiguration {
 
         String jndiName;
         try {
-            jndiName = resolveEffectiveJndiName(effectiveResolver, isDefaultDataSource, ownPrefixes);
+            jndiName = resolveEffectiveJndiName(configuration, effectiveResolver, isDefaultDataSource, ownPrefixes);
         } catch (RuntimeException ignored) {
             return DataSource.class;
         }
@@ -372,23 +382,16 @@ public final class DataSourceConnectionConfiguration {
     }
 
     private static DataSourceSettings prepareQualifiedDefaultFallback(
+            PropertyResolver configuration,
             PropertyResolver effectiveResolver,
             DataSourceSettings baseSettings) {
         String qualifiedJndi = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".jndiName", String.class);
         if (qualifiedJndi != null && !qualifiedJndi.isEmpty()) {
             return baseSettings;
         }
-        String qualifiedUrl = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".url", String.class);
-        String qualifiedDriver = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".driverClassName", String.class);
         Set<String> qualifiedUrls = new LinkedHashSet<>();
-        if (qualifiedUrl != null && !qualifiedUrl.isEmpty()) {
-            qualifiedUrls.add(qualifiedUrl);
-        }
-        collectUrlsFromProperties(
-                readPropertiesMapSafely(effectiveResolver, QUALIFIED_DEFAULT_PREFIX + ".properties"),
-                qualifiedUrls);
-        boolean hasQualifiedJdbcDestination = !qualifiedUrls.isEmpty() ||
-                (qualifiedDriver != null && !qualifiedDriver.isEmpty());
+        boolean hasQualifiedJdbcDestination = collectQualifiedJdbcDestinationUrls(
+                configuration, effectiveResolver, qualifiedUrls);
         if (!hasQualifiedJdbcDestination) {
             return baseSettings;
         }
@@ -407,6 +410,132 @@ public final class DataSourceConnectionConfiguration {
             adjusted.setProperties(sanitizeDestinationAndCredentialProperties(adjusted.getProperties()));
         }
         return adjusted;
+    }
+
+    private static boolean collectQualifiedJdbcDestinationUrls(
+            PropertyResolver configuration,
+            PropertyResolver effectiveResolver,
+            Set<String> qualifiedUrls) {
+        String qualifiedUrl = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".url", String.class);
+        String qualifiedDriver = effectiveResolver.getProperty(QUALIFIED_DEFAULT_PREFIX + ".driverClassName", String.class);
+        if (qualifiedUrl != null && !qualifiedUrl.isEmpty()) {
+            qualifiedUrls.add(qualifiedUrl);
+        }
+        collectUrlsFromProperties(
+                readPropertiesMapSafely(effectiveResolver, QUALIFIED_DEFAULT_PREFIX + ".properties"),
+                qualifiedUrls);
+        if (configuration instanceof ConfigurableEnvironment environment) {
+            collectEnvironmentPoolDestinationUrls(environment, QUALIFIED_DEFAULT_PREFIX, qualifiedUrls);
+        }
+        return !qualifiedUrls.isEmpty() || (qualifiedDriver != null && !qualifiedDriver.isEmpty());
+    }
+
+    private static void collectEnvironmentPoolDestinationUrls(
+            ConfigurableEnvironment environment,
+            String prefix,
+            Set<String> target) {
+        String dotPropertiesPrefix = prefix + ".properties.";
+        String envDotPrefix = dotPropertiesPrefix.toLowerCase(Locale.ROOT);
+        String envUnderscorePrefix = envDotPrefix.replace('.', '_');
+        List<PropertySource<?>> orderedSources = new ArrayList<>();
+        for (PropertySource<?> propertySource : environment.getPropertySources()) {
+            flattenPropertySources(propertySource, orderedSources);
+        }
+        Set<String> seenNormalizedKeys = new LinkedHashSet<>();
+        for (int sourceIndex = 0; sourceIndex < orderedSources.size(); sourceIndex++) {
+            PropertySource<?> source = orderedSources.get(sourceIndex);
+            if (source instanceof SystemEnvironmentPropertySource systemEnvironment) {
+                for (String propertyName : systemEnvironment.getPropertyNames()) {
+                    if (propertyName == null) {
+                        continue;
+                    }
+                    String lower = propertyName.toLowerCase(Locale.ROOT);
+                    String suffix = extractPoolPropertySuffix(lower, envDotPrefix, envUnderscorePrefix);
+                    if (suffix == null || suffix.isEmpty()) {
+                        continue;
+                    }
+                    String normalized = normalizePoolKey(suffix);
+                    if (normalized.isEmpty() || seenNormalizedKeys.contains(normalized)) {
+                        continue;
+                    }
+                    Object value = systemEnvironment.getProperty(propertyName);
+                    if (value == null || isOverriddenByEarlierSource(
+                            orderedSources, sourceIndex, dotPropertiesPrefix, suffix)) {
+                        continue;
+                    }
+                    if (value instanceof String strVal) {
+                        try {
+                            value = environment.resolveRequiredPlaceholders(strVal);
+                        } catch (IllegalArgumentException ignored) {
+                            // Retain raw value if placeholders cannot be resolved.
+                        }
+                    }
+                    seenNormalizedKeys.add(normalized);
+                    collectUrlFromPoolPropertyEntry(suffix, value, target);
+                }
+                continue;
+            }
+            if (source instanceof EnumerablePropertySource<?> enumerable) {
+                String[] names;
+                try {
+                    names = enumerable.getPropertyNames();
+                } catch (UnsupportedOperationException | IllegalStateException ignored) {
+                    names = null;
+                }
+                if (names != null) {
+                    for (String name : names) {
+                        if (name == null || !name.startsWith(dotPropertiesPrefix) ||
+                                name.length() <= dotPropertiesPrefix.length()) {
+                            continue;
+                        }
+                        String relative = name.substring(dotPropertiesPrefix.length());
+                        String normalized = normalizePoolKey(relative);
+                        if (normalized.isEmpty() || seenNormalizedKeys.contains(normalized)) {
+                            continue;
+                        }
+                        Object value = source.getProperty(name);
+                        if (value == null) {
+                            continue;
+                        }
+                        if (value instanceof String strVal) {
+                            try {
+                                value = environment.resolveRequiredPlaceholders(strVal);
+                            } catch (IllegalArgumentException ignored) {
+                                // Retain raw value if placeholders cannot be resolved.
+                            }
+                        }
+                        seenNormalizedKeys.add(normalized);
+                        collectUrlFromPoolPropertyEntry(relative, value, target);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void collectUrlFromPoolPropertyEntry(String keyStr, Object value, Set<String> target) {
+        String normalized = normalizePoolKey(keyStr);
+        if ("url".equals(normalized) || "jdbcurl".equals(normalized)) {
+            addNonEmptyUrl(value, target);
+            return;
+        }
+        int dot = keyStr.indexOf('.');
+        if (dot > 0) {
+            String parentNorm = normalizePoolKey(keyStr.substring(0, dot));
+            String childNorm = normalizePoolKey(keyStr.substring(dot + 1));
+            if (NESTED_DRIVER_PROPERTY_KEYS.contains(parentNorm) &&
+                    ("url".equals(childNorm) || "jdbcurl".equals(childNorm))) {
+                addNonEmptyUrl(value, target);
+            }
+            return;
+        }
+        if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalized)) {
+            if (value instanceof Map<?, ?> nestedMap) {
+                collectUrlsFromNestedMap(nestedMap, target);
+            }
+            else if (value instanceof String strVal && "connectionproperties".equals(normalized)) {
+                collectUrlsFromConnectionPropertiesString(strVal, target);
+            }
+        }
     }
 
     @Nullable
@@ -626,19 +755,21 @@ public final class DataSourceConnectionConfiguration {
     private static DataSourceSettings restrictHibernateNamedFallback(
             @Nullable DataSourceSettings fallback,
             PropertyResolver configuration) {
-        DataSourceSettings source = fallback != null ? fallback : buildDefaultSettings(configuration, null);
+        if (fallback == null) {
+            return restrictNamedFallback(null, configuration);
+        }
         DataSourceSettings restricted = new DataSourceSettings();
-        copyInheritedNamedSettings(source, restricted);
-        restricted.setDialect(source.getDialect());
-        restricted.setSchemaHandler(source.getSchemaHandler());
-        restricted.setLogSql(source.isLogSql());
-        restricted.setFormatSql(source.isFormatSql());
-        restricted.setDbCreate(source.getDbCreate());
+        copyInheritedNamedSettings(fallback, restricted);
+        restricted.setDialect(fallback.getDialect());
+        restricted.setSchemaHandler(fallback.getSchemaHandler());
+        restricted.setLogSql(fallback.isLogSql());
+        restricted.setFormatSql(fallback.isFormatSql());
+        restricted.setDbCreate(fallback.getDbCreate());
         return restricted;
     }
 
     private static void copyInheritedNamedSettings(DataSourceSettings source, DataSourceSettings target) {
-        target.setUrl(source.getUrl());
+        target.setUrl(sanitizeJdbcUrlCredentials(source.getUrl()));
         target.setDriverClassName(source.getDriverClassName());
         target.setTransactionAware(source.isTransactionAware());
         target.setLazy(source.isLazy());
@@ -647,6 +778,67 @@ public final class DataSourceConnectionConfiguration {
         target.setType(source.getType());
         Map<Object, Object> sanitizedProperties = sanitizeDestinationAndCredentialProperties(source.getProperties());
         target.setProperties(sanitizedProperties != null ? sanitizedProperties : new LinkedHashMap<>());
+    }
+
+    @Nullable
+    private static String sanitizeJdbcUrlCredentials(@Nullable String url) {
+        if (url == null || url.isEmpty()) {
+            return url;
+        }
+        String sanitized = url;
+        int schemeSep = sanitized.indexOf("://");
+        if (schemeSep >= 0) {
+            int authStart = schemeSep + 3;
+            int authEnd = sanitized.length();
+            for (int i = authStart; i < sanitized.length(); i++) {
+                char c = sanitized.charAt(i);
+                if (c == '/' || c == '?' || c == ';') {
+                    authEnd = i;
+                    break;
+                }
+            }
+            int at = sanitized.lastIndexOf('@', authEnd - 1);
+            if (at >= authStart) {
+                sanitized = sanitized.substring(0, authStart) + sanitized.substring(at + 1);
+            }
+        }
+        int queryIdx = sanitized.indexOf('?');
+        if (queryIdx >= 0) {
+            String base = sanitized.substring(0, queryIdx);
+            String query = sanitized.substring(queryIdx + 1);
+            String cleanedQuery = stripUrlCredentialSegments(query, '&');
+            sanitized = cleanedQuery.isEmpty() ? base : base + '?' + cleanedQuery;
+        }
+        int semiIdx = sanitized.indexOf(';');
+        if (semiIdx >= 0) {
+            String base = sanitized.substring(0, semiIdx);
+            String params = sanitized.substring(semiIdx + 1);
+            String cleanedParams = stripUrlCredentialSegments(params, ';');
+            sanitized = cleanedParams.isEmpty() ? base : base + ';' + cleanedParams;
+        }
+        return sanitized;
+    }
+
+    private static String stripUrlCredentialSegments(String raw, char delimiter) {
+        StringBuilder result = new StringBuilder();
+        String splitPattern = delimiter == ';' ? ";" : "&";
+        for (String segment : raw.split(splitPattern, -1)) {
+            int eq = segment.indexOf('=');
+            if (eq > 0) {
+                String paramKey = normalizePoolKey(segment.substring(0, eq).trim());
+                if (URL_CREDENTIAL_PARAM_KEYS.contains(paramKey)) {
+                    continue;
+                }
+            }
+            if (segment.isEmpty()) {
+                continue;
+            }
+            if (!result.isEmpty()) {
+                result.append(delimiter);
+            }
+            result.append(segment);
+        }
+        return result.toString();
     }
 
     private static List<String> buildDefaultPrefixes(PropertyResolver configuration) {
@@ -671,6 +863,7 @@ public final class DataSourceConnectionConfiguration {
 
     @Nullable
     private static String resolveEffectiveJndiName(
+            PropertyResolver configuration,
             PropertyResolver effectiveResolver,
             boolean isDefaultDataSource,
             List<String> ownPrefixes) {
@@ -679,13 +872,9 @@ public final class DataSourceConnectionConfiguration {
             if (jndiName != null) {
                 return jndiName;
             }
-            if (isDefaultDataSource && QUALIFIED_DEFAULT_PREFIX.equals(prefix)) {
-                String qualifiedUrl = effectiveResolver.getProperty(prefix + ".url", String.class);
-                String qualifiedDriver = effectiveResolver.getProperty(prefix + ".driverClassName", String.class);
-                if ((qualifiedUrl != null && !qualifiedUrl.isEmpty()) ||
-                        (qualifiedDriver != null && !qualifiedDriver.isEmpty())) {
-                    return null;
-                }
+            if (isDefaultDataSource && QUALIFIED_DEFAULT_PREFIX.equals(prefix) &&
+                    collectQualifiedJdbcDestinationUrls(configuration, effectiveResolver, new LinkedHashSet<>())) {
+                return null;
             }
         }
         return null;
