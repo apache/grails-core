@@ -32,4 +32,39 @@ class GrailsFlashScopeSpec extends Specification {
         then:
         'Grails' == flash.now.title
     }
+
+    void 'advancing with nothing flashed drops what was available to the previous request'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        flash.put('message', 'saved')
+
+        when:
+        flash.next()
+
+        then:
+        flash.get('message') == 'saved'
+
+        when: 'the following request flashed nothing'
+        flash.now.title = 'Grails'
+        flash.next()
+
+        then:
+        flash.isEmpty()
+        flash.now.isEmpty()
+        flash.get('message') == null
+    }
+
+    void 'what is flashed after a request that flashed nothing is carried over to the next one'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        flash.next()
+
+        when:
+        flash.put('message', 'saved')
+        flash.next()
+
+        then:
+        flash.now.message == 'saved'
+        flash.size() == 1
+    }
 }

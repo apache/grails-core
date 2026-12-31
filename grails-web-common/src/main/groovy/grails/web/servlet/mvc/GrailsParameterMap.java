@@ -60,7 +60,8 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
 
     private static final Map<String, String> CACHED_DATE_FORMATS = new ConcurrentHashMap<>();
 
-    private final Map nestedDateMap = new LinkedHashMap();
+    // Created when the first date struct is read, which most requests never do
+    private Map nestedDateMap;
     private final HttpServletRequest request;
 
     /**
@@ -81,6 +82,12 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
     public GrailsParameterMap(Map values, HttpServletRequest request) {
         this.request = request;
         wrappedMap.putAll(values);
+    }
+
+    // Takes the map as the storage of this one rather than copying it, for a map that nothing else holds
+    private GrailsParameterMap(HttpServletRequest request, LinkedHashMap storage) {
+        super(storage);
+        this.request = request;
     }
 
     /**
@@ -132,9 +139,9 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
     @Override
     public Object clone() {
         if (wrappedMap.isEmpty()) {
-            return new GrailsParameterMap(new LinkedHashMap(), request);
+            return new GrailsParameterMap(request, new LinkedHashMap());
         } else {
-            Map clonedMap = new LinkedHashMap(wrappedMap);
+            LinkedHashMap clonedMap = new LinkedHashMap(wrappedMap);
             // deep clone nested entries
             for (Iterator it = clonedMap.entrySet().iterator(); it.hasNext();) {
                 Map.Entry entry = (Map.Entry) it.next();
@@ -142,7 +149,7 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
                     entry.setValue(((GrailsParameterMap) entry.getValue()).clone());
                 }
             }
-            return new GrailsParameterMap(clonedMap, request);
+            return new GrailsParameterMap(request, clonedMap);
         }
     }
 
@@ -170,7 +177,7 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
         // removed test for String key because there
         // should be no limitations on what you shove in or take out
         Object returnValue = null;
-        if (nestedDateMap.containsKey(key)) {
+        if (nestedDateMap != null && nestedDateMap.containsKey(key)) {
             returnValue = nestedDateMap.get(key);
         } else {
             returnValue = wrappedMap.get(key);
@@ -193,7 +200,7 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
     public Object put(Object key, Object value) {
         if (value instanceof CharSequence) value = value.toString();
         if (key instanceof CharSequence) key = key.toString();
-        if (nestedDateMap.containsKey(key)) nestedDateMap.remove(key);
+        if (nestedDateMap != null) nestedDateMap.remove(key);
         Object returnValue = wrappedMap.put(key, value);
         if (key instanceof String) {
             String keyString = (String) key;
@@ -206,7 +213,9 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
 
     @Override
     public Object remove(Object key) {
-        nestedDateMap.remove(key);
+        if (nestedDateMap != null) {
+            nestedDateMap.remove(key);
+        }
         return wrappedMap.remove(key);
     }
 
@@ -229,6 +238,9 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
         Object returnValue = wrappedMap.get(name);
         if ("date.struct".equals(returnValue)) {
             returnValue = lazyEvaluateDateParam(name);
+            if (nestedDateMap == null) {
+                nestedDateMap = new LinkedHashMap();
+            }
             nestedDateMap.put(name, returnValue);
             return (Date) returnValue;
         }
@@ -278,6 +290,9 @@ public class GrailsParameterMap extends TypeConvertingMap implements Cloneable {
     }
 
     protected void updateNestedKeys(Map keys) {
+        if (keys.isEmpty()) {
+            return;
+        }
         for (Object keyObject : keys.keySet()) {
             String key = (String) keyObject;
             Object paramValue = getParameterValue(keys, key);

@@ -18,6 +18,9 @@
  */
 package org.grails.web.servlet;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -46,12 +49,22 @@ import org.grails.web.util.GrailsApplicationAttributes;
 public class GrailsFlashScope implements FlashScope {
 
     private static final long serialVersionUID = 1457772347769500476L;
-    private Map current = new ConcurrentHashMap();
+    private volatile Map current = new ConcurrentHashMap();
     private Map next = new ConcurrentHashMap();
     public static final String ERRORS_PREFIX = "org.codehaus.groovy.grails.ERRORS_";
     private static final String ERRORS_PROPERTY = "errors";
 
     private final boolean registerWithSession;
+
+    /**
+     * Whether a caller may hold a reference through which it can still write to {@link #current}.
+     * Not serialized, but assumed after deserialization, as another object of the same graph may refer to the map.
+     * <p>
+     * Requests of the same session can run at the same time, so {@link #next()} resets this before it publishes a new
+     * map, and whoever hands out the map sets it once more after reading {@link #current}: a caller that got the new
+     * map then sets it after the reset, whatever the interleaving, and at worst a map is replaced that need not be.
+     */
+    private transient volatile boolean currentExposed;
 
     public GrailsFlashScope() {
         this(true);
@@ -61,15 +74,38 @@ public class GrailsFlashScope implements FlashScope {
         this.registerWithSession = registerWithSession;
     }
 
+    @Serial
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        // Whatever was serialized along with this scope may still refer to the current map
+        currentExposed = true;
+    }
+
     public void next() {
         current.clear();
+        // Nearly every request has nothing flashed, and then there is nothing to carry over
+        if (next.isEmpty()) {
+            // The map can only be reused where the previous request has no way left to write to it
+            if (currentExposed) {
+                // Before the new map is published, so as not to undo what a reader of the new map sets
+                currentExposed = false;
+                current = new ConcurrentHashMap();
+            }
+            return;
+        }
+        // Before the new map is published, as above
+        currentExposed = false;
         current = new ConcurrentHashMap(next);
         next.clear();
         reassociateObjectsWithErrors(current);
     }
 
     public Map getNow() {
-        return current;
+        currentExposed = true;
+        Map map = current;
+        // Again, as next() may have reset it before publishing the map just read
+        currentExposed = true;
+        return map;
     }
 
     private void reassociateObjectsWithErrors(Map scope) {
@@ -137,7 +173,13 @@ public class GrailsFlashScope implements FlashScope {
 
     public Set<Map.Entry<String, Object>> entrySet() {
         Set entrySet = new HashSet();
-        entrySet.addAll(current.entrySet());
+        Map currentMap = current;
+        if (!currentMap.isEmpty()) {
+            // The set is a copy, but Map.Entry.setValue writes through to the map
+            currentExposed = true;
+            entrySet.addAll(currentMap.entrySet());
+            currentExposed = true;
+        }
         entrySet.addAll(next.entrySet());
         return entrySet;
     }

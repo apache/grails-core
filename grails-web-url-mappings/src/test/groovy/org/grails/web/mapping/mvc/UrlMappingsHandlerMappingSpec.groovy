@@ -31,15 +31,23 @@ import grails.util.GrailsWebMockUtil
 import grails.web.Action
 import grails.web.HyphenatedUrlConverter
 import grails.web.mapping.AbstractUrlMappingsSpec
+import grails.web.mapping.UrlMapping
 import grails.web.mapping.UrlMappingInfo
+import grails.web.mapping.UrlMappingsHolder
+import grails.web.mime.MimeType
 import grails.web.mime.MimeTypeResolver
 import org.grails.web.errors.GrailsWrappedRuntimeException
 import org.grails.web.mapping.DefaultUrlMappingData
 import org.grails.web.mapping.DefaultUrlMappingInfo
+import org.grails.web.mapping.DefaultUrlMappingsHolder
 import org.grails.web.mapping.ForwardUrlMappingInfo
+import org.grails.web.mapping.RegexUrlMapping
+import org.grails.web.mime.DefaultMimeTypeResolver
+import org.grails.web.mime.HttpServletResponseExtension
 import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.web.util.WebUtils
 import org.springframework.http.server.observation.ServerRequestObservationContext
+import org.springframework.mock.web.MockMultipartHttpServletRequest
 import org.springframework.ui.ModelMap
 import org.springframework.web.context.WebApplicationContext
 import org.springframework.web.context.request.RequestContextHolder
@@ -847,6 +855,234 @@ class UrlMappingsHandlerMappingSpec extends AbstractUrlMappingsSpec {
         handler.getHandler(request).handler.actionName == 'bar'
     }
 
+    void 'the response MIME type is not negotiated to match a request where no mapping declares a version'() {
+        given:
+        def resolver = Mock(MimeTypeResolver)
+        def handler = fooHandlerMapping {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        handler.mimeTypeResolver = resolver
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/bar'
+        request.addHeader('Accept', 'application/json;v=2.0')
+
+        when:
+        def chain = handler.getHandler(request)
+
+        then:
+        0 * resolver._
+        chain.handler.actionName == 'bar'
+    }
+
+    void 'a custom holder receives the Accept media type version for unversioned mappings (wrapped: #wrapped)'() {
+        given:
+        def holder = new DefaultUrlMappingsHolder([]) {
+            String matchedVersion
+
+            @Override
+            UrlMappingInfo[] matchAll(String uri, String httpMethod, String version) {
+                matchedVersion = version
+                super.matchAll(uri, httpMethod, version)
+            }
+        }
+        holder.addMappings {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        def handler = wrapped ? fooHandlerMapping(holder) : new UrlMappingsHandlerMapping(holder)
+        handler.markHandledRequests = false
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/bar'
+        request.addHeader('Accept', 'application/json;v=2.0')
+
+        when:
+        handler.getHandler(request)
+
+        then:
+        holder.matchedVersion == '2.0'
+
+        where:
+        wrapped << [false, true]
+    }
+
+    void 'the response MIME type is negotiated while matching #reason'() {
+        given:
+        def resolver = Mock(MimeTypeResolver)
+        def handler = fooHandlerMapping {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        handler.mimeTypeResolver = resolver
+        handler.markHandledRequests = markHandledRequests
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/bar'
+        if (formatParameter) {
+            request.addParameter('format', formatParameter)
+        }
+        if (formatAttribute) {
+            request.setAttribute(GrailsApplicationAttributes.RESPONSE_FORMAT, formatAttribute)
+        }
+
+        when:
+        handler.getHandler(request)
+
+        then:
+        1 * resolver.resolveResponseMimeType(_)
+
+        where:
+        reason                                             | formatParameter | formatAttribute | markHandledRequests
+        'when the request names a format as a parameter'   | 'json'          | null            | false
+        'when a format is already set for the response'    | null            | 'json'          | false
+        'with the content negotiation of Spring MVC'       | null            | null            | true
+    }
+
+    void 'a format a filter puts in the params before routing is the format of the response'() {
+        given: 'a request without a format of its own'
+        def handler = fooHandlerMapping {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def webRequest = GrailsWebMockUtil.bindMockWebRequest()
+        webRequest.request.requestURI = '/foo/bar'
+        webRequest.request.addHeader('Accept', 'application/xml')
+
+        and: 'a filter that names one'
+        webRequest.params.format = 'json'
+
+        when:
+        def chain = handler.getHandler(webRequest.request)
+
+        then: 'matching reset the params, and the format still applies'
+        chain.handler.actionName == 'bar'
+        webRequest.params.format == null
+        HttpServletResponseExtension.getFormat(webRequest.response) == 'json'
+    }
+
+    void 'a format field of a multipart request takes precedence over the extension of the URI'() {
+        given:
+        def handler = fooHandlerMapping {
+            "/foo/bar(.$format)?"(controller: 'foo', action: 'bar')
+        }
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def webRequest = GrailsWebMockUtil.bindMockWebRequest()
+        webRequest.request.method = 'POST'
+        webRequest.request.requestURI = '/foo/bar.xml'
+
+        and: 'the multipart request the dispatcher resolved, whose fields the request itself does not have'
+        def multipartRequest = new MockMultipartHttpServletRequest()
+        multipartRequest.addParameter('format', 'json')
+        webRequest.request.setAttribute(WebUtils.MULTIPART_HTTP_SERVLET_REQUEST_ATTRIBUTE, multipartRequest)
+
+        when:
+        def chain = handler.getHandler(webRequest.request)
+
+        then:
+        chain.handler.actionName == 'bar'
+        webRequest.params.format == 'xml'
+        HttpServletResponseExtension.getFormat(webRequest.response) == 'json'
+    }
+
+    void 'the version of the negotiated MIME type selects between versioned mappings'() {
+        given:
+        def handler = fooHandlerMapping {
+            '/foo/versioned'(version: '1.0', controller: 'foo', action: 'bar')
+            '/foo/versioned'(version: '2.0', controller: 'foo', action: 'fooBar')
+        }
+        handler.mimeTypeResolver = Stub(MimeTypeResolver) {
+            resolveResponseMimeType(_) >> new MimeType('application/json', 'json', [v: version])
+        }
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/versioned'
+
+        expect:
+        handler.getHandler(request).handler.actionName == action
+
+        where:
+        version || action
+        '1.0'   || 'bar'
+        '2.0'   || 'fooBar'
+    }
+
+    void 'the Accept media type version #version selects between mappings of #kind that declare any version'() {
+        given: 'the default holder, with mappings where only what they match has a specific version'
+        def versioned = getUrlMappingsHolder {
+            '/foo/versioned'(version: '1.0', controller: 'foo', action: 'bar')
+            '/foo/versioned'(version: '2.0', controller: 'foo', action: 'fooBar')
+        }.urlMappings
+        def holder = new DefaultUrlMappingsHolder(versioned.collect { UrlMapping mapping ->
+            subclass ? new AnyVersionUrlMapping(mapping) : anyVersionUrlMapping(mapping)
+        })
+        def handler = fooHandlerMapping(holder)
+        handler.mimeTypeResolver = new DefaultMimeTypeResolver()
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/versioned'
+        request.addHeader('Accept', "application/json;v=$version")
+
+        expect:
+        holder.urlMappings*.version == [UrlMapping.ANY_VERSION, UrlMapping.ANY_VERSION]
+        handler.getHandler(request)?.handler?.actionName == action
+
+        where:
+        version | subclass || action
+        '1.0'   | false    || 'bar'
+        '2.0'   | false    || 'fooBar'
+        '3.0'   | false    || null
+        '1.0'   | true     || 'bar'
+        '2.0'   | true     || 'fooBar'
+        '3.0'   | true     || null
+
+        kind = subclass ? 'a subclass of the stock class' : 'a custom class'
+    }
+
+    void 'a versioned mapping added once requests are being matched is selected by the negotiated version'() {
+        given:
+        def resolver = Mock(MimeTypeResolver)
+        def holder = getUrlMappingsHolder {
+            '/foo/bar'(controller: 'foo', action: 'bar')
+        }
+        def handler = fooHandlerMapping(holder)
+        handler.mimeTypeResolver = resolver
+        def request = GrailsWebMockUtil.bindMockWebRequest().request
+        request.requestURI = '/foo/bar'
+
+        when:
+        handler.getHandler(request)
+
+        then:
+        0 * resolver._
+
+        when:
+        holder.addMappings {
+            '/foo/versioned'(version: '2.0', controller: 'foo', action: 'fooBar')
+        }
+        def second = GrailsWebMockUtil.bindMockWebRequest().request
+        second.requestURI = '/foo/versioned'
+        def chain = handler.getHandler(second)
+
+        then:
+        1 * resolver.resolveResponseMimeType(_) >> new MimeType('application/json', 'json', [v: '2.0'])
+        chain.handler.actionName == 'fooBar'
+    }
+
+    private UrlMapping anyVersionUrlMapping(UrlMapping versioned) {
+        Stub(UrlMapping) {
+            getVersion() >> UrlMapping.ANY_VERSION
+            getUrlData() >> versioned.urlData
+            getConstraints() >> versioned.constraints
+            match(_) >> { String uri -> versioned.match(uri) }
+            compareTo(_) >> 0
+        }
+    }
+
+    private UrlMappingsHandlerMapping fooHandlerMapping(Closure mappings) {
+        fooHandlerMapping(getUrlMappingsHolder(mappings))
+    }
+
+    private UrlMappingsHandlerMapping fooHandlerMapping(UrlMappingsHolder holder) {
+        def grailsApplication = new DefaultGrailsApplication(FooController)
+        grailsApplication.initialise()
+        new UrlMappingsHandlerMapping(new GrailsControllerUrlMappings(grailsApplication, holder))
+    }
+
     void cleanup() {
         RequestContextHolder.resetRequestAttributes()
     }
@@ -883,5 +1119,21 @@ class DataLayerException extends RuntimeException {
 
     DataLayerException(Throwable cause) {
         super('a data layer failure', cause)
+    }
+}
+
+/** Declares any version, whatever the version of what it matches. */
+class AnyVersionUrlMapping extends RegexUrlMapping {
+
+    private final RegexUrlMapping versioned
+
+    AnyVersionUrlMapping(RegexUrlMapping versioned) {
+        super(versioned.urlData, versioned.controllerName, versioned.actionName, null, null, null, null, ANY_VERSION, null, null)
+        this.versioned = versioned
+    }
+
+    @Override
+    UrlMappingInfo match(String uri, int uriSlashCount) {
+        versioned.match(uri, uriSlashCount)
     }
 }

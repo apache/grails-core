@@ -22,8 +22,10 @@ import java.io.IOException;
 import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletRequest;
@@ -40,6 +42,7 @@ import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.servlet.handler.DispatcherServletWebRequest;
 import org.springframework.web.servlet.support.RequestContextUtils;
 import org.springframework.web.util.UrlPathHelper;
@@ -323,6 +326,76 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
             originalParams = new GrailsParameterMap(getRequest());
         }
         return originalParams;
+    }
+
+    /**
+     * Whether {@link #getParams()} has a value for the given name, without creating the params where nothing has read
+     * them yet. In that case the names they would be created from are consulted, which are those of the parameters of
+     * the request and of the text fields and uploaded files of its resolved multipart request. The answer is the same
+     * either way, so a parameter such as {@code format.name} also gives {@code format} a value, the nested params.
+     *
+     * @param name The name of the parameter
+     * @return true if there is a value, which may be empty
+     * @since 10.0
+     */
+    public boolean hasParameter(String name) {
+        if (params != null) {
+            return params.get(name) != null;
+        }
+        if (originalParams != null) {
+            return originalParams.get(name) != null;
+        }
+        HttpServletRequest request = getRequest();
+        Map<String, ?> parameters = WebUtils.readParameterMap(request);
+        if (isValue(parameters.get(name))) {
+            return true;
+        }
+        MultipartHttpServletRequest multipartRequest = WebUtils.resolveMultipartRequest(request);
+        if (multipartRequest == null) {
+            return hasNestedValue(parameters.keySet(), name);
+        }
+        // Merged as GrailsParameterMap does: a file displaces a parameter, but a text field does not displace a
+        // parameter of the request, not even one with a null value
+        Map<String, ?> textFields = multipartRequest == request ? parameters : WebUtils.readParameterMap(multipartRequest);
+        Map<String, ?> files = multipartRequest.getMultiFileMap();
+        if (files.get(name) != null || (parameters.get(name) == null && isValue(textFields.get(name)))) {
+            return true;
+        }
+        Set<String> names = new LinkedHashSet<>(parameters.keySet());
+        names.addAll(textFields.keySet());
+        names.addAll(files.keySet());
+        return hasNestedValue(names, name);
+    }
+
+    /**
+     * Whether a {@link GrailsParameterMap} has a value for a parameter with the given one, which it unwraps from an
+     * array of one element.
+     */
+    private static boolean isValue(Object value) {
+        return value instanceof String[] strings && strings.length == 1 ? strings[0] != null : value != null;
+    }
+
+    /**
+     * Whether a {@link GrailsParameterMap} created from parameters with the given names, in that order, would have
+     * nested params for the name, which has no value of its own. They are created for the part of a parameter name
+     * before its first dot, less one leading underscore, and are lost to a later parameter of exactly that name, as its
+     * null value replaces them.
+     */
+    private static boolean hasNestedValue(Set<String> parameterNames, String name) {
+        boolean nested = false;
+        for (String parameterName : parameterNames) {
+            if (parameterName.equals(name)) {
+                nested = false;
+            }
+            else if (!nested) {
+                int dot = parameterName.indexOf('.');
+                if (dot != -1) {
+                    int start = parameterName.charAt(0) == '_' ? 1 : 0;
+                    nested = dot - start == name.length() && parameterName.startsWith(name, start);
+                }
+            }
+        }
+        return nested;
     }
 
     /**

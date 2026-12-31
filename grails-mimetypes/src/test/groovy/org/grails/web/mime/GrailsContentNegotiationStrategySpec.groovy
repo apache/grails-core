@@ -21,6 +21,7 @@ package org.grails.web.mime
 import grails.web.mime.MimeType
 import grails.config.Config
 import grails.core.DefaultGrailsApplication
+import jakarta.servlet.http.HttpServletRequest
 import org.grails.config.PropertySourcesConfig
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -147,6 +148,37 @@ class GrailsContentNegotiationStrategySpec extends Specification {
                 }
             }
         }
+    }
+
+    void 'no request header is read to decide on the Accept header where no user agent is disabled'() {
+        given:
+        def request = Mock(HttpServletRequest)
+
+        when:
+        boolean ignored = strategy().ignoresAcceptHeader(request)
+
+        then:
+        0 * request._
+        !ignored
+    }
+
+    void 'the Accept header of #client is #outcome where a user agent is disabled'() {
+        given:
+        def strategy = strategy(config(['grails.mime.disable.accept.header.userAgents': ['Gecko']]))
+        def request = new MockHttpServletRequest()
+        request.addHeader('User-Agent', userAgent)
+        if (xhr) {
+            request.addHeader('X-Requested-With', 'XMLHttpRequest')
+        }
+
+        expect:
+        strategy.ignoresAcceptHeader(request) == ignored
+
+        where:
+        client                 | userAgent       | xhr   || ignored | outcome
+        'that user agent'      | 'Mozilla Gecko' | false || true    | 'ignored'
+        'its XMLHttpRequest'   | 'Mozilla Gecko' | true  || false   | 'read'
+        'another user agent'   | 'curl/8.0'      | false || false   | 'read'
     }
 
     private static GrailsContentNegotiationStrategy strategy(Config config = config([:])) {
