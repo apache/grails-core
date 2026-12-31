@@ -475,7 +475,14 @@ class JakartaConstraintsTranslatorSpec extends Specification {
      * &#64;Min(1) &#64;Max(9) Short                       | range: 0..10          | 0    | 10, the bounds left out
      * &#64;Min(1) &#64;Max(9) Float                       | range: 0..10          | 0    | 10, the bounds left out
      * &#64;Min(1) &#64;Max(9) Double                      | range: 0d..infinity   | 1.0d | 9.0d
+     * &#64;NotNull Long                               | min: 2L, range: 0..10 | 2L   | 10L
+     * &#64;NotNull Long                               | max: 8L, range: 0..10 | 0L   | 8L
+     * &#64;NotNull Long                               | min: 2L, max: 8L, range: 0..10 | 2L | 8L
+     * &#64;NotNull Long                               | range: 0..10          | 0    | 10, the range as declared
      * </pre>
+     *
+     * A {@code min} or a {@code max} of the block next to such a range is read with it whatever the annotations of
+     * the property describe; a range alone is described as the block declares it.
      *
      * The bounds are left out where the endpoints of the range cannot be converted to the type of the property: a
      * Groovy range widens {@code Short} endpoints to {@code Integer} and {@code Float} ones to {@code Double}.
@@ -527,6 +534,10 @@ class JakartaConstraintsTranslatorSpec extends Specification {
         'small'      | [range: 0..10]          || 0        | 10
         'factor'     | [range: 0..10]          || 0        | 10
         'ratio'      | [range: 0d..Double.POSITIVE_INFINITY] || 1.0d | 9.0d
+        'required'   | [min: 2L, range: 0..10] || 2L       | 10L
+        'required'   | [max: 8L, range: 0..10] || 0L       | 8L
+        'required'   | [min: 2L, max: 8L, range: 0..10] || 2L | 8L
+        'required'   | [range: 0..10]          || 0        | 10
     }
 
     @Unroll
@@ -544,6 +555,7 @@ class JakartaConstraintsTranslatorSpec extends Specification {
         BoundedProduct | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'
         null           | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'
         TraitedProduct | null                                                                      || null
+        TraitedEdition | 'org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname'        || 'nickname'
 
         typeName = type?.simpleName ?: 'an unknown class'
     }
@@ -578,6 +590,26 @@ class JakartaConstraintsTranslatorSpec extends Specification {
 
         where:
         type << [TraitedProduct, TraitedSequel]
+    }
+
+    void "the annotations of a property of a trait that a trait of the class extends are found and described under the name of the property"() {
+        given:
+        JakartaConstraintsTranslator traited = translatorFor(TraitedEdition)
+
+        expect: "the field holding the property is named after the trait declaring it"
+        TraitedEdition.declaredFields*.name.contains('org_grails_datastore_gorm_validation_jakarta_Nicknamed__nickname')
+
+        and:
+        traited.constraintDescriptors.keySet() == ['nickname'] as Set
+        traited.findNullabilityConstrainedProperties() == ['nickname'] as Set
+
+        when:
+        Map<String, ConstrainedProperty> merged = traited.translate([:], registry)
+
+        then:
+        merged.keySet() == ['nickname'] as Set
+        !merged.nickname.nullable
+        merged.nickname.maxSize == 5
     }
 
     void "a bound that does not fit in the type of the property, or of a property that is not a number, is left out"() {
@@ -790,6 +822,12 @@ class TraitedProduct implements Nicknamed {
 class TraitedSequel extends TraitedProduct {
 }
 
+trait Pennamed extends Nicknamed {
+}
+
+class TraitedEdition implements Pennamed {
+}
+
 @SuppressWarnings('unused')
 class RangedProduct {
     @Min(1L) Long raised
@@ -806,6 +844,7 @@ class RangedProduct {
     @Min(1L) @Max(9L) Long fractional
     @Min(1L) @Max(9L) Short small
     @Min(1L) @Max(9L) Float factor
+    @NotNull Long required
 }
 
 @SuppressWarnings('unused')

@@ -77,7 +77,7 @@ class JakartaValidatorRegistrySpec extends Specification {
                 LinkedOffice, FeaturedHolder, FeaturedItem, FeaturedAuthor, AnnotatedDocument, AnnotatedReport, AnnotatedFolder,
                 UnannotatedDocument, AnnotatedMemo, UnannotatedFolder, SequencedRecord, TrackedBoard, TrackedTask, ProvidedRoster,
                 ReinstatedMember, RangedStock, GuardedBook, GuardedItem, GuardedShelf, TraitedMember,
-                TraitedGuest, TraitedClub, TraitedBadge)
+                TraitedGuest, TraitedClub, TraitedBadge, TraitedPatron, NormalizedItem, NormalizedCrest, NormalizedShelf)
         mappingContext.initialize()
         registry = new JakartaValidatorRegistry(mappingContext, new ConnectionSourceSettings())
         mappingContext.validatorRegistry = registry
@@ -170,7 +170,7 @@ class JakartaValidatorRegistrySpec extends Specification {
     void "a stock with #property #value violates #codes, a bound annotation and a range or a min of the block both validated"() {
         given:
         SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(RangedStock.name))
-        RangedStock stock = new RangedStock(raised: 5L, lowered: 5L, whole: 5, typed: 5L, floored: 5L)
+        RangedStock stock = new RangedStock(raised: 5L, lowered: 5L, whole: 5, typed: 5L, floored: 5L, counted: 5L, capped: 5L)
         stock[property] = value
         Errors errors = new ValidationErrors(stock)
 
@@ -196,10 +196,14 @@ class JakartaValidatorRegistrySpec extends Specification {
         'typed'   | 11L   || ['range.toobig']
         'floored' | 0L    || ['Min']
         'floored' | -1L   || ['min.notmet', 'Min']
+        'counted' | 1L    || ['min.notmet']
+        'counted' | 11L   || ['range.toobig']
+        'capped'  | 9L    || ['max.exceeded']
+        'capped'  | -1L   || ['range.toosmall']
     }
 
     @Unroll
-    void "the constraints of a stock describe #property between #min and #max, the tighter of its bound annotation and of the block"() {
+    void "the constraints of a stock describe #property between #min and #max, the tighter of its bound annotation and of the bounds of the block"() {
         given:
         SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(RangedStock.name))
 
@@ -220,6 +224,8 @@ class JakartaValidatorRegistrySpec extends Specification {
         'whole'   || 1   | 10   | true
         'typed'   || 1L  | 10L  | true
         'floored' || 1L  | null | false
+        'counted' || 2L  | 10L  | true
+        'capped'  || 0L  | 8L   | true
     }
 
     /**
@@ -280,6 +286,79 @@ class JakartaValidatorRegistrySpec extends Specification {
     }
 
     /**
+     * Whether a property is null is decided on the value the block is validated with, the one the entity holds,
+     * which is also the one a field annotation is validated with. A getter giving another value changes neither:
+     *
+     * <pre>
+     * property                                              | held  | getter gives | errors
+     * &#64;NotNull name, nullable: false, blank: false          | '  '  | null         | blank
+     * &#64;NotNull name                                         | ''    | null         | blank
+     * &#64;NotNull name                                         | null  | null         | NotNull
+     * &#64;NotNull code, nullable: false, validator             | ''    | null         | validator.invalid
+     * &#64;NotNull label, nullable: false, validator            | null  | 'x'          | NotNull, the validator not called
+     * &#64;NotNull label                                        | 'a'   | 'a'          | validator.invalid
+     * &#64;NotBlank title, nullable: false, validator           | null  | 'x'          | NotBlank, the validator not called
+     * &#64;NotNull motto of a trait, with the getter of the trait | '  '  | null         | blank
+     * &#64;NotNull motto of a trait                             | null  | null         | NotNull
+     * </pre>
+     */
+    @Unroll
+    void "a #type.simpleName holding the #property #value behind a getter giving another value violates #codes"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object normalized = type == NormalizedItem ? new NormalizedItem(name: 'name', code: 'code', label: 'label', title: 'title') : new NormalizedCrest(motto: 'motto')
+        normalized[property] = value
+        Errors errors = new ValidationErrors(normalized)
+
+        when:
+        validator.validate(normalized, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.getFieldErrors(property)*.code == codes
+
+        where:
+        type            | property | value  || codes
+        NormalizedItem  | 'name'   | 'name' || []
+        NormalizedItem  | 'name'   | '  '   || ['blank']
+        NormalizedItem  | 'name'   | ''     || ['blank']
+        NormalizedItem  | 'name'   | null   || ['NotNull']
+        NormalizedItem  | 'code'   | ''     || ['validator.invalid']
+        NormalizedItem  | 'code'   | 'ab'   || []
+        NormalizedItem  | 'label'  | null   || ['NotNull']
+        NormalizedItem  | 'label'  | 'a'    || ['validator.invalid']
+        NormalizedItem  | 'title'  | null   || ['NotBlank']
+        NormalizedCrest | 'motto'  | '  '   || ['blank']
+        NormalizedCrest | 'motto'  | null   || ['NotNull']
+        NormalizedCrest | 'motto'  | 'ok'   || []
+    }
+
+    void "the value an associated instance holds behind a getter decides what its block validates, until it is corrected"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(NormalizedShelf.name))
+        NormalizedItem item = new NormalizedItem(name: '  ', code: 'code', label: null, title: 'title')
+        NormalizedShelf shelf = new NormalizedShelf(name: 'shelf', items: [item])
+        Errors errors = new ValidationErrors(shelf)
+
+        when:
+        validator.validate(shelf, errors)
+
+        then:
+        errors.errorCount == 2
+        errors.getFieldErrors('items[0].name')*.code == ['blank']
+        errors.getFieldErrors('items[0].label')*.code == ['NotNull']
+
+        when:
+        item.name = 'name'
+        item.label = 'label'
+        errors = new ValidationErrors(shelf)
+        validator.validate(shelf, errors)
+
+        then:
+        !errors.hasErrors()
+    }
+
+    /**
      * A property a class takes from a trait is held in a field named after the trait, which is the name the provider
      * gives it. It is validated, reported and described as the property the trait declares:
      *
@@ -290,6 +369,8 @@ class JakartaValidatorRegistrySpec extends Specification {
      * TraitedMember                                   | 'ok'      | none
      * TraitedGuest, no constraints block              | null      | alias: NotNull
      * TraitedGuest                                    | 'toolong' | alias: Size
+     * TraitedPatron, alias of a trait its trait extends | null      | alias: NotNull, once
+     * TraitedPatron                                   | 'toolong' | alias: Size
      * </pre>
      */
     @Unroll
@@ -316,6 +397,9 @@ class JakartaValidatorRegistrySpec extends Specification {
         TraitedGuest  | null      || ['NotNull']
         TraitedGuest  | 'toolong' || ['Size']
         TraitedGuest  | 'ok'      || []
+        TraitedPatron | null      || ['NotNull']
+        TraitedPatron | 'toolong' || ['Size']
+        TraitedPatron | 'ok'      || []
     }
 
     @Unroll
@@ -332,7 +416,7 @@ class JakartaValidatorRegistrySpec extends Specification {
         constraints.alias.maxSize == 5
 
         where:
-        type << [TraitedMember, TraitedGuest]
+        type << [TraitedMember, TraitedGuest, TraitedPatron]
     }
 
     void "an association marked @Valid that a class takes from a trait is validated once, by the GORM cascade"() {
@@ -1219,7 +1303,8 @@ class ConstrainedBook {
 
 /**
  * Bound annotations next to a {@code range} or a {@code min} of the block: a range of {@code Integer} endpoints on a
- * {@code Long} and on an {@code Integer} property, a range of {@code Long} endpoints and a {@code min}.
+ * {@code Long} and on an {@code Integer} property, a range of {@code Long} endpoints and a {@code min}. And a
+ * {@code min} and a {@code max} of the block next to such a range, on a property without a bound annotation.
  */
 @Entity
 class RangedStock {
@@ -1233,6 +1318,10 @@ class RangedStock {
     Long typed
     @Min(1L)
     Long floored
+    @NotNull
+    Long counted
+    @NotNull
+    Long capped
 
     static constraints = {
         raised range: 0..10
@@ -1240,6 +1329,8 @@ class RangedStock {
         whole range: 0..10
         typed range: 0L..10L
         floored min: 0L
+        counted min: 2L, range: 0..10
+        capped max: 8L, range: 0..10
     }
 }
 
@@ -1301,6 +1392,82 @@ class TraitedMember implements Aliased {
 @Entity
 class TraitedGuest implements Aliased {
     String name
+}
+
+trait Renamed extends Aliased {
+}
+
+@Entity
+class TraitedPatron implements Renamed {
+    String name
+
+    static constraints = {
+        alias nullable: false
+    }
+}
+
+/**
+ * Getters giving another value than the one the entity holds: a blank value read as null, and a null read as a
+ * default.
+ */
+@Entity
+class NormalizedItem {
+    @NotNull
+    String name
+    @NotNull
+    String code
+    @NotNull
+    String label
+    @NotBlank
+    String title
+
+    static constraints = {
+        name nullable: false, blank: false
+        code nullable: false, validator: { String value -> value.length() > 1 }
+        label nullable: false, validator: { String value -> value.length() > 1 }
+        title nullable: false, validator: { String value -> value.length() > 1 }
+    }
+
+    String getName() {
+        return name?.trim() ?: null
+    }
+
+    String getCode() {
+        return code?.trim() ?: null
+    }
+
+    String getLabel() {
+        return label ?: 'x'
+    }
+
+    String getTitle() {
+        return title ?: 'x'
+    }
+}
+
+trait Mottoed {
+    @NotNull
+    String motto
+
+    String getMotto() {
+        return motto?.trim() ?: null
+    }
+}
+
+@Entity
+class NormalizedCrest implements Mottoed {
+
+    static constraints = {
+        motto nullable: false, blank: false
+    }
+}
+
+@Entity
+class NormalizedShelf {
+    String name
+    List<NormalizedItem> items
+
+    static hasMany = [items: NormalizedItem]
 }
 
 trait Badged {

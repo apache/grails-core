@@ -124,6 +124,7 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
      * {@link JakartaConstraintsTranslator#findDefaultGroups}. A property the block declares {@code nullable: false}
      * is left out while it is null: Bean Validation reports the null, and the block does not validate the property
      * any further, as {@code nullable: false} stops it, so that a {@code validator} it guards is not handed a null.
+     * The value is read as the block is validated with it, see {@link #isNull}.
      */
     @Override
     protected Map<String, ConstrainedProperty> getValidatedConstrainedProperties(Object obj, Object[] hints) {
@@ -142,12 +143,12 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
         return withoutNullGuardedProperties(obj, validated.constrainedProperties, validated.nullGuardedProperties)
     }
 
-    private static Map<String, ConstrainedProperty> withoutNullGuardedProperties(Object obj, Map<String, ConstrainedProperty> constrainedProperties,
+    private Map<String, ConstrainedProperty> withoutNullGuardedProperties(Object obj, Map<String, ConstrainedProperty> constrainedProperties,
             Set<String> nullGuardedProperties) {
         Map<String, ConstrainedProperty> validated = constrainedProperties
         if (obj != null) {
             for (String propertyName in nullGuardedProperties) {
-                if (InvokerHelper.getProperty(obj, propertyName) == null) {
+                if (isNull(obj, propertyName)) {
                     if (validated.is(constrainedProperties)) {
                         validated = new LinkedHashMap<>(constrainedProperties)
                     }
@@ -156,6 +157,18 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
             }
         }
         return validated
+    }
+
+    /**
+     * Whether the value the block is validated with is null: a persistent property is read through the reflector
+     * of the entity, which a getter of the class does not change, and any other property through its getter, as
+     * {@link PersistentEntityValidator} reads them.
+     */
+    private boolean isNull(Object obj, String propertyName) {
+        Object value = entity.persistentPropertyNames.contains(propertyName)
+                ? entityReflector.getProperty(obj, propertyName)
+                : InvokerHelper.getProperty(obj, propertyName)
+        return value == null
     }
 
     /**

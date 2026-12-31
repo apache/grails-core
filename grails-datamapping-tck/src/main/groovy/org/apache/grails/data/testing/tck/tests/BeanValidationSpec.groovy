@@ -67,6 +67,8 @@ import org.apache.grails.data.testing.tck.domains.BeanValidatedShipment
 import org.apache.grails.data.testing.tck.domains.BeanValidatedStock
 import org.apache.grails.data.testing.tck.domains.BeanValidatedTask
 import org.apache.grails.data.testing.tck.domains.BeanValidatedTeaser
+import org.apache.grails.data.testing.tck.domains.BeanValidatedVoucher
+import org.apache.grails.data.testing.tck.domains.BeanValidatedWriter
 import org.apache.grails.data.testing.tck.support.BeanValidatedLedgerDetails
 import org.apache.grails.data.testing.tck.support.BeanValidatedLedgerLeaf
 import org.apache.grails.data.testing.tck.support.BeanValidatedOrderDetails
@@ -91,7 +93,7 @@ class BeanValidationSpec extends GrailsDataTckSpec {
                 BeanValidatedCounterpart, BeanValidatedMember, BeanValidatedAccount, BeanValidatedRegion, BeanValidatedOffice,
                 BeanValidatedHolder, BeanValidatedFeatured, BeanValidatedFeaturedAuthor, BeanValidatedDocument, BeanValidatedReport,
                 BeanValidatedFolder, BeanValidatedBrief, BeanValidatedTask, BeanValidatedRoster, BeanValidatedReturnee,
-                BeanValidatedStock, BeanValidatedCoupon, BeanValidatedGuest)
+                BeanValidatedStock, BeanValidatedCoupon, BeanValidatedGuest, BeanValidatedWriter, BeanValidatedVoucher)
     }
 
     void 'the annotations and the constraints block are validated, each violation once'() {
@@ -791,5 +793,53 @@ class BeanValidationSpec extends GrailsDataTckSpec {
         !constraints.nickname.nullable
         constraints.nickname.maxSize == 5
         constraints.keySet().every { String name -> !name.contains('__') }
+    }
+
+    void 'an annotated property of a trait that the trait of an entity extends is validated, reported and described under its name'() {
+        given:
+        def entity = BeanValidatedWriter.gormPersistentEntity
+        def constraints = ((ConstrainedEntity) entity.mappingContext.getEntityValidator(entity)).constrainedProperties
+        def writer = new BeanValidatedWriter(name: 'writer')
+
+        expect: 'the null is reported once, by the annotation, on the property'
+        !writer.validate()
+        writer.errors.errorCount == 1
+        writer.errors.getFieldError('nickname').code == 'NotNull'
+
+        when:
+        writer.nickname = 'nick'
+
+        then:
+        writer.validate()
+
+        and: 'the constraints describe the property, not the field the trait gives the entity'
+        !constraints.nickname.nullable
+        constraints.nickname.maxSize == 5
+        constraints.keySet().every { String name -> !name.contains('__') }
+    }
+
+    void 'the value an entity holds decides what its constraints block validates, whatever its getter gives'() {
+        given:
+        def voucher = new BeanValidatedVoucher(code: '  ', label: 'label')
+
+        expect: 'a blank code the getter gives as null is validated by the block'
+        !voucher.validate()
+        voucher.errors.errorCount == 1
+        voucher.errors.getFieldError('code').code == 'blank'
+
+        when: 'the label is null, which the getter gives a default for'
+        voucher.code = 'code'
+        voucher.label = null
+
+        then: 'the annotation reports the null and the validator is not called with it'
+        !voucher.validate()
+        voucher.errors.errorCount == 1
+        voucher.errors.getFieldError('label').code == 'NotNull'
+
+        when:
+        voucher.label = 'label'
+
+        then:
+        voucher.validate()
     }
 }

@@ -205,7 +205,7 @@ class JakartaConstraintsTranslator {
         if (beanClass == null || elementName == null || !elementName.contains(TRAIT_FIELD_SEPARATOR)) {
             return elementName
         }
-        for (Class<?> candidate in ClassUtils.getAllInterfacesForClassAsSet(beanClass)) {
+        for (Class<?> candidate in allInterfacesOf(beanClass)) {
             if (candidate.isAnnotationPresent(Trait)) {
                 String prefix = candidate.name.replace('.', '_') + TRAIT_FIELD_SEPARATOR
                 if (elementName.length() > prefix.length() && elementName.startsWith(prefix)) {
@@ -214,6 +214,23 @@ class JakartaConstraintsTranslator {
             }
         }
         return elementName
+    }
+
+    /**
+     * @return The interfaces of the class and of its superclasses with the interfaces they extend, as a class holds
+     * the properties of a trait that one of its traits extends too
+     */
+    private static Set<Class<?>> allInterfacesOf(Class<?> beanClass) {
+        Set<Class<?>> interfaces = new LinkedHashSet<Class<?>>(ClassUtils.getAllInterfacesForClassAsSet(beanClass))
+        List<Class<?>> pending = new ArrayList<Class<?>>(interfaces)
+        for (int i = 0; i < pending.size(); i++) {
+            for (Class<?> parent in pending.get(i).interfaces) {
+                if (interfaces.add(parent)) {
+                    pending.add(parent)
+                }
+            }
+        }
+        return interfaces
     }
 
     /**
@@ -606,6 +623,10 @@ class JakartaConstraintsTranslator {
             DefaultConstrainedProperty constrained
             if (existing != null) {
                 constrained = copy(existing, targetRegistry)
+                if (constrained.hasAppliedConstraint(ConstrainedProperty.MIN_CONSTRAINT) || constrained.hasAppliedConstraint(ConstrainedProperty.MAX_CONSTRAINT)) {
+                    // a bound of the block next to its range is read with it, whatever the annotations describe
+                    convertRange(constrained)
+                }
             }
             else if (!hasBackingField(beanClass, propertyName)) {
                 // a getter without a backing field, such as a cross field @AssertTrue, is not a property to describe
