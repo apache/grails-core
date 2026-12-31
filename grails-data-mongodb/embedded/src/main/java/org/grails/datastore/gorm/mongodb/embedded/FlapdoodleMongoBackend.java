@@ -79,7 +79,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     private static final String UNRESOLVED_CATALOG_PREFIX = "could not resolve package for ";
 
-    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://[^\\s\"'<>]+");
+    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://[^\\s\"<>}]+");
 
     private static final Pattern FALLBACK_URL_USERINFO = Pattern.compile("(?i)(https?://)[^/\\s]+@");
 
@@ -170,7 +170,8 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     }
 
     private static ExactVersionPackageResolver.UnresolvedPackageException unresolvedPackage(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
             if (cause instanceof ExactVersionPackageResolver.UnresolvedPackageException unresolved) {
                 return unresolved;
             }
@@ -179,7 +180,8 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     }
 
     private static String unresolvedCatalogPackage(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
             if (cause instanceof IllegalArgumentException && cause.getMessage() != null &&
                     cause.getMessage().startsWith(UNRESOLVED_CATALOG_PREFIX)) {
                 String firstLine = cause.getMessage().lines().findFirst().orElse("");
@@ -199,9 +201,14 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
      * that is already in use, which is the usual reason a server does not start.
      */
     private static String failedDownload(RuntimeException failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+        String archiveTransitionFallback = null;
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
             String message = cause.getMessage();
-            if (message != null && message.startsWith("could not download ")) {
+            if (message == null) {
+                continue;
+            }
+            if (message.startsWith("could not download ")) {
                 String sanitized = sanitizeUrls(message);
                 if (!sanitized.equals(message)) {
                     int hintIndex = sanitized.indexOf(" (");
@@ -211,8 +218,15 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
                 }
                 return sanitized;
             }
+            if (archiveTransitionFallback == null &&
+                    message.startsWith("rollback after error on transition to State(Archive)")) {
+                Matcher urlMatcher = HTTP_URL.matcher(message);
+                if (urlMatcher.find()) {
+                    archiveTransitionFallback = "could not download " + sanitizeUrlToken(urlMatcher.group());
+                }
+            }
         }
-        return null;
+        return archiveTransitionFallback;
     }
 
     private static boolean containsSensitiveUrl(Throwable failure) {
@@ -255,10 +269,10 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     private static String sanitizeUrlToken(String token) {
         try {
             URI uri = URI.create(token);
-            if (uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
-                return token;
-            }
             if (uri.getScheme() != null && uri.getHost() != null) {
+                if (uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+                    return token;
+                }
                 StringBuilder rebuilt = new StringBuilder();
                 rebuilt.append(uri.getScheme()).append("://").append(uri.getHost());
                 if (uri.getPort() != -1) {

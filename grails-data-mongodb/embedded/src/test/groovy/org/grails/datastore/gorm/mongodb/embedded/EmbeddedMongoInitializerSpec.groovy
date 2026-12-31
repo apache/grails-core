@@ -715,10 +715,12 @@ class EmbeddedMongoInitializerSpec extends Specification {
         server?.stop(0)
 
         where:
-        label               | mirrorTemplate                                     | secret
-        'userinfo'          | 'http://mirror-user:super-secret@{host}'           | 'super-secret'
-        'uppercase-scheme'  | 'HTTP://mirror-user:upper-secret@{host}'           | 'upper-secret'
-        'semicolon-query'   | 'http://{host}/mirror?x=1;token=query-secret'      | 'query-secret'
+        label                 | mirrorTemplate                                     | secret
+        'userinfo'            | 'http://mirror-user:super-secret@{host}'           | 'super-secret'
+        'uppercase-scheme'    | 'HTTP://mirror-user:upper-secret@{host}'           | 'upper-secret'
+        'apostrophe-password' | "http://mirror-user:pa'ss-secret@{host}"           | "pa'ss-secret"
+        'at-sign-password'    | 'http://mirror-user:p@ss-secret@{host}'            | 'p@ss-secret'
+        'semicolon-query'     | 'http://{host}/mirror?x=1;token=query-secret'      | 'query-secret'
     }
 
     void 'a port held by another process still reports a possible port conflict for flapdoodle'() {
