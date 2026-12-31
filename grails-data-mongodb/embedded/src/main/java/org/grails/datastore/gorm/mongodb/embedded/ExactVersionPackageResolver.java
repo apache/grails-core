@@ -79,6 +79,8 @@ final class ExactVersionPackageResolver implements PackageResolver {
 
     private static final int AMAZON_LINUX_2023_MIN_6_0_PATCH = 15;
 
+    private static final int RHEL8_RENAME_MIN_7_3_PATCH = 4;
+
     private static final Comparator<NumericVersion> ASCENDING_PATCH =
             Comparator.comparingInt(NumericVersion::patch);
 
@@ -156,6 +158,13 @@ final class ExactVersionPackageResolver implements PackageResolver {
             }
             Package template = tryResolveUsable(candidatePath, platform, wanted);
             if (template != null) {
+                if (isRhel8PostTransitionV73(wanted) && isLegacyRhel8Template(template)) {
+                    ResolvedTemplate postTransition =
+                            closestLaterLineTemplate(MajorMinor.of(wanted), platform, wanted);
+                    if (postTransition != null && postTransition.pkg().url().contains("-rhel8-")) {
+                        return substituteVersion(postTransition.pkg(), postTransition.version(), wantedPath);
+                    }
+                }
                 return substituteVersion(template, candidatePath, wantedPath);
             }
         }
@@ -381,6 +390,20 @@ final class ExactVersionPackageResolver implements PackageResolver {
         return wanted.major() == 6 && wanted.minor() == 0 &&
                 (wanted.patch() > AMAZON_LINUX_2023_MIN_6_0_PATCH ||
                         (wanted.patch() == AMAZON_LINUX_2023_MIN_6_0_PATCH && wanted.build().isEmpty()));
+    }
+
+    /**
+     * MongoDB renamed RHEL 8 community archives from {@code rhel80} (x86_64) and {@code rhel82}
+     * (ARM64) to {@code rhel8} across active lines in August 2024; on the {@code 7.3} line that
+     * cutover occurred at {@code 7.3.4}, after Flapdoodle's final cataloged {@code 7.3.3} entry.
+     */
+    private static boolean isRhel8PostTransitionV73(NumericVersion wanted) {
+        return wanted.major() == 7 && wanted.minor() == 3 && wanted.patch() >= RHEL8_RENAME_MIN_7_3_PATCH;
+    }
+
+    private static boolean isLegacyRhel8Template(Package template) {
+        String url = template.url();
+        return url.contains("-rhel80-") || url.contains("-rhel82-");
     }
 
     private static Comparator<NumericVersion> sameLineOrder(NumericVersion wanted) {

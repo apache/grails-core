@@ -136,6 +136,15 @@ class ExactVersionPackageResolverSpec extends Specification {
         'RHEL 8 ARM64 (7.0.27)'     | '7.0.27' | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel8-7.0.27.tgz'
         'RHEL 8 x86_64 (7.0.33)'    | '7.0.33' | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel8-7.0.33.tgz'
         'RHEL 8 ARM64 (7.0.33)'     | '7.0.33' | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel8-7.0.33.tgz'
+        'RHEL 8 x86_64 (7.3.3)'     | '7.3.3'  | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel80-7.3.3.tgz'
+        'RHEL 8 ARM64 (7.3.3)'      | '7.3.3'  | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel82-7.3.3.tgz'
+        'RHEL 8 x86_64 (7.3.4)'     | '7.3.4'  | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel8-7.3.4.tgz'
+        'RHEL 8 ARM64 (7.3.4)'      | '7.3.4'  | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel8-7.3.4.tgz'
+        'RHEL 8 x86_64 (7.3.5)'     | '7.3.5'  | 'Linux|X86_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-x86_64-rhel8-7.3.5.tgz'
+        'RHEL 8 ARM64 (7.3.5)'      | '7.3.5'  | 'Linux|ARM_64|Redhat|Redhat_8'    || '/linux/mongodb-linux-aarch64-rhel8-7.3.5.tgz'
+        'Rocky 8 x86_64 (7.3.4)'    | '7.3.4'  | 'Linux|X86_64|Rocky|Rocky_8'      || '/linux/mongodb-linux-x86_64-rhel8-7.3.4.tgz'
+        'Rocky 8 ARM64 (7.3.4)'     | '7.3.4'  | 'Linux|ARM_64|Rocky|Rocky_8'      || '/linux/mongodb-linux-aarch64-rhel8-7.3.4.tgz'
+        'RHEL 9 x86_64 (7.3.4)'     | '7.3.4'  | 'Linux|X86_64|Redhat|Redhat_9'    || '/linux/mongodb-linux-x86_64-rhel90-7.3.4.tgz'
         'RHEL 9 x86_64 (8.0.2)'     | '8.0.2'  | 'Linux|X86_64|Redhat|Redhat_9'    || '/linux/mongodb-linux-x86_64-rhel93-8.0.2.tgz'
         'Ubuntu 24.04 x86_64 (8.0)' | '8.0.22' | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.22.tgz'
         'Amazon Linux 2023 (newer)' | '7.0.35' | 'Linux|X86_64|Amazon|AmazonLinux2023' || '/linux/mongodb-linux-x86_64-amazon2023-7.0.35.tgz'
@@ -310,6 +319,7 @@ class ExactVersionPackageResolverSpec extends Specification {
         'Ubuntu 24.04 TGZ'    | '9.0.9'  | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' | minimalTgz('mongodb-linux-x86_64-ubuntu2404-9.0.9/bin/mongod') || '/linux/mongodb-linux-x86_64-ubuntu2404-9.0.9.tgz' | 'mongod'
         'Debian 12 7.0.33 TGZ' | '7.0.33' | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.0.33/bin/mongod') || '/linux/mongodb-linux-x86_64-debian12-7.0.33.tgz'  | 'mongod'
         'Debian 12 7.2.0 TGZ'  | '7.2.0'  | 'Linux|X86_64|Debian|DEBIAN_12'   | minimalTgz('mongodb-linux-x86_64-debian12-7.2.0/bin/mongod')  || '/linux/mongodb-linux-x86_64-debian12-7.2.0.tgz'   | 'mongod'
+        'RHEL 8 7.3.4 TGZ'     | '7.3.4'  | 'Linux|X86_64|Redhat|Redhat_8'    | minimalTgz('mongodb-linux-x86_64-rhel8-7.3.4/bin/mongod')     || '/linux/mongodb-linux-x86_64-rhel8-7.3.4.tgz'      | 'mongod'
     }
 
     private IllegalStateException initializeExpectingFailure(String osOverride, String version) {
