@@ -54,6 +54,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr minLength the minimum number of chars to type before search starts
      */
     def ajaxSearch = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String paramName = requiredAttribute(attrs, 'paramName', 'ajaxSearch')
         int minLength = (attrs['minLength'] as Integer) ?: 3
 
@@ -93,6 +94,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr labelCodeDefault the default to display if there's no message for the i18n code
      */
     def checkboxRow = { Map attrs ->
+        attrs = workingAttributes(attrs)
         def bean = beanFromModel()
         String name = requiredAttribute(attrs, 'name', 'checkboxRow')
         String labelCodeDefault = attrs['labelCodeDefault']
@@ -115,8 +117,9 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr labelCodeDefault the default to display if there's no message for the i18n code
      */
     def dateFieldRow = { Map attrs ->
+        attrs = workingAttributes(attrs)
         def bean = beanFromModel()
-        String labelCodeDefault = attrs['labelCodeDefault']
+        String labelCodeDefault = consumeAttribute(attrs, 'labelCodeDefault')
         String name = requiredAttribute(attrs, 'name', 'dateFieldRow')
 
         def value = capture('g', 'formatDate', [date: uiPropertiesStrategy.getProperty(bean, name),
@@ -135,6 +138,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr src REQUIRED the src
      */
     def deferredScript = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String src = requiredAttribute(attrs, 'src', 'deferredScript')
 
         List deferred = (List) request.getAttribute('s2uiDeferredScripts')
@@ -219,9 +223,7 @@ class SecurityUiTagLib implements TagLibrary {
      */
     def form = { Map attrs, Closure body ->
         boolean extended = isExtended()
-        if (extended) {
-            attrs = new LinkedHashMap(attrs)
-        }
+        attrs = workingAttributes(attrs)
         boolean useToken = extended ? extractFormUseToken(attrs) : formUseToken(attrs)
         String type = extended ? extractFormType(attrs) : formType(attrs)
         def bean = extended ? extractFormBean(attrs) : formBean(attrs)
@@ -293,7 +295,8 @@ class SecurityUiTagLib implements TagLibrary {
     protected Object extractFormId(bean, String idName) {
         def id
         if (bean && !(bean instanceof CommandObject)) {
-            id = InvokerHelper.getProperty(bean, idName ?: 'id')
+            // indexed access reaches a getAt(String) of the bean, such as the one of DynamicAttributes
+            id = idName ? InvokerHelper.invokeMethod(bean, 'getAt', idName) : InvokerHelper.getProperty(bean, 'id')
         }
         return id
     }
@@ -358,6 +361,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr width    the max width (defaults to '100%')
      */
     def formContainer = { Map attrs, Closure body ->
+        attrs = workingAttributes(attrs)
         String type = requiredAttribute(attrs, 'type', 'formContainer')
         pageScope.setVariable('s2uiFormType', type)
         def bean
@@ -403,6 +407,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr name REQUIRED the 'params' name to lookup the real property name or the real property name
      */
     def formatBoolean = { Map attrs ->
+        attrs = workingAttributes(attrs)
         out << capture('g', 'formatBoolean', [boolean: uiPropertiesStrategy.getProperty(
                 requiredAttribute(attrs, 'bean', 'formatBoolean'),
                 (String) requiredAttribute(attrs, 'name', 'formatBoolean'))])
@@ -434,6 +439,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr submenu      if true renders items for a parent dropdown with a header (defaults to false)
      */
     def menu = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String controller = requiredAttribute(attrs, 'controller', 'submenu')
         String itemAction = attrs['itemAction']
 
@@ -481,6 +487,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr total REQUIRED the total number of results
      */
     def paginate = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String summary
         int total = requiredAttribute(attrs, 'total', 'paginationSummary') as int
         if (total == 0) {
@@ -511,8 +518,9 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr labelCodeDefault the default to display if there's no message for the i18n code
      */
     def passwordFieldRow = { Map attrs ->
+        attrs = workingAttributes(attrs)
         def bean = beanFromModel()
-        String labelCodeDefault = attrs['labelCodeDefault']
+        String labelCodeDefault = consumeAttribute(attrs, 'labelCodeDefault')
         String name = requiredAttribute(attrs, 'name', 'passwordFieldRow')
 
         String id = attrs['id'] ?: name
@@ -556,6 +564,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr items       optional items to loop over each in a tr
      */
     def securityInfoTable = { Map attrs, Closure body ->
+        attrs = workingAttributes(attrs)
         String type = requiredAttribute(attrs, 'type', 'securityInfoTable')
         String headerCodes = attrs['headerCodes'] ?: ''
         def items = attrs['items']
@@ -611,9 +620,10 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr optionValue      the option name
      */
     def selectRow = { Map attrs ->
+        attrs = workingAttributes(attrs)
         def bean = beanFromModel()
         def from = requiredAttribute(attrs, 'from', 'selectRow')
-        String labelCodeDefault = attrs['labelCodeDefault']
+        String labelCodeDefault = consumeAttribute(attrs, 'labelCodeDefault')
         String name = requiredAttribute(attrs, 'name', 'selectRow')
         def noSelection = attrs['noSelection']
         def optionKey = attrs['optionKey']
@@ -650,6 +660,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr titleDefault REQUIRED the i18n default
      */
     def sortableColumn = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String property = requiredAttribute(attrs, 'property', 'sortableColumn')
 
         String titleCode = property
@@ -668,6 +679,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr src REQUIRED the src
      */
     def stylesheet = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String src = requiredAttribute(attrs, 'src', 'stylesheet')
 
         def sb = new StringBuilder('\n')
@@ -718,6 +730,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr height ignored (retained for backwards compatibility)
      */
     def tab = { Map attrs, Closure body ->
+        attrs = workingAttributes(attrs)
         String name = requiredAttribute(attrs, 'name', 'tab')
         String active = ''
         if (pageScope.getVariable('_s2uiTabFirst') == null || pageScope.getVariable('_s2uiTabFirst')) {
@@ -737,6 +750,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr height    ignored (retained for backwards compatibility)
      */
     def tabs = { Map attrs, Closure body ->
+        attrs = workingAttributes(attrs)
         def id = requiredAttribute(attrs, 'elementId', 'tabs')
         def data = requiredAttribute(attrs, 'data', 'tabs')
         def out = getOut()
@@ -797,12 +811,13 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr labelCodeDefault the default to display if there's no message for the i18n code
      */
     def textFieldRow = { Map attrs ->
-        def flag = attrs['useBean']
+        attrs = workingAttributes(attrs)
+        def flag = consumeAttribute(attrs, 'useBean')
         boolean useBean = true
         if (flag instanceof Boolean || (flag instanceof String && flag)) {
             useBean = Boolean.parseBoolean(flag.toString())
         }
-        String labelCodeDefault = attrs['labelCodeDefault']
+        String labelCodeDefault = consumeAttribute(attrs, 'labelCodeDefault')
         String name
         def value
         def bean = beanFromModel()
@@ -846,6 +861,7 @@ class SecurityUiTagLib implements TagLibrary {
      * @attr entityNameDefault     the i18n default value for the 'entityName'
      */
     def title = { Map attrs ->
+        attrs = workingAttributes(attrs)
         String messageCode = requiredAttribute(attrs, 'messageCode', 'title')
         String entityNameMessageCode = attrs['entityNameMessageCode']
         String entityNameDefault = attrs['entityNameDefault']
@@ -884,9 +900,23 @@ class SecurityUiTagLib implements TagLibrary {
         getClass() != SecurityUiTagLib
     }
 
+    /**
+     * The attributes a tag works on. A subclass gets one copy which every method called by the tag
+     * shares, so that what an overridden method consumes is not rendered by the rest of the tag.
+     */
+    private Map workingAttributes(Map attrs) {
+        isExtended() ? new LinkedHashMap(attrs) : attrs
+    }
+
+    /** Reads an optional attribute which an overridden method called later on must not see. */
+    private Object consumeAttribute(Map attrs, String name) {
+        isExtended() ? attrs.remove(name) : attrs[name]
+    }
+
+    /** Expects the working attributes of the tag, from which a subclass may consume its own. */
     private Object requiredAttribute(Map attrs, String name, String tagName) {
         if (isExtended()) {
-            return getRequiredAttribute(new LinkedHashMap(attrs), name, tagName)
+            return getRequiredAttribute(attrs, name, tagName)
         }
         checkRequiredAttribute(attrs, name, tagName)
         attrs[name]
@@ -969,8 +999,9 @@ $javascript
     }
 
     private String feedbackFor(Object bean, String field, boolean invalid) {
-        // eachError also accepts an Errors instance directly, without a bean.errors property.
-        return invalid || bean instanceof Errors ? fieldErrors(bean, field) : ''
+        // A subclass may have feedback for a valid field too, and eachError also accepts an Errors
+        // instance directly, without a bean.errors property.
+        return invalid || isExtended() || bean instanceof Errors ? fieldErrors(bean, field) : ''
     }
 
     protected String fieldErrors(bean, field) {

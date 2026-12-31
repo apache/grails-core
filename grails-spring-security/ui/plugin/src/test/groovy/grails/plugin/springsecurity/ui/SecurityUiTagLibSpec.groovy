@@ -24,6 +24,7 @@ import grails.gsp.TagLib
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugin.springsecurity.ui.strategy.PropertiesStrategy
 import grails.testing.web.taglib.TagLibUnitTest
+import org.grails.datastore.gorm.schemaless.DynamicAttributes
 import org.grails.plugins.web.DefaultGrailsTagDateHelper
 import org.grails.plugins.web.taglib.FormatTagLib
 import org.grails.plugins.web.taglib.GrailsLayoutTagLib
@@ -402,11 +403,125 @@ class SecurityUiTagLibSpec extends Specification implements TagLibUnitTest<Secur
         'objects' | [new FieldInfo(ANSWER_1), new FieldInfo(ANSWER_2)] | [new ValidationInfo(REX)]
     }
 
+    void 'update forms read a custom identifier by index from #type'() {
+        expect:
+        applyTemplate('<s2ui:form type="update" beanName="record" idName="key">ok</s2ui:form>', [record: record])
+                .contains('name="key" value="99"')
+
+        where:
+        type                             | record
+        'a bean with dynamic attributes' | dynamicRecord(99)
+        'a bean defining getAt(String)'  | new IndexedRecord(values: [key: 99])
+        'a bean with a property'         | new KeyedRecord(key: 99)
+        'a map'                          | [key: 99, version: 1]
+    }
+
+    void 'the attributes a subclass consumes with a required one are not rendered by #tag'() {
+        given:
+        def command = new ForgotPasswordCommand(username: 'anna')
+        mockTagLib(FormatTagLib).grailsTagDateHelper = new DefaultGrailsTagDateHelper()
+        mockSubclass(ConsumingSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(command, 'user.username') >> null
+        }
+
+        when:
+        String output = applyTemplate("<consume:form type=\"save\" beanName=\"user\"><consume:$tag name=\"username\" " +
+                'prefix="user." labelCodeDefault="Name" data-extra="1"/></consume:form>', [user: command])
+
+        then:
+        output.contains('name="user.username"')
+        output.contains('data-extra="1"')
+        output.contains('>Name</label>')
+        !output.contains('prefix=')
+        !output.contains('labelCodeDefault')
+
+        where:
+        tag << ['textFieldRow', 'passwordFieldRow', 'checkboxRow', 'dateFieldRow']
+    }
+
+    void 'a subclass which consumes attributes leaves the map of the caller alone'() {
+        given:
+        def command = new ForgotPasswordCommand(username: 'anna')
+        mockSubclass(ConsumingSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(command, 'user.username') >> command.username
+        }
+        def attributes = [name: 'username', prefix: 'user.', labelCodeDefault: 'Name']
+
+        when:
+        String output = applyTemplate('<consume:form type="save" beanName="user">' +
+                '${raw(consume.textFieldRow(attributes))}${raw(consume.textFieldRow(attributes))}</consume:form>',
+                [user: command, attributes: attributes])
+
+        then:
+        output.count('name="user.username" value="anna"') == 2
+        attributes == [name: 'username', prefix: 'user.', labelCodeDefault: 'Name']
+    }
+
+    void 'a subclass adds feedback to the valid field of #tag'() {
+        given:
+        def command = new ForgotPasswordCommand(username: 'anna')
+        mockTagLib(FormatTagLib).grailsTagDateHelper = new DefaultGrailsTagDateHelper()
+        mockSubclass(WarningSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(command, 'username') >> null
+        }
+
+        when:
+        String output = applyTemplate("<warn:form type=\"save\" beanName=\"user\"><warn:$tag name=\"username\" " +
+                'from="${[]}"/></warn:form>', [user: command])
+
+        then:
+        output.count('Warning for username') == 1
+        !output.contains('is-invalid')
+
+        where:
+        tag << ['textFieldRow', 'passwordFieldRow', 'checkboxRow', 'dateFieldRow', 'selectRow']
+    }
+
+    void 'a subclass replaces the feedback of an invalid field'() {
+        given:
+        def command = new ForgotPasswordCommand(username: 'anna')
+        command.errors.rejectValue('username', 'invalid', 'Bad name')
+        mockSubclass(WarningSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(command, 'username') >> command.username
+        }
+
+        when:
+        String output = applyTemplate('<warn:form type="save" beanName="user"><warn:textFieldRow name="username"/></warn:form>',
+                [user: command])
+
+        then:
+        output.contains('class="form-control is-invalid"')
+        output.count('Warning for username') == 1
+        !output.contains('Bad name')
+    }
+
+    private static DynamicRecord dynamicRecord(Object key) {
+        def record = new DynamicRecord()
+        record['key'] = key
+        record
+    }
+
     /** Registers the library under test first, as mocking it again would fail once a subclass has added its namespace. */
     private <T> T mockSubclass(Class<T> type) {
         assert tagLib
         mockTagLib(type)
     }
+}
+
+class DynamicRecord implements DynamicAttributes {
+    int version = 1
+}
+
+class IndexedRecord {
+    int version = 1
+    Map<String, Object> values = [:]
+
+    Object getAt(String name) { values[name] }
+}
+
+class KeyedRecord {
+    int version = 1
+    Object key
 }
 
 class StubBean {
@@ -497,6 +612,33 @@ class OverridingSecurityUiTagLib extends SecurityUiTagLib {
     @Override
     protected void writeRemainingAttributes(writer, attrs) {
         writer << (attrs.keySet() - 'controller')
+    }
+}
+
+/** Consumes an attribute of its own together with a required one. */
+@TagLib
+class ConsumingSecurityUiTagLib extends SecurityUiTagLib {
+
+    static namespace = 'consume'
+
+    @Override
+    protected getRequiredAttribute(attrs, String name, String tagName) {
+        // the tags have consumed the optional attributes they read before the required one
+        assert tagName == 'checkboxRow' || !attrs.containsKey('labelCodeDefault')
+        def prefix = attrs.remove('prefix') ?: ''
+        prefix + super.getRequiredAttribute(attrs, name, tagName)
+    }
+}
+
+/** Has feedback for every field, valid or not. */
+@TagLib
+class WarningSecurityUiTagLib extends SecurityUiTagLib {
+
+    static namespace = 'warn'
+
+    @Override
+    protected String fieldErrors(bean, field) {
+        "Warning for $field"
     }
 }
 
