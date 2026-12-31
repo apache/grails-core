@@ -93,7 +93,16 @@ class FlapdoodleMongoBackendSpec extends Specification {
                 'Use a name such as V8_0 or V7_0, or a full version number such as 9.0.9.'
 
         where:
-        version << ['not-a-real-version', '9.0', '9', '9.0.x']
+        version << [
+                'not-a-real-version',
+                '9.0',
+                '9',
+                '9.0.x',
+                '9.0.2200000000',
+                '2200000000.0.0',
+                '9.2200000000.0',
+                '7.0.27-rc0',
+        ]
     }
 
     void 'MongoDB 8.0.23 is run when asked for by its number'() {

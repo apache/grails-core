@@ -154,7 +154,8 @@ embedded:
         version: 9.0.9
 ----
 
-An exact version needs all three numbers. MongoDB has to offer it for the operating system the
+An exact version needs all three numbers of a final release (pre-release versions such as release
+candidates are not supported). MongoDB has to offer it for the operating system the
 application runs on: MongoDB 9.0 has no build for Ubuntu 20.04, for example. When no package can be
 resolved for the platform or its download fails, startup fails with an error naming the requested
 version and platform or the failed download URL.

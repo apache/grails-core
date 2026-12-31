@@ -525,24 +525,29 @@ class EmbeddedMongoInitializerSpec extends Specification {
         context.environment.getProperty('grails.mongodb.url') == 'mongodb://localhost:28000/test'
     }
 
-    void 'a MongoDB version flapdoodle does not know is reported before anything is downloaded'() {
+    void 'a MongoDB version flapdoodle does not accept (#version) is reported before anything is downloaded'() {
         given:
         GenericApplicationContext context = contextWith([
                 (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
-                (EmbeddedMongoInitializer.VERSION): 'V9_9',
+                (EmbeddedMongoInitializer.VERSION): version,
                 'grails.mongodb.url'              : 'mongodb://embedded:27993',
         ])
 
         when:
         new EmbeddedMongoInitializer().initialize(context)
 
-        then: 'the constant it needed, rather than a download that fails halfway'
+        then: 'the version error is reported directly, without suggesting a port conflict'
         IllegalStateException e = thrown()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=$version")
         e.message.contains('is neither a Version.Main constant nor an exact version')
         e.message.contains('V8_0')
+        !e.message.contains('something else may already be using')
 
         and:
         !listening(27993)
+
+        where:
+        version << ['V9_9', '9.0.2200000000', '7.0.27-rc0']
     }
 
     void 'an exact version with no package template for the platform reports version and platform instead of a port conflict'() {

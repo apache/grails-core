@@ -69,8 +69,8 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     private static final String DEFAULT_VERSION = "V8_0";
 
-    /** The number of one release, such as {@code 9.0.9} or {@code 9.1.0-rc0}. */
-    private static final Pattern EXACT_VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+(-rc\\d+)?");
+    /** The number of one final release, such as {@code 9.0.9}. */
+    private static final Pattern EXACT_VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+");
 
     /** What runs {@code replSetInitiate}, which only a driver can send. */
     private static final String MONGO_CLIENTS_CLASS = "com.mongodb.client.MongoClients";
@@ -95,10 +95,12 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         IFeatureAwareVersion version = versionNamed(versionName);
 
         ImmutableMongod mongod = Mongod.instance()
-                .withNet(Start.to(Net.class).initializedWith(Net.of("localhost", settings.getPort(), false)))
-                .withPackageOfDistribution(PackageOfCommandDistribution.builder()
-                        .commandPackageResolver(ExactVersionPackageResolver::new)
-                        .build());
+                .withNet(Start.to(Net.class).initializedWith(Net.of("localhost", settings.getPort(), false)));
+        if (!(version instanceof Version.Main)) {
+            mongod = mongod.withPackageOfDistribution(PackageOfCommandDistribution.builder()
+                    .commandPackageResolver(ExactVersionPackageResolver::new)
+                    .build());
+        }
 
         ImmutableMongodArguments arguments = MongodArguments.defaults();
         if (settings.isPersistent()) {
@@ -171,14 +173,14 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     /**
      * A version is either a {@link Version.Main} release-line name, which selects the release
-     * assigned to that name by the flapdoodle library on the classpath, or an exact release
+     * assigned to that name by the flapdoodle library on the classpath, or an exact final release
      * number, which the library need not list.
      */
     private static IFeatureAwareVersion versionNamed(String versionName) {
-        if (EXACT_VERSION.matcher(versionName).matches()) {
-            return Versions.withFeatures(de.flapdoodle.embed.process.distribution.Version.of(versionName));
-        }
         try {
+            if (EXACT_VERSION.matcher(versionName).matches()) {
+                return Versions.withFeatures(de.flapdoodle.embed.process.distribution.Version.of(versionName));
+            }
             return Version.Main.valueOf(versionName);
         }
         catch (IllegalArgumentException ex) {
