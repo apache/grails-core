@@ -30,6 +30,8 @@ import org.springframework.expression.spel.SpelNode
 import org.springframework.expression.spel.SpelParserConfiguration
 import org.springframework.expression.spel.ast.Assign
 import org.springframework.expression.spel.ast.ConstructorReference
+import org.springframework.expression.spel.ast.InlineList
+import org.springframework.expression.spel.ast.InlineMap
 import org.springframework.expression.spel.ast.Literal
 import org.springframework.expression.spel.ast.MethodReference
 import org.springframework.expression.spel.ast.OpAnd
@@ -139,11 +141,13 @@ class MethodSecurityExpression {
      * <li>a method call is tried a second time if the conversion of an argument fails</li>
      * <li>a property is read or written a second time if its getter or setter fails</li>
      * <li>a string concatenation no longer calls <code>toString()</code> on an operand of a type it has seen</li>
+     * <li>a constant list or map no longer counts towards the maximum number of operations</li>
      * </ul>
      * The other nodes only remember what they need to be compiled, or compare all of what it depends on.
      */
     private static boolean isReusable(SpelNode node) {
-        if (node instanceof ConstructorReference || node instanceof PropertyOrFieldReference || node instanceof OpPlus) {
+        if (node instanceof ConstructorReference || node instanceof PropertyOrFieldReference || node instanceof OpPlus ||
+                node instanceof InlineList || node instanceof InlineMap) {
             return false
         }
         if (node instanceof MethodReference && (((MethodReference) node).nullSafe || node.childCount > 0)) {

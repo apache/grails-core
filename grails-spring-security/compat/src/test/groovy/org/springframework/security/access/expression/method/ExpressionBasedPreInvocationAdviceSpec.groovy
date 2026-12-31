@@ -253,6 +253,27 @@ class ExpressionBasedPreInvocationAdviceSpec extends Specification {
         "#report instanceof T(String)"           | ['a', 1, 'b']                                   || [true, false, true]
         "#report matches 'a+'"                   | ['a', 'b', 'aa']                                || [true, false, true]
         '#report - 1 == 1'                       | [2, 2L, 2.0d, 3]                                || [true, true, true, false]
+        '{1, 2}.size() == #report'               | [2, 3, 2]                                       || [true, false, true]
+        "{a: 1}['a'] == #report"                 | [1, 2, 1]                                       || [true, false, true]
+    }
+
+    void 'counts the operations of a constant #type each time'() {
+        given: 'a constant that only exceeds the maximum number of operations together with the elements of the argument'
+        def method = ReportService.getMethod('any', Object)
+        def expression = "$constant != null and #report.?[true] != null".toString()
+
+        when:
+        boolean allowed = before(expression, method, [[1]] as Object[])
+        before(expression, method, [Collections.nCopies(9750, 1)] as Object[])
+
+        then:
+        thrown(EvaluationException)
+        allowed
+
+        where:
+        type   | constant
+        'list' | "{${(1..1000).join(', ')}}"
+        'map'  | "{${(1..500).collect { "k$it: 1" }.join(', ')}}"
     }
 
     void 'fails each time for an expression that cannot be parsed'() {
