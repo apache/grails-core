@@ -61,7 +61,7 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         }
         conf.x509.continueFilterChainOnUnsuccessfulAuthentication = continueFilterChain
         ReflectionUtils.securityConfig = conf
-        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).doWithSpring())
+        PluginBeanRegistration.register(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication), applicationContext)
         assert applicationContext.containsBean('x509ProcessingFilter'), 'the X.509 beans are defined'
         applicationContext.getBean('authenticationEntryPoint')
     }
@@ -98,7 +98,7 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
         assert ReflectionUtils.securityConfig.x509.continueFilterChainOnUnsuccessfulAuthentication == true
 
         when:
-        defineBeans(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication).doWithSpring())
+        PluginBeanRegistration.register(new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication), applicationContext)
 
         then: 'the request without a certificate goes to the form, as the issues ask'
         applicationContext.getBean('authenticationEntryPoint').class == AjaxAwareAuthenticationEntryPoint
@@ -233,6 +233,9 @@ class X509EntryPointSpec extends Specification implements GrailsWebUnitTest {
 
         then:
         applicationContext.getBean('authenticationEntryPoint').class == Http403ForbiddenEntryPoint
+
+        cleanup: 'the plugin only defines a bean the application has not defined, so the later features start without it'
+        applicationContext.removeBeanDefinition('authenticationEntryPoint')
     }
 
     void 'the filter is told the setting as one boolean, also when it is the string #value'() {

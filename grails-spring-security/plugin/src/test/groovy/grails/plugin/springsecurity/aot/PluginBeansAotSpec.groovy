@@ -27,10 +27,10 @@ import org.springframework.javapoet.ClassName
 import spock.lang.Specification
 
 import grails.plugin.springsecurity.CustomClassesPluginBeansSpec
+import grails.plugin.springsecurity.PluginBeanRegistration
 import grails.plugin.springsecurity.ReflectionUtils
 import grails.plugin.springsecurity.SpringSecurityCoreGrailsPlugin
 import grails.plugin.springsecurity.SpringSecurityUtils
-import grails.spring.BeanBuilder
 import grails.testing.web.GrailsWebUnitTest
 
 /**
@@ -61,10 +61,8 @@ abstract class AbstractPluginBeansAotSpec extends Specification implements Grail
     void 'what the plugin declares can be written out ahead of time'() {
         given:
             def plugin = new SpringSecurityCoreGrailsPlugin(grailsApplication: grailsApplication)
-            def builder = new BeanBuilder(null, getClass().classLoader)
-            builder.beans(plugin.doWithSpring())
             def context = new GenericApplicationContext()
-            builder.registerBeans(context)
+            PluginBeanRegistration.registerDefinitions(plugin, context)
             def generationContext = new DefaultGenerationContext(
                     new NameGenerator(ClassName.get('generated', 'Application')), new InMemoryGeneratedFiles())
 
