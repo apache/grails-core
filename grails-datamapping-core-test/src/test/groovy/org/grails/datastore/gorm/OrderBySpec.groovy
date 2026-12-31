@@ -20,6 +20,7 @@ package org.grails.datastore.gorm
 
 import grails.gorm.DetachedCriteria
 
+import org.apache.grails.data.testing.tck.domains.Book
 import org.apache.grails.data.testing.tck.domains.ChildEntity
 import org.apache.grails.data.testing.tck.domains.TestEntity
 import org.apache.grails.data.simple.core.GrailsDataCoreTckManager
@@ -104,6 +105,46 @@ class OrderBySpec extends GrailsDataTckSpec<GrailsDataCoreTckManager> {
     def 'Test max zero returns no projected count rows'() {
         expect:
         new DetachedCriteria<>(TestEntity).projections { count() }.list(max: 0).empty
+    }
+
+    def 'Test max zero preserves an aggregate tuple for get but not list'() {
+        given:
+        def query = {
+            maxResults(0)
+            projections {
+                min('age')
+                max('age')
+            }
+        }
+
+        expect:
+        TestEntity.createCriteria().get(query) == [40, 45]
+        TestEntity.createCriteria().list(query) == []
+    }
+
+    def 'Test max zero makes findOrSaveBy persist another match'() {
+        given:
+        def original = new Book(author: 'A', title: 'T').save(flush: true)
+
+        when:
+        def saved = Book.findOrSaveByAuthorAndTitle('A', 'T', [max: 0])
+        manager.session.flush()
+
+        then:
+        saved.id != original.id
+        Book.withNewSession { Book.countByAuthorAndTitle('A', 'T') } == 2
+    }
+
+    def 'Test max zero leaves matching rows unchanged in bulk writes'() {
+        when:
+        def updated = TestEntity.where { age < 43 }.max(0).updateAll(age: 46)
+        def deleted = TestEntity.where { age == 45 }.max(0).deleteAll()
+        manager.session.flush()
+
+        then:
+        updated == 0
+        deleted == 0
+        TestEntity.withNewSession { TestEntity.list(sort: 'age')*.age } == [40, 41, 42, 43, 44, 45]
     }
 
     def 'Test order by with list() method using max'() {

@@ -171,11 +171,12 @@ class SimpleMapQuery extends Query {
         if (offset >= total) return Collections.emptyList()
         if (max == 0) {
             def projectionList = projections.projectionList
-            boolean scalarAggregate = uniqueResult && projectionList.size() == 1 && [
-                Query.CountProjection, Query.CountDistinctProjection, Query.MaxProjection,
-                Query.MinProjection, Query.SumProjection, Query.AvgProjection
-            ].any { it.isInstance(projectionList[0]) }
-            return scalarAggregate ? sortedResults : Collections.emptyList()
+            boolean aggregateResult = uniqueResult && projectionList && projectionList.every { p ->
+                p instanceof Query.CountProjection || p instanceof Query.CountDistinctProjection ||
+                        p instanceof Query.MaxProjection || p instanceof Query.MinProjection ||
+                        p instanceof Query.SumProjection || p instanceof Query.AvgProjection
+            }
+            return aggregateResult ? sortedResults : Collections.emptyList()
         }
 
         // 0..3
