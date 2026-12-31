@@ -102,8 +102,7 @@ class SecurityUiTagLib implements TagLibrary {
         boolean invalid = fieldHasErrors(bean, name)
 
         Map input = [name: name, value: uiPropertiesStrategy.getProperty(bean, name), class: invalid ? 'form-check-input is-invalid' : 'form-check-input']
-        input.putAll(attrs)
-        input.name = name
+        addAttributes(input, attrs)
         input.remove('labelCodeDefault')
         def out = getOut()
         out << '\n            <div class="mb-3 form-check">\n                ' << capture('g', 'checkBox', input)
@@ -128,8 +127,7 @@ class SecurityUiTagLib implements TagLibrary {
         boolean invalid = fieldHasErrors(bean, name)
 
         Map input = [name: name, value: value, maxlength: '20', class: invalid ? 'form-control is-invalid' : 'form-control']
-        input.putAll(attrs)
-        input.name = name
+        addAttributes(input, attrs)
         input.remove('labelCodeDefault')
         writeFieldRow(name, name, labelCodeDefault, 'textField', input, feedbackFor(bean, name, invalid))
     }
@@ -528,8 +526,7 @@ class SecurityUiTagLib implements TagLibrary {
         boolean invalid = fieldHasErrors(bean, name)
 
         Map input = [name: name, id: id, value: uiPropertiesStrategy.getProperty(bean, name), class: invalid ? 'form-control is-invalid' : 'form-control']
-        input.putAll(attrs)
-        input.name = name
+        addAttributes(input, attrs)
         input.id = id
         input.remove('labelCodeDefault')
         writeFieldRow(id, name, labelCodeDefault, 'passwordField', input, feedbackFor(bean, name, invalid))
@@ -794,7 +791,7 @@ class SecurityUiTagLib implements TagLibrary {
                     }
 
                     def validation = InvokerHelper.invokeMethod(validationItems, 'getAt', idx)
-                    outtxt.append(capture('s2ui', 'textFieldRow', [
+                    outtxt.append(capture(getTaglibNamespace(), 'textFieldRow', [
                             value: validation == null ? null : InvokerHelper.getProperty(validation, 'valueTxt'),
                             errorMsg: validation == null ? null : InvokerHelper.getProperty(validation, 'errorMsg'),
                             size: 25, labelCodeDefault: label, name: name, useBean: false]))
@@ -826,13 +823,12 @@ class SecurityUiTagLib implements TagLibrary {
             name = requiredAttribute(attrs, 'name', 'textFieldRow')
             value = uiPropertiesStrategy.getProperty(bean, name)
         } else {
-            name = attrs['name']
+            name = consumeAttribute(attrs, 'name')
             value = attrs['value'] ?: ''
             errors = attrs['errorMsg'] ?: ''
         }
         Map textFieldAttrs = [name: name, value: value]
-        textFieldAttrs.putAll(attrs)
-        textFieldAttrs.name = name
+        addAttributes(textFieldAttrs, attrs)
         textFieldAttrs.remove('useBean')
         textFieldAttrs.remove('labelCodeDefault')
         if (!useBean) {
@@ -911,6 +907,19 @@ class SecurityUiTagLib implements TagLibrary {
     /** Reads an optional attribute which an overridden method called later on must not see. */
     private Object consumeAttribute(Map attrs, String name) {
         isExtended() ? attrs.remove(name) : attrs[name]
+    }
+
+    /**
+     * Adds the working attributes of a tag to those of its input. A name which an overridden method
+     * leaves in the attributes wins over the one it returned. The tags of this class never consume the
+     * name, so that they keep the one they resolved.
+     */
+    private void addAttributes(Map input, Map attrs) {
+        def name = input.name
+        input.putAll(attrs)
+        if (!isExtended()) {
+            input.name = name
+        }
     }
 
     /** Expects the working attributes of the tag, from which a subclass may consume its own. */

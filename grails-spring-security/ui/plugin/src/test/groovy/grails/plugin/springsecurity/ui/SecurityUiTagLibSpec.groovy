@@ -495,6 +495,44 @@ class SecurityUiTagLibSpec extends Specification implements TagLibUnitTest<Secur
         !output.contains('Bad name')
     }
 
+    void 'the name a subclass leaves in the attributes is rendered by #tag'() {
+        given:
+        def command = new ForgotPasswordCommand(username: 'anna')
+        mockTagLib(FormatTagLib).grailsTagDateHelper = new DefaultGrailsTagDateHelper()
+        mockSubclass(RetainingSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(command, 'user.username') >> null
+        }
+
+        when:
+        String output = applyTemplate("<retain:form type=\"save\" beanName=\"user\"><retain:$tag name=\"username\"/></retain:form>",
+                [user: command])
+
+        then: 'the returned name is used for the label only'
+        output.contains(' name="username"')
+        output.contains(' for="user.username"')
+        !output.contains(' name="user.username"')
+
+        where:
+        tag << ['textFieldRow', 'passwordFieldRow', 'checkboxRow', 'dateFieldRow']
+    }
+
+    void 'validation fields use the text field row a subclass overrides in its own namespace'() {
+        given:
+        mockSubclass(RowSecurityUiTagLib).uiPropertiesStrategy = Stub(PropertiesStrategy) {
+            getProperty(_ as StubProfile, 'question1') >> 'First pet?'
+        }
+        grailsApplication.addToLoaded(StubProfile)
+
+        when:
+        String output = applyTemplate('<row:form type="save" beanName="user"><row:cmdValidationFields myfields="${fields}" ' +
+                'validations="${validations}" user="anna" validationUserLookUpProperty="user" domainClassName="${domain}"/></row:form>',
+                [user: new StubBean(), fields: [ANSWER_1, ANSWER_2], validations: [REX], domain: StubProfile.name])
+
+        then:
+        output.contains('[answer1|First pet?|Rex|Wrong][answer2|')
+        !output.contains('<input')
+    }
+
     private static DynamicRecord dynamicRecord(Object key) {
         def record = new DynamicRecord()
         record['key'] = key
@@ -639,6 +677,29 @@ class WarningSecurityUiTagLib extends SecurityUiTagLib {
     @Override
     protected String fieldErrors(bean, field) {
         "Warning for $field"
+    }
+}
+
+/** Derives another name from the required one, which it leaves in the attributes. */
+@TagLib
+class RetainingSecurityUiTagLib extends SecurityUiTagLib {
+
+    static namespace = 'retain'
+
+    @Override
+    protected getRequiredAttribute(attrs, String name, String tagName) {
+        name == 'name' ? 'user.' + attrs[name] : super.getRequiredAttribute(attrs, name, tagName)
+    }
+}
+
+/** Replaces a tag which another inherited tag calls. */
+@TagLib
+class RowSecurityUiTagLib extends SecurityUiTagLib {
+
+    static namespace = 'row'
+
+    def textFieldRow = { Map attrs ->
+        out << "[$attrs.name|$attrs.labelCodeDefault|$attrs.value|$attrs.errorMsg]"
     }
 }
 
