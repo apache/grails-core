@@ -24,11 +24,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Types;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -140,6 +143,9 @@ public class GrailsDomainBinder implements MetadataContributor {
     protected static final String CASCADE_SAVE_UPDATE = "save-update";
     protected static final String CASCADE_NONE = "none";
     protected static final String BACKTICK = "`";
+
+    // Formulas of joined and union subclasses. Embedded objects keep the column, also where the mapping is not marked derived
+    private final Set<PropertyConfig> subclassFormulas = Collections.newSetFromMap(new IdentityHashMap<>());
 
     protected static final String ENUM_TYPE_CLASS = "org.hibernate.type.EnumType";
     protected static final String ENUM_CLASS_PROP = "enumClass";
@@ -1607,10 +1613,16 @@ public class GrailsDomainBinder implements MetadataContributor {
                                 InFlightMetadataCollector mappings, String sessionFactoryBeanName) {
         evaluateMapping(sub, defaultMapping);
         Mapping m = getMapping(parent.getMappedClass());
+        Mapping subMapping = getMapping(sub);
         Subclass subClass;
         boolean tablePerSubclass = m != null && !m.getTablePerHierarchy() && !m.isTablePerConcreteClass();
         boolean tablePerConcreteClass = m != null && m.isTablePerConcreteClass();
         final String fullName = sub.getName();
+        // A formula property is derived in a joined or union subclass too, which would otherwise bind it as a column of
+        // its own table. An association keeps its columns there: the binder cannot build one from a formula.
+        if (subMapping != null && (tablePerSubclass || tablePerConcreteClass)) {
+            configureDerivedValues(sub, subMapping);
+        }
         if (tablePerSubclass) {
             subClass = new JoinedSubclass(parent, this.metadataBuildingContext);
         }
@@ -1622,7 +1634,6 @@ public class GrailsDomainBinder implements MetadataContributor {
             // set the descriminator value as the name of the class. This is the
             // value used by Hibernate to decide what the type of the class is
             // to perform polymorphic queries
-            Mapping subMapping = getMapping(sub);
             DiscriminatorConfig discriminatorConfig = subMapping != null ? subMapping.getDiscriminator() : null;
 
             subClass.setDiscriminatorValue(discriminatorConfig != null && discriminatorConfig.getValue() != null ? discriminatorConfig.getValue() : fullName);
@@ -1842,6 +1853,72 @@ public class GrailsDomainBinder implements MetadataContributor {
         }
     }
 
+    /**
+     * Whether a unique group or the natural id of the class, or a unique group of a subclass, names the property. A key
+     * needs a column, so such a property keeps its column, also with a formula.
+     */
+    private boolean isKeyMember(PersistentEntity entity, String name) {
+        List<PersistentEntity> entities = new ArrayList<>(entity.getMappingContext().getChildEntities(entity));
+        entities.add(entity);
+        for (PersistentEntity candidate : entities) {
+            evaluateMapping(candidate, defaultMapping);
+            Mapping m = getMapping(candidate.getJavaClass());
+            if (m == null) {
+                continue;
+            }
+            Object identity = m.getIdentity();
+            NaturalId naturalId = identity instanceof Identity ? ((Identity) identity).getNatural() : null;
+            if (naturalId != null && naturalId.getPropertyNames().contains(name)) {
+                return true;
+            }
+            for (PersistentProperty prop : candidate.getPersistentProperties()) {
+                PropertyConfig config = m.getPropertyConfig(prop.getName());
+                if (config != null && config.isUniqueWithinGroup() &&
+                        (prop.getName().equals(name) || config.getUniquenessGroup().contains(name))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an embedded object is of the class or of a subclass of it. Such an object reads the same property mapping
+     * to bind its column and to validate its value, so the mapping of the class cannot be marked derived.
+     */
+    private boolean isEmbedded(PersistentEntity domainClass) {
+        Deque<PersistentEntity> pending = new ArrayDeque<>(domainClass.getMappingContext().getPersistentEntities());
+        Set<Class<?>> seen = new HashSet<>();
+        while (!pending.isEmpty()) {
+            for (PersistentProperty prop : pending.pop().getPersistentProperties()) {
+                if (prop instanceof Embedded) {
+                    PersistentEntity embedded = ((Embedded) prop).getAssociatedEntity();
+                    if (domainClass.getJavaClass().isAssignableFrom(embedded.getJavaClass())) {
+                        return true;
+                    }
+                    if (seen.add(embedded.getJavaClass())) {
+                        pending.push(embedded);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void configureDerivedValues(PersistentEntity domainClass, Mapping m) {
+        boolean embedded = isEmbedded(domainClass);
+        for (PersistentProperty prop : domainClass.getPersistentProperties()) {
+            PropertyConfig propertyConfig = m.getPropertyConfig(prop.getName());
+            if (!(prop instanceof Association) && propertyConfig != null && propertyConfig.getFormula() != null &&
+                    !isKeyMember(domainClass, prop.getName()) && !propertyConfig.isDerived()) {
+                subclassFormulas.add(propertyConfig);
+                if (!embedded) {
+                    propertyConfig.setDerived(true);
+                }
+            }
+        }
+    }
+
     /*
      * Binds a persistent classes to the table representation and binds the class properties
      */
@@ -2046,7 +2123,9 @@ public class GrailsDomainBinder implements MetadataContributor {
             }
             else if (currentGrailsProp.getType().isEnum()) {
                 value = new SimpleValue(metadataBuildingContext, table);
-                bindEnumType(currentGrailsProp, (SimpleValue) value, EMPTY_PATH, sessionFactoryBeanName);
+                if (!bindEnumFormula(currentGrailsProp, (SimpleValue) value)) {
+                    bindEnumType(currentGrailsProp, (SimpleValue) value, EMPTY_PATH, sessionFactoryBeanName);
+                }
             }
             else if (currentGrailsProp instanceof Association) {
                 Association association = (Association) currentGrailsProp;
@@ -2201,19 +2280,7 @@ public class GrailsDomainBinder implements MetadataContributor {
         return identityName != null && identityName.equals(currentGrailsProp.getName());
     }
 
-    protected void bindEnumType(PersistentProperty property, SimpleValue simpleValue,
-                                String path, String sessionFactoryBeanName) {
-        String columnName = getColumnNameForPropertyAndPath(property, path, null, sessionFactoryBeanName);
-        bindEnumType(property, property.getType(), simpleValue, columnName);
-
-        PropertyConfig propertyConfig = getPropertyConfig(property);
-        if (propertyConfig != null && propertyConfig.isUnique() && propertyConfig.isUniqueWithinGroup()) {
-            createKeyForProps(property, path, simpleValue.getTable(), columnName,
-                    propertyConfig.getUniquenessGroup(), sessionFactoryBeanName);
-        }
-    }
-
-    protected void bindEnumType(PersistentProperty property, Class<?> propertyType, SimpleValue simpleValue, String columnName) {
+    private void bindEnumTypeName(PersistentProperty property, Class<?> propertyType, SimpleValue simpleValue) {
 
         PropertyConfig pc = getPropertyConfig(property);
         final PersistentEntity owner = property.getOwner();
@@ -2240,6 +2307,44 @@ public class GrailsDomainBinder implements MetadataContributor {
         else {
             simpleValue.setTypeName(typeName);
         }
+    }
+
+    /**
+     * Binds an ordinary enum property that has a formula. Its value is read from the formula, as the value of any other
+     * property is, and there is no column of its own to hold it. An enum element of a collection and an enum of an
+     * embedded object keep their column.
+     */
+    private boolean bindEnumFormula(PersistentProperty property, SimpleValue simpleValue) {
+        PropertyConfig pc = getPropertyConfig(property);
+        if (pc == null || !(pc.isDerived() || subclassFormulas.contains(pc)) || property instanceof TenantId ||
+                isKeyMember(property.getOwner(), property.getName())) {
+            return false;
+        }
+        bindEnumTypeName(property, property.getType(), simpleValue);
+        Formula formula = new Formula();
+        formula.setFormula(pc.getFormula());
+        simpleValue.addFormula(formula);
+        return true;
+    }
+
+    protected void bindEnumType(PersistentProperty property, SimpleValue simpleValue,
+                                String path, String sessionFactoryBeanName) {
+        String columnName = getColumnNameForPropertyAndPath(property, path, null, sessionFactoryBeanName);
+        bindEnumType(property, property.getType(), simpleValue, columnName);
+
+        PropertyConfig propertyConfig = getPropertyConfig(property);
+        if (propertyConfig != null && propertyConfig.isUnique() && propertyConfig.isUniqueWithinGroup()) {
+            createKeyForProps(property, path, simpleValue.getTable(), columnName,
+                    propertyConfig.getUniquenessGroup(), sessionFactoryBeanName);
+        }
+    }
+
+    protected void bindEnumType(PersistentProperty property, Class<?> propertyType, SimpleValue simpleValue, String columnName) {
+
+        PropertyConfig pc = getPropertyConfig(property);
+        final PersistentEntity owner = property.getOwner();
+        String typeName = getTypeName(property, pc, getMapping(owner));
+        bindEnumTypeName(property, propertyType, simpleValue);
 
         Table t = simpleValue.getTable();
         Column column = new Column();
@@ -3010,7 +3115,8 @@ public class GrailsDomainBinder implements MetadataContributor {
                                    String path, PropertyConfig propertyConfig, String sessionFactoryBeanName) {
         setTypeForPropertyConfig(grailsProp, simpleValue, propertyConfig);
         final PropertyConfig mappedForm = (PropertyConfig) grailsProp.getMapping().getMappedForm();
-        if (mappedForm.isDerived() && !(grailsProp instanceof TenantId)) {
+        boolean subclassFormula = parentProperty == null && subclassFormulas.contains(mappedForm);
+        if ((mappedForm.isDerived() || subclassFormula) && !(grailsProp instanceof TenantId)) {
             Formula formula = new Formula();
             formula.setFormula(propertyConfig.getFormula());
             simpleValue.addFormula(formula);
