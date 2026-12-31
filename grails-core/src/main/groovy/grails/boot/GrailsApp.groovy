@@ -50,6 +50,7 @@ import grails.config.Settings
 import grails.core.GrailsApplication
 import grails.core.GrailsApplicationClass
 import grails.io.IOUtils
+import grails.io.ResourceUtils
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import grails.util.BuildSettings
@@ -298,13 +299,18 @@ class GrailsApp extends SpringApplication {
             for (GrailsPlugin plugin in pluginManager.allPlugins) {
                 if (plugin instanceof BinaryGrailsPlugin) {
                     BinaryGrailsPlugin binaryGrailsPlugin = (BinaryGrailsPlugin) plugin
-                    def pluginDirectory = binaryGrailsPlugin.projectDirectory
-                    if (pluginDirectory != null) {
-                        File loadedFrom = new UrlResource(IOUtils.findRootResource(plugin.pluginClass)).getFile()
-                        // the plugin has it from the directory above its classes, which can be that of another project
-                        pluginDirectory = ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) ?: pluginDirectory
-                        watchBaseDirectories << pluginDirectory
-                        watchedPlugins[pluginDirectory] = loadedFrom
+                    File loadedFrom = explodedPluginClassesDirectory(binaryGrailsPlugin)
+                    if (loadedFrom != null) {
+                        // the plugin infers projectDirectory from the directory above its classes, which can be null
+                        // when built outside the project or point to another project when nested inside its build
+                        File pluginDirectory = ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) ?:
+                                binaryGrailsPlugin.projectDirectory?.canonicalFile
+                        if (pluginDirectory != null) {
+                            if (!(pluginDirectory in watchBaseDirectories)) {
+                                watchBaseDirectories << pluginDirectory
+                            }
+                            watchedPlugins[pluginDirectory] = loadedFrom
+                        }
                     }
                 }
             }
@@ -390,6 +396,26 @@ class GrailsApp extends SpringApplication {
 
             }
             directoryWatcher.start()
+        }
+    }
+
+    private static File explodedPluginClassesDirectory(BinaryGrailsPlugin plugin) {
+        URL rootResource
+        try {
+            rootResource = IOUtils.findRootResource(plugin.pluginClass)
+        }
+        catch (IllegalStateException ignored) {
+            return null
+        }
+        if (rootResource == null || rootResource.protocol != 'file' || ResourceUtils.isJarURL(rootResource)) {
+            return null
+        }
+        try {
+            File file = new UrlResource(rootResource).getFile().canonicalFile
+            return file.directory ? file : null
+        }
+        catch (IOException ignored) {
+            return null
         }
     }
 

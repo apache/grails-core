@@ -66,21 +66,22 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
      * @return the options, empty for a project that recorded none, as one built with an earlier version of Grails
      */
     static Properties recordedOptions(File project, File classesDirectory) {
+        File canonicalProject = project.canonicalFile
         List<File> buildDirectories = []
-        for (File directory = classesDirectory; directory != null; directory = directory.parentFile) {
+        for (File directory = classesDirectory?.canonicalFile; directory != null; directory = directory.parentFile) {
             buildDirectories << directory
         }
         String targetDirectory = System.getProperty(BuildSettings.PROJECT_TARGET_DIR)
         if (targetDirectory) {
             File directory = new File(targetDirectory)
-            buildDirectories << (directory.absolute ? directory : new File(project, targetDirectory))
+            buildDirectories << (directory.absolute ? directory : new File(canonicalProject, targetDirectory))
         }
-        buildDirectories << new File(project, 'build')
+        buildDirectories << new File(canonicalProject, 'build')
 
         for (File buildDirectory in buildDirectories) {
             Properties options = load(buildDirectory)
             // the build directory of another project can be found from this one too
-            if (projectOf(options) == project) {
+            if (projectOf(options) == canonicalProject) {
                 return options
             }
         }
@@ -94,10 +95,14 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
      * @return the directory of the project, or null where no build recorded that
      */
     static File projectCompiledTo(File classesDirectory) {
-        for (File directory = classesDirectory; directory != null; directory = directory.parentFile) {
+        if (classesDirectory == null) {
+            return null
+        }
+        File canonicalClasses = classesDirectory.canonicalFile
+        for (File directory = canonicalClasses; directory != null; directory = directory.parentFile) {
             Properties options = load(directory)
-            String recorded = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
-            if (recorded && new File(recorded) == classesDirectory) {
+            File recorded = classesOf(options)
+            if (recorded != null && recorded == canonicalClasses) {
                 return projectOf(options)
             }
         }
@@ -109,6 +114,11 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
         project ? new File(project).canonicalFile : null
     }
 
+    private static File classesOf(Properties options) {
+        String classes = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+        classes ? new File(classes).canonicalFile : null
+    }
+
     private static Properties load(File buildDirectory) {
         File file = new File(buildDirectory, BuildSettings.COMPILE_STATIC_OPTIONS_FILE)
         Properties options = new Properties()
@@ -116,6 +126,7 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
             try {
                 file.withReader('UTF-8') { Reader reader -> options.load(reader) }
                 projectOf(options)
+                classesOf(options)
             }
             catch (IOException | IllegalArgumentException e) {
                 log.warn('Ignoring the compileStatic options in [{}], which cannot be read: {}', file, e.message)

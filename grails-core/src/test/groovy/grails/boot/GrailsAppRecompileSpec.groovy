@@ -20,6 +20,8 @@ package grails.boot
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 
 import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
@@ -96,6 +98,57 @@ class GrailsAppRecompileSpec extends Specification {
         'app/plugins/reports' | 'true'           | 'false'
         'app/plugins/reports' | 'false'          | 'true'
         'reports'             | 'false'          | 'true'
+    }
+
+    void 'a plugin built outside the application and its own project, #pluginPath, keeps its classes and options'() {
+        given: 'a plugin whose build directory has no grails-app ancestor, so BinaryGrailsPlugin.projectDirectory is null'
+        Path application = project('app')
+        Path pluginProject = project(pluginPath)
+        Path externalBuild = tempDir.toRealPath().resolve('output/reports')
+        Path externalClasses = externalBuild.resolve('classes/groovy/main')
+        record(application, 'build', BuildSettings.BUILD_CLASSES_PATH, applicationOptIn)
+        recordIn(externalBuild, pluginProject, externalClasses, pluginOptIn)
+        BinaryGrailsPlugin plugin = plugin('ExternalReports', externalClasses)
+
+        GrailsApp app = watching(application, plugin)
+
+        expect:
+        plugin.projectDirectory == null
+        reload(app, application, application) == application.resolve(BuildSettings.BUILD_CLASSES_PATH)
+        reloadRefuses(app, application, application) == applicationOptIn.toBoolean()
+
+        and: 'a change of the plugin uses its recorded options and writes to its external classes directory'
+        reload(app, application, pluginProject) == externalClasses
+        reloadRefuses(app, application, pluginProject) == pluginOptIn.toBoolean()
+        !Files.exists(pluginProject.resolve('build'))
+
+        where:
+        pluginPath            | applicationOptIn | pluginOptIn
+        'app/plugins/reports' | 'true'           | 'false'
+        'app/plugins/reports' | 'false'          | 'true'
+        'reports'             | 'false'          | 'true'
+        'reports'             | 'true'           | 'false'
+    }
+
+    void 'a JAR plugin is not treated as an exploded plugin even when compileStatic options sit next to the JAR'() {
+        given:
+        Path application = project('app')
+        Path pluginProject = project('jar-plugin')
+        Path jarDir = Files.createDirectories(tempDir.toRealPath().resolve('repo/jar-plugin'))
+        Path jarFile = jarDir.resolve('jar-plugin.jar')
+        record(application, 'build', BuildSettings.BUILD_CLASSES_PATH, 'true')
+        recordIn(jarDir, pluginProject, jarFile, 'true')
+        BinaryGrailsPlugin plugin = jarPlugin('Packaged', jarFile)
+
+        when:
+        GrailsApp app = watching(application, plugin)
+
+        then: 'the JAR plugin is ignored for exploded watching and its adjacent options file is not used'
+        plugin.projectDirectory == null
+        reload(app, application, application) == application.resolve(BuildSettings.BUILD_CLASSES_PATH)
+        reloadRefuses(app, application, application)
+        reload(app, application, pluginProject) == pluginProject.resolve(BuildSettings.BUILD_CLASSES_PATH)
+        !reloadRefuses(app, application, pluginProject)
     }
 
     void 'a plugin built inside the build directory of another plugin does not take over the classes of that plugin'() {
@@ -273,7 +326,7 @@ class GrailsAppRecompileSpec extends Specification {
         reload(watching(application), application, application) == application.resolve(BuildSettings.BUILD_CLASSES_PATH)
 
         where:
-        content << ['project.directory=\\uZZZZ\n', 'project.directory=bad\\u0000path\n', '']
+        content << ['project.directory=\\uZZZZ\n', 'project.directory=bad\\u0000path\n', 'classes.directory=bad\\u0000path\n', '']
     }
 
     private Path project(String path) {
@@ -307,6 +360,25 @@ class GrailsAppRecompileSpec extends Specification {
         compiler.parseClass("package demo\nclass ${name}GrailsPlugin { def version = '1.0' }")
         compiler.close()
         pluginClassLoader.addURL(classesDirectory.toUri().toURL())
+        new BinaryGrailsPlugin(pluginClassLoader.loadClass("demo.${name}GrailsPlugin"), null, new DefaultGrailsApplication())
+    }
+
+    /** A JAR-packaged plugin, loaded from a jar: URL. */
+    private BinaryGrailsPlugin jarPlugin(String name, Path jarFile) {
+        Path staging = Files.createTempDirectory(tempDir, 'jar-plugin-classes')
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = staging.toFile()
+        GroovyClassLoader compiler = new GroovyClassLoader(getClass().classLoader, configuration)
+        compiler.parseClass("package demo\nclass ${name}GrailsPlugin { def version = '1.0' }")
+        compiler.close()
+        Files.createDirectories(jarFile.parent)
+        new JarOutputStream(Files.newOutputStream(jarFile)).withCloseable { JarOutputStream jos ->
+            Path classFile = staging.resolve("demo/${name}GrailsPlugin.class")
+            jos.putNextEntry(new JarEntry("demo/${name}GrailsPlugin.class"))
+            jos.write(Files.readAllBytes(classFile))
+            jos.closeEntry()
+        }
+        pluginClassLoader.addURL(jarFile.toUri().toURL())
         new BinaryGrailsPlugin(pluginClassLoader.loadClass("demo.${name}GrailsPlugin"), null, new DefaultGrailsApplication())
     }
 
