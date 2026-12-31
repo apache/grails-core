@@ -1912,6 +1912,12 @@ GORM for Hibernate 5, GORM for Hibernate 7, GORM for MongoDB and GORM for Neo4j 
 
 None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the GORM plugin for that. A plugin that defined one of these beans so that the GORM plugin, loading after it, would replace it, defines its bean under a name of its own instead.
 
+==== The Stand-in Beans of a Unit Test Give Way to a Bean Registered Before Them
+
+The context of a unit test registers stand-ins for framework beans an application has: `proxyHandler`, `messageSource`, `conversionService`, `transactionManagerAwarePostProcessor`, `grailsPlaceholderConfigurer` and `mapBasedSmartPropertyOverrideConfigurer`. Each is now registered only under a name nothing has registered yet, and Spring's annotation processors only where the context does not have them, so the context no longer defines these beans twice, and a unit test that defines no bean twice itself starts with `spring.main.allow-bean-definition-overriding` set to `false`. The web and domain class test traits still replace beans such as `grailsUrlMappingsHolder` and `grailsDomainClassMappingContext` with their own.
+
+The bean of an included plugin or of a `@Bean` method of the test's configuration is the one the test gets under such a name, as before. So is any other bean the test's configuration registers under it, such as a component class nested in a configuration class, which Grails 8 replaced with the stand-in. The test's `doWithSpring` and `beanRegistrar()` still replace a stand-in.
+
 ==== The Documentation Engine Is Published Without a Template
 
 The engine Grails renders its user guide with is published as `org.apache.grails:grails-docs-core`. It carries none of the look of the Grails guide: a build that publishes a guide with its `grails.doc.gradle.PublishGuideTask` sets the task's `template` to a directory holding the `css`, `fonts`, `img`, `js` and `style` directories, with the page templates `guideItem.html`, `section.html`, `referenceItem.html` and `layout.html` under `style`. Images, stylesheets, fonts, scripts and page templates in the task's `resourcesDir` are copied over the template.

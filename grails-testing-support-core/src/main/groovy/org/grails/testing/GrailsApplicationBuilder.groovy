@@ -115,9 +115,6 @@ class GrailsApplicationBuilder {
     GrailsApplication grailsApplication
     Object servletContext
 
-    /** What the included plugins registered, which the harness's own defaults give way to. */
-    private Map<String, BeanDefinition> pluginBeanDefinitions = [:]
-
     GrailsApplicationBuilder build() {
 
         servletContext = createServletContext()
@@ -423,41 +420,39 @@ class GrailsApplicationBuilder {
     @CompileDynamic
     void registerBeans(GrailsApplication grailsApplication) {
         BeanDefinitionRegistry registry = (BeanDefinitionRegistry) grailsApplication.mainContext
-        // These stand in for framework beans that give way to an application's own configuration (an
-        // auto-configuration's @ConditionalOnMissingBean backs off from it) and to a plugin's beans,
-        // so what the test's configuration and the included plugins registered under one of their
-        // names is kept.
-        Map<String, BeanDefinition> keep = [:]
-        pluginBeanDefinitions.each { String name, BeanDefinition definition ->
-            if (registry.containsBeanDefinition(name) && registry.getBeanDefinition(name).is(definition)) {
-                keep[name] = definition
-            }
+        beanDefinitionsDeclaredBy(configurationClasses, registry).values().each { BeanDefinition definition ->
+            definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE)
         }
-        Map<String, BeanDefinition> declared = beanDefinitionsDeclaredBy(configurationClasses, registry)
-        declared.values().each { BeanDefinition definition -> definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE) }
-        keep.putAll(declared)
 
+        // AutowiredAnnotationBeanPostProcessor, CommonAnnotationBeanPostProcessor and the others, each
+        // registered only where the context does not have it yet
+        AnnotationConfigUtils.registerAnnotationConfigProcessors(registry)
+
+        // These stand in for framework beans an application has, and each is registered only under a
+        // name nothing has registered yet, as an auto-configuration's @ConditionalOnMissingBean backs
+        // off from an application's own bean: what the test's configuration, an included plugin or an
+        // auto-configuration registered under one of these names is the bean the test gets. The test's
+        // doWithSpring and beanRegistrar() are applied after these, and replace them.
         defineBeans(grailsApplication) { ->
-
-            conversionService(ConversionServiceFactoryBean)
-
-            xmlns(context: 'http://www.springframework.org/schema/context')
-            // adds AutowiredAnnotationBeanPostProcessor, CommonAnnotationBeanPostProcessor and others
-            // see org.springframework.context.annotation.AnnotationConfigUtils.registerAnnotationConfigProcessors method
-            context.'annotation-config'()
-
-            proxyHandler(DefaultProxyHandler)
-            messageSource(StaticMessageSource)
-            transactionManagerAwarePostProcessor(TransactionManagerPostProcessor)
-            grailsPlaceholderConfigurer(GrailsPlaceholderConfigurer, '${', grailsApplication.config.toProperties())
-            mapBasedSmartPropertyOverrideConfigurer(MapBasedSmartPropertyOverrideConfigurer) {
-                setGrailsApplication(grailsApplication)
+            if (!registry.isBeanNameInUse('conversionService')) {
+                conversionService(ConversionServiceFactoryBean)
             }
-        }
-
-        keep.each { String name, BeanDefinition definition ->
-            if (!registry.getBeanDefinition(name).is(definition)) {
-                registry.registerBeanDefinition(name, definition)
+            if (!registry.isBeanNameInUse('proxyHandler')) {
+                proxyHandler(DefaultProxyHandler)
+            }
+            if (!registry.isBeanNameInUse('messageSource')) {
+                messageSource(StaticMessageSource)
+            }
+            if (!registry.isBeanNameInUse('transactionManagerAwarePostProcessor')) {
+                transactionManagerAwarePostProcessor(TransactionManagerPostProcessor)
+            }
+            if (!registry.isBeanNameInUse('grailsPlaceholderConfigurer')) {
+                grailsPlaceholderConfigurer(GrailsPlaceholderConfigurer, '${', grailsApplication.config.toProperties())
+            }
+            if (!registry.isBeanNameInUse('mapBasedSmartPropertyOverrideConfigurer')) {
+                mapBasedSmartPropertyOverrideConfigurer(MapBasedSmartPropertyOverrideConfigurer) {
+                    setGrailsApplication(grailsApplication)
+                }
             }
         }
     }
@@ -581,17 +576,7 @@ class GrailsApplicationBuilder {
                     beanFactory.isTypeMatch(POST_PROCESSOR_BEAN_NAME, TestRuntimeGrailsApplicationPostProcessor)) {
                 // Creating the processor applies the test's doWithConfig
                 def processor = beanFactory.getBean(POST_PROCESSOR_BEAN_NAME, TestRuntimeGrailsApplicationPostProcessor)
-                Map<String, BeanDefinition> before = [:]
-                for (String name : registry.beanDefinitionNames) {
-                    before[name] = registry.getBeanDefinition(name)
-                }
                 processor.registerPluginBeans(registry)
-                for (String name : registry.beanDefinitionNames) {
-                    BeanDefinition definition = registry.getBeanDefinition(name)
-                    if (!before[name].is(definition)) {
-                        builder.pluginBeanDefinitions[name] = definition
-                    }
-                }
             }
             builder.registerWebPluginBeans(context, registry)
         }
