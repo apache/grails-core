@@ -29,7 +29,7 @@ import groovy.lang.Closure;
 
 import org.springframework.util.Assert;
 
-import org.grails.buffer.FastStringWriter;
+import org.grails.buffer.StreamCharBuffer;
 import org.grails.taglib.encoder.OutputContext;
 import org.grails.taglib.encoder.OutputEncodingStack;
 
@@ -86,7 +86,8 @@ public class TagBodyClosure extends Closure {
 
     /**
      * Writes the body to a tag's output with the same semantics as {@code out << body()}, capturing into a
-     * reusable buffer on the current output stack so the tag's output remains untouched until the body succeeds.
+     * fresh buffer backed by a pooled {@code char[]} chunk on the current output stack so the tag's output
+     * remains untouched until the body succeeds.
      *
      * @param out the writer to write the body to, usually the {@code out} of the tag the body belongs to
      * @throws IOException when the writer throws it
@@ -96,10 +97,11 @@ public class TagBodyClosure extends Closure {
         OutputEncodingStack outputStack = outputContext != null ?
                 OutputEncodingStack.currentStack(outputContext) :
                 OutputEncodingStack.currentStack();
-        FastStringWriter capturedOut = outputStack.pollCaptureWriter();
-        if (capturedOut == null) {
-            capturedOut = new GroovyPageTagWriter();
-        }
+        char[] captureCharArray = outputStack.pollCaptureCharArray();
+        GroovyPageTagWriter capturedOut = captureCharArray != null ?
+                new GroovyPageTagWriter(captureCharArray) :
+                new GroovyPageTagWriter();
+        StreamCharBuffer captureBuffer = capturedOut.getBuffer();
         Object bodyResult = null;
         try {
             outputStack.pushInherited(capturedOut);
@@ -113,13 +115,13 @@ public class TagBodyClosure extends Closure {
             if (!capturedOut.isUsed() && bodyResult != null && !(bodyResult instanceof Writer)) {
                 TagOutput.writeResult(out, bodyResult);
             }
-            else if (!capturedOut.getBuffer().isEmpty()) {
-                TagOutput.writeResult(out, capturedOut.getBuffer());
+            else if (!captureBuffer.isEmpty() || captureBuffer.hasSubBuffers() || captureBuffer.isPreferSubChunkWhenWritingToOtherBuffer()) {
+                TagOutput.writeResult(out, captureBuffer);
             }
         }
         finally {
-            if (bodyResult != capturedOut && bodyResult != capturedOut.getBuffer()) {
-                outputStack.recycleCaptureWriter(capturedOut);
+            if (bodyResult != capturedOut && bodyResult != captureBuffer) {
+                outputStack.recycleCaptureCharArray(captureBuffer.detachReusableCharArray());
             }
         }
     }

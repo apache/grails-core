@@ -21,6 +21,8 @@ package org.grails.taglib
 import spock.lang.Specification
 
 import org.grails.buffer.StreamCharBuffer
+import org.grails.encoder.CodecIdentifier
+import org.grails.encoder.DefaultCodecIdentifier
 import org.grails.encoder.Encoder
 import org.grails.encoder.impl.HTMLEncoder
 import org.grails.encoder.impl.NoneEncoder
@@ -158,7 +160,7 @@ class TagBodyClosureSpec extends Specification {
         !seenWriters[0].is(seenWriters[1])
     }
 
-    void 'sequential writeBody calls reuse the capture writer for small bodies and do not corrupt sub-buffered large bodies'() {
+    void 'sequential writeBody calls isolate capture writers, pool small backing arrays, and preserve sub-buffered large bodies'() {
         given:
         OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
         context.createAndRegisterRootBinding()
@@ -193,17 +195,178 @@ class TagBodyClosureSpec extends Specification {
 
         when:
         TagOutput.writeBody(stack.taglibWriter, firstSmall)
+        char[] pooledAfterFirst = stack.pollCaptureCharArray()
+        stack.recycleCaptureCharArray(pooledAfterFirst)
         TagOutput.writeBody(stack.taglibWriter, secondSmall)
         TagOutput.writeBody(stack.taglibWriter, largeBody)
+        char[] pooledAfterLarge = stack.pollCaptureCharArray()
         TagOutput.writeBody(stack.taglibWriter, afterLarge)
         stack.pop()
 
         then:
         target.toString() == "onetwo${largeText}three"
+        pooledAfterFirst != null
+        pooledAfterLarge == null
         !seen[0].is(target)
-        seen[1].is(seen[0])
-        seen[2].is(seen[0])
+        !seen[1].is(seen[0])
+        !seen[2].is(seen[1])
         !seen[3].is(seen[2])
+    }
+
+    void 'a Writable retaining its destination Writer cannot corrupt subsequent bodies'() {
+        given:
+        OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
+        context.createAndRegisterRootBinding()
+        def target = new GroovyPageTagWriter()
+        def stack = OutputEncodingStack.currentStack(new OutputEncodingStackAttributes.Builder()
+                .outputContext(context)
+                .allowCreate(true)
+                .autoSync(false)
+                .topWriter(target)
+                .staticEncoder(new NoneEncoder())
+                .expressionEncoder(new HTMLEncoder())
+                .defaultTaglibEncoder(new NoneEncoder())
+                .build())
+        Writer retainedWriter = null
+        Writable retainingWritable = { Writer w ->
+            retainedWriter = w
+            w.write('one')
+            w
+        } as Writable
+        def firstBody = new TagBodyClosure(this, context, { ->
+            stack.taglibWriter << retainingWritable
+        })
+        def secondBody = new TagBodyClosure(this, context, { ->
+            stack.taglibWriter << 'two'
+        })
+        def thirdBody = new TagBodyClosure(this, context, { ->
+            retainedWriter.write('during')
+            stack.taglibWriter << 'three'
+        })
+
+        when:
+        TagOutput.writeBody(stack.taglibWriter, firstBody)
+        retainedWriter.write('stale')
+        TagOutput.writeBody(stack.taglibWriter, secondBody)
+        TagOutput.writeBody(stack.taglibWriter, thirdBody)
+        stack.pop()
+
+        then:
+        retainedWriter != null
+        target.toString() == 'onetwothree'
+    }
+
+    void 'an empty child StreamCharBuffer with preferSubChunkWhenWritingToOtherBuffer is linked and receives deferred output'() {
+        given:
+        def runWith = { Closure writeBody ->
+            OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
+            context.createAndRegisterRootBinding()
+            def target = new GroovyPageTagWriter()
+            def stack = OutputEncodingStack.currentStack(new OutputEncodingStackAttributes.Builder()
+                    .outputContext(context)
+                    .allowCreate(true)
+                    .autoSync(false)
+                    .topWriter(target)
+                    .staticEncoder(new NoneEncoder())
+                    .expressionEncoder(new HTMLEncoder())
+                    .defaultTaglibEncoder(new NoneEncoder())
+                    .build())
+            def deferred = new StreamCharBuffer()
+            deferred.preferSubChunkWhenWritingToOtherBuffer = true
+            def body = new TagBodyClosure(this, context, { ->
+                stack.taglibWriter << deferred
+            })
+            stack.taglibWriter << '<a>'
+            writeBody.call(stack.taglibWriter, body)
+            stack.taglibWriter << '</a>'
+            deferred.writer.write('later')
+            deferred.writer.flush()
+            stack.pop()
+            target.toString()
+        }
+
+        expect:
+        runWith { Writer out, Closure tagBody -> out << tagBody() } == '<a>later</a>'
+        runWith { Writer out, Closure tagBody -> TagOutput.writeBody(out, tagBody) } == '<a>later</a>'
+    }
+
+    void 'mutating capture buffer configuration or calling setOut does not leak into the next body'() {
+        given:
+        OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
+        context.createAndRegisterRootBinding()
+        def target = new GroovyPageTagWriter()
+        def stack = OutputEncodingStack.currentStack(new OutputEncodingStackAttributes.Builder()
+                .outputContext(context)
+                .allowCreate(true)
+                .autoSync(false)
+                .topWriter(target)
+                .staticEncoder(new NoneEncoder())
+                .expressionEncoder(new HTMLEncoder())
+                .defaultTaglibEncoder(new NoneEncoder())
+                .build())
+        int defaultMinSize = new StreamCharBuffer().writeDirectlyToConnectedMinSize
+        int observedSecondMinSize = -1
+        def sideWriter = new StringWriter()
+        def mutatingBody = new TagBodyClosure(this, context, { ->
+            GroovyPageTagWriter current = (GroovyPageTagWriter) stack.currentOriginalWriter
+            current.buffer.writeDirectlyToConnectedMinSize = 7
+            current.setOut(sideWriter)
+            stack.taglibWriter << 'first'
+        })
+        def nextBody = new TagBodyClosure(this, context, { ->
+            GroovyPageTagWriter current = (GroovyPageTagWriter) stack.currentOriginalWriter
+            observedSecondMinSize = current.buffer.writeDirectlyToConnectedMinSize
+            current.write('two')
+        })
+
+        when:
+        TagOutput.writeBody(stack.taglibWriter, mutatingBody)
+        TagOutput.writeBody(stack.taglibWriter, nextBody)
+        stack.pop()
+
+        then:
+        observedSecondMinSize == defaultMinSize
+        target.toString() == 'firsttwo'
+        sideWriter.toString() == ''
+    }
+
+    void 'cached encoding writers recover after a transient destination IOException across push and pop for #writerKind'() {
+        given:
+        OutputContext context = new DefaultOutputContextLookup.DefaultOutputContext()
+        context.createAndRegisterRootBinding()
+        def flakyTarget = new FailOnceWriter()
+        def nonStreamingEncoder = new NonStreamingIdentityEncoder()
+        def stack = OutputEncodingStack.currentStack(new OutputEncodingStackAttributes.Builder()
+                .outputContext(context)
+                .allowCreate(true)
+                .autoSync(false)
+                .topWriter(flakyTarget)
+                .outEncoder(nonStreamingEncoder)
+                .staticEncoder(nonStreamingEncoder)
+                .expressionEncoder(nonStreamingEncoder)
+                .defaultTaglibEncoder(nonStreamingEncoder)
+                .build())
+        Writer activeProxy = selectWriter.call(stack)
+        def innerBody = new TagBodyClosure(this, context, { ->
+            stack.taglibWriter << 'inner'
+        })
+
+        when: 'first write triggers a transient IOException when the stack flushes on push'
+        activeProxy.write('first')
+        TagOutput.writeBody(activeProxy, innerBody)
+        activeProxy.write('after')
+        stack.flushActiveWriter()
+        stack.pop()
+
+        then: 'subsequent writes after pop are not swallowed by a troubled cached writer'
+        flakyTarget.toString() == 'innerafter'
+
+        where:
+        writerKind         | selectWriter
+        'outWriter'        | { OutputEncodingStack s -> s.outWriter }
+        'staticWriter'     | { OutputEncodingStack s -> s.staticWriter }
+        'expressionWriter' | { OutputEncodingStack s -> s.expressionWriter }
+        'taglibWriter'     | { OutputEncodingStack s -> s.taglibWriter }
     }
 
     void 'the output of the tag stays usable after a body that throws'() {
@@ -346,6 +509,65 @@ class TagBodyClosureSpec extends Specification {
         @Override
         Object call() {
             'OVERRIDDEN'
+        }
+    }
+
+    static class FailOnceWriter extends Writer {
+
+        private final StringWriter delegate = new StringWriter()
+        private boolean failedOnce = false
+
+        @Override
+        void write(char[] cbuf, int off, int len) throws IOException {
+            if (!failedOnce) {
+                failedOnce = true
+                throw new IOException('transient write failure')
+            }
+            delegate.write(cbuf, off, len)
+        }
+
+        @Override
+        void flush() throws IOException {
+            delegate.flush()
+        }
+
+        @Override
+        void close() throws IOException {
+            delegate.close()
+        }
+
+        @Override
+        String toString() {
+            delegate.toString()
+        }
+    }
+
+    static class NonStreamingIdentityEncoder implements Encoder {
+
+        private final CodecIdentifier codecIdentifier = new DefaultCodecIdentifier('TestNonStreaming')
+
+        @Override
+        CodecIdentifier getCodecIdentifier() {
+            codecIdentifier
+        }
+
+        @Override
+        Object encode(Object o) {
+            o
+        }
+
+        @Override
+        boolean isSafe() {
+            false
+        }
+
+        @Override
+        boolean isApplyToSafelyEncoded() {
+            true
+        }
+
+        @Override
+        void markEncoded(CharSequence string) {
         }
     }
 }

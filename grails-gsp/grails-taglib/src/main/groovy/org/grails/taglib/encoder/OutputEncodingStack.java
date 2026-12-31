@@ -27,11 +27,10 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
 import org.grails.buffer.CodecPrintWriter;
-import org.grails.buffer.FastStringWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter;
 import org.grails.buffer.GrailsLazyProxyPrintWriter.DestinationFactory;
+import org.grails.buffer.GrailsPrintWriter;
 import org.grails.buffer.GrailsWrappedWriter;
-import org.grails.buffer.StreamCharBuffer;
 import org.grails.encoder.EncodedAppender;
 import org.grails.encoder.EncodedAppenderFactory;
 import org.grails.encoder.EncodedAppenderWriterFactory;
@@ -127,7 +126,8 @@ public final class OutputEncodingStack {
         return null;
     }
 
-    private static final int MAX_POOLED_CAPTURE_WRITERS = 8;
+    private static final int MAX_POOLED_CAPTURE_CHAR_ARRAYS = 8;
+    private static final int CAPTURE_CHAR_ARRAY_SIZE = Integer.getInteger("groovypagetagwriter.chunksize", 512);
 
     private Stack<StackEntry> stack = new Stack<>();
     private OutputProxyWriter taglibWriter;
@@ -137,7 +137,7 @@ public final class OutputEncodingStack {
     private boolean autoSync;
     private EncodingStateRegistry encodingStateRegistry;
     private OutputProxyWriterGroup writerGroup = new OutputProxyWriterGroup();
-    private ArrayDeque<FastStringWriter> captureWriterPool;
+    private ArrayDeque<char[]> captureCharArrayPool;
 
     private static class StackEntry implements Cloneable {
         Writer originalTarget;
@@ -234,7 +234,7 @@ public final class OutputEncodingStack {
         outWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                if (stackEntry.activatedOutWriter == null) {
+                if (!isReusableCachedWriter(stackEntry.activatedOutWriter)) {
                     stackEntry.activatedOutWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.outEncoder, encodingStateRegistry, OutputEncodingSettings.OUT_CODEC_NAME);
                 }
                 return stackEntry.activatedOutWriter;
@@ -243,7 +243,7 @@ public final class OutputEncodingStack {
         staticWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                if (stackEntry.activatedStaticWriter == null) {
+                if (!isReusableCachedWriter(stackEntry.activatedStaticWriter)) {
                     if (stackEntry.staticEncoder == null) {
                         stackEntry.activatedStaticWriter = stackEntry.unwrappedTarget;
                     }
@@ -257,7 +257,7 @@ public final class OutputEncodingStack {
         expressionWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                if (stackEntry.activatedExpressionWriter == null) {
+                if (!isReusableCachedWriter(stackEntry.activatedExpressionWriter)) {
                     stackEntry.activatedExpressionWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.expressionEncoder, encodingStateRegistry, OutputEncodingSettings.EXPRESSION_CODEC_NAME);
                 }
                 return stackEntry.activatedExpressionWriter;
@@ -266,7 +266,7 @@ public final class OutputEncodingStack {
         taglibWriter = new OutputProxyWriter(writerGroup, new DestinationFactory() {
             public Writer activateDestination() throws IOException {
                 StackEntry stackEntry = stack.peek();
-                if (stackEntry.activatedTaglibWriter == null) {
+                if (!isReusableCachedWriter(stackEntry.activatedTaglibWriter)) {
                     stackEntry.activatedTaglibWriter = createEncodingWriter(stackEntry.unwrappedTarget, stackEntry.taglibEncoder != null ? stackEntry.taglibEncoder : stackEntry.defaultTaglibEncoder, encodingStateRegistry, OutputEncodingSettings.TAGLIB_CODEC_NAME);
                 }
                 return stackEntry.activatedTaglibWriter;
@@ -371,6 +371,10 @@ public final class OutputEncodingStack {
         taglibWriter.setDestinationActivated(false);
     }
 
+    private static boolean isReusableCachedWriter(Writer writer) {
+        return writer != null && (!(writer instanceof GrailsPrintWriter) || !((GrailsPrintWriter) writer).isTrouble());
+    }
+
     private Writer createEncodingWriter(Writer out, Encoder encoder, EncodingStateRegistry encodingStateRegistry, String codecWriterName) {
         Writer encodingWriter;
         if (out instanceof EncodedAppenderWriterFactory) {
@@ -460,37 +464,33 @@ public final class OutputEncodingStack {
     }
 
     /**
-     * Returns a previously recycled capture writer from this stack's pool, or {@code null} if none is available.
+     * Returns a previously recycled capture buffer backing array from this stack's pool, or {@code null} if none is available.
      *
-     * @return a reset capture writer, or {@code null}
+     * @return a reusable {@code char[]} backing array, or {@code null}
      * @since 10.0
      */
-    public FastStringWriter pollCaptureWriter() {
-        return captureWriterPool != null ? captureWriterPool.pollFirst() : null;
+    public char[] pollCaptureCharArray() {
+        return captureCharArrayPool != null ? captureCharArrayPool.pollFirst() : null;
     }
 
     /**
-     * Returns a temporary capture writer to this stack's pool if its underlying buffer can safely be reset for reuse.
+     * Returns a detached capture buffer backing array to this stack's pool when it matches the default capture chunk size
+     * and the pool has remaining capacity.
      *
-     * @param writer the temporary capture writer to recycle
+     * @param buffer the detached {@code char[]} backing array to recycle
      * @since 10.0
      */
-    public void recycleCaptureWriter(FastStringWriter writer) {
-        if (writer == null || writer.checkError()) {
+    public void recycleCaptureCharArray(char[] buffer) {
+        if (buffer == null || buffer.length != CAPTURE_CHAR_ARRAY_SIZE) {
             return;
         }
-        if (captureWriterPool == null) {
-            captureWriterPool = new ArrayDeque<>(4);
+        if (captureCharArrayPool == null) {
+            captureCharArrayPool = new ArrayDeque<>(4);
         }
-        if (captureWriterPool.size() >= MAX_POOLED_CAPTURE_WRITERS) {
+        if (captureCharArrayPool.size() >= MAX_POOLED_CAPTURE_CHAR_ARRAYS) {
             return;
         }
-        StreamCharBuffer buffer = writer.getBuffer();
-        if (!buffer.resetIfReusable()) {
-            return;
-        }
-        writer.resetUsed();
-        captureWriterPool.addFirst(writer);
+        captureCharArrayPool.addFirst(buffer);
     }
 
     public Encoder getOutEncoder() {

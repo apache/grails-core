@@ -25,6 +25,7 @@ import spock.lang.Specification
 
 import grails.artefact.Artefact
 import grails.testing.web.UrlMappingsUnitTest
+import org.grails.buffer.StreamCharBuffer
 import org.grails.plugins.web.taglib.ApplicationTagLib
 import org.grails.plugins.web.taglib.FormTagLib
 import org.grails.taglib.GroovyPageTagWriter
@@ -76,7 +77,7 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
         'withTag' | 'output encoded as a whole'   | '<g:applyCodec taglibCodec="HTML"><g:withTag name="p"><i>${value}</g:withTag></g:applyCodec>'      || '&lt;p&gt;&lt;i&gt;&lt;&quot;&amp;&gt;&lt;/p&gt;'
     }
 
-    void 'the body of g:#tag is isolated from the outer buffer and reuses its capture writer across tags'() {
+    void 'the body of g:#tag is isolated from the outer buffer and from previous tag bodies'() {
         given: 'a page that prints which writer the outer tag uses, and which one consecutive tag bodies use'
         def template = "<b:target/>|${open}<b:target/>${close}${open}<b:target/>${close}"
 
@@ -85,20 +86,63 @@ class TagBodyStreamingSpec extends Specification implements UrlMappingsUnitTest<
 
         then:
         firstInner != outer
-        secondInner == firstInner
+        secondInner != outer
+        secondInner != firstInner
 
         when: 'writing directly to the response'
         (outer, firstInner, secondInner) = targets(applyTemplate(template))
 
         then:
         firstInner != outer
-        secondInner == firstInner
+        secondInner != outer
+        secondInner != firstInner
 
         where:
         tag       | open                                          | close
         'link'    | '<g:link controller="book" action="list">'    | '</g:link>'
         'withTag' | '<g:withTag name="p">'                        | '</g:withTag>'
         'form'    | '<g:form controller="book" action="list">'    | '</g:form>'
+    }
+
+    void 'a retained Writable writer in g:link does not corrupt a subsequent g:link body'() {
+        given:
+        Writer savedWriter = null
+        Writable retaining = { Writer w ->
+            savedWriter = w
+            w.write('one')
+            w
+        } as Writable
+        Writable triggerStale = { Writer w ->
+            savedWriter.write('stale')
+            w
+        } as Writable
+
+        when:
+        String rendered = applyTemplate(
+                '<g:link controller="book" action="list">${raw(first)}</g:link>${raw(poke)}<g:link controller="book" action="list">two</g:link>',
+                [first: retaining, poke: triggerStale]
+        )
+
+        then:
+        savedWriter != null
+        rendered == '<a href="/book/list">one</a><a href="/book/list">two</a>'
+    }
+
+    void 'g:link preserves deferred output from an empty sub-buffer populated after the tag finishes'() {
+        given:
+        def deferred = new StreamCharBuffer()
+        deferred.preferSubChunkWhenWritingToOtherBuffer = true
+        Writable populateDeferred = { Writer w ->
+            deferred.writer.write('later')
+            deferred.writer.flush()
+            w
+        } as Writable
+
+        expect:
+        applyTemplate(
+                '<b:capture><g:link controller="book" action="list">${raw(deferred)}</g:link>${raw(populate)}</b:capture>',
+                [deferred: deferred, populate: populateDeferred]
+        ) == '<a href="/book/list">later</a>'
     }
 
     void 'a large body followed by another tag preserves the first body intact'() {

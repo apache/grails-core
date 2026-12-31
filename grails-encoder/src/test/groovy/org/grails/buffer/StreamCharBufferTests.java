@@ -493,83 +493,117 @@ public class StreamCharBufferTests {
     }
 
     @Test
-    public void testResetIfReusableResetsCleanBuffer() throws IOException {
-        StreamCharBuffer buf = new StreamCharBuffer(64);
-        buf.getWriter().write("first");
-        assertEquals("first", buf.toString());
+    public void testDetachReusableCharArrayDetachesCleanBufferAndIsolatesLaterWrites() throws IOException {
+        StreamCharBuffer first = new StreamCharBuffer(64);
+        Writer firstWriter = first.getWriter();
+        firstWriter.write("first");
+        assertEquals("first", first.toString());
 
-        assertTrue(buf.resetIfReusable());
-        assertTrue(buf.isEmpty());
-        assertEquals("", buf.toString());
+        char[] detached = first.detachReusableCharArray();
+        assertNotNull(detached);
+        assertEquals(64, detached.length);
+        assertTrue(first.isEmpty());
+        assertEquals("", first.toString());
+        assertNull(first.detachReusableCharArray());
 
-        buf.getWriter().write("second");
-        assertEquals("second", buf.toString());
+        StreamCharBuffer second = new StreamCharBuffer(detached);
+        second.getWriter().write("second");
+        assertEquals("second", second.toString());
+
+        // Stale writes through the retained writer of the first buffer must allocate a fresh array
+        firstWriter.write("stale");
+        firstWriter.write('!');
+        assertEquals("stale!", first.toString());
+        assertEquals("second", second.toString());
     }
 
     @Test
-    public void testResetIfReusableRejectsBufferWithReader() throws IOException {
+    public void testDetachReusableCharArrayRejectsBufferWithReader() throws IOException {
         StreamCharBuffer buf = new StreamCharBuffer(64);
         buf.getWriter().write("hello");
         try (Reader reader = buf.getReader()) {
             assertEquals('h', reader.read());
         }
 
-        assertFalse(buf.resetIfReusable());
+        assertNull(buf.detachReusableCharArray());
         assertEquals("hello", buf.toString());
     }
 
     @Test
-    public void testResetIfReusableRejectsConnectedBuffer() throws IOException {
+    public void testDetachReusableCharArrayRejectsConnectedBuffer() throws IOException {
         StreamCharBuffer buf = new StreamCharBuffer(64);
         StringWriter target = new StringWriter();
         buf.connectTo(target, true);
         buf.getWriter().write("hello");
 
-        assertFalse(buf.resetIfReusable());
+        assertNull(buf.detachReusableCharArray());
         buf.getWriter().flush();
         assertEquals("hello", target.toString());
     }
 
     @Test
-    public void testResetIfReusableRejectsBufferAttachedAsSubBuffer() throws IOException {
+    public void testDetachReusableCharArrayRejectsBufferAttachedAsSubBuffer() throws IOException {
         StreamCharBuffer parent = new StreamCharBuffer(64);
         parent.setSubBufferChunkMinSize(4);
         StreamCharBuffer child = new StreamCharBuffer(64);
         child.getWriter().write("child-content");
         child.writeTo(parent.getWriter());
 
-        assertFalse(child.resetIfReusable());
+        assertNull(child.detachReusableCharArray());
         assertEquals("child-content", parent.toString());
     }
 
     @Test
-    public void testResetIfReusableRejectsBufferWithGrownChunkCapacity() throws IOException {
+    public void testDetachReusableCharArrayRejectsBufferWithLinkedSubBuffer() throws IOException {
+        StreamCharBuffer parent = new StreamCharBuffer(64);
+        StreamCharBuffer child = new StreamCharBuffer(64);
+        child.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        child.writeTo(parent.getWriter());
+
+        assertTrue(parent.isEmpty());
+        assertTrue(parent.hasSubBuffers());
+        assertNull(parent.detachReusableCharArray());
+
+        child.getWriter().write("later");
+        child.getWriter().flush();
+        assertEquals("later", parent.toString());
+    }
+
+    @Test
+    public void testDetachReusableCharArrayRejectsBufferWithGrownChunkCapacity() throws IOException {
         StreamCharBuffer buf = new StreamCharBuffer(16, 100, 1024);
         String content = "0123456789abcdef0123456789abcdef0123456789abcdef";
         buf.getWriter().write(content);
 
-        assertFalse(buf.resetIfReusable());
+        assertNull(buf.detachReusableCharArray());
         assertEquals(content, buf.toString());
     }
 
     @Test
-    public void testResetIfReusableRejectsClosedOrReconfiguredBuffers() throws IOException {
-        StreamCharBuffer closed = new StreamCharBuffer(64);
-        closed.getWriter().write("abc");
-        closed.getWriter().close();
-        assertFalse(closed.resetIfReusable());
-
+    public void testDetachReusableCharArrayRejectsPreferSubChunkBuffer() throws IOException {
         StreamCharBuffer preferSub = new StreamCharBuffer(64);
         preferSub.setPreferSubChunkWhenWritingToOtherBuffer(true);
-        assertFalse(preferSub.resetIfReusable());
+        assertNull(preferSub.detachReusableCharArray());
+    }
 
-        StreamCharBuffer noNotify = new StreamCharBuffer(64);
-        noNotify.setNotifyParentBuffersEnabled(false);
-        assertFalse(noNotify.resetIfReusable());
+    @Test
+    public void testDetachReusableCharArrayWorksAfterMixedChunksWithinInitialArray() throws IOException {
+        StreamCharBuffer buf = new StreamCharBuffer(64);
+        buf.getWriter().write("abc");
+        buf.getWriter().write("def");
+        buf.setSubStringChunkMinSize(2);
+        buf.getWriter().write("ghi");
+        assertEquals("abcdefghi", buf.toString());
 
-        StreamCharBuffer noSubBuffers = new StreamCharBuffer(64);
-        noSubBuffers.setAllowSubBuffers(false);
-        assertFalse(noSubBuffers.resetIfReusable());
+        char[] detached = buf.detachReusableCharArray();
+        assertNotNull(detached);
+        assertEquals(64, detached.length);
+
+        StreamCharBuffer reused = new StreamCharBuffer(detached);
+        reused.getWriter().write("fresh");
+        buf.getWriter().write("stale");
+        assertEquals("fresh", reused.toString());
+        assertEquals("stale", buf.toString());
     }
 
     private int copy(Reader input, Writer output, int bufSize) throws IOException {
