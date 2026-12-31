@@ -673,6 +673,46 @@ class EmbeddedMongoInitializerSpec extends Specification {
         server?.stop(0)
     }
 
+    void 'a failed MongoDB HTTP download omits credentials from the reported mirror URL'() {
+        given: 'a local HTTP mirror configured with embedded credentials returning HTTP 403'
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-credentials'))
+        String sanitizedBaseUrl = "http://127.0.0.1:${server.address.port}"
+        String credentialBaseUrl = "http://mirror-user:super-secret@127.0.0.1:${server.address.port}"
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', credentialBaseUrl)
+        System.setProperty('de.flapdoodle.os.override', 'Linux|X86_64|Ubuntu|Ubuntu_20_04')
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '9.0.9',
+                'grails.mongodb.url'              : 'mongodb://embedded:27960',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then:
+        IllegalStateException e = thrown()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.9 could not be downloaded")
+        e.message.contains(sanitizedBaseUrl + '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz')
+        !e.message.contains('mirror-user')
+        !e.message.contains('super-secret')
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
+        server?.stop(0)
+    }
+
     void 'a port held by another process still reports a possible port conflict for flapdoodle'() {
         given: 'an unrelated listener holding the port requested for flapdoodle'
         ServerSocket intruder = new ServerSocket(27962, 1, InetAddress.getByName('localhost'))

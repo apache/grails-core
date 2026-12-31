@@ -72,6 +72,12 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     /** The number of one final release, such as {@code 9.0.9}. */
     private static final Pattern EXACT_VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+");
 
+    private static final String UNRESOLVED_CATALOG_PREFIX = "could not resolve package for ";
+
+    private static final Pattern URL_USERINFO = Pattern.compile("(https?://)[^/\\s]+@");
+
+    private static final Pattern URL_QUERY = Pattern.compile("(https?://[^\\s?]+)\\?[^\\s,;)]*");
+
     /** What runs {@code replSetInitiate}, which only a driver can send. */
     private static final String MONGO_CLIENTS_CLASS = "com.mongodb.client.MongoClients";
 
@@ -165,10 +171,13 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     private static String unresolvedCatalogPackage(Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof IllegalArgumentException && cause.getMessage() != null &&
-                    cause.getMessage().startsWith("could not resolve package for ")) {
+                    cause.getMessage().startsWith(UNRESOLVED_CATALOG_PREFIX)) {
                 String firstLine = cause.getMessage().lines().findFirst().orElse("");
                 int platformIndex = firstLine.indexOf("Platform{");
-                return platformIndex >= 0 ? "platform " + firstLine.substring(platformIndex) : firstLine;
+                if (platformIndex >= 0) {
+                    return "platform " + firstLine.substring(platformIndex);
+                }
+                return firstLine.substring(UNRESOLVED_CATALOG_PREFIX.length());
             }
         }
         return null;
@@ -182,10 +191,15 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     private static String failedDownload(RuntimeException failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause.getMessage() != null && cause.getMessage().startsWith("could not download ")) {
-                return cause.getMessage();
+                return sanitizeUrls(cause.getMessage());
             }
         }
         return null;
+    }
+
+    private static String sanitizeUrls(String message) {
+        String withoutUserInfo = URL_USERINFO.matcher(message).replaceAll("$1");
+        return URL_QUERY.matcher(withoutUserInfo).replaceAll("$1");
     }
 
     /**

@@ -29,6 +29,8 @@ import java.util.zip.ZipOutputStream
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 
+import de.flapdoodle.embed.mongo.distribution.Version
+
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.MapPropertySource
 
@@ -268,9 +270,9 @@ class ExactVersionPackageResolverSpec extends Specification {
 
         where:
         label          | version | expectedVersionLabel | osOverride                         || expectedPath
-        'default V8_0' | null    | 'V8_0'               | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' || '/linux/mongodb-linux-x86_64-ubuntu2404-8.0.23.tgz'
-        'V8_0'         | 'V8_0'  | 'V8_0'               | 'OS_X|ARM_64'                      || '/osx/mongodb-macos-arm64-8.0.23.tgz'
-        'V7_0'         | 'V7_0'  | 'V7_0'               | 'Linux|X86_64|Debian|DEBIAN_12'    || '/linux/mongodb-linux-x86_64-debian12-7.0.34.tgz'
+        'default V8_0' | null    | 'V8_0'               | 'Linux|X86_64|Ubuntu|Ubuntu_24_04' || "/linux/mongodb-linux-x86_64-ubuntu2404-${Version.Main.V8_0.asInDownloadPath()}.tgz"
+        'V8_0'         | 'V8_0'  | 'V8_0'               | 'OS_X|ARM_64'                      || "/osx/mongodb-macos-arm64-${Version.Main.V8_0.asInDownloadPath()}.tgz"
+        'V7_0'         | 'V7_0'  | 'V7_0'               | 'Linux|X86_64|Debian|DEBIAN_12'    || "/linux/mongodb-linux-x86_64-debian12-${Version.Main.V7_0.asInDownloadPath()}.tgz"
     }
 
     void 'named Version.Main bypasses the exact-version package resolver and reports unresolved packages clearly'() {
