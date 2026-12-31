@@ -252,6 +252,36 @@ class DatastoreUtilsSpec extends Specification {
         resolver.getProperty('dataSources.doubleEscaped.url', String) == env.resolveRequiredPlaceholders('jdbc:h2:mem:\\\\${grails.dbSuffix}')
     }
 
+    void "test prepare property source resolves relaxed pool property collisions in property-source order"() {
+        given:
+        StandardEnvironment env = new StandardEnvironment()
+        env.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSource.properties.maximumPoolSize': 20,
+                'dataSource.properties.connection-timeout': 5000,
+                'dataSources.books.properties.maximumPoolSize': 30,
+                'dataSources.books.properties.minimum-idle': 10
+        ]))
+        env.propertySources.addFirst(new MapPropertySource('high', [
+                'dataSource.properties.maximum-pool-size': 2,
+                'dataSource.properties.connectionTimeout': 1250,
+                'dataSources.books.properties.maximum-pool-size': 4,
+                'dataSources.books.properties.minimumIdle': 1
+        ]))
+
+        when:
+        PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
+
+        then:
+        resolver.getProperty('dataSource.properties.maximum-pool-size', Integer) == 2
+        resolver.getProperty('dataSource.properties.maximumPoolSize', Integer) == null
+        resolver.getProperty('dataSource.properties.connectionTimeout', Integer) == 1250
+        resolver.getProperty('dataSource.properties.connection-timeout', Integer) == null
+        resolver.getProperty('dataSources.books.properties.maximum-pool-size', Integer) == 4
+        resolver.getProperty('dataSources.books.properties.maximumPoolSize', Integer) == null
+        resolver.getProperty('dataSources.books.properties.minimumIdle', Integer) == 1
+        resolver.getProperty('dataSources.books.properties.minimum-idle', Integer) == null
+    }
+
     void "deferred close lifecycle is isolated on a virtual thread"() {
         given:
         Datastore datastore = Mock()

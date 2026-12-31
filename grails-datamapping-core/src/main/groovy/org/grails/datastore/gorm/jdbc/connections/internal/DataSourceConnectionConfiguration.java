@@ -161,12 +161,14 @@ public final class DataSourceConnectionConfiguration {
                 configuration, Settings.SETTING_DATASOURCE, QUALIFIED_DEFAULT_PREFIX);
         DataSourceSettings settings = new DataSourceSettingsBuilder(
                 effectiveResolver, Settings.SETTING_DATASOURCE, fallbackSettings).build();
+        deduplicatePoolProperties(settings);
         applySystemEnvPoolProperties(configuration, Settings.SETTING_DATASOURCE, settings);
         if (hasQualifiedDefaultConfiguration(configuration)) {
             DataSourceSettings qualifiedFallback = prepareQualifiedDefaultFallback(effectiveResolver, settings);
             Map<?, ?> baseProperties = qualifiedFallback.getProperties();
             settings = new DataSourceSettingsBuilder(
                     effectiveResolver, QUALIFIED_DEFAULT_PREFIX, qualifiedFallback).build();
+            deduplicatePoolProperties(settings);
             mergePoolProperties(baseProperties, settings);
             applySystemEnvPoolProperties(configuration, QUALIFIED_DEFAULT_PREFIX, settings);
         }
@@ -216,11 +218,13 @@ public final class DataSourceConnectionConfiguration {
         Map<?, ?> fallbackProperties = fallbackSettings != null ? fallbackSettings.getProperties() : null;
         DataSourceSettings settings = new DataSourceSettingsBuilder(
                 effectiveResolver, prefix, fallbackSettings).build();
+        deduplicatePoolProperties(settings);
         mergePoolProperties(fallbackProperties, settings);
         applySystemEnvPoolProperties(configuration, prefix, settings);
         if (hasPrefixConfiguration(configuration, nestedPrefix)) {
             Map<?, ?> namedProperties = settings.getProperties();
             settings = new DataSourceSettingsBuilder(effectiveResolver, nestedPrefix, settings).build();
+            deduplicatePoolProperties(settings);
             mergePoolProperties(namedProperties, settings);
             applySystemEnvPoolProperties(configuration, nestedPrefix, settings);
         }
@@ -899,6 +903,52 @@ public final class DataSourceConnectionConfiguration {
             else {
                 properties.put(entry.getKey(), entry.getValue());
             }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void deduplicatePoolProperties(DataSourceSettings settings) {
+        Map<Object, Object> properties = settings.getProperties();
+        if (properties == null || properties.size() < 2) {
+            return;
+        }
+        Map<Object, Object> deduplicated = new LinkedHashMap<>();
+        Map<String, Object> seenKeyByNormalized = new LinkedHashMap<>();
+        boolean modified = false;
+        for (Map.Entry<Object, Object> entry : properties.entrySet()) {
+            Object key = entry.getKey();
+            Object value = entry.getValue();
+            if (key == null) {
+                continue;
+            }
+            String normalizedKey = normalizePoolKey(key.toString());
+            if (normalizedKey.isEmpty()) {
+                deduplicated.put(key, value);
+                continue;
+            }
+            Object existingKey = seenKeyByNormalized.get(normalizedKey);
+            if (existingKey == null) {
+                seenKeyByNormalized.put(normalizedKey, key);
+                deduplicated.put(key, value);
+            }
+            else {
+                modified = true;
+                if (NESTED_DRIVER_PROPERTY_KEYS.contains(normalizedKey) &&
+                        deduplicated.get(existingKey) instanceof Map<?, ?> existingNested &&
+                        value instanceof Map<?, ?> lowerNested) {
+                    Map<Object, Object> mergedNested = new LinkedHashMap<>(existingNested);
+                    for (Map.Entry<?, ?> nestedEntry : lowerNested.entrySet()) {
+                        Object nestedKey = nestedEntry.getKey();
+                        if (nestedKey != null && !mergedNested.containsKey(nestedKey)) {
+                            mergedNested.put(nestedKey, nestedEntry.getValue());
+                        }
+                    }
+                    deduplicated.put(existingKey, mergedNested);
+                }
+            }
+        }
+        if (modified) {
+            settings.setProperties(deduplicated);
         }
     }
 

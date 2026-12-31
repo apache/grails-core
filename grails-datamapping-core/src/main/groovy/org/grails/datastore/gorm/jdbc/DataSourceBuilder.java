@@ -20,7 +20,7 @@ package org.grails.datastore.gorm.jdbc;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 
@@ -63,7 +63,7 @@ public class DataSourceBuilder {
 
     private final ClassLoader classLoader;
 
-    private final Map<String, String> properties = new HashMap<>();
+    private final Map<String, String> properties = new LinkedHashMap<>();
     private boolean pooled = true;
     private boolean readOnly = false;
 

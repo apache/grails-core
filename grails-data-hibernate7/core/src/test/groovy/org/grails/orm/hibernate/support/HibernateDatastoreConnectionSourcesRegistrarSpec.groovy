@@ -1883,6 +1883,35 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         }
     }
 
+    @Unroll
+    def "HibernateDatastore resolves higher-priority pool setting (#highKey over #lowKey) in property-source order"() {
+        given:
+        StandardEnvironment environment = new StandardEnvironment()
+        environment.propertySources.addFirst(new MapPropertySource('low', [
+                'dataSource.url': "jdbc:h2:mem:hibPoolSpelling_${label};DB_CLOSE_DELAY=-1",
+                'dataSource.type': HikariDataSource.name,
+                ("dataSource.properties.${lowKey}".toString()): 20
+        ]))
+        environment.propertySources.addFirst(new MapPropertySource('high', [
+                ("dataSource.properties.${highKey}".toString()): 2
+        ]))
+
+        when:
+        HibernateDatastore datastore = new HibernateDatastore(environment, new Class[0])
+        HikariDataSource hikari = (HikariDataSource) unwrapDataSource(datastore.connectionSources.defaultConnectionSource.dataSource)
+
+        then:
+        hikari.maximumPoolSize == 2
+
+        cleanup:
+        datastore?.destroy()
+
+        where:
+        label            | lowKey              | highKey
+        'kebabOverCamel' | 'maximumPoolSize'   | 'maximum-pool-size'
+        'camelOverKebab' | 'maximum-pool-size' | 'maximumPoolSize'
+    }
+
     void "HibernateDatastore resolves escaped literal placeholders once for default and named data sources"() {
         given:
         StandardEnvironment environment = new StandardEnvironment()

@@ -534,6 +534,7 @@ public abstract class DatastoreUtils {
                 }
             }
             flattenCollidingMaps(env, configuration);
+            deduplicateDataSourcePoolProperties(env, configuration);
             return createPropertyResolver(configuration);
         }
         else {
@@ -784,24 +785,125 @@ public abstract class DatastoreUtils {
     }
 
     private static void flattenCollidingMaps(ConfigurableEnvironment env, Map<String, Object> configuration) {
-        List<String> collidingParents = new ArrayList<>();
-        for (Map.Entry<String, Object> entry : configuration.entrySet()) {
-            if (entry.getValue() instanceof Map) {
-                String childPrefix = entry.getKey() + '.';
-                for (String key : configuration.keySet()) {
-                    if (key.startsWith(childPrefix)) {
-                        collidingParents.add(entry.getKey());
-                        break;
+        while (true) {
+            List<String> collidingParents = new ArrayList<>();
+            for (Map.Entry<String, Object> entry : configuration.entrySet()) {
+                if (entry.getValue() instanceof Map) {
+                    String childPrefix = entry.getKey() + '.';
+                    for (String key : configuration.keySet()) {
+                        if (key.startsWith(childPrefix)) {
+                            collidingParents.add(entry.getKey());
+                            break;
+                        }
                     }
                 }
             }
-        }
-        for (String parent : collidingParents) {
-            Object raw = configuration.remove(parent);
-            if (raw instanceof Map<?, ?> map) {
-                flattenMapEntries(env, parent, map, configuration);
+            if (collidingParents.isEmpty()) {
+                return;
+            }
+            for (String parent : collidingParents) {
+                Object raw = configuration.remove(parent);
+                if (raw instanceof Map<?, ?> map) {
+                    flattenMapEntries(env, parent, map, configuration);
+                }
             }
         }
+    }
+
+    private static void deduplicateDataSourcePoolProperties(
+            ConfigurableEnvironment env,
+            Map<String, Object> configuration) {
+        Map<String, List<String>> groupedPoolKeys = new LinkedHashMap<>();
+        for (String key : configuration.keySet()) {
+            String poolGroup = extractTopLevelPoolPropertyGroup(key);
+            if (poolGroup != null) {
+                groupedPoolKeys.computeIfAbsent(poolGroup, ignored -> new ArrayList<>()).add(key);
+            }
+        }
+        List<PropertySource<?>> orderedSources = null;
+        for (List<String> candidates : groupedPoolKeys.values()) {
+            if (candidates.size() < 2 || allMapValues(configuration, candidates)) {
+                continue;
+            }
+            if (orderedSources == null) {
+                orderedSources = new ArrayList<>();
+                for (PropertySource<?> propertySource : env.getPropertySources()) {
+                    flattenPropertySources(propertySource, orderedSources);
+                }
+            }
+            String winningKey = candidates.get(0);
+            int winningIndex = findEffectiveSourceIndex(orderedSources, winningKey);
+            for (int i = 1; i < candidates.size(); i++) {
+                String candidate = candidates.get(i);
+                int candidateIndex = findEffectiveSourceIndex(orderedSources, candidate);
+                if (candidateIndex < winningIndex) {
+                    winningIndex = candidateIndex;
+                    winningKey = candidate;
+                }
+            }
+            for (String candidate : candidates) {
+                if (!candidate.equals(winningKey)) {
+                    configuration.remove(candidate);
+                }
+            }
+        }
+    }
+
+    private static boolean allMapValues(Map<String, Object> configuration, List<String> keys) {
+        for (String key : keys) {
+            if (!(configuration.get(key) instanceof Map)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String extractTopLevelPoolPropertyGroup(String key) {
+        String propertiesPrefix = null;
+        if (key.startsWith("dataSource.properties.")) {
+            propertiesPrefix = "dataSource.properties.";
+        }
+        else if (key.startsWith(DATA_SOURCES_DOT_PREFIX)) {
+            int nameEnd = key.indexOf('.', DATA_SOURCES_DOT_PREFIX.length());
+            if (nameEnd > DATA_SOURCES_DOT_PREFIX.length()) {
+                int afterName = nameEnd + 1;
+                if (key.startsWith("properties.", afterName)) {
+                    propertiesPrefix = key.substring(0, afterName + "properties.".length());
+                }
+                else if (key.startsWith("dataSource.properties.", afterName)) {
+                    propertiesPrefix = key.substring(0, afterName + "dataSource.properties.".length());
+                }
+            }
+        }
+        if (propertiesPrefix == null) {
+            return null;
+        }
+        String propName = key.substring(propertiesPrefix.length());
+        if (propName.isEmpty() || propName.indexOf('.') >= 0 || propName.indexOf('[') >= 0) {
+            return null;
+        }
+        String normalized = normalizePoolKey(propName);
+        return normalized.isEmpty() ? null : propertiesPrefix + '\0' + normalized;
+    }
+
+    private static void flattenPropertySources(PropertySource<?> propertySource, List<PropertySource<?>> target) {
+        if (propertySource instanceof CompositePropertySource composite) {
+            for (PropertySource<?> nested : composite.getPropertySources()) {
+                flattenPropertySources(nested, target);
+            }
+        }
+        else {
+            target.add(propertySource);
+        }
+    }
+
+    private static int findEffectiveSourceIndex(List<PropertySource<?>> orderedSources, String name) {
+        for (int i = 0; i < orderedSources.size(); i++) {
+            if (readFromPropertySource(orderedSources.get(i), name) != null) {
+                return i;
+            }
+        }
+        return Integer.MAX_VALUE;
     }
 
     private static void flattenMapEntries(

@@ -1479,6 +1479,46 @@ class DataSourceConnectionSourceFactorySpec extends Specification {
         partialOverride?.close()
     }
 
+    void "create honors higher-priority pool setting spelling across both camelCase and kebab-case on direct and prepared environments"() {
+        given:
+        def factory = new DataSourceConnectionSourceFactory()
+        def environment = new StandardEnvironment()
+        Map<String, Object> lowProps = [
+                'dataSource.url': "jdbc:h2:mem:poolSpelling_${label};DB_CLOSE_DELAY=-1",
+                'dataSource.type': HikariDataSource.name,
+                ("dataSource.properties.${lowKey}".toString()): 20
+        ]
+        if (withNamedSource) {
+            lowProps['dataSources.books'] = [url: "jdbc:h2:mem:poolSpellingBooks_${label};DB_CLOSE_DELAY=-1"]
+        }
+        environment.propertySources.addFirst(new MapPropertySource('low', lowProps))
+        environment.propertySources.addFirst(new MapPropertySource('high', [
+                ("dataSource.properties.${highKey}".toString()): 2
+        ]))
+        def prepared = DatastoreUtils.preparePropertyResolver(environment, 'dataSource', 'hibernate', 'grails')
+
+        when:
+        def direct = factory.create(ConnectionSource.DEFAULT, environment)
+        def fromPrepared = factory.create(ConnectionSource.DEFAULT, prepared)
+        HikariDataSource directHikari = (HikariDataSource) unwrap(direct.source)
+        HikariDataSource preparedHikari = (HikariDataSource) unwrap(fromPrepared.source)
+
+        then:
+        directHikari.maximumPoolSize == 2
+        preparedHikari.maximumPoolSize == 2
+
+        cleanup:
+        direct?.close()
+        fromPrepared?.close()
+
+        where:
+        label               | lowKey              | highKey             | withNamedSource
+        'kebabOverCamel'    | 'maximumPoolSize'   | 'maximum-pool-size' | false
+        'camelOverKebab'    | 'maximum-pool-size' | 'maximumPoolSize'   | false
+        'kebabOverCamelMulti'| 'maximumPoolSize'  | 'maximum-pool-size' | true
+        'camelOverKebabMulti'| 'maximum-pool-size'| 'maximumPoolSize'   | true
+    }
+
     void "getConnectionSourcesConfigurationKey returns the dataSources settings key"() {
         given:
         def factory = new DataSourceConnectionSourceFactory()
