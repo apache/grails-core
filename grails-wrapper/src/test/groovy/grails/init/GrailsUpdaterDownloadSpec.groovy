@@ -29,6 +29,9 @@ import spock.lang.TempDir
 import uk.org.webcompere.systemstubs.properties.SystemProperties
 import uk.org.webcompere.systemstubs.stream.SystemErr
 
+import org.apache.grails.version.GrailsReleaseType
+import org.apache.grails.version.GrailsVersion
+
 class GrailsUpdaterDownloadSpec extends Specification {
 
     private static final byte[] JAR_CONTENT = ('wrapper jar content ' * 1000).getBytes(StandardCharsets.UTF_8)
@@ -177,7 +180,7 @@ class GrailsUpdaterDownloadSpec extends Specification {
      * An updater as the next run of the wrapper creates it: the installed versions are read from the wrapper home.
      */
     private GrailsUpdater newUpdater() {
-        GrailsVersion grailsVersion = new GrailsVersion(version)
+        GrailsVersion grailsVersion = GrailsVersion.parseStrict(version)
         new GrailsUpdater([grailsVersion.releaseType] as LinkedHashSet<GrailsReleaseType>, grailsVersion, grailsHome.toString())
     }
 

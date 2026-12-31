@@ -19,12 +19,15 @@ package grails.init;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
+
+import org.apache.grails.version.GrailsReleaseType;
+import org.apache.grails.version.GrailsVersion;
 
 /**
  * Helper class for managing the `grails-cli` jar files in the Grails Wrapper home directory.
@@ -62,7 +65,7 @@ public class GrailsWrapperHome {
             return null;
         }
 
-        return new File(wrapperDirectory, version.version);
+        return new File(wrapperDirectory, version.toString());
     }
 
     File getLatestWrapperImplementation() {
@@ -75,7 +78,7 @@ public class GrailsWrapperHome {
             return null;
         }
 
-        return new File(implDirectory, CLI_COMBINED_PROJECT_NAME + "-" + version.version + "-all.jar");
+        return new File(implDirectory, CLI_COMBINED_PROJECT_NAME + "-" + version + "-all.jar");
     }
 
     void cleanupOtherVersions(GrailsVersion toKeep) {
@@ -90,7 +93,7 @@ public class GrailsWrapperHome {
             }
 
             try {
-                GrailsVersion version = new GrailsVersion(child.getName());
+                GrailsVersion version = GrailsVersion.parseStrict(child.getName());
                 if (version.equals(toKeep)) {
                     continue;
                 }
@@ -107,18 +110,19 @@ public class GrailsWrapperHome {
             return null;
         }
 
+        Comparator<GrailsVersion> order = GrailsVersionPreferences.NEWEST_FIRST;
         GrailsVersion lastRelease = null;
         GrailsVersion lastReleaseCandidate = null;
         GrailsVersion lastMilestone = null;
         GrailsVersion lastSnapshot = null;
         for (GrailsVersion version : versions) {
-            if (version.releaseType == GrailsReleaseType.RELEASE && (lastRelease == null || version.compareTo(lastRelease) > 0)) {
+            if (version.getReleaseType() == GrailsReleaseType.RELEASE && (lastRelease == null || order.compare(version, lastRelease) > 0)) {
                 lastRelease = version;
-            } else if (version.releaseType == GrailsReleaseType.RC && (lastReleaseCandidate == null || version.compareTo(lastReleaseCandidate) > 0)) {
+            } else if (version.getReleaseType() == GrailsReleaseType.RC && (lastReleaseCandidate == null || order.compare(version, lastReleaseCandidate) > 0)) {
                 lastReleaseCandidate = version;
-            } else if (version.releaseType == GrailsReleaseType.MILESTONE && (lastMilestone == null || version.compareTo(lastMilestone) > 0)) {
+            } else if (version.getReleaseType() == GrailsReleaseType.MILESTONE && (lastMilestone == null || order.compare(version, lastMilestone) > 0)) {
                 lastMilestone = version;
-            } else if (version.releaseType == GrailsReleaseType.SNAPSHOT && (lastSnapshot == null || version.compareTo(lastSnapshot) > 0)) {
+            } else if (version.getReleaseType() == GrailsReleaseType.SNAPSHOT && (lastSnapshot == null || order.compare(version, lastSnapshot) > 0)) {
                 lastSnapshot = version;
             }
         }
@@ -130,7 +134,7 @@ public class GrailsWrapperHome {
                 lastSnapshot
             )
             .filter(Objects::nonNull)
-            .sorted()
+            .sorted(order)
             .toList();
 
         return sortedVersions.isEmpty() ? null : sortedVersions.get(sortedVersions.size() - 1);
@@ -152,8 +156,8 @@ public class GrailsWrapperHome {
             }
 
             try {
-                GrailsVersion version = new GrailsVersion(child.getName());
-                if (!allowedReleaseTypes.isEmpty() && !allowedReleaseTypes.contains(version.releaseType)) {
+                GrailsVersion version = GrailsVersion.parseStrict(child.getName());
+                if (!allowedReleaseTypes.isEmpty() && !allowedReleaseTypes.contains(version.getReleaseType())) {
                     continue;
                 }
                 versions.add(version);
@@ -162,7 +166,7 @@ public class GrailsWrapperHome {
             }
         }
 
-        Collections.sort(versions);
+        versions.sort(GrailsVersionPreferences.NEWEST_FIRST);
 
         return versions;
     }

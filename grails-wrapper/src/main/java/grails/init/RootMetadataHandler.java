@@ -24,6 +24,9 @@ import org.xml.sax.Attributes;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
+import org.apache.grails.version.GrailsReleaseType;
+import org.apache.grails.version.GrailsVersion;
+
 /**
  * A SAX handler to parse the metadata-maven.xml file and extract the latest release version
  */
@@ -59,8 +62,8 @@ public class RootMetadataHandler extends DefaultHandler {
 
             String versionString = new String(ch, start, length);
             try {
-                GrailsVersion version = new GrailsVersion(versionString);
-                if (allowedReleaseTypes.contains(version.releaseType)) {
+                GrailsVersion version = GrailsVersion.parseStrict(versionString);
+                if (allowedReleaseTypes.contains(version.getReleaseType())) {
                     versions.add(version);
                 }
             } catch (Exception e) {
