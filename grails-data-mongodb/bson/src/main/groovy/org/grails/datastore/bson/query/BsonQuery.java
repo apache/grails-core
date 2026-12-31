@@ -55,6 +55,7 @@ import org.grails.datastore.mapping.model.types.Basic;
 import org.grails.datastore.mapping.model.types.Custom;
 import org.grails.datastore.mapping.model.types.Embedded;
 import org.grails.datastore.mapping.model.types.EmbeddedCollection;
+import org.grails.datastore.mapping.model.types.ToMany;
 import org.grails.datastore.mapping.model.types.ToOne;
 import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.Query;
@@ -740,24 +741,27 @@ public abstract class BsonQuery extends Query {
     /**
      * A name such as {@code team.name} is a property of the associated entity, which is a join. MongoDB does not join, and
      * the name is not a field of the document, so a query on it matches nothing, or everything, and says nothing. It fails
-     * as the association block does. A name whose next segment is not a property or the identity of the associated entity,
-     * such as {@code ref.$id}, {@code ref.$ref} or {@code teams.0}, or that goes through a map or a collection of basic
-     * values, is a field of the document, and is left alone.
+     * as the association block does. A name whose next segment is a part of a reference, such as {@code ref.$id} or
+     * {@code ref.$ref}, or an element of a collection, such as {@code teams.0}, or is not a property or the identity of the
+     * associated entity, or that goes through a map or a collection of basic values, is a field of the document, and is
+     * left alone.
      */
     private static void rejectPropertyOfAssociation(PersistentEntity entity, String propertyName) {
         int dot = propertyName == null ? -1 : propertyName.indexOf('.');
         if (dot > 0) {
             String firstSegment = propertyName.substring(0, dot);
             PersistentProperty first = entity.getPropertyByName(firstSegment);
-            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection) &&
-                    !isFieldOfAnotherProperty(entity, first, firstSegment)) {
+            if (first instanceof Association && !(first instanceof Embedded) && !(first instanceof EmbeddedCollection)) {
                 PersistentEntity associated = ((Association) first).getAssociatedEntity();
                 if (associated != null) {
                     String rest = propertyName.substring(dot + 1);
                     int next = rest.indexOf('.');
                     String segment = next > 0 ? rest.substring(0, next) : rest;
-                    boolean arrayIndex = !(first instanceof ToOne) && segment.chars().allMatch(Character::isDigit);
-                    if (!arrayIndex && (associated.getPropertyByName(segment) != null || associated.isIdentityName(segment))) {
+                    boolean index = segment.chars().allMatch(Character::isDigit);
+                    // $id, $ref and $db are stored in a reference, whatever the associated entity maps to fields of those names
+                    boolean storedInDocument = segment.startsWith("$") || (index && !(first instanceof ToOne));
+                    if (!storedInDocument && !isFieldOfAnotherProperty(entity, first, firstSegment, index) &&
+                            (associated.getPropertyByName(segment) != null || associated.isIdentityName(segment))) {
                         // eq on the association finds the instance only when this document stores the key: a to-one association whose key is in this document
                         String advice = "Query the associated entity and find this one from it";
                         if (first instanceof ToOne) {
@@ -780,23 +784,24 @@ public abstract class BsonQuery extends Query {
      * A mapping can store the association under another field and give its name to another property, such as an embedded
      * value. The dotted name then reaches the field of that property. A subclass can declare that property, and a query of
      * this entity reads the documents of its subclasses too. The name the association itself is stored under stays refused.
+     * With an index, the other property can also be a collection, which this document stores as an array.
      */
-    private static boolean isFieldOfAnotherProperty(PersistentEntity entity, PersistentProperty association, String field) {
-        if (storesAnotherPropertyAs(entity, association, field)) {
+    private static boolean isFieldOfAnotherProperty(PersistentEntity entity, PersistentProperty association, String field, boolean index) {
+        if (storesAnotherPropertyAs(entity, association, field, index)) {
             return true;
         }
         for (PersistentEntity child : entity.getMappingContext().getChildEntities(entity)) {
-            if (storesAnotherPropertyAs(child, association, field)) {
+            if (storesAnotherPropertyAs(child, association, field, index)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean storesAnotherPropertyAs(PersistentEntity entity, PersistentProperty association, String field) {
+    private static boolean storesAnotherPropertyAs(PersistentEntity entity, PersistentProperty association, String field, boolean index) {
         for (PersistentProperty property : entity.getPersistentProperties()) {
             if (!property.getName().equals(association.getName()) && field.equals(MappingUtils.getTargetKey(property)) &&
-                    canHoldDocument(property)) {
+                    (canHoldDocument(property) || (index && property instanceof ToMany))) {
                 return true;
             }
         }

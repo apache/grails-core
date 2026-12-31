@@ -33,7 +33,8 @@ import spock.lang.Unroll
 class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTckManager> {
 
     void setupSpec() {
-        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder, DottedRoot, DottedChild, DottedScalar])
+        manager.domainClasses.addAll([DottedMember, DottedTeam, DottedFace, DottedNose, DottedOwner, DottedDog, DottedHolder, DottedRoot, DottedChild, DottedScalar,
+                DottedTarget, DottedReferrer, DottedRoster])
     }
 
     private void seed() {
@@ -241,6 +242,55 @@ class DottedAssociationPropertySpec extends GrailsDataTckSpec<GrailsDataMongoTck
         'the own field'         | { DottedScalar.createCriteria().count { eq('teamKey.name', 'red') } }
     }
 
+    @Unroll
+    void 'the parts of a reference are reached when the associated entity maps fields of the same names: #query'() {
+        given:
+        DottedTarget red = new DottedTarget(name: 'red').save(failOnError: true)
+        DottedTarget blue = new DottedTarget(name: 'blue').save(failOnError: true)
+        new DottedReferrer(name: 'Ann', ref: red).save(failOnError: true)
+        new DottedReferrer(name: 'Bob', ref: blue).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        run(red.id) == expected
+
+        where:
+        query                  | expected       | run
+        'eq on $id'            | ['Ann']        | { id -> DottedReferrer.createCriteria().list { eq('ref.$id', id) }*.name }
+        'a detached count'     | 1              | { id -> new DetachedCriteria(DottedReferrer).build { eq('ref.$id', id) }.count() }
+        'isNotNull on $ref'    | ['Ann', 'Bob'] | { id -> DottedReferrer.createCriteria().list { isNotNull('ref.$ref'); order('name') }*.name }
+        'a sort by $id'        | ['Bob', 'Ann'] | { id -> DottedReferrer.createCriteria().list { order('ref.$id', 'desc') }*.name }
+    }
+
+    @Unroll
+    void 'an element of a collection stored under the name of another association is reached: #query'() {
+        given: 'the association team is stored as teamKey, and the collection teams as team'
+        DottedTeam red = new DottedTeam(name: 'red').save(failOnError: true)
+        DottedTeam blue = new DottedTeam(name: 'blue').save(failOnError: true)
+        new DottedRoster(label: 'East', team: blue, teams: [red, blue]).save(flush: true, failOnError: true)
+        manager.session.clear()
+
+        expect:
+        run(red.id) == expected
+
+        where:
+        query          | expected | run
+        'a count'      | 1        | { id -> DottedRoster.createCriteria().count { eq('team.0', id) } }
+        'a projection' | ['East'] | { id -> DottedRoster.createCriteria().list { eq('team.0', id); projections { property('label') } } }
+    }
+
+    @Unroll
+    void 'a property of an association is still refused beside a collection stored under its name: #property'() {
+        when:
+        DottedRoster.createCriteria().count { eq(property, 'red') }
+
+        then:
+        thrown(UnsupportedOperationException)
+
+        where:
+        property << ['team.name', 'teamKey.0', 'teamKey.name']
+    }
+
     void 'the association block is still refused'() {
         given:
         seed()
@@ -383,5 +433,46 @@ class DottedScalar {
     static constraints = {
         team nullable: true
         title nullable: true
+    }
+}
+
+@Entity
+class DottedTarget {
+
+    String name
+    String sourceId
+    String referenceCode
+
+    static mapping = {
+        sourceId field: '$id'
+        referenceCode field: '$ref'
+    }
+    static constraints = {
+        sourceId nullable: true
+        referenceCode nullable: true
+    }
+}
+
+@Entity
+class DottedReferrer {
+
+    String name
+    DottedTarget ref
+
+    static mapping = {
+        ref reference: true
+    }
+}
+
+@Entity
+class DottedRoster {
+
+    String label
+    DottedTeam team
+
+    static hasMany = [teams: DottedTeam]
+    static mapping = {
+        team field: 'teamKey'
+        teams field: 'team'
     }
 }
