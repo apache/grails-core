@@ -134,6 +134,8 @@ class JsonRendererSpec extends Specification {
         })
         app.setMappingContext(context)
         app.initialise()
+        ConvertersConfigurationHolder.clear()
+        new ConvertersConfigurationInitializer(grailsApplication: app).initialize()
         renderer.grailsApplication = app
         renderer.registerCustomConverter()
 
@@ -162,6 +164,8 @@ class JsonRendererSpec extends Specification {
         })
         app.setMappingContext(context)
         app.initialise()
+        ConvertersConfigurationHolder.clear()
+        new ConvertersConfigurationInitializer(grailsApplication: app).initialize()
         renderer.grailsApplication = app
         renderer.registerCustomConverter()
 

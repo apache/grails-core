@@ -227,18 +227,27 @@ class OpenApiDocumentFunctionalSpec extends Specification implements HttpClientS
         reference.required == ['id']
     }
 
-    void 'a failed validation answers with the described errors'() {
+    void 'a failed validation answers with the described problem'() {
         given:
-        Map described = (Map) document.components.schemas.ValidationErrors
+        Map content = (Map) document.paths['/books'].post.responses['422'].content
+        Map described = (Map) document.components.schemas.ValidationProblem
         Map item = (Map) ((Map) ((Map) described.get('properties')).errors).items
 
         when:
-        Map errors = httpPostJson('/books', '{"genre":"poetry"}').assertStatus(422).json()
+        def response = httpPostJson('/books', '{"genre":"poetry"}').assertStatus(422)
+        Map problem = response.json()
 
-        then:
-        errors.keySet() == ((Map) described.get('properties')).keySet()
-        errors.errors
-        errors.errors.every { Map error ->
+        then: 'in the media type and with the schema the document has for it'
+        content.keySet() == ['application/problem+json'] as Set
+        content['application/problem+json'].schema.'$ref' == '#/components/schemas/ValidationProblem'
+        response.headers().firstValue('Content-Type').get().startsWith('application/problem+json')
+
+        and:
+        ((Map) described.get('properties')).keySet().containsAll(problem.keySet())
+        problem.keySet().containsAll(described.required)
+        problem.status == 422
+        problem.errors
+        problem.errors.every { Map error ->
             ((Map) item.get('properties')).keySet().containsAll(error.keySet()) && error.keySet().containsAll(item.required)
         }
     }

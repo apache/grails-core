@@ -18,7 +18,8 @@ under the License.
 ////
 
 `render json:` writes JSON with a Grails mapper derived from Spring Boot's configured `JsonMapper`, and so does
-`respond` when `grails.web.rendering.json.spring` is `true`, and for a response it is given a `jsonConfiguration` for. A
+`respond` by default. If you disable `grails.web.rendering.json.spring`, `respond` still uses that mapper for a
+response with a `jsonConfiguration`. A
 `ProblemDetail` is written by Spring's message converter with Spring Boot's mapper itself, as a Spring MVC controller
 writes it. The Grails mapper keeps the application's Jackson settings, such as the `spring.jackson.*`
 properties, and writes domain class instances as `grails.converters.JSON` writes them with `grails.converters.json.legacy`
@@ -46,7 +47,7 @@ JsonMapperBuilderCustomizer bookJsonCustomizer() {
 }
 ----
 
-`BookValueSerializer` is an application-provided Jackson `ValueSerializer<Book>`. With the Grails 9 defaults, `respond`
+`BookValueSerializer` is an application-provided Jackson `ValueSerializer<Book>`. With all three Grails 9 JSON settings restored, `respond`
 writes JSON with the legacy `grails.converters.JSON`, which does not use the serializer, unless it writes a
 `ProblemDetail` or is given a `jsonConfiguration`. A marshaller registered with `JSON.registerObjectMarshaller(...)`
 applies to `grails.converters.JSON` only.
@@ -55,7 +56,7 @@ applies to `grails.converters.JSON` only.
 ==== Jackson Views of an Action
 
 
-With `grails.web.rendering.json.spring: true`, annotate an action `@JsonView` to have `respond` write the properties of
+Annotate an action `@JsonView` to have `respond` write the properties of
 that view, as Spring MVC writes the value of a controller method annotated so:
 
 [source,groovy]

@@ -26,8 +26,7 @@ import grails.testing.mixin.integration.Integration
 import org.apache.grails.testing.http.client.HttpClientSupport
 
 /**
- * An application that sets grails.web.rendering.json.spring, grails.converters.json.legacy and
- * grails.databinding.json.jackson, the defaults later releases change to, as application.yml sets them: respond writes JSON
+ * With the Grails 10 JSON defaults the application writes JSON responses
  * through Spring MVC's converter with the Grails mapper, binds JSON bodies with Jackson, and Spring MVC writes the
  * problems it responds with, with the application's advice. With grails.exceptionresolver.springHandlers, the exception
  * handlers of the application and of spring.mvc.problemdetails.enabled answer the exceptions an action throws, and with

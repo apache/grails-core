@@ -69,7 +69,7 @@ class JsonCompatibilitySpec extends Specification {
         parsed.array == [1, 2]
         parsed.collection == ['a', 'b']
         parsed.nested.answer == 42
-        parsed.bytes == [65, 66]
+        parsed.bytes == 'QUI='
     }
 
     void 'custom marshaller priority and closure output remain public extension points'() {

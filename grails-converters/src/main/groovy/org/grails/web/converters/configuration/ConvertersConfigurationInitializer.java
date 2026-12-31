@@ -32,7 +32,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.TimeZone;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.xml.datatype.XMLGregorianCalendar;
 
@@ -54,7 +53,6 @@ import grails.core.GrailsApplication;
 import grails.core.support.proxy.ProxyHandler;
 import org.apache.grails.converters.internal.json.SimpleTypeMarshaller;
 import org.grails.config.PropertySourcesConfig;
-import org.grails.core.lifecycle.ShutdownOperations;
 import org.grails.web.converters.Converter.CircularReferenceBehaviour;
 import org.grails.web.converters.jackson.ConverterJsonModule;
 import org.grails.web.converters.jackson.DomainClassJacksonModule;
@@ -83,26 +81,11 @@ public class ConvertersConfigurationInitializer extends AbstractConvertersConfig
     public static final String SETTING_CONVERTERS_JSON_DOMAIN_JACKSON_ENABLED = "grails.converters.json.domain.jackson.enabled";
     /**
      * Whether the JSON converter renders values as Grails 8 did, with the marshallers of Grails 8 rather than the
-     * application's {@code JsonMapper}. Defaults to {@code true} in Grails 9: set it to {@code false} to render JSON
-     * through the application's {@code JsonMapper}, which Grails 10 makes the default, together with
-     * {@code grails.web.rendering.json.spring} and {@code grails.databinding.json.jackson}.
+     * application's {@code JsonMapper}. Defaults to {@code false} since Grails 10.
      *
      * @since 9.0
      */
     public static final String SETTING_CONVERTERS_JSON_LEGACY = "grails.converters.json.legacy";
-
-    /**
-     * The default of {@link #SETTING_CONVERTERS_JSON_LEGACY} in Grails 9, which Grails 10 changes; read through
-     * {@link #isLegacyJson(PropertyResolver)}, so that code compiled against this release does not keep it.
-     */
-    private static final boolean LEGACY_JSON_BY_DEFAULT = true;
-
-    /**
-     * Whether the notice that {@link #SETTING_CONVERTERS_JSON_LEGACY} is not set has been logged, so that it is logged
-     * once for each application, however many times converters are initialized; it is logged again after the application
-     * shuts down, as for a restart, as the other notices of the converters are.
-     */
-    private static final AtomicBoolean LEGACY_JSON_DEFAULT_LOGGED = new AtomicBoolean();
 
     /**
      * @param properties the application's configuration, or its environment
@@ -111,11 +94,7 @@ public class ConvertersConfigurationInitializer extends AbstractConvertersConfig
      * @since 9.0
      */
     public static boolean isLegacyJson(PropertyResolver properties) {
-        return properties.getProperty(SETTING_CONVERTERS_JSON_LEGACY, Boolean.class, LEGACY_JSON_BY_DEFAULT);
-    }
-
-    static {
-        ShutdownOperations.addOperation(() -> LEGACY_JSON_DEFAULT_LOGGED.set(false), true);
+        return properties.getProperty(SETTING_CONVERTERS_JSON_LEGACY, Boolean.class, false);
     }
 
     public static final String SETTING_CONVERTERS_ENCODING = "grails.converters.encoding";
@@ -252,12 +231,6 @@ public class ConvertersConfigurationInitializer extends AbstractConvertersConfig
         Config grailsConfig = getGrailsConfig();
         ProxyHandler proxyHandler = getProxyHandler();
         ConvertersConfigurationHolder.setLegacyJson(legacy);
-        if (!grailsConfig.containsProperty(SETTING_CONVERTERS_JSON_LEGACY) && LEGACY_JSON_DEFAULT_LOGGED.compareAndSet(false, true)) {
-            LOG.warn(SETTING_CONVERTERS_JSON_LEGACY + " is not set, so the JSON converter renders JSON as Grails 8 did. " +
-                    "Grails 10 renders JSON through the application's JsonMapper by default. Set it to true to keep " +
-                    "the Grails 8 rendering, or to false to render through the JsonMapper now; see \"Rendering JSON As " +
-                    "Grails 8 Did\" in the upgrade guide.");
-        }
         if (legacy) {
             if (LOG.isDebugEnabled()) {
                 LOG.debug("Using the JSON marshallers of Grails 8 (" + SETTING_CONVERTERS_JSON_LEGACY + ").");

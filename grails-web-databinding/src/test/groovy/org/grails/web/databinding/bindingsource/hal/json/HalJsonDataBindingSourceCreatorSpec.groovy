@@ -64,9 +64,9 @@ class HalJsonDataBindingSourceCreatorSpec extends Specification {
         bindingSource['workAddress']['city'] == 'San Mateo'
 
         where: 'Jackson parses with the mapper the creator is given, which here reads a comment, as the legacy parser does not'
-        parser              | creator                                                                             | comment
-        'the legacy parser' | new HalJsonDataBindingSourceCreator()                                               | ''
-        'Jackson'           | new HalJsonDataBindingSourceCreator(jsonMapper: commentsMapper(), useJackson: true) | '/* a comment */'
+        parser              | creator                                                           | comment
+        'the legacy parser' | new HalJsonDataBindingSourceCreator(useJackson: false)            | ''
+        'Jackson'           | new HalJsonDataBindingSourceCreator(jsonMapper: commentsMapper()) | '/* a comment */'
     }
 
     private static JsonMapper commentsMapper() {

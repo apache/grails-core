@@ -21,10 +21,10 @@ package org.grails.web.converters.jackson;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.TokenStreamContext;
 import tools.jackson.databind.BeanProperty;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.SerializationConfig;
@@ -48,14 +48,12 @@ final class CycleTracking extends ValueSerializer<Object> {
     @FunctionalInterface
     interface OnCycle {
 
-        void write(Object value, Cycles.Frame enclosing, JsonGenerator generator, SerializationContext context);
+        void write(Object value, TokenStreamContext enclosing, JsonGenerator generator, SerializationContext context);
     }
 
     private final ValueSerializer<Object> delegate;
 
     private final OnCycle onCycle;
-
-    private final Predicate<SerializationContext> paths;
 
     /**
      * Tracks the bean serializer a serializer wraps, if any.
@@ -70,55 +68,39 @@ final class CycleTracking extends ValueSerializer<Object> {
      *
      * @param serializer a serializer, which may wrap a bean serializer
      * @param onCycle what to write for a value reached again
-     * @param paths whether a value reached again may be written as its path, so that the path of each value is kept,
-     *        asked once for each write, which it is the key of an attribute of, so the same one for every serializer
      * @return the serializer, with its bean serializer tracked, or {@code null} if it wraps none, or one that writes
      *         object ids
      */
-    static ValueSerializer<?> around(ValueSerializer<?> serializer, OnCycle onCycle, Predicate<SerializationContext> paths) {
+    static ValueSerializer<?> around(ValueSerializer<?> serializer, OnCycle onCycle) {
         if (serializer instanceof CycleTracking tracking) {
-            return around(tracking.delegate, onCycle, paths);
+            return around(tracking.delegate, onCycle);
         }
         if (serializer instanceof BeanSerializerBase) {
-            return serializer.usesObjectId() ? null : new CycleTracking(serializer, onCycle, paths);
+            return serializer.usesObjectId() ? null : new CycleTracking(serializer, onCycle);
         }
         ValueSerializer<?> delegatee = serializer.getDelegatee();
         if (delegatee == null || delegatee == serializer) {
             return null;
         }
-        ValueSerializer<?> tracked = around(delegatee, onCycle, paths);
+        ValueSerializer<?> tracked = around(delegatee, onCycle);
         return tracked != null ? serializer.replaceDelegatee(tracked) : null;
     }
 
     @SuppressWarnings("unchecked")
-    CycleTracking(ValueSerializer<?> delegate, OnCycle onCycle, Predicate<SerializationContext> paths) {
+    CycleTracking(ValueSerializer<?> delegate, OnCycle onCycle) {
         this.delegate = (ValueSerializer<Object>) delegate;
         this.onCycle = onCycle;
-        this.paths = paths;
-    }
-
-    /**
-     * Whether the values of a write may be written as their paths, decided once for the write, as what decides it, such
-     * as the configuration, does not change while it writes.
-     */
-    private boolean paths(SerializationContext context) {
-        if (context.getAttribute(paths) instanceof Boolean decided) {
-            return decided;
-        }
-        boolean decided = paths.test(context);
-        context.setAttribute(paths, decided);
-        return decided;
     }
 
     @Override
     public void serialize(Object value, JsonGenerator gen, SerializationContext ctxt) {
-        Map<Object, Cycles.Frame> instances = Cycles.instances(ctxt);
-        Cycles.Frame enclosing = instances.get(value);
+        Map<Object, TokenStreamContext> instances = Cycles.instances(ctxt);
+        TokenStreamContext enclosing = instances.get(value);
         if (enclosing != null) {
             onCycle.write(value, enclosing, gen, ctxt);
             return;
         }
-        instances.put(value, Cycles.upcoming(gen, paths(ctxt)));
+        instances.put(value, Cycles.enclosing(gen));
         try {
             delegate.serialize(value, gen, ctxt);
         }
@@ -129,13 +111,13 @@ final class CycleTracking extends ValueSerializer<Object> {
 
     @Override
     public void serializeWithType(Object value, JsonGenerator gen, SerializationContext ctxt, TypeSerializer typeSer) {
-        Map<Object, Cycles.Frame> instances = Cycles.instances(ctxt);
-        Cycles.Frame enclosing = instances.get(value);
+        Map<Object, TokenStreamContext> instances = Cycles.instances(ctxt);
+        TokenStreamContext enclosing = instances.get(value);
         if (enclosing != null) {
             onCycle.write(value, enclosing, gen, ctxt);
             return;
         }
-        instances.put(value, Cycles.upcoming(gen, paths(ctxt)));
+        instances.put(value, Cycles.enclosing(gen));
         try {
             delegate.serializeWithType(value, gen, ctxt, typeSer);
         }
@@ -156,7 +138,7 @@ final class CycleTracking extends ValueSerializer<Object> {
             return this;
         }
         // a property annotated @JsonIdentityInfo makes the serializer write object ids
-        return contextual.usesObjectId() ? contextual : new CycleTracking(contextual, onCycle, paths);
+        return contextual.usesObjectId() ? contextual : new CycleTracking(contextual, onCycle);
     }
 
     @Override
@@ -183,7 +165,7 @@ final class CycleTracking extends ValueSerializer<Object> {
     /** The bean serializer Jackson asks for, such as one that leaves out properties, tracked as this one is. */
     @SuppressWarnings("unchecked")
     private ValueSerializer<Object> tracking(ValueSerializer<?> serializer) {
-        return serializer == delegate ? this : new CycleTracking(serializer, onCycle, paths);
+        return serializer == delegate ? this : new CycleTracking(serializer, onCycle);
     }
 
     @Override

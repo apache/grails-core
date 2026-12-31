@@ -96,7 +96,7 @@ class SchemaNameSpec extends Specification {
 
         then:
         properties.values()*.$ref as Set == ["#/components/schemas/${V1}", "#/components/schemas/${V2}"]*.toString() as Set
-        openApi.components.schemas.keySet() - GrailsOpenApiGenerator.VALIDATION_ERRORS_SCHEMA ==
+        openApi.components.schemas.keySet() - 'ValidationProblem' ==
                 [sheet.simpleName, V1, V2] as Set
 
         where:
@@ -152,7 +152,8 @@ class SchemaNameSpec extends Specification {
 
     void 'a class sharing the name of the validation errors is named by its package'() {
         when:
-        def openApi = OpenApiFixture.document([ValidationReportController], []) {
+        def openApi = OpenApiFixture.document(['grails.web.rendering.json.spring': false, 'grails.converters.json.legacy': true],
+                [ValidationReportController], []) {
             '/reports'(resources: 'validationReport')
         }
 

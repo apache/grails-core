@@ -29,12 +29,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.TokenStreamContext;
 import tools.jackson.databind.BeanDescription;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.PropertyName;
@@ -61,7 +62,6 @@ import org.grails.datastore.mapping.model.types.ManyToOne;
 import org.grails.datastore.mapping.model.types.OneToOne;
 import org.grails.datastore.mapping.reflect.NameUtils;
 import org.grails.datastore.mapping.reflect.ReflectionUtils;
-import org.grails.web.converters.Converter.CircularReferenceBehaviour;
 
 /**
  * Makes the bean serializer of a domain class write what {@code grails.converters.JSON} writes for an instance: the
@@ -83,8 +83,6 @@ final class DomainClassModifier extends ValueSerializerModifier {
     private final DomainReferences references = new DomainReferences();
 
     private final CycleTracking.OnCycle onCycle = this::onCycle;
-
-    private final Predicate<SerializationContext> paths = context -> writesPaths();
 
     DomainClassModifier(DomainRendering rendering) {
         this.rendering = rendering;
@@ -394,19 +392,12 @@ final class DomainClassModifier extends ValueSerializerModifier {
         if (!current.isDomainClass(type) || DomainClassRendering.isProxyClass(type)) {
             return serializer;
         }
-        ValueSerializer<?> tracked = CycleTracking.around(serializer, onCycle, paths);
+        ValueSerializer<?> tracked = CycleTracking.around(serializer, onCycle);
         return tracked != null ? tracked : serializer;
     }
 
-    /** Whether an instance reached again may be written as its path: by the behaviour of a write, or of the module. */
-    private boolean writesPaths() {
-        return rendering.renderingsPerWrite() ||
-                rendering.get().getCircularReferenceBehaviour() == CircularReferenceBehaviour.PATH;
-    }
-
     /** An instance reached again while it is being written is a reference to it, or what the behaviour selects. */
-    private void onCycle(Object value, Cycles.Frame enclosing, tools.jackson.core.JsonGenerator generator,
-            tools.jackson.databind.SerializationContext context) {
+    private void onCycle(Object value, TokenStreamContext enclosing, JsonGenerator generator, SerializationContext context) {
         DomainClassRendering current = rendering.of(context, value);
         if (current.getCircularReferenceBehaviour() != null) {
             Cycles.write(value, enclosing, generator, current.getCircularReferenceBehaviour());

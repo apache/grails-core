@@ -57,7 +57,7 @@ import tools.jackson.databind.util.TokenBuffer;
 
 /**
  * The Jackson {@link JsonMapper} that {@code grails.converters.JSON} writes through. With
- * {@code grails.converters.json.legacy}, the default, it is {@link #DEFAULT}, which writes the JSON token stream as
+ * {@code grails.converters.json.legacy}, it is {@link #DEFAULT}, which writes the JSON token stream as
  * Grails 8 wrote it, while the converter's marshallers write every value, whatever the {@code spring.jackson.*}
  * settings say. With the setting {@code false} it is a copy of the application's mapper with the converter's modules,
  * so that {@code spring.jackson.*} settings apply, or of a default mapper where the application has none.
@@ -88,7 +88,9 @@ public final class JsonMapperSupport {
 
     private final JsonMapper mapper;
 
-    private final JsonMapper writingMapper;
+    private final ObjectWriter compactWriter;
+
+    private final ObjectWriter prettyWriter;
 
     private final Map<Object, Object> attributes;
 
@@ -97,9 +99,6 @@ public final class JsonMapperSupport {
     private final ClassValue<Boolean> writesObjectIds;
 
     private final ClassValue<Boolean> customSerializer;
-
-    // the escapes the generators write with, or null for the mapper's
-    private final CharacterEscapes characterEscapes;
 
     /**
      * @param mapper the mapper to write JSON with
@@ -110,12 +109,19 @@ public final class JsonMapperSupport {
 
     private JsonMapperSupport(JsonMapper mapper, CharacterEscapes characterEscapes) {
         this.mapper = Objects.requireNonNull(mapper, "mapper cannot be null");
-        this.writingMapper = mapper.rebuild().addModule(NestedValueSerializer.module()).build();
+        JsonMapper writingMapper = mapper.rebuild().addModule(NestedValueSerializer.module()).build();
+        ObjectWriter writer = writingMapper.writer()
+                .without(StreamWriteFeature.AUTO_CLOSE_TARGET)
+                .without(StreamWriteFeature.FLUSH_PASSED_TO_STREAM);
+        if (characterEscapes != null) {
+            writer = writer.with(characterEscapes);
+        }
+        this.compactWriter = writer.without(SerializationFeature.INDENT_OUTPUT);
+        this.prettyWriter = writer.withDefaultPrettyPrinter();
         this.attributes = Map.of();
         this.rendersValue = rendersValue();
         this.writesObjectIds = writesObjectIds();
         this.customSerializer = customSerializer();
-        this.characterEscapes = characterEscapes;
     }
 
     private ClassValue<Boolean> customSerializer() {
@@ -185,12 +191,12 @@ public final class JsonMapperSupport {
 
     private JsonMapperSupport(JsonMapperSupport base, Map<Object, Object> attributes) {
         this.mapper = base.mapper;
-        this.writingMapper = base.writingMapper;
+        this.compactWriter = base.compactWriter;
+        this.prettyWriter = base.prettyWriter;
         this.attributes = attributes;
         this.rendersValue = base.rendersValue;
         this.writesObjectIds = base.writesObjectIds;
         this.customSerializer = base.customSerializer;
-        this.characterEscapes = base.characterEscapes;
     }
 
     /**
@@ -200,8 +206,20 @@ public final class JsonMapperSupport {
      *         one's, so that a serializer can read what the writer knows about the write
      */
     public JsonMapperSupport withAttribute(Object key, Object value) {
+        return withAttributes(Map.of(key, value));
+    }
+
+    /**
+     * @param values serialization attributes to add to each generator's context
+     * @return a support sharing this mapper and its immutable writers
+     * @since 10.0
+     */
+    public JsonMapperSupport withAttributes(Map<?, ?> values) {
+        if (attributes.isEmpty()) {
+            return new JsonMapperSupport(this, Map.copyOf(values));
+        }
         Map<Object, Object> combined = new HashMap<>(attributes);
-        combined.put(key, value);
+        combined.putAll(values);
         return new JsonMapperSupport(this, Map.copyOf(combined));
     }
 
@@ -222,12 +240,7 @@ public final class JsonMapperSupport {
      * @return a generator writing to {@code out}
      */
     public JsonGenerator createGenerator(Writer out, boolean prettyPrint) {
-        // not indented unless asked to be, even when the mapper indents its output (spring.jackson.serialization.indent-output)
-        ObjectWriter writer = withAttributes(prettyPrint ? writingMapper.writerWithDefaultPrettyPrinter() :
-                writingMapper.writer().without(SerializationFeature.INDENT_OUTPUT))
-                .without(StreamWriteFeature.AUTO_CLOSE_TARGET)
-                .without(StreamWriteFeature.FLUSH_PASSED_TO_STREAM);
-        return withEscapes(writer).createGenerator(new HtmlSafeJsonWriter(out));
+        return generator(out, prettyPrint ? prettyWriter : compactWriter);
     }
 
     /**
@@ -239,23 +252,17 @@ public final class JsonMapperSupport {
      * @return a generator writing to {@code out}
      */
     public JsonGenerator createGenerator(Writer out, PrettyPrinter prettyPrinter) {
-        ObjectWriter writer = withAttributes(writingMapper.writer().with(prettyPrinter))
-                .without(StreamWriteFeature.AUTO_CLOSE_TARGET)
-                .without(StreamWriteFeature.FLUSH_PASSED_TO_STREAM);
-        return withEscapes(writer).createGenerator(new HtmlSafeJsonWriter(out));
+        return generator(out, compactWriter.with(prettyPrinter));
     }
 
-    private ObjectWriter withEscapes(ObjectWriter writer) {
-        return characterEscapes == null ? writer : writer.with(characterEscapes);
-    }
-
-    /** The writer with this support's attributes added to those the mapper gives every write, which they leave in place. */
-    private ObjectWriter withAttributes(ObjectWriter writer) {
-        ObjectWriter attributed = writer;
-        for (Map.Entry<Object, Object> attribute : attributes.entrySet()) {
-            attributed = attributed.withAttribute(attribute.getKey(), attribute.getValue());
+    private JsonGenerator generator(Writer out, ObjectWriter writer) {
+        JsonGenerator generator = writer.createGenerator(new HtmlSafeJsonWriter(out));
+        // Each generator owns its context. Leave application defaults and the cached writer untouched.
+        if (!attributes.isEmpty()) {
+            SerializationContext context = (SerializationContext) generator.objectWriteContext();
+            attributes.forEach(context::setAttribute);
         }
-        return attributed;
+        return generator;
     }
 
     /**

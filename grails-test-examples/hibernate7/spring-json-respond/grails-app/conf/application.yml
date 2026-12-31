@@ -104,7 +104,7 @@ grails:
         default:
             nullable: false
 ---
-# The settings whose defaults later releases change, as an application that opts into them sets them
+# Exercise the Grails 10 JSON defaults alongside Spring MVC exception and response handling.
 grails:
     mime:
         disable:
@@ -112,16 +112,6 @@ grails:
                 header:
                     userAgents:
                         - WebKit
-    web:
-        rendering:
-            json:
-                spring: true
-    converters:
-        json:
-            legacy: false
-    databinding:
-        json:
-            jackson: true
     exceptionresolver:
         springHandlers: true
         problemDetails: true

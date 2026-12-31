@@ -52,7 +52,7 @@ class DefaultDataBindingSourceRegistry extends ClassAndMimeTypeRegistry<DataBind
     private DataBindingSourceCreator defaultJsonCreator() {
         jacksonJsonParsing && applicationContext != null ?
                 applicationContext.autowireCapableBeanFactory.createBean(JsonDataBindingSourceCreator) :
-                new JsonDataBindingSourceCreator()
+                new JsonDataBindingSourceCreator(useJackson: jacksonJsonParsing)
     }
 
     @Autowired(required = false)

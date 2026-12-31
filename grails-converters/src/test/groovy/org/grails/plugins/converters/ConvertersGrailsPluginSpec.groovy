@@ -65,23 +65,26 @@ class ConvertersGrailsPluginSpec extends Specification {
             getBeanDefinition('convertersConfigurationInitializer').beanClassName == ConvertersConfigurationInitializer.name
             containsBeanDefinition('namedJsonConfigurationRegistry')
             containsBeanDefinition('namedJsonRenderer')
-            containsBeanDefinition('errorsJsonMarshallerRegisterer')
+            !containsBeanDefinition('errorsJsonMarshallerRegisterer')
         }
     }
 
     void "the Grails 8 errors marshaller is registered only while the JSON converter renders as Grails 8 did"() {
-        given: 'the converters beans of an application that renders through the JsonMapper'
-        def mapperFactory = new DefaultListableBeanFactory()
-        mapperFactory.registerSingleton('grailsApplication', new DefaultGrailsApplication())
-        mapperFactory.registerSingleton('proxyHandler', new DefaultProxyHandler())
+        given: 'the converters beans of an application that renders with the legacy converter'
+        def legacyFactory = new DefaultListableBeanFactory()
+        legacyFactory.registerSingleton('grailsApplication', new DefaultGrailsApplication())
+        legacyFactory.registerSingleton('proxyHandler', new DefaultProxyHandler())
         def environment = new StandardEnvironment()
-        environment.propertySources.addFirst(new MapPropertySource('test', ['grails.converters.json.legacy': false]))
+        environment.propertySources.addFirst(new MapPropertySource('test', ['grails.converters.json.legacy': true]))
         def registrar = new ConvertersGrailsPlugin().beanRegistrar()
-        new BeanRegistryAdapter(mapperFactory, environment, registrar.getClass()).register(registrar)
+        new BeanRegistryAdapter(legacyFactory, environment, registrar.getClass()).register(registrar)
 
         expect:
-        beanFactory.containsBeanDefinition('errorsJsonMarshallerRegisterer')
-        !mapperFactory.containsBeanDefinition('errorsJsonMarshallerRegisterer')
+        !beanFactory.containsBeanDefinition('errorsJsonMarshallerRegisterer')
+        legacyFactory.containsBeanDefinition('errorsJsonMarshallerRegisterer')
+        def registerer = legacyFactory.getBean('errorsJsonMarshallerRegisterer', ObjectMarshallerRegisterer)
+        registerer.marshaller.is(legacyFactory.getBean('jsonErrorsMarshaller', JsonErrorsMarshaller))
+        registerer.converterClass == JSON
     }
 
     void "the named JSON configuration registry is created without a Boot JsonMapper"() {
@@ -144,15 +147,6 @@ class ConvertersGrailsPluginSpec extends Specification {
         then:
         renderer != null
         !renderer.contains('absent')
-    }
-
-    void "the errors marshaller registerers use the named errors marshaller beans"() {
-        when:
-        def jsonRegisterer = beanFactory.getBean('errorsJsonMarshallerRegisterer', ObjectMarshallerRegisterer)
-
-        then:
-        jsonRegisterer.marshaller.is(beanFactory.getBean('jsonErrorsMarshaller', JsonErrorsMarshaller))
-        jsonRegisterer.converterClass == JSON
     }
 
     void "the Jackson module for domain classes is not registered by default"() {

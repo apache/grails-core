@@ -25,6 +25,7 @@ import spock.lang.Specification
 import grails.artefact.Artefact
 import grails.converters.JSON
 import grails.persistence.Entity
+import org.grails.web.converters.exceptions.ConverterException
 import org.grails.web.servlet.mvc.HibernateProxy
 import org.grails.web.servlet.mvc.LazyInitializer
 import org.grails.buffer.StreamCharBuffer
@@ -37,12 +38,13 @@ import org.grails.buffer.StreamCharBuffer
  */
 class JSONConverterTests extends Specification implements ControllerUnitTest<JSONConverterController>, DomainUnitTest<Book> {
 
-    void testNullJSONValues() {
+    void "the default JSON converter rejects a null map key"() {
         when:
         controller.testNullValues()
 
         then:
-        '{}' == response.contentAsString
+        def failure = thrown(ConverterException)
+        failure.message.contains('Null key')
     }
 
     void testJSONConverter() {

@@ -308,7 +308,7 @@ class DefaultJsonRenderer<T> implements Renderer<T> {
         }
         log.warn('Legacy respond() JSON rendering is deprecated and will be removed in Grails 11. ' +
                 'Migrate to Jackson serializers and set grails.web.rendering.json.spring=true. ' +
-                'Spring JSON becomes the default in Grails 10.')
+                'Spring JSON is the default in Grails 10.')
     }
 
     /** Whether a fallback is reported: the first time for it, until {@link #MAX_REPORTED_FALLBACKS} have been. */

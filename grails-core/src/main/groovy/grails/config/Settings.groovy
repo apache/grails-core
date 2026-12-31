@@ -485,7 +485,7 @@ interface Settings {
      *
      * @since 9.0
      */
-    String DATABINDING_JSON_JACKSON_DEFAULT = 'false'
+    String DATABINDING_JSON_JACKSON_DEFAULT = 'true'
 
     /**
      * Whether {@code respond} writes JSON with Spring MVC's message converters, rather than with the legacy JSON
@@ -501,7 +501,7 @@ interface Settings {
      *
      * @since 9.0
      */
-    String WEB_RENDERING_JSON_SPRING_DEFAULT = 'false'
+    String WEB_RENDERING_JSON_SPRING_DEFAULT = 'true'
 
     /**
      * Whether {@code respond} writes ordinary beans as XML with Spring MVC's message converters, rather than with the

@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 import grails.converters.JSON
 import org.grails.web.converters.Converter
+import org.grails.web.converters.exceptions.ConverterException
 
 import spock.lang.Specification
 
@@ -31,6 +32,19 @@ class ConvertersConfigurationHolderSpec extends Specification {
 
     void cleanup() {
         ConvertersConfigurationHolder.clear()
+    }
+
+    void 'standalone parsing after shutdown rejects legacy syntax'() {
+        given:
+        ConvertersConfigurationHolder.setLegacyJson(true)
+        assert JSON.parse('{name:hello}').name == 'hello'
+
+        when:
+        ConvertersConfigurationHolder.clear()
+        JSON.parse('{name:hello}')
+
+        then:
+        thrown(ConverterException)
     }
 
     void "thread-local converter configuration is scoped to a virtual thread"() {

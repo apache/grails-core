@@ -49,6 +49,32 @@ json {
         writer.toString() == '{"name":"bar"}'
     }
 
+    void 'a collection template writes rows as it consumes the iterable'() {
+        given:
+        def template = new JsonViewTemplateEngine().createTemplate('''
+model {
+    Iterable<Integer> rows
+}
+json rows, { Integer row ->
+    number row
+}
+''')
+        def writer = new StringWriter()
+        Iterable<Integer> rows = { ->
+            (1..100).stream().peek { row ->
+                if (row == 2) {
+                    assert writer.toString().contains('"number":1')
+                }
+            }.iterator()
+        } as Iterable<Integer>
+
+        when:
+        template.make(rows: rows).writeTo(writer)
+
+        then:
+        new JsonSlurper().parseText(writer.toString()) == (1..100).collect { [number: it] }
+    }
+
     void "Test static compilation with collections"() {
         when: "An engine is created and a template parsed"
         def templateEngine = new JsonViewTemplateEngine()

@@ -28,14 +28,9 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import spock.lang.Specification
 
-/**
- * Grails 9 writes {@code respond} responses through the legacy JSON converter unless
- * {@code grails.web.rendering.json.spring} is set, so the marshallers an application registers with
- * that converter apply to them. Grails 10 changes the default.
- */
 class RespondJsonConverterSelectionSpec extends Specification implements ControllerUnitTest<JsonSelectionController> {
 
-    void 'a registered JSON marshaller applies to respond by default'() {
+    void 'respond uses Spring by default even with a converter marshaller'() {
         given:
         JSON.registerObjectMarshaller(JsonSelectionBody) { JsonSelectionBody body -> [legacy: body.title] }
         response.format = 'json'
@@ -44,11 +39,15 @@ class RespondJsonConverterSelectionSpec extends Specification implements Control
         controller.respond(new JsonSelectionBody(title: 'Grails'))
 
         then:
-        response.json == [legacy: 'Grails']
+        response.json == [title: 'Grails']
     }
 }
 
 class RespondJsonMarshallerRegistererSpec extends Specification implements ControllerUnitTest<JsonSelectionController> {
+
+    Closure doWithConfig() {{ config ->
+        config['grails.web.rendering.json.spring'] = false
+    }}
 
     @Configuration
     static class MarshallerConfiguration {
@@ -62,7 +61,7 @@ class RespondJsonMarshallerRegistererSpec extends Specification implements Contr
         }
     }
 
-    void 'an ObjectMarshallerRegisterer bean applies to respond by default'() {
+    void 'an ObjectMarshallerRegisterer bean applies to respond with Spring disabled'() {
         given:
         response.format = 'json'
 
@@ -78,6 +77,7 @@ class RespondLegacyJsonSettingSpec extends Specification implements ControllerUn
 
     Closure doWithConfig() {{ config ->
         config['grails.web.rendering.json.spring'] = false
+        config['grails.converters.json.legacy'] = true
     }}
 
     void 'setting grails.web.rendering.json.spring to false writes respond through the legacy converter'() {

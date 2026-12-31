@@ -47,7 +47,7 @@ and that a renderer renders the value in, and a client that accepts any type in 
 renders it in. When there is none, it sends `406 Not Acceptable`, or `404` for validation errors when the client
 accepts one of the formats.
 
-With `grails.web.rendering.json.spring: true`, and with a `jsonConfiguration`, `respond` writes JSON as Spring MVC writes
+By default (`grails.web.rendering.json.spring: true`), or with a `jsonConfiguration`, `respond` writes JSON as Spring MVC writes
 the value a `@ResponseBody` handler method of the controller returns: with Spring MVC's response body handler, so the
 application's `ResponseBodyAdvice` beans apply to it as to a method of the controller, in UTF-8 and as
 `application/json`, or `text/json` for a client that asks for it where the Grails mapper or a named configuration writes

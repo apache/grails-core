@@ -109,12 +109,11 @@ class OpenApiSettings {
      *
      * @since 9.0
      */
-    boolean springJson = false
+    boolean springJson = Boolean.parseBoolean(Settings.WEB_RENDERING_JSON_SPRING_DEFAULT)
 
     /**
-     * Whether the JSON converter renders as Grails 8 did, which it does unless {@code grails.converters.json.legacy}
-     * is {@code false}: then it writes validation errors with their codes and without the rejected value. It defaults to
-     * the converter's default, which Grails 10 changes.
+     * Whether the JSON converter renders as Grails 8 did. By default it writes validation errors with
+     * their codes and without the rejected value.
      *
      * @since 9.0
      */

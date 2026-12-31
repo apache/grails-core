@@ -115,7 +115,7 @@ class JsonDataBindingSourceCreator extends AbstractRequestBodyDataBindingSourceC
     private void reportLegacyParsing() {
         if (!useJackson && LEGACY_PARSING_REPORTED.compareAndSet(false, true)) {
             log.warn('Legacy JSON request parsing is deprecated for removal in Grails 11. ' +
-                    'Set grails.databinding.json.jackson=true to opt into Jackson; it becomes the default in Grails 10.')
+                    'Remove grails.databinding.json.jackson=false to use Jackson.')
         }
     }
 

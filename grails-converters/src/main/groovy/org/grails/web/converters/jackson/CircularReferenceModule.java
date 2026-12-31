@@ -18,7 +18,6 @@
  */
 package org.grails.web.converters.jackson;
 
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import tools.jackson.core.Version;
@@ -47,12 +46,9 @@ final class CircularReferenceModule extends JacksonModule {
 
     private final CycleTracking.OnCycle onCycle;
 
-    private final Predicate<SerializationContext> paths;
-
     CircularReferenceModule(Supplier<CircularReferenceBehaviour> behaviour) {
         this.behaviour = behaviour;
         this.onCycle = (value, enclosing, generator, context) -> Cycles.write(value, enclosing, generator, behaviour(context));
-        this.paths = context -> behaviour(context) == CircularReferenceBehaviour.PATH;
     }
 
     /**
@@ -84,7 +80,7 @@ final class CircularReferenceModule extends JacksonModule {
             @Override
             public ValueSerializer<?> modifySerializer(SerializationConfig config, BeanDescription.Supplier beanDescription,
                     ValueSerializer<?> serializer) {
-                ValueSerializer<?> tracked = CycleTracking.around(serializer, onCycle, paths);
+                ValueSerializer<?> tracked = CycleTracking.around(serializer, onCycle);
                 return tracked != null ? tracked : serializer;
             }
         });

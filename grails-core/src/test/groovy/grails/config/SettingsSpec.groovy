@@ -27,6 +27,12 @@ import org.grails.compiler.injection.StaticInitializerCalls
  */
 class SettingsSpec extends Specification {
 
+    void 'JSON binding and respond use Jackson and Spring MVC by default'() {
+        expect:
+        Settings.DATABINDING_JSON_JACKSON_DEFAULT == 'true'
+        Settings.WEB_RENDERING_JSON_SPRING_DEFAULT == 'true'
+    }
+
     void 'the default encoding is the platform file encoding'() {
         expect:
             Settings.DEFAULT_ENCODING == System.getProperty('file.encoding', 'UTF-8')

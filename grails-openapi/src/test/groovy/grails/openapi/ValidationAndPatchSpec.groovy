@@ -31,15 +31,15 @@ class ValidationAndPatchSpec extends Specification {
     void 'describes the errors a failed validation answers with'() {
         expect: 'every action that validates what it binds refers to them'
         ['post': '/widgets', 'put': '/widgets/{id}', 'patch': '/widgets/{id}'].every { String method, String path ->
-            openApi.paths[path]."${method}".responses['422'].content['application/json'].schema.$ref ==
-                    '#/components/schemas/ValidationErrors'
+            openApi.paths[path]."${method}".responses['422'].content['application/problem+json'].schema.$ref ==
+                    '#/components/schemas/ValidationProblem'
         }
 
         and: 'they are the errors Grails renders'
-        with(openApi.components.schemas[GrailsOpenApiGenerator.VALIDATION_ERRORS_SCHEMA]) {
-            required == ['errors']
-            properties.errors.items.properties.keySet() == ['object', 'field', 'rejected-value', 'message'] as Set
-            properties.errors.items.required as Set == ['object', 'message'] as Set
+        with(openApi.components.schemas['ValidationProblem']) {
+            required as Set == ['title', 'status', 'detail', 'errors'] as Set
+            properties.errors.items.properties.keySet() == ['object', 'field', 'rejectedValue', 'codes', 'message'] as Set
+            properties.errors.items.required as Set == ['object', 'codes', 'message'] as Set
         }
     }
 

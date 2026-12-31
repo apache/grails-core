@@ -63,7 +63,9 @@ class JsonDateTimeRenderingSpec extends Specification {
     JsonMapper jackson = JsonMapper.builder().build()
 
     void setup() {
-        new ConvertersConfigurationInitializer().initialize()
+        def application = new DefaultGrailsApplication()
+        application.config.setAt('grails.converters.json.legacy', true)
+        new ConvertersConfigurationInitializer(grailsApplication: application).initialize()
     }
 
     void cleanup() {
@@ -143,6 +145,7 @@ class JsonDateTimeRenderingSpec extends Specification {
         given: 'the default configuration from setup() replaced by a javascript one'
         ConvertersConfigurationHolder.clear()
         def grailsApplication = new DefaultGrailsApplication()
+        grailsApplication.config.setAt('grails.converters.json.legacy', true)
         grailsApplication.config.setAt('grails.converters.json.date', 'javascript')
         new ConvertersConfigurationInitializer(grailsApplication: grailsApplication).initialize()
 
@@ -154,12 +157,11 @@ class JsonDateTimeRenderingSpec extends Specification {
         JSON.parse(new JSON([date: new Date(0L)]).toString()).date == new Date(0L)
     }
 
-    void "JavaScript dates, which are not JSON, cannot be set with grails.converters.json.legacy false, whose parser cannot read them"() {
+    void "JavaScript dates, which are not JSON, are rejected by default because Jackson cannot read them"() {
         given:
         ConvertersConfigurationHolder.clear()
         def grailsApplication = new DefaultGrailsApplication()
         grailsApplication.config.setAt('grails.converters.json.date', 'javascript')
-        grailsApplication.config.setAt('grails.converters.json.legacy', false)
 
         when:
         new ConvertersConfigurationInitializer(grailsApplication: grailsApplication).initialize()

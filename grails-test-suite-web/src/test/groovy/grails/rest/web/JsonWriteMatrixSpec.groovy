@@ -276,8 +276,6 @@ class JsonWriteMatrixSpec extends JsonWriteMatrix implements ControllerUnitTest<
 
     Closure doWithConfig() {
         { config ->
-            config['grails.web.rendering.json.spring'] = true
-            config['grails.converters.json.legacy'] = false
             config['grails.converters.json.domain.jackson.enabled'] = true
         }
     }
@@ -301,7 +299,7 @@ class ConverterRespondJsonWriteMatrixSpec extends JsonWriteMatrix implements Con
 
     Closure doWithConfig() {
         { config ->
-            config['grails.converters.json.legacy'] = false
+            config['grails.web.rendering.json.spring'] = false
             config['grails.converters.json.domain.jackson.enabled'] = true
         }
     }

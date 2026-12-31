@@ -584,13 +584,13 @@ described once as the `ValidationErrors` schema, or as `grails.validation.Valida
 the class Grails renders them from, where the document already describes something else as
 `ValidationErrors`, such as a class of the application a Spring MVC endpoint returns. The
 converters render them, in JSON as an object
-listing them and in XML as an `errors` element holding an `error` element for each. With
-`grails.web.rendering.json.spring` set to `true`, `respond` writes them as an RFC 9457 problem, with which it answers a
-client asking for any JSON type as `application/problem+json`: that is described under the `ValidationProblem` schema,
+listing them and in XML as an `errors` element holding an `error` element for each. By default,
+`respond` returns an RFC 9457 problem as `application/problem+json` for any JSON type the client requests.
+The `ValidationProblem` schema describes the response,
 with the `type`, `title`, `status`, `detail` and `instance` of the problem and an `errors` array holding the `object`,
 `field`, `codes` and `message` of each error, and its `rejectedValue` where the application's
 `ValidationProblemDetailFactory` includes it. With `grails.converters.json.legacy` set to `false` and
-`grails.web.rendering.json.spring` left `false`, the JSON converter writes them as an object listing the `object`,
+`grails.web.rendering.json.spring` set to `false`, the JSON converter writes them as an object listing the `object`,
 `field`, `codes` and `message` of each, without the rejected value, described under the `JsonValidationErrors` schema.
 Either is named with the prefix `grails.validation.` where the document already describes something else by its name.
 The XML keeps the `ValidationErrors` schema whatever the settings, `grails.web.rendering.xml.spring` included, since the
@@ -638,10 +638,8 @@ class of each, such as `<lines><string>a</string></lines>`, and a listing as a `
 holding one for each. The `xml` object cannot describe a map, which Grails renders as `entry`
 elements keyed by an attribute, and the document describes the XML Grails renders by default, not
 that of `grails.converters.xml.default.deep`. The
-JSON shapes are likewise those of the Grails JSON converter as Grails 8 rendered them. The opt-ins of the
-xref:upgrading#upgrading90x[upgrade guide], `grails.web.rendering.json.spring` and
-`grails.converters.json.legacy: false`, keep them for a domain class, which a serializer shaped as that converter
-rendered it writes, and change the validation errors, which are described as they write them;
+Grails 10 JSON defaults preserve the domain class shape from Grails 8. The validation error schema follows
+the rendering settings described in the xref:upgrading#upgrading100x[upgrade guide].
 `grails.web.rendering.xml.spring` leaves domain classes, listings and validation errors to the Grails XML converter.
 What Jackson applies besides under those settings is listed under Limitations below.
 

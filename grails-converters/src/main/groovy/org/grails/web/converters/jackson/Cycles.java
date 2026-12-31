@@ -18,7 +18,9 @@
  */
 package org.grails.web.converters.jackson;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -27,8 +29,10 @@ import java.util.stream.BaseStream;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.TokenStreamContext;
 import tools.jackson.databind.DatabindException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.node.TreeBuildingGenerator;
 
 import org.grails.web.converters.Converter.CircularReferenceBehaviour;
 
@@ -46,13 +50,6 @@ final class Cycles {
     }
 
     /**
-     * Where an object being written started: the nesting depth of its JSON object, and its path from the root in the
-     * form the converter's {@code PATH} behaviour writes, where that behaviour may write it, or else {@code null}.
-     */
-    record Frame(int depth, String path) {
-    }
-
-    /**
      * A writer whose writes share the objects being written across the serialization contexts of a write: that of the
      * generator, which writes a value a serializer hands to {@code writePOJO}, and that of the write, where the
      * generator was created apart from the write, as Spring's Jackson converter creates it. The map is the writer's,
@@ -62,41 +59,46 @@ final class Cycles {
      * @return the writer, with a map of its own
      */
     static ObjectWriter sharingInstances(ObjectWriter writer) {
-        return writer.withAttribute(INSTANCES, new IdentityHashMap<Object, Frame>());
+        return writer.withAttribute(INSTANCES, new IdentityHashMap<Object, TokenStreamContext>(4));
     }
 
     @SuppressWarnings("unchecked")
-    static Map<Object, Frame> instances(SerializationContext context) {
-        Map<Object, Frame> instances = (Map<Object, Frame>) context.getAttribute(INSTANCES);
+    static Map<Object, TokenStreamContext> instances(SerializationContext context) {
+        Map<Object, TokenStreamContext> instances = (Map<Object, TokenStreamContext>) context.getAttribute(INSTANCES);
         if (instances == null) {
-            instances = new IdentityHashMap<>();
+            instances = new IdentityHashMap<>(4);
             context.setAttribute(INSTANCES, instances);
         }
         return instances;
     }
 
     /**
-     * Where the object about to be written will be: a level below the context it is written into, at the position
-     * the context is about to move to.
+     * The context a value is about to be written into, which stays at the name or array index of the value until it has
+     * been written. A generator that builds a tree does not count the elements of an array in its contexts, so the
+     * context of one keeps the generator, whose tree has them.
      *
-     * @param generator the generator
-     * @param withPath whether the path is kept, which only the {@code PATH} behaviour writes
+     * @param generator the generator the value is about to be written with
+     * @return the context, for {@link #write} to tell where the value is
      */
-    static Frame upcoming(JsonGenerator generator, boolean withPath) {
-        TokenStreamContext current = generator.streamWriteContext();
-        if (!withPath) {
-            return new Frame(current.getNestingDepth() + 1, null);
+    static TokenStreamContext enclosing(JsonGenerator generator) {
+        TokenStreamContext context = generator.streamWriteContext();
+        return generator instanceof TreeBuildingGenerator tree ? new TreeContext(context, tree) : context;
+    }
+
+    /** The path of a value being written, only built when a cycle actually needs it. */
+    private static String path(TokenStreamContext parent) {
+        if (parent instanceof TreeContext context) {
+            return context.path();
         }
         StringBuilder path = new StringBuilder();
-        for (TokenStreamContext context = current; context != null && !context.inRoot(); context = context.getParent()) {
-            int index = context == current ? context.getEntryCount() : context.getCurrentIndex();
-            path.insert(0, context.inArray() ? "[" + index + "]" : "." + context.currentName());
+        for (TokenStreamContext context = parent; context != null && !context.inRoot(); context = context.getParent()) {
+            path.insert(0, context.inArray() ? "[" + context.getCurrentIndex() + "]" : "." + context.currentName());
         }
-        return new Frame(current.getNestingDepth() + 1, path.toString());
+        return path.insert(0, "root").toString();
     }
 
     /** Writes what the circular reference behaviour selects for an object reached again. */
-    static void write(Object value, Frame enclosing, JsonGenerator generator, CircularReferenceBehaviour behaviour) {
+    static void write(Object value, TokenStreamContext parent, JsonGenerator generator, CircularReferenceBehaviour behaviour) {
         String type = value.getClass().getName();
         switch (behaviour) {
             case EXCEPTION -> throw DatabindException.from(generator, "Circular Reference detected: class " + type);
@@ -110,14 +112,14 @@ final class Cycles {
             case PATH -> {
                 // the keys in the order the JSON converter writes them, as Grails 8 did
                 generator.writeStartObject();
-                generator.writeStringProperty("ref", "root" + enclosing.path());
+                generator.writeStringProperty("ref", path(parent));
                 generator.writeStringProperty("class", type);
                 generator.writeEndObject();
             }
             default -> {
                 // One step up from the object or array the reference is written in for each one between it and the value it
                 // repeats, or none, written ".", where it repeats the object it is written in
-                int levels = generator.streamWriteContext().getNestingDepth() - enclosing.depth();
+                int levels = generator.streamWriteContext().getNestingDepth() - parent.getNestingDepth() - 1;
                 generator.writeStartObject();
                 generator.writeStringProperty("_ref", levels > 0 ? String.join("/", Collections.nCopies(levels, "..")) : ".");
                 generator.writeStringProperty("class", type);
@@ -141,5 +143,54 @@ final class Cycles {
         Object current = context.currentValue();
         return current == null || current instanceof Iterable || current instanceof Iterator ||
                 current instanceof BaseStream || current.getClass().isArray();
+    }
+
+    /** A context of a generator that builds a tree, which finds the indexes the context does not have in the tree. */
+    private static final class TreeContext extends TokenStreamContext {
+
+        private final TokenStreamContext context;
+
+        private final TreeBuildingGenerator generator;
+
+        private TreeContext(TokenStreamContext context, TreeBuildingGenerator generator) {
+            super(context);
+            this.context = context;
+            this.generator = generator;
+        }
+
+        @Override
+        public TokenStreamContext getParent() {
+            return context.getParent();
+        }
+
+        @Override
+        public String currentName() {
+            return context.currentName();
+        }
+
+        /**
+         * The path of the value being written into the context. The value, and each object and array it is in, is still
+         * being written, so it is the last element so far of the array it is in.
+         */
+        private String path() {
+            Deque<TokenStreamContext> contexts = new ArrayDeque<>();
+            for (TokenStreamContext current = context; current != null && !current.inRoot(); current = current.getParent()) {
+                contexts.push(current);
+            }
+            StringBuilder path = new StringBuilder("root");
+            JsonNode node = generator.treeBuilt();
+            for (TokenStreamContext current : contexts) {
+                if (current.inArray()) {
+                    int index = node.size() - 1;
+                    path.append('[').append(index).append(']');
+                    node = node.get(index);
+                }
+                else {
+                    path.append('.').append(current.currentName());
+                    node = node.get(current.currentName());
+                }
+            }
+            return path.toString();
+        }
     }
 }

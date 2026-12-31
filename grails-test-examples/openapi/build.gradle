@@ -63,6 +63,8 @@ def generateOpenApi = tasks.register('generateOpenApiDocuments', ApplicationCont
 }
 
 tasks.named('integrationTest', Test) {
+    // The specs start the application with different JSON settings, which the converters and GORM hold statically
+    forkEvery = 1
     dependsOn(generateOpenApi)
     systemProperty('openapi.generated.directory', generatedOpenApi.get().asFile.absolutePath)
 }

@@ -27,12 +27,19 @@ import grails.core.DefaultGrailsApplication
 import grails.validation.Constrained
 import org.grails.datastore.mapping.keyvalue.mapping.config.KeyValueMappingContext
 import org.grails.datastore.mapping.model.MappingContext
+import org.grails.web.converters.configuration.ConvertersConfigurationHolder
 import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
 
 class StaticPropertySpec extends Specification {
-    void initJson() {
+
+    void cleanup() {
+        ConvertersConfigurationHolder.clear()
+    }
+
+    void initJson(boolean legacy) {
         final initializer = new ConvertersConfigurationInitializer()
         def grailsApplication = new DefaultGrailsApplication(MyGroovyBean)
+        grailsApplication.config.setAt('grails.converters.json.legacy', legacy)
         grailsApplication.initialise()
         def mappingContext = new KeyValueMappingContext("json")
         grailsApplication.setApplicationContext(Stub(ApplicationContext) {
@@ -43,19 +50,21 @@ class StaticPropertySpec extends Specification {
         grailsApplication.setMappingContext(mappingContext)
         initializer.grailsApplication = grailsApplication
         initializer.initialize()
-
     }
 
-    void "static property should be excluded"() {
+    void "the static property is excluded with legacy #legacy"() {
         given:
-        initJson()
+        initJson(legacy)
 
         when:
-        MyGroovyBean bean = new MyGroovyBean(aProperty: 'testing')
+        MyGroovyBean bean = new MyGroovyBean(title: 'testing')
 
         then:
         def jsonString = new JSON(bean).toString()
-        jsonString == '{"aProperty":"testing"}'
+        jsonString == '{"title":"testing"}'
+
+        where:
+        legacy << [true, false]
     }
 }
 
@@ -64,5 +73,5 @@ class MyGroovyBean {
         [:]
     }
 
-    String aProperty
+    String title
 }

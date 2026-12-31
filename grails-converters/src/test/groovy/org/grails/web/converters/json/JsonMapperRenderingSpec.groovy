@@ -115,6 +115,24 @@ class JsonMapperRenderingSpec extends Specification {
         description = value instanceof Map ? "${value.keySet().first().class.simpleName} map key" : value.class.simpleName
     }
 
+    void 'string output matches rendering to a writer across generator buffers with legacy #legacy'() {
+        given:
+        initialize(['grails.converters.json.legacy': legacy])
+        def value = [text: 'caf\u00e9 </script> \u6f22\u5b57' * 1000]
+        def json = new JSON(value)
+        def out = new StringWriter()
+
+        when:
+        json.render(out)
+
+        then:
+        json.toString() == out.toString()
+        JSON.parse(json.toString()).text == value.text
+
+        where:
+        legacy << [true, false]
+    }
+
     void "strings are escaped for an HTML script element, as in Grails 8, wherever they are written"() {
         expect: 'keys, values, and values the mapper writes, such as a @JsonValue'
         new JSON(['</b>': '</script>', lines: 'x\u2028y\u2029z', html: new Html('<i>a</i>')]).toString() ==
@@ -777,6 +795,30 @@ class JsonMapperRenderingSpec extends Specification {
         context.close()
     }
 
+    void "a marshaller that re-renders the converter and then throws preserves the original exception"() {
+        given:
+        JSON.registerObjectMarshaller(new ObjectMarshaller<JSON>() {
+            @Override
+            boolean supports(Object object) {
+                object instanceof Secret
+            }
+
+            @Override
+            void marshalObject(Object object, JSON json) {
+                json.setTarget('x')
+                json.toString()
+                throw new IllegalStateException('original failure')
+            }
+        })
+
+        when:
+        new JSON(new Secret(value: 'hidden')).render(new StringWriter())
+
+        then:
+        IllegalStateException e = thrown()
+        e.message == 'original failure'
+    }
+
     void "a default JsonMapper is used when the application context has several and none is primary"() {
         given:
         def context = applicationContext {
@@ -790,6 +832,56 @@ class JsonMapperRenderingSpec extends Specification {
 
         cleanup:
         context.close()
+    }
+
+    void 'null map entries follow the application mapper unless legacy is enabled with #settings'() {
+        given:
+        initialize(settings, applicationContext {
+            it.registerBean(JsonMapper, {
+                JsonMapper.builder().changeDefaultPropertyInclusion { inclusion ->
+                    inclusion.withContentInclusion(JsonInclude.Include.NON_NULL)
+                }.build()
+            })
+        })
+        JSON.registerObjectMarshaller(NamedMapperBean) { NamedMapperBean bean ->
+            [id: 1, title: bean.firstName]
+        }
+
+        expect:
+        new JSON([note: null, book: [id: 1, title: null]]).toString() == expected
+        new JSON([note: null, book: new NamedMapperBean()]).toString() == expected
+
+        where:
+        settings                                 || expected
+        [:]                                      || '{"book":{"id":1}}'
+        ['grails.converters.json.legacy': false] || '{"book":{"id":1}}'
+        ['grails.converters.json.legacy': true]  || '{"note":null,"book":{"id":1,"title":null}}'
+    }
+
+    void 'a registered marshaller is selected once for each bean in a list'() {
+        given:
+        def selected = []
+        JSON.registerObjectMarshaller(new ObjectMarshaller<JSON>() {
+            boolean supports(Object object) {
+                if (object instanceof Login) {
+                    selected << object.user()
+                    return true
+                }
+                false
+            }
+
+            void marshalObject(Object object, JSON json) {
+                json.writer.value(object.user())
+            }
+        })
+        def users = (1..25).collect { "user$it".toString() }
+
+        when:
+        def text = new JSON(users.collect { new Login(it, 'secret') }).toString()
+
+        then:
+        JSON.parse(text) == users
+        selected == users
     }
 
     void "a marshaller registered with JSON.registerObjectMarshaller takes precedence, also inside records and Optionals"() {
@@ -986,6 +1078,31 @@ class JsonMapperRenderingSpec extends Specification {
 
         expect:
         json.toString() == '{}'
+    }
+
+    void "a JSON subclass overriding #override applies its filter with empty inherited maps when legacy is #legacy"() {
+        given:
+        initialize(['grails.converters.json.legacy': legacy])
+        def customer = new FilterCustomer(display: 'Ada', internalCode: 'C-42')
+        def rootConverter = factory(customer)
+        def nestedConverter = factory([customer: customer])
+        def controlRoot = new JSON(customer)
+        controlRoot.setExcludes(FilterCustomer, ['internalCode'])
+        def controlNested = new JSON([customer: customer])
+        controlNested.setExcludes(FilterCustomer, ['internalCode'])
+
+        expect:
+        rootConverter.toString() == '{"display":"Ada"}'
+        nestedConverter.toString() == '{"customer":{"display":"Ada"}}'
+        controlRoot.toString() == '{"display":"Ada"}'
+        controlNested.toString() == '{"customer":{"display":"Ada"}}'
+
+        where:
+        override      | legacy | factory
+        'getExcludes' | false  | { Object target -> new ExcludingCustomerJson(target) }
+        'getIncludes' | false  | { Object target -> new IncludingCustomerJson(target) }
+        'getExcludes' | true   | { Object target -> new ExcludingCustomerJson(target) }
+        'getIncludes' | true   | { Object target -> new IncludingCustomerJson(target) }
     }
 
     void "the includes and excludes of the converter apply to the entries of a @JsonAnyGetter, as to the property it is"() {
@@ -1210,7 +1327,7 @@ class JsonMapperRenderingSpec extends Specification {
     private void initialize(Map<String, Object> config = [:], ApplicationContext applicationContext = null) {
         ConvertersConfigurationHolder.clear()
         def grailsApplication = new DefaultGrailsApplication()
-        (['grails.converters.json.legacy': false] + config).each { key, value -> grailsApplication.config.setAt(key, value) }
+        config.each { key, value -> grailsApplication.config.setAt(key, value) }
         grailsApplication.initialise()
         def mappingContext = new KeyValueMappingContext('json')
         grailsApplication.setApplicationContext(Stub(ApplicationContext) {
@@ -1642,4 +1759,33 @@ class EqualLink {
 
 class NamedMapperBean {
     String firstName
+}
+
+class FilterCustomer {
+    String display
+    String internalCode
+}
+
+class ExcludingCustomerJson extends JSON {
+
+    ExcludingCustomerJson(Object target) {
+        super(target)
+    }
+
+    @Override
+    List<String> getExcludes(Class type) {
+        type == FilterCustomer ? ['internalCode'] : super.getExcludes(type)
+    }
+}
+
+class IncludingCustomerJson extends JSON {
+
+    IncludingCustomerJson(Object target) {
+        super(target)
+    }
+
+    @Override
+    List<String> getIncludes(Class type) {
+        type == FilterCustomer ? ['display'] : super.getIncludes(type)
+    }
 }

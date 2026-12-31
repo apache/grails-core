@@ -25,6 +25,18 @@ import spock.lang.Specification
 
 class DefaultDataBindingSourceRegistrySpec extends Specification {
 
+    void 'a standalone registry uses Jackson for the default JSON creator'() {
+        given:
+        def registry = new DefaultDataBindingSourceRegistry()
+        registry.initialize()
+
+        when:
+        registry.createDataBindingSource(MimeType.JSON, Object, new StringReader('{"name":"Grails",}'))
+
+        then:
+        thrown(InvalidRequestBodyException)
+    }
+
     void 'a creator registered for a media type is found for #requested, whatever case it is in'() {
         given: 'a creator an application registers directly, for a type no configuration names'
         def registry = new DefaultDataBindingSourceRegistry()

@@ -364,4 +364,25 @@ class IterableRenderSpec extends Specification implements JsonViewUnitTest {
         ex.cause instanceof IllegalArgumentException
         ex.message == 'Error rendering view: JSON API pagination arguments must contain resource and total'
     }
+
+    void 'Test render a Set with closure that mutates the Set during iteration'() {
+        given: 'A LinkedHashSet'
+        Set<Integer> rows = [1, 2, 3] as LinkedHashSet
+
+        when: 'The Set is rendered with a closure that removes each element'
+        def renderResult = render('''
+            import groovy.transform.Field
+
+            @Field Set<Integer> rows
+
+            json rows, { r ->
+                rows.remove(r)
+                n r
+            }
+        ''', [rows: rows])
+
+        then: 'The snapshot is iterated without ViewException or ConcurrentModificationException'
+        renderResult.jsonText == '[{"n":1},{"n":2},{"n":3}]'
+        rows.isEmpty()
+    }
 }

@@ -61,7 +61,7 @@ Do not assume `https://grails.apache.org/docs/latest/` points at Grails 10. Chec
 
 ## Upgrade Baseline
 
-Grails 10 is in development. Read the guide of the target version for the changes that apply to the application.
+Grails 10.0 changes the three JSON defaults together. Check custom marshallers used by `respond`, validation errors returned as `application/problem+json`, date and byte array output, and request bodies that rely on lenient parsing. Remove `grails.converters.json.date: javascript` when switching to Jackson.
 
 With Hibernate 7 and Open Session in View enabled, Grails 10 adds the optional `hibernate.osiv.lazy` setting. Its default of `false` keeps eager session opening. Set it to `true` to open a session only when the request first needs that datasource. Check that the application can handle session setup failures on first use and that views can still load associations.
 
@@ -80,7 +80,7 @@ Verify these before touching application code:
 
 ## Defaults Grails 9 Announced for Grails 10
 
-The Grails 9 upgrade guide announces these defaults for Grails 10. The Grails 10 guide of the target version says which of them have changed; until it lists a setting, its default is the Grails 9 one. `grails.mime.negotiation.spring` has changed: see [Grails Formats Resolved with Spring MVC Content Negotiation](#grails-formats-resolved-with-spring-mvc-content-negotiation).
+The Grails 9 upgrade guide announces these defaults for Grails 10. The first three settings below and `grails.mime.negotiation.spring` have their new defaults in Grails 10.0; for the last, see [Grails Formats Resolved with Spring MVC Content Negotiation](#grails-formats-resolved-with-spring-mvc-content-negotiation). For the other settings, check the upgrade guide of the target release; until it lists a setting, its default is the Grails 9 one.
 
 | Setting | What it governs | Grails 9 default | Announced for Grails 10 |
 |---------|-----------------|------------------|-------------------------|

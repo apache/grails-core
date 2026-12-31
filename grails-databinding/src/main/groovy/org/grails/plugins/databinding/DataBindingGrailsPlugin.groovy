@@ -121,6 +121,9 @@ class DataBindingGrailsPlugin extends Plugin {
                     // code, which sees only the interface this bean is declared as, does not rely on that
                     defaultJsonDataBindingSourceCreator = beanFactory.createBean(JsonDataBindingSourceCreator)
                 }
+                else {
+                    defaultJsonDataBindingSourceCreator = new JsonDataBindingSourceCreator(useJackson: false)
+                }
                 // read again when Spring initializes the bean this returns
                 initialize()
             }

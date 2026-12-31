@@ -21,16 +21,29 @@ package org.grails.web.converters.json
 import spock.lang.Specification
 
 import grails.converters.JSON
+import grails.core.DefaultGrailsApplication
+import org.grails.web.converters.configuration.ConvertersConfigurationHolder
+import org.grails.web.converters.configuration.ConvertersConfigurationInitializer
 import org.grails.web.converters.exceptions.ConverterException
 import org.grails.web.json.JSONArray
 import org.grails.web.json.JSONObject
 
 /**
- * With {@code grails.converters.json.legacy} left {@code true}, the default in Grails 9, {@code JSON.parse}, and so
+ * With {@code grails.converters.json.legacy} set to {@code true}, {@code JSON.parse}, and so
  * {@code request.JSON}, parse with Grails' own {@code JSONTokener}: the lenient syntax it accepts, the number types it
  * returns and its {@code Map} and {@code List} containers. {@code JsonMapperParsingSpec} covers the other setting.
  */
 class JsonParsingSpec extends Specification {
+
+    void setup() {
+        def application = new DefaultGrailsApplication()
+        application.config.setAt('grails.converters.json.legacy', true)
+        new ConvertersConfigurationInitializer(grailsApplication: application).initialize()
+    }
+
+    void cleanup() {
+        ConvertersConfigurationHolder.clear()
+    }
 
     void "JSON.parse accepts #syntax"() {
         expect:
