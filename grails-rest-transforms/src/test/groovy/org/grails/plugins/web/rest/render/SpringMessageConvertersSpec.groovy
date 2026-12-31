@@ -18,6 +18,8 @@
  */
 package org.grails.plugins.web.rest.render
 
+import com.fasterxml.jackson.annotation.JsonView
+import groovy.json.JsonSlurper
 import spock.lang.Specification
 
 import org.springframework.beans.factory.FactoryBean
@@ -38,6 +40,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageConverter
 import org.springframework.http.converter.StringHttpMessageConverter
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter
 import org.springframework.http.server.ServerHttpRequest
 import org.springframework.http.server.ServerHttpResponse
 import org.springframework.mock.web.MockServletContext
@@ -50,6 +53,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
 
 import grails.util.GrailsWebMockUtil
+import org.grails.plugins.web.rest.render.json.DefaultJsonRenderer
+import org.grails.web.converters.jackson.GrailsJsonMapperCustomizer
+import org.grails.web.util.GrailsApplicationAttributes
 
 class SpringMessageConvertersSpec extends Specification {
 
@@ -166,6 +172,59 @@ class SpringMessageConvertersSpec extends Specification {
 
         cleanup:
         context.close()
+    }
+
+    void 'a lazy singleton adapter the provider does not select is not created'() {
+        given: 'a conventional adapter that fails to be created, and a primary one of another scope'
+        def context = webContext()
+        def prefixes = ['A', 'B', 'C'].iterator()
+        context.registerBean(HANDLER_ADAPTER, RequestMappingHandlerAdapter,
+                { throw new IllegalStateException('the lazy adapter is not to be created') },
+                { BeanDefinition definition -> definition.lazyInit = true } as BeanDefinitionCustomizer)
+        context.registerBean('primaryHandlerAdapter', RequestMappingHandlerAdapter,
+                { adapterWith(new PrefixingStringConverter(prefixes.next())) },
+                { BeanDefinition definition ->
+                    definition.scope = BeanDefinition.SCOPE_PROTOTYPE
+                    definition.primary = true
+                    ((AbstractBeanDefinition) definition).addQualifier(
+                            new AutowireCandidateQualifier(Qualifier, HANDLER_ADAPTER))
+                } as BeanDefinitionCustomizer)
+        context.registerBean(SpringMessageConverters)
+        refresh(context)
+
+        expect:
+        (1..3).collect { respond(context) } == ['Abody', 'Bbody', 'Cbody']
+        !context.beanFactory.containsSingleton(HANDLER_ADAPTER)
+
+        cleanup:
+        context.close()
+    }
+
+    void 'the singleton adapter of a parent context is kept'() {
+        given:
+        def first = new StringHttpMessageConverter()
+        def parent = new GenericApplicationContext()
+        parent.beanFactory.registerSingleton(HANDLER_ADAPTER, adapterWith(first))
+        parent.refresh()
+        def context = new GenericApplicationContext(parent)
+        context.refresh()
+        def holder = new SpringMessageConverters()
+        holder.applicationContext = context
+        holder.handlerAdapter = context.getBeanProvider(RequestMappingHandlerAdapter)
+
+        expect:
+        holder.converters == [first]
+
+        when: 'the singleton is replaced'
+        parent.beanFactory.destroySingleton(HANDLER_ADAPTER)
+        parent.beanFactory.registerSingleton(HANDLER_ADAPTER, adapterWith(new StringHttpMessageConverter()))
+
+        then: 'the one resolved is kept'
+        holder.converters == [first]
+
+        cleanup:
+        context.close()
+        parent.close()
     }
 
     void 'the entity handler is that of the adapter of the request, and is kept with a singleton adapter'() {
@@ -373,6 +432,106 @@ class SpringMessageConvertersSpec extends Specification {
         context.close()
     }
 
+    void 'a parent holder that is not a singleton is looked up each time where a child bean has its name'() {
+        given:
+        def parent = new GenericApplicationContext()
+        parent.registerBean('springMessageConverters', SpringMessageConverters,
+                { BeanDefinition definition ->
+                    definition.scope = BeanDefinition.SCOPE_PROTOTYPE
+                    definition.primary = true
+                } as BeanDefinitionCustomizer)
+        if (otherSingleton) {
+            parent.registerBean('otherMessageConverters', SpringMessageConverters)
+        }
+        parent.refresh()
+        def context = new GenericApplicationContext(parent)
+        context.beanFactory.registerSingleton('springMessageConverters', 'a bean of another type')
+        context.refresh()
+
+        when:
+        def holders = (1..3).collect { SpringMessageConverters.findIn(context) }
+
+        then:
+        holders.every { it != null }
+        !holders[0].is(holders[1])
+        !holders[1].is(holders[2])
+        !holders[0].is(holders[2])
+
+        cleanup:
+        context.close()
+        parent.close()
+
+        where: 'the parent has only that holder, or also a singleton that is not chosen'
+        otherSingleton << [false, true]
+    }
+
+    void 'the singleton holder of a parent context is found from its child'() {
+        given:
+        def parent = new GenericApplicationContext()
+        parent.registerBean(SpringMessageConverters)
+        parent.refresh()
+        def context = new GenericApplicationContext(parent)
+        context.refresh()
+
+        expect:
+        (1..2).every { SpringMessageConverters.findIn(context).is(parent.getBean(SpringMessageConverters)) }
+
+        cleanup:
+        context.close()
+        parent.close()
+    }
+
+    void 'a closed context that keeps its bean factory has no holder to find'() {
+        given:
+        def context = new GenericApplicationContext()
+        context.registerBean(SpringMessageConverters)
+        context.refresh()
+
+        expect: 'the holder is found, and found again'
+        SpringMessageConverters.findIn(context).is(context.getBean(SpringMessageConverters))
+        SpringMessageConverters.findIn(context).is(context.getBean(SpringMessageConverters))
+
+        when:
+        context.close()
+        SpringMessageConverters.findIn(context)
+
+        then:
+        thrown(IllegalStateException)
+    }
+
+    void 'the view of an action applies where a subclass gives #advice as its advice, with the arguments #arguments'() {
+        given:
+        def context = webContext()
+        context.registerBean('springMessageConverters', SpringMessageConverters,
+                { new GivenAdviceMessageConverters(advice) })
+        refresh(context)
+        def renderer = new DefaultJsonRenderer<Object>(Object)
+        renderer.useSpringJson = true
+        renderer.grailsJsonMapperCustomizer = new GrailsJsonMapperCustomizer()
+        def converter = new JacksonJsonHttpMessageConverter()
+        renderer.springHttpMessageConvertersSupplier = { [converter] }
+        def webRequest = GrailsWebMockUtil.bindMockWebRequest(context)
+        webRequest.request.setAttribute(GrailsApplicationAttributes.CONTROLLER, new ViewedBookController())
+        webRequest.actionName = 'show'
+
+        when:
+        renderer.render(new ViewedBook(title: 'Grails', pages: 10, notes: 'internal'),
+                new ServletRenderContext(webRequest, arguments))
+
+        then:
+        new JsonSlurper().parseText(webRequest.response.contentAsString) == written
+
+        cleanup:
+        context.close()
+
+        where: 'the converter is shared by responses, or is made for one with a projection'
+        advice | arguments             | written
+        []     | [:]                   | [title: 'Grails', pages: 10]
+        null   | [:]                   | [title: 'Grails', pages: 10]
+        []     | [excludes: ['pages']] | [title: 'Grails']
+        null   | [excludes: ['pages']] | [title: 'Grails']
+    }
+
     void 'the advice a subclass gives for each request applies to its response'() {
         given:
         def context = webContext()
@@ -542,6 +701,46 @@ class RequestAdviceMessageConverters extends SpringMessageConverters {
     List<Object> getResponseBodyAdvice() {
         def suffix = RequestContextHolder.currentRequestAttributes().getAttribute(SUFFIX, 0)
         [new SuffixingResponseBodyAdvice((String) suffix)] as List<Object>
+    }
+}
+
+/** Gives the advice it is made with, which may be none. */
+class GivenAdviceMessageConverters extends SpringMessageConverters {
+
+    private final List<Object> given
+
+    GivenAdviceMessageConverters(List<Object> given) {
+        this.given = given
+    }
+
+    @Override
+    List<Object> getResponseBodyAdvice() {
+        given
+    }
+}
+
+interface PublicView {
+}
+
+interface InternalView {
+}
+
+class ViewedBook {
+
+    @JsonView(PublicView)
+    String title
+
+    @JsonView(PublicView)
+    int pages
+
+    @JsonView(InternalView)
+    String notes
+}
+
+class ViewedBookController {
+
+    @JsonView(PublicView)
+    def show() {
     }
 }
 

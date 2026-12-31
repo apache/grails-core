@@ -24,11 +24,10 @@ import java.util.concurrent.ConcurrentMap
 import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanFactory
-import org.springframework.beans.factory.BeanFactoryUtils
-import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ConfigurableApplicationContext
@@ -131,23 +130,52 @@ class SpringMessageConverters implements ApplicationContextAware {
         if (context == null) {
             return null
         }
-        // fails, as the lookup does, where the context is not refreshed yet or is closed, and so has no bean factory
-        ListableBeanFactory beanFactory = context instanceof ConfigurableApplicationContext ?
-                ((ConfigurableApplicationContext) context).getBeanFactory() : null
+        // a context that is not refreshed yet, or is closed, has none, and the lookup fails as that of any bean does
+        ConfigurableListableBeanFactory beanFactory = activeBeanFactory(context)
         SpringMessageConverters holder = beanFactory != null ? HOLDERS.get(beanFactory) : null
         if (holder == null) {
             holder = context.getBeanProvider(SpringMessageConverters).getIfAvailable()
-            if (holder != null && beanFactory != null && declaresOnlySingletonHolders(beanFactory)) {
+            if (holder != null && beanFactory != null && isSingletonHolder(beanFactory, holder)) {
                 HOLDERS.put(beanFactory, holder)
             }
         }
         return holder
     }
 
-    private static boolean declaresOnlySingletonHolders(ListableBeanFactory beanFactory) {
-        return BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory, SpringMessageConverters).every { String name ->
-            beanFactory.isSingleton(name)
+    /**
+     * Whether a holder is a singleton of the nearest bean factory that declares holders, which is the one the lookup
+     * takes it from, and which declares no holder of another scope. The names are asked of that bean factory itself,
+     * since a bean of its child may have the name of a holder.
+     */
+    private static boolean isSingletonHolder(ConfigurableListableBeanFactory beanFactory, SpringMessageConverters holder) {
+        ConfigurableListableBeanFactory declaring = beanFactory
+        while (declaring != null) {
+            String[] names = declaring.getBeanNamesForType(SpringMessageConverters)
+            if (names.length > 0) {
+                return names.every { String name -> declaring.isSingleton(name) } &&
+                        names.any { String name -> isCreatedSingleton(declaring, name, holder) }
+            }
+            declaring = parentOf(declaring)
         }
+        return false
+    }
+
+    /** Whether a bean is the singleton of a name in a bean factory, without creating the singleton where it is not yet. */
+    private static boolean isCreatedSingleton(ConfigurableListableBeanFactory beanFactory, String name, Object bean) {
+        return beanFactory.containsSingleton(name) && beanFactory.getSingleton(name).is(bean)
+    }
+
+    /** The bean factory of a context, or {@code null} where the context is not active or does not expose it. */
+    private static ConfigurableListableBeanFactory activeBeanFactory(ApplicationContext context) {
+        if (context instanceof ConfigurableApplicationContext && ((ConfigurableApplicationContext) context).isActive()) {
+            return ((ConfigurableApplicationContext) context).getBeanFactory()
+        }
+        return null
+    }
+
+    private static ConfigurableListableBeanFactory parentOf(ConfigurableListableBeanFactory beanFactory) {
+        BeanFactory parent = beanFactory.getParentBeanFactory()
+        return parent instanceof ConfigurableListableBeanFactory ? (ConfigurableListableBeanFactory) parent : null
     }
 
     @Override
@@ -244,7 +272,7 @@ class SpringMessageConverters implements ApplicationContextAware {
     /**
      * @param converter the converter
      * @param type the type it writes in
-     * @param advice the response body advice
+     * @param advice the response body advice, which is the advice Spring MVC adds by default where there is none
      * @return a new handler that writes a value with the converter, in the type
      */
     static RequestResponseBodyMethodProcessor newResponseBodyHandler(HttpMessageConverter<?> converter, MediaType type,
@@ -252,7 +280,8 @@ class SpringMessageConverters implements ApplicationContextAware {
         List<HttpMessageConverter<?>> writers = new ArrayList<HttpMessageConverter<?>>(1)
         writers.add(converter)
         return new RequestResponseBodyMethodProcessor(
-                writers, new ContentNegotiationManager(new FixedContentNegotiationStrategy(type)), advice)
+                writers, new ContentNegotiationManager(new FixedContentNegotiationStrategy(type)),
+                advice ?: DEFAULT_RESPONSE_BODY_ADVICE)
     }
 
     /**
@@ -323,13 +352,15 @@ class SpringMessageConverters implements ApplicationContextAware {
 
     /**
      * Whether an adapter is the singleton of the conventional name, as Spring MVC's own is, rather than one of another
-     * scope, or one that another bean the provider selects gives.
+     * scope, or one that another bean the provider selects gives. The singleton is not created to tell, since it may be
+     * a lazy one the provider did not select.
      */
     private boolean isSingletonHandlerAdapter(RequestMappingHandlerAdapter adapter) {
-        return applicationContext != null &&
-                applicationContext.containsBean(MVC_HANDLER_ADAPTER) &&
-                applicationContext.isSingleton(MVC_HANDLER_ADAPTER) &&
-                applicationContext.getBean(MVC_HANDLER_ADAPTER).is(adapter)
+        ConfigurableListableBeanFactory declaring = activeBeanFactory(applicationContext)
+        while (declaring != null && !declaring.containsLocalBean(MVC_HANDLER_ADAPTER)) {
+            declaring = parentOf(declaring)
+        }
+        return declaring != null && isCreatedSingleton(declaring, MVC_HANDLER_ADAPTER, adapter)
     }
 
     /** A processor retains the exact converter it was built with, even if another converter compares equal. */
