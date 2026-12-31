@@ -319,8 +319,21 @@ public class HibernateDataSourceProductTypeAotProcessor
             BeanDefinition beanDefinition,
             Class<? extends DataSource> predictedType) {
         Object declaredObjectType = beanDefinition.getAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE);
-        if (declaredObjectType instanceof Class<?> declaredClass && declaredClass != predictedType) {
-            return true;
+        if (declaredObjectType != null) {
+            if (declaredObjectType instanceof Class<?> declaredClass) {
+                if (declaredClass != predictedType) {
+                    return true;
+                }
+            }
+            else if (declaredObjectType instanceof ResolvableType resolvableType) {
+                Class<?> resolved = resolvableType.resolve();
+                if (resolved == null || resolved != predictedType) {
+                    return true;
+                }
+            }
+            else {
+                return true;
+            }
         }
         Class<?> targetProductType = beanDefinition.getResolvableType()
                 .as(InstanceFactoryBean.class)

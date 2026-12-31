@@ -1465,6 +1465,11 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
             RootBeanDefinition dsDef = (RootBeanDefinition) ctx.getBeanDefinition('dataSource')
             dsDef.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, TransactionAwareDataSourceProxy)
         }
+        'ResolvableType attribute override' | 'resolvableAttr' | DriverManagerDataSource       | ResolvableType.forClass(DriverManagerDataSource) | { GenericApplicationContext ctx ->
+            RootBeanDefinition dsDef = (RootBeanDefinition) ctx.getBeanDefinition('dataSource')
+            dsDef.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, DriverManagerDataSource))
+            dsDef.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, ResolvableType.forClass(DriverManagerDataSource))
+        }
         'bean definition replacement'     | 'replace'      | DriverManagerDataSource       | DriverManagerDataSource       | { GenericApplicationContext ctx ->
             RootBeanDefinition replacement = new RootBeanDefinition(InstanceFactoryBean)
             replacement.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, DriverManagerDataSource))
