@@ -62,6 +62,7 @@ import org.springframework.core.annotation.Order
 import org.springframework.core.env.MapPropertySource
 import org.springframework.context.annotation.Conditional
 import org.springframework.core.type.AnnotatedTypeMetadata
+import org.springframework.core.type.StandardAnnotationMetadata
 import org.springframework.core.type.classreading.CachingMetadataReaderFactory
 import org.springframework.core.type.classreading.MetadataReader
 import org.springframework.context.annotation.ConditionContext
@@ -7159,7 +7160,7 @@ class GrailsBeansASTTransformationSpec extends Specification {
         unit.compile()
         URLClassLoader runtimeLoader = new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader)
 
-        when: "registered via ScannedGenericBeanDefinition so Spring parses via ASM SimpleAnnotationMetadata rather than reflection"
+        when: 'registered via ScannedGenericBeanDefinition so Spring parses bytecode metadata rather than reflection'
         MetadataReader reader = new CachingMetadataReaderFactory(runtimeLoader)
                 .getMetadataReader('example.composedimport.BytecodeImporter')
         ScannedGenericBeanDefinition definition = new ScannedGenericBeanDefinition(reader)
@@ -7169,7 +7170,8 @@ class GrailsBeansASTTransformationSpec extends Specification {
         context.refresh()
 
         then:
-        definition.metadata.class.simpleName == 'SimpleAnnotationMetadata'
+        definition.metadata != null
+        !(definition.metadata instanceof StandardAnnotationMetadata)
         context.containsBean('helper')
         context.getBean('service').helper.is(context.getBean('helper'))
 
