@@ -270,7 +270,7 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
                     continue
                 }
                 // Don't continue cascade if the the other side is equal to avoid stack overflow
-                if (reachedThrough != null && reachedThrough.isBidirectional() && pp == reachedThrough.inverseSide) {
+                if (reachedThrough != null && reachedThrough.isBidirectional() && isInverseSide(pp, reachedThrough.inverseSide)) {
                     continue
                 }
                 cascadeToAssociativeProperty(obj, errors, reflector, (Association) pp, validatedObjects)
@@ -279,6 +279,19 @@ class PersistentEntityValidator implements CascadingValidator, ConstrainedEntity
         finally {
             restoreCascade(current)
         }
+    }
+
+    /**
+     * Whether the property is the inverse side of the association its object was reached through. The inverse side
+     * is a property of the declared type of the association, and the entity of a subclass has properties of its
+     * own for the ones it inherits, so for an instance of a subclass the inverse side is the property of its name.
+     */
+    private static boolean isInverseSide(PersistentProperty property, Association inverseSide) {
+        if (inverseSide == null) {
+            return false
+        }
+        return property.is(inverseSide) ||
+                (property.name == inverseSide.name && inverseSide.owner.javaClass.isAssignableFrom(property.owner.javaClass))
     }
 
     /**

@@ -29,6 +29,7 @@ import jakarta.validation.Validator
 import jakarta.validation.groups.Default
 import jakarta.validation.metadata.CascadableDescriptor
 import jakarta.validation.metadata.GroupConversionDescriptor
+import jakarta.validation.metadata.PropertyDescriptor
 
 import org.codehaus.groovy.runtime.InvokerHelper
 import org.springframework.context.MessageSource
@@ -39,6 +40,7 @@ import grails.gorm.validation.PersistentEntityValidator
 import org.grails.datastore.gorm.validation.constraints.eval.ConstraintsEvaluator
 import org.grails.datastore.gorm.validation.constraints.registry.ConstraintRegistry
 import org.grails.datastore.mapping.model.PersistentEntity
+import org.grails.datastore.mapping.model.PersistentProperty
 import org.grails.datastore.mapping.model.types.Association
 
 /**
@@ -160,15 +162,24 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
     }
 
     /**
-     * Whether the value the block is validated with is null: a persistent property is read through the reflector
-     * of the entity, which a getter of the class does not change, and any other property through its getter, as
-     * {@link PersistentEntityValidator} reads them.
+     * Whether the value the block is validated with is null: a persistent property, a collection of associated
+     * objects included, is read through the reflector of the entity, which a getter of the class does not change,
+     * and any other property through its getter, as {@link PersistentEntityValidator} reads them.
      */
     private boolean isNull(Object obj, String propertyName) {
-        Object value = entity.persistentPropertyNames.contains(propertyName)
+        Object value = isPersistent(propertyName)
                 ? entityReflector.getProperty(obj, propertyName)
                 : InvokerHelper.getProperty(obj, propertyName)
         return value == null
+    }
+
+    private boolean isPersistent(String propertyName) {
+        for (PersistentProperty property in entity.persistentProperties) {
+            if (property.name == propertyName) {
+                return true
+            }
+        }
+        return false
     }
 
     /**
@@ -325,8 +336,26 @@ class JakartaPersistentEntityValidator extends PersistentEntityValidator {
         }
     }
 
+    /**
+     * The cascade the provider describes for the property: under its name, or, for a property the class takes from
+     * a trait, under the name of the field holding it, see {@link JakartaConstraintsTranslator#propertyNameOf}. The
+     * provider may describe both, the getter of the property under its name and the field of the trait, so the
+     * field is looked at whenever the name gives no cascade.
+     */
     private CascadableDescriptor findCascadedDescriptor(String propertyName) {
-        return JakartaConstraintsTranslator.cascadedDescriptorOf(translator.beanDescriptor.getConstraintsForProperty(propertyName))
+        CascadableDescriptor cascaded = JakartaConstraintsTranslator.cascadedDescriptorOf(translator.beanDescriptor.getConstraintsForProperty(propertyName))
+        if (cascaded == null) {
+            Class<?> beanClass = translator.beanClass
+            for (PropertyDescriptor candidate in translator.beanDescriptor.constrainedProperties) {
+                if (candidate.propertyName != propertyName && JakartaConstraintsTranslator.propertyNameOf(beanClass, candidate.propertyName) == propertyName) {
+                    cascaded = JakartaConstraintsTranslator.cascadedDescriptorOf(candidate)
+                    if (cascaded != null) {
+                        break
+                    }
+                }
+            }
+        }
+        return cascaded
     }
 
     /**

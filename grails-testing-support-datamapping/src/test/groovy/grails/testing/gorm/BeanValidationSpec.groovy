@@ -38,6 +38,8 @@ import org.springframework.beans.factory.annotation.Autowired
 
 import grails.gorm.annotation.Entity
 import grails.gorm.validation.ConstrainedEntity
+import grails.gorm.validation.PersistentEntityValidator
+import org.grails.datastore.gorm.validation.jakarta.JakartaPersistentEntityValidator
 
 /**
  * The unit test datastore validates Bean Validation annotations together with the constraints block, like GORM does
@@ -46,7 +48,8 @@ import grails.gorm.validation.ConstrainedEntity
 class BeanValidationSpec extends Specification implements DataTest {
 
     Class[] getDomainClassesToMock() {
-        [BeanValidationRecord, BeanValidationParent, BeanValidationChild, BeanValidationGroupedRecord, BeanValidationShelf, BeanValidationShelfBook, BeanValidationInjectedRecord, BeanValidationRange, BeanValidationStock]
+        [BeanValidationRecord, BeanValidationParent, BeanValidationChild, BeanValidationGroupedRecord, BeanValidationShelf, BeanValidationShelfBook, BeanValidationInjectedRecord, BeanValidationRange, BeanValidationStock,
+         BeanValidationPlainRecord]
     }
 
     Closure doWithSpring() {
@@ -169,6 +172,19 @@ class BeanValidationSpec extends Specification implements DataTest {
         then:
         record.save(flush: true)
         BeanValidationRecord.count() == 1
+    }
+
+    void 'a mocked domain class without Bean Validation annotations is validated by the GORM validator alone'() {
+        given:
+        def mappingContext = datastore.mappingContext
+
+        expect: 'the validator a running application gives each class'
+        mappingContext.getEntityValidator(mappingContext.getPersistentEntity(BeanValidationPlainRecord.name)).getClass() == PersistentEntityValidator
+        mappingContext.getEntityValidator(mappingContext.getPersistentEntity(BeanValidationRecord.name)) instanceof JakartaPersistentEntityValidator
+
+        and: 'the plain domain class is validated with its constraints block'
+        !new BeanValidationPlainRecord().validate()
+        new BeanValidationPlainRecord(name: 'name').validate()
     }
 
     void 'the constraints of the mocked domain describe the annotations'() {

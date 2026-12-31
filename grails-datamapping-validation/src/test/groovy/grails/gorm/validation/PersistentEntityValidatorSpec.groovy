@@ -696,6 +696,158 @@ class PersistentEntityValidatorSpec extends Specification {
         errors.errorCount == 1
         errors.getFieldError('document.name').code == 'nullable'
     }
+
+    /**
+     * The inverse side of the association an object is reached through is not cascaded to. That holds for an
+     * instance of a subclass that is an entity of its own as well, although its entity has properties of its own
+     * for the ones it inherits: otherwise the errors of the owner, which is not validated again, would be reported
+     * once more under each such instance.
+     *
+     * <pre>
+     * dogs of the kennel | errors the kennel holds when it is validated | reported
+     * 2 puppies          | name, left by an earlier validation          | nothing
+     * 2 dogs             | name, left by an earlier validation          | nothing
+     * 1 to 5 puppies     | the ones being reported                      | name
+     * 3 dogs             | the ones being reported                      | name
+     * </pre>
+     *
+     * A datastore validating through {@code GormValidationApi} gives the instance its new errors once it is
+     * validated, so it holds the earlier ones meanwhile; GORM for Hibernate gives it the errors being reported.
+     */
+    def "the kennel of #count #type.simpleName instances is not cascaded back to, holding #held"() {
+        given: "a kennel and its dogs, each leading back to it"
+        MappingContext mappingContext = new KeyValueMappingContext("test")
+        mappingContext.mappingFactory = new GormKeyValueMappingFactory("test")
+        mappingContext.syntaxStrategy = new GormMappingConfigurationStrategy(mappingContext.mappingFactory)
+        PersistentEntity kennelEntity = mappingContext.addPersistentEntity(InversedKennel)
+        mappingContext.addPersistentEntity(InversedDog)
+        mappingContext.addPersistentEntity(InversedPuppy)
+        ValidatorRegistry registry = new DefaultValidatorRegistry(mappingContext, new ConnectionSourceSettings())
+        mappingContext.validatorRegistry = registry
+        InversedKennel kennel = new InversedKennel(name: earlier ? 'kennel' : null)
+        kennel.dogs = (1..count).collect { int number ->
+            InversedDog dog = type.getDeclaredConstructor().newInstance()
+            dog.name = 'dog' + number
+            dog.kennel = kennel
+            dog
+        }
+        Errors errors = new ValidationErrors(kennel)
+        if (earlier) {
+            kennel.errors = new ValidationErrors(kennel)
+            kennel.errors.rejectValue('name', 'nullable')
+        }
+        else {
+            kennel.errors = errors
+        }
+
+        when:
+        registry.getValidator(kennelEntity).validate(kennel, errors)
+
+        then:
+        errors.fieldErrors*.field == fields
+
+        where:
+        type          | count | earlier || fields
+        InversedPuppy | 2     | true    || []
+        InversedDog   | 2     | true    || []
+        InversedPuppy | 1     | false   || ['name']
+        InversedPuppy | 2     | false   || ['name']
+        InversedPuppy | 3     | false   || ['name']
+        InversedPuppy | 5     | false   || ['name']
+        InversedDog   | 3     | false   || ['name']
+
+        held = earlier ? 'the errors of an earlier validation' : 'the errors being reported'
+    }
+
+    def "the other writers of a #type.simpleName are not cascaded to from one of its writers"() {
+        given: "a work of two writers, the second one without a name, reached through a many-to-many association"
+        MappingContext mappingContext = new KeyValueMappingContext("test")
+        mappingContext.mappingFactory = new GormKeyValueMappingFactory("test")
+        mappingContext.syntaxStrategy = new GormMappingConfigurationStrategy(mappingContext.mappingFactory)
+        PersistentEntity writerEntity = mappingContext.addPersistentEntity(InversedWriter)
+        mappingContext.addPersistentEntity(InversedWork)
+        mappingContext.addPersistentEntity(InversedNovel)
+        ValidatorRegistry registry = new DefaultValidatorRegistry(mappingContext, new ConnectionSourceSettings())
+        mappingContext.validatorRegistry = registry
+        InversedWriter first = new InversedWriter(name: 'first')
+        InversedWriter second = new InversedWriter(name: null)
+        InversedWork work = type.getDeclaredConstructor().newInstance()
+        work.title = 'title'
+        work.writers = [first, second]
+        first.works = [work]
+        second.works = [work]
+        Errors errors = new ValidationErrors(first)
+
+        when: "the first writer is validated"
+        registry.getValidator(writerEntity).validate(first, errors)
+
+        then: "the writers of its work, the inverse side of the association, are not validated"
+        !errors.hasErrors()
+
+        where:
+        type << [InversedWork, InversedNovel]
+    }
+}
+
+/**
+ * A kennel holding its errors, as a GORM entity does, and dogs leading back to it
+ */
+@Entity
+class InversedKennel {
+    String name
+    List<InversedDog> dogs
+    static hasMany = [dogs: InversedDog]
+
+    static constraints = {
+        name(nullable: false)
+    }
+
+    @Transient
+    Errors errors
+}
+
+@Entity
+class InversedDog {
+    Long id
+    String name
+    InversedKennel kennel
+    static belongsTo = [kennel: InversedKennel]
+}
+
+/**
+ * A puppy, an entity of its own, whose entity has a kennel property of its own for the one of dogs
+ */
+@Entity
+class InversedPuppy extends InversedDog {
+    Integer age
+
+    static constraints = {
+        age(nullable: true)
+    }
+}
+
+@Entity
+class InversedWriter {
+    String name
+    List<InversedWork> works
+    static hasMany = [works: InversedWork]
+
+    static constraints = {
+        name(nullable: false)
+    }
+}
+
+@Entity
+class InversedWork {
+    Long id
+    String title
+    List<InversedWriter> writers
+    static hasMany = [writers: InversedWriter]
+    static belongsTo = InversedWriter
+}
+
+@Entity
+class InversedNovel extends InversedWork {
 }
 
 /**

@@ -77,7 +77,11 @@ class JakartaValidatorRegistrySpec extends Specification {
                 LinkedOffice, FeaturedHolder, FeaturedItem, FeaturedAuthor, AnnotatedDocument, AnnotatedReport, AnnotatedFolder,
                 UnannotatedDocument, AnnotatedMemo, UnannotatedFolder, SequencedRecord, TrackedBoard, TrackedTask, ProvidedRoster,
                 ReinstatedMember, RangedStock, GuardedBook, GuardedItem, GuardedShelf, TraitedMember,
-                TraitedGuest, TraitedClub, TraitedBadge, TraitedPatron, NormalizedItem, NormalizedCrest, NormalizedShelf)
+                TraitedGuest, TraitedClub, TraitedBadge, TraitedPatron, NormalizedItem, NormalizedCrest, NormalizedShelf,
+                NormalizedRack, NormalizedSlot, TraitedParcel, DirectParcel, TraitedLetter, DirectLetter, TraitedStamp, TraitedCrate,
+                AccessedGetterDefault, AccessedGetterTrim, AccessedTransientTrim, AccessedTransientDefault,
+                AccessedTransientGetter, AccessedTransientMixed, AccessedTransientPlain, AccessedTransientOnly,
+                ErroredBook, ErroredChapter, PlainErroredBook, PlainErroredChapter, DescribedAccount, PlainDescribedAccount)
         mappingContext.initialize()
         registry = new JakartaValidatorRegistry(mappingContext, new ConnectionSourceSettings())
         mappingContext.validatorRegistry = registry
@@ -359,6 +363,164 @@ class JakartaValidatorRegistrySpec extends Specification {
     }
 
     /**
+     * A collection of associated objects is a persistent property the block reads from the entity as any other, so
+     * the getter of the class does not decide whether it is null either:
+     *
+     * <pre>
+     * &#64;NotNull slots, nullable: false, validator | held    | getter gives | errors
+     *                                            | null    | an empty set | NotNull, the validator not called
+     *                                            | 4 slots | the 4 slots  | validator.invalid
+     *                                            | 1 slot  | the slot     | none
+     * </pre>
+     */
+    @Unroll
+    void "a rack holding #held slots behind a getter giving an empty set for none violates #codes"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(NormalizedRack.name))
+        NormalizedRack rack = new NormalizedRack(name: 'rack')
+        if (held != null) {
+            rack.slots = (1..held).collect { int number -> new NormalizedSlot(label: 'slot' + number) } as Set
+        }
+        Errors errors = new ValidationErrors(rack)
+
+        when:
+        validator.validate(rack, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.getFieldErrors('slots')*.code == codes
+
+        where:
+        held || codes
+        null || ['NotNull']
+        4    || ['validator.invalid']
+        1    || []
+    }
+
+    /**
+     * The provider reads the element an annotation is on, the field or the getter, while the block reads a
+     * persistent property from the entity and any other property through its getter. Each validates the value it
+     * reads, and a null the block reads is left to the annotation where the block declares {@code nullable: false}:
+     *
+     * <pre>
+     * tag, nullable: false in the block                                    | held | errors
+     * persistent, &#64;NotNull on a getter giving a default, validator         | null | none: the provider reads the default
+     *                                                                      | 'a'  | validator.invalid
+     * persistent, &#64;NotNull on a getter giving null for blank, blank: false | '  ' | blank and NotNull
+     *                                                                      | null | NotNull
+     * transient, &#64;NotNull on the field, getter giving null for blank       | '  ' | none: the provider reads the field
+     *                                                                      | null | NotNull
+     * transient, &#64;NotNull on the field, getter giving a default, validator | null | validator.invalid and NotNull
+     *                                                                      | 'a'  | validator.invalid
+     * transient, &#64;NotNull on a getter giving null for blank, blank: false  | '  ' | NotNull
+     *                                                                      | null | NotNull
+     * transient as the third, next to an annotated persistent property     | '  ' | none: the provider reads the field
+     *                                                                      | null | NotNull
+     * transient, &#64;NotNull on the field, validator                          | null | NotNull, the validator not called
+     *                                                                      | 'a'  | validator.invalid
+     * transient, &#64;NotNull on the field, no constraints block               | null | NotNull
+     * </pre>
+     */
+    @Unroll
+    void "a #type.simpleName holding the tag #value violates #codes"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object accessed = type.newInstance()
+        if (type == AccessedTransientMixed) {
+            accessed.title = 'title'
+        }
+        accessed.tag = value
+        Errors errors = new ValidationErrors(accessed)
+
+        when:
+        validator.validate(accessed, errors)
+
+        then:
+        errors.errorCount == codes.size()
+        errors.getFieldErrors('tag')*.code == codes
+
+        and: "the tag is described as required"
+        !((ConstrainedEntity) validator).constrainedProperties.tag.nullable
+
+        where:
+        type                     | value || codes
+        AccessedGetterDefault    | null  || []
+        AccessedGetterDefault    | 'a'   || ['validator.invalid']
+        AccessedGetterDefault    | 'ab'  || []
+        AccessedGetterTrim       | '  '  || ['blank', 'NotNull']
+        AccessedGetterTrim       | null  || ['NotNull']
+        AccessedGetterTrim       | 'ok'  || []
+        AccessedTransientTrim    | '  '  || []
+        AccessedTransientTrim    | null  || ['NotNull']
+        AccessedTransientTrim    | 'ok'  || []
+        AccessedTransientDefault | null  || ['validator.invalid', 'NotNull']
+        AccessedTransientDefault | 'a'   || ['validator.invalid']
+        AccessedTransientDefault | 'ab'  || []
+        AccessedTransientGetter  | '  '  || ['NotNull']
+        AccessedTransientGetter  | null  || ['NotNull']
+        AccessedTransientGetter  | 'ok'  || []
+        AccessedTransientMixed   | '  '  || []
+        AccessedTransientMixed   | null  || ['NotNull']
+        AccessedTransientMixed   | 'ok'  || []
+        AccessedTransientPlain   | null  || ['NotNull']
+        AccessedTransientPlain   | 'a'   || ['validator.invalid']
+        AccessedTransientPlain   | 'ab'  || []
+        AccessedTransientOnly    | null  || ['NotNull']
+        AccessedTransientOnly    | 'ok'  || []
+    }
+
+    /**
+     * An association with an error of its own is not cascaded to, whether its class is annotated or not, so the
+     * annotations and the block of the associated object are validated once the association itself is valid:
+     *
+     * <pre>
+     * book                          | number of its chapter | errors
+     * &#64;Valid chapter, &#64;NotBlank title | 0, which its validator rejects | chapter: validator.invalid
+     *                               | 1                     | chapter.title: NotBlank
+     * without annotations           | 0, which its validator rejects | chapter: validator.invalid
+     *                               | 1                     | chapter.title: nullable
+     * </pre>
+     */
+    @Unroll
+    void "a #type.simpleName whose chapter has the number #number violates #violations"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object book = type == ErroredBook
+                ? new ErroredBook(title: 'title', chapter: new ErroredChapter(title: '', number: number))
+                : new PlainErroredBook(title: 'title', chapter: new PlainErroredChapter(title: null, number: number))
+        Errors errors = new ValidationErrors(book)
+
+        when:
+        validator.validate(book, errors)
+
+        then:
+        errors.fieldErrors.collectEntries { [(it.field): it.code] } == violations
+
+        where:
+        type             | number || violations
+        ErroredBook      | 0      || [chapter: 'validator.invalid']
+        ErroredBook      | 1      || ['chapter.title': 'NotBlank']
+        PlainErroredBook | 0      || [chapter: 'validator.invalid']
+        PlainErroredBook | 1      || ['chapter.title': 'nullable']
+    }
+
+    @Unroll
+    void "the transient passwordConfirm of a #type.simpleName is described as required and of at least 8 characters, as a transient property the block constrains"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+
+        when:
+        ConstrainedProperty constrained = ((ConstrainedEntity) validator).constrainedProperties.passwordConfirm
+
+        then: "a transient property is given no nullability by default, so it reads as required, annotated or not"
+        !constrained.nullable
+        constrained.minSize == 8
+
+        where:
+        type << [DescribedAccount, PlainDescribedAccount]
+    }
+
+    /**
      * A property a class takes from a trait is held in a field named after the trait, which is the name the provider
      * gives it. It is validated, reported and described as the property the trait declares:
      *
@@ -431,6 +593,50 @@ class JakartaValidatorRegistrySpec extends Specification {
         then:
         errors.errorCount == 1
         errors.getFieldErrors('badge.label')*.code == ['NotBlank']
+    }
+
+    /**
+     * An association marked {@code @Valid} that a class takes from a trait is validated in the groups of its owner,
+     * converted as its {@code @ConvertGroup} declares, as the same association declared by the class is:
+     *
+     * <pre>
+     * the stamp of                                    | hints     | validated in | errors
+     * a parcel, converting Default to OnPublish       | none      | OnPublish    | stamp.label: NotBlank
+     * a parcel                                        | OnPublish | OnPublish    | stamp.label: NotBlank
+     * a letter, without a conversion                  | none      | Default      | stamp.code: NotNull
+     * a letter                                        | OnPublish | OnPublish    | stamp.label: NotBlank
+     * a crate, as a parcel, its getter annotated too  | none      | OnPublish    | stamp.label: NotBlank
+     * a crate                                         | OnPublish | OnPublish    | stamp.label: NotBlank
+     * </pre>
+     *
+     * The getter of the stamp of a crate is annotated by an interface, so the provider describes the property under
+     * its name, without a cascade, next to the field of the trait.
+     */
+    @Unroll
+    void "the stamp of a #type.simpleName validated with the hints #hints.simpleName violates #violations"() {
+        given:
+        SpringValidator validator = registry.getValidator(mappingContext.getPersistentEntity(type.name))
+        Object owner = type.newInstance(name: 'name', stamp: new TraitedStamp())
+        Errors errors = new ValidationErrors(owner)
+
+        when:
+        ValidationUtils.invokeValidator(validator, owner, errors, hints as Object[])
+
+        then:
+        errors.fieldErrors.collectEntries { [(it.field): it.code] } == violations
+
+        where:
+        type          | hints       || violations
+        TraitedParcel | []          || ['stamp.label': 'NotBlank']
+        DirectParcel  | []          || ['stamp.label': 'NotBlank']
+        TraitedParcel | [OnPublish] || ['stamp.label': 'NotBlank']
+        DirectParcel  | [OnPublish] || ['stamp.label': 'NotBlank']
+        TraitedLetter | []          || ['stamp.code': 'NotNull']
+        DirectLetter  | []          || ['stamp.code': 'NotNull']
+        TraitedLetter | [OnPublish] || ['stamp.label': 'NotBlank']
+        DirectLetter  | [OnPublish] || ['stamp.label': 'NotBlank']
+        TraitedCrate  | []          || ['stamp.label': 'NotBlank']
+        TraitedCrate  | [OnPublish] || ['stamp.label': 'NotBlank']
     }
 
     void "validation cascades to an annotated association, checking its annotations and its constraints block once"() {
@@ -1470,6 +1676,229 @@ class NormalizedShelf {
     static hasMany = [items: NormalizedItem]
 }
 
+/**
+ * A collection of associated objects behind a getter giving an empty set for none, with a validator of the block
+ * that does not expect null.
+ */
+@Entity
+class NormalizedRack {
+    String name
+    @NotNull
+    Set<NormalizedSlot> slots
+
+    static hasMany = [slots: NormalizedSlot]
+
+    static constraints = {
+        slots nullable: false, validator: { Set<NormalizedSlot> value -> value.size() <= 3 }
+    }
+
+    Set<NormalizedSlot> getSlots() {
+        return slots ?: Collections.<NormalizedSlot> emptySet()
+    }
+}
+
+@Entity
+class NormalizedSlot {
+    String label
+}
+
+/**
+ * A persistent property annotated on its getter, which gives a default for null
+ */
+@Entity
+class AccessedGetterDefault {
+    String tag
+
+    static constraints = {
+        tag nullable: false, validator: { String value -> value.length() > 1 }
+    }
+
+    @NotNull
+    String getTag() {
+        return tag ?: 'x'
+    }
+}
+
+/**
+ * A persistent property annotated on its getter, which gives null for a blank value
+ */
+@Entity
+class AccessedGetterTrim {
+    String tag
+
+    static constraints = {
+        tag nullable: false, blank: false
+    }
+
+    @NotNull
+    String getTag() {
+        return tag?.trim() ?: null
+    }
+}
+
+/**
+ * A transient property annotated on its field, behind a getter giving null for a blank value
+ */
+@Entity
+class AccessedTransientTrim {
+    @NotNull
+    String tag
+
+    static transients = ['tag']
+
+    static constraints = {
+        tag nullable: false, blank: false
+    }
+
+    String getTag() {
+        return tag?.trim() ?: null
+    }
+}
+
+/**
+ * A transient property annotated on its field, behind a getter giving a default for null
+ */
+@Entity
+class AccessedTransientDefault {
+    @NotNull
+    String tag
+
+    static transients = ['tag']
+
+    static constraints = {
+        tag nullable: false, validator: { String value -> value.length() > 1 }
+    }
+
+    String getTag() {
+        return tag ?: 'x'
+    }
+}
+
+/**
+ * A transient property annotated on its getter, which gives null for a blank value
+ */
+@Entity
+class AccessedTransientGetter {
+    String tag
+
+    static transients = ['tag']
+
+    static constraints = {
+        tag nullable: false, blank: false
+    }
+
+    @NotNull
+    String getTag() {
+        return tag?.trim() ?: null
+    }
+}
+
+/**
+ * As {@link AccessedTransientTrim}, next to an annotated persistent property
+ */
+@Entity
+class AccessedTransientMixed {
+    @NotNull
+    String title
+    @NotNull
+    String tag
+
+    static transients = ['tag']
+
+    static constraints = {
+        tag nullable: false, blank: false
+    }
+
+    String getTag() {
+        return tag?.trim() ?: null
+    }
+}
+
+/**
+ * A transient property annotated on its field, with a validator of the block that does not expect null
+ */
+@Entity
+class AccessedTransientPlain {
+    @NotNull
+    String tag
+
+    static transients = ['tag']
+
+    static constraints = {
+        tag nullable: false, validator: { String value -> value.length() > 1 }
+    }
+}
+
+/**
+ * A transient property annotated on its field, without a constraints block
+ */
+@Entity
+class AccessedTransientOnly {
+    @NotNull
+    String tag
+
+    static transients = ['tag']
+}
+
+@Entity
+class ErroredBook {
+    String title
+    @Valid
+    ErroredChapter chapter
+
+    static constraints = {
+        chapter validator: { ErroredChapter value -> value == null || value.number > 0 }
+    }
+}
+
+@Entity
+class ErroredChapter {
+    @NotBlank
+    String title
+    Integer number
+}
+
+@Entity
+class PlainErroredBook {
+    String title
+    PlainErroredChapter chapter
+
+    static constraints = {
+        chapter validator: { PlainErroredChapter value -> value == null || value.number > 0 }
+    }
+}
+
+@Entity
+class PlainErroredChapter {
+    String title
+    Integer number
+
+    static constraints = {
+        title nullable: false
+    }
+}
+
+@Entity
+class DescribedAccount {
+    String username
+    @Size(min = 8)
+    String passwordConfirm
+
+    static transients = ['passwordConfirm']
+}
+
+@Entity
+class PlainDescribedAccount {
+    String username
+    String passwordConfirm
+
+    static transients = ['passwordConfirm']
+
+    static constraints = {
+        passwordConfirm minSize: 8
+    }
+}
+
 trait Badged {
     @Valid
     TraitedBadge badge
@@ -1485,6 +1914,77 @@ class TraitedClub implements Badged {
 class TraitedBadge {
     @NotBlank
     String label
+}
+
+trait Stamped {
+    @Valid
+    @ConvertGroup(from = Default, to = OnPublish)
+    TraitedStamp stamp
+}
+
+trait Franked {
+    @Valid
+    TraitedStamp stamp
+}
+
+@Entity
+class TraitedParcel implements Stamped {
+    @NotNull
+    String name
+}
+
+@Entity
+class DirectParcel {
+    @NotNull
+    String name
+    @Valid
+    @ConvertGroup(from = Default, to = OnPublish)
+    TraitedStamp stamp
+}
+
+@Entity
+class TraitedLetter implements Franked {
+    @NotNull
+    String name
+}
+
+@Entity
+class DirectLetter {
+    @NotNull
+    String name
+    @Valid
+    TraitedStamp stamp
+}
+
+interface StampRequired {
+    @NotNull
+    TraitedStamp getStamp()
+}
+
+/**
+ * A crate whose stamp the provider describes twice: under its name, for the getter the interface annotates, and
+ * under the name of the field the trait gives the class, which carries the cascade
+ */
+@Entity
+class TraitedCrate implements Stamped, StampRequired {
+    @NotNull
+    String name
+}
+
+/**
+ * A stamp with an annotation of the default group and one of another group, its block requiring neither property
+ */
+@Entity
+class TraitedStamp {
+    @NotBlank(groups = OnPublish)
+    String label
+    @NotNull
+    String code
+
+    static constraints = {
+        label nullable: true
+        code nullable: true
+    }
 }
 
 @Entity
