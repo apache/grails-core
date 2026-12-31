@@ -66,7 +66,6 @@ import org.hibernate.jpa.SpecHints;
 import org.hibernate.metamodel.CollectionClassification;
 import org.hibernate.metamodel.mapping.PluralAttributeMapping;
 import org.hibernate.persister.entity.EntityPersister;
-import org.hibernate.query.QueryFlushMode;
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 import org.hibernate.query.criteria.JpaCriteriaQuery;
 import org.hibernate.query.criteria.JpaSubQuery;
@@ -87,6 +86,7 @@ import org.grails.datastore.mapping.proxy.ProxyHandler;
 import org.grails.datastore.mapping.query.AssociationQuery;
 import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
+import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.event.PostQueryEvent;
 import org.grails.datastore.mapping.query.event.PreQueryEvent;
@@ -105,9 +105,13 @@ import org.grails.orm.hibernate.proxy.HibernateProxyHandler;
  * @since 1.0
  */
 @SuppressWarnings("rawtypes")
-public class HibernateQuery extends Query {
+public class HibernateQuery extends Query implements QueryArgumentsAware {
 
     protected static final String ALIAS = "_alias";
+
+    /** The Hibernate settings of the query arguments and the setters. */
+    private HibernateQuerySettings settings = HibernateQuerySettings.NONE;
+
     private final Map<String, CriteriaAndAlias> createdAssociationPaths = new HashMap<>();
     private final List<HibernateAlias> aliases = new java.util.ArrayList<>();
     private final Set<String> fetchJoinPaths = new LinkedHashSet<>();
@@ -129,11 +133,7 @@ public class HibernateQuery extends Query {
     protected ProxyHandler proxyHandler = new HibernateProxyHandler();
     private boolean sortedByUpperCase;
     private boolean comparedAsStatement;
-    private Integer fetchSize;
-    private Integer timeout;
     private final Map<String, Object> hints = new LinkedHashMap<>();
-    private QueryFlushMode flushMode;
-    private Boolean readOnly;
 
     public HibernateQuery(HibernateSession session, GrailsHibernatePersistentEntity entity) {
         super(session, entity);
@@ -728,8 +728,8 @@ public class HibernateQuery extends Query {
     private List pageOfInstances(Session session, JpaCriteriaQueryCreator<?> creator, JpaCriteriaQuery<?> criteriaQuery) {
         Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
         List distinct = new ArrayList<>();
-        for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache, fetchSize, timeout, flushMode,
-                readOnly, proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
+        for (Object row : new HibernateQueryExecutor(null, null, lockResult, queryCache,
+                settings.fetchSize(), settings.timeout(), settings.flushMode(), settings.readOnly(), proxyHandler, hints).list(session, criteriaQuery, creator.getParameterValues())) {
             if (listed.add(row)) {
                 distinct.add(row);
             }
@@ -745,13 +745,15 @@ public class HibernateQuery extends Query {
 
     private HibernateQueryExecutor getHibernateQueryExecutor() {
         return new HibernateQueryExecutor(
-                offset, max, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler, hints);
+                offset, max, lockResult, queryCache,
+                settings.fetchSize(), settings.timeout(), settings.flushMode(), settings.readOnly(), proxyHandler, hints);
     }
 
     /** An executor that never pages, because max and offset do not apply to a count. */
     private HibernateQueryExecutor getCountQueryExecutor() {
         return new HibernateQueryExecutor(
-                null, null, lockResult, queryCache, fetchSize, timeout, flushMode, readOnly, proxyHandler);
+                null, null, lockResult, queryCache,
+                settings.fetchSize(), settings.timeout(), settings.flushMode(), settings.readOnly(), proxyHandler);
     }
 
     private JpaCriteriaQueryCreator<?> createJpaCriteriaQueryCreator() {
@@ -869,7 +871,7 @@ public class HibernateQuery extends Query {
     }
 
     public void setFetchSize(Integer fetchSize) {
-        this.fetchSize = fetchSize;
+        settings = new HibernateQuerySettings(fetchSize, settings.timeout(), settings.readOnly(), settings.flushMode());
     }
 
     @Override
@@ -919,6 +921,7 @@ public class HibernateQuery extends Query {
         // the elements are loaded read-only or writable as the query asks for its instances, whatever the session
         // loads by default, as when the query fetches the collection itself
         boolean defaultReadOnly = session.isDefaultReadOnly();
+        Boolean readOnly = settings.readOnly();
         boolean loadsAsQuery = readOnly != null && readOnly != defaultReadOnly;
         PersistenceContext context = ((SharedSessionContractImplementor) session).getPersistenceContextInternal();
         Set<Object> held = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1181,15 +1184,28 @@ public class HibernateQuery extends Query {
     }
 
     public void setTimeout(Integer timeout) {
-        this.timeout = timeout;
+        settings = new HibernateQuerySettings(settings.fetchSize(), timeout, settings.readOnly(), settings.flushMode());
     }
 
     public void setHibernateFlushMode(FlushMode flushMode) {
-        this.flushMode = GrailsQueryFlushMode.mapToHibernateQueryFlushMode(flushMode);
+        settings = new HibernateQuerySettings(settings.fetchSize(), settings.timeout(), settings.readOnly(),
+                GrailsQueryFlushMode.mapToHibernateQueryFlushMode(flushMode));
     }
 
     public void setReadOnly(Boolean readOnly) {
-        this.readOnly = readOnly;
+        settings = new HibernateQuerySettings(settings.fetchSize(), settings.timeout(), readOnly, settings.flushMode());
+    }
+
+    /**
+     * Applies the Hibernate settings of a GORM query arguments map: {@code fetchSize}, {@code timeout},
+     * {@code readOnly} and {@code flushMode}. Settings absent from the map keep their current value.
+     *
+     * @param arguments the query arguments, may be {@code null}
+     * @throws IllegalArgumentException when a numeric argument cannot be converted
+     */
+    @Override
+    public void setArguments(Map arguments) {
+        settings = settings.with(arguments);
     }
 
     public DetachedCriteria<?> getHibernateCriteria() {
@@ -1434,6 +1450,9 @@ public class HibernateQuery extends Query {
                     }
                     hibernateQuery.setDetachedCriteria(this.detachedCriteria.clone());
                     hibernateQuery.aliases.addAll(this.aliases);
+                    // the copy runs the count behind the total of a page, which has to read the data the page read: the flush
+                    // mode and the timeout that the query arguments gave belong to it too
+                    hibernateQuery.settings = new HibernateQuerySettings(null, this.settings.timeout(), null, this.settings.flushMode());
                     hibernateQuery.criteriaQueryBlocks.addAll(this.criteriaQueryBlocks);
                     hibernateQuery.joinTypesReplacedByAlias.addAll(this.joinTypesReplacedByAlias);
                     hibernateQuery.junctionInnerJoins.addAll(this.junctionInnerJoins);

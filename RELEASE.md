@@ -368,19 +368,48 @@ the date you moved the distribution artifacts and report the release.
 
 Publish the released version to [Grails Forge](https://start.grails.org) using [Forge - AWS Elastic Beanstalk Deploy](https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml).
 
-There is one workflow and two choices: **Use workflow from** (the ref to build) and **slot**. A third, optional input, **ref**, is described below. The workflow builds the ref you select, so the deployed Forge version is the version on that ref. For a release, select the release tag, for example `v7.0.17`. For a snapshot slot, select the maintenance branch.
+There is one workflow with three inputs: **Use workflow from** (the ref containing the workflow definition), **slot**, and optional **ref** (a tag or branch to check out and build instead of the dispatched ref). For a release, build the release tag, for example `v7.0.18`. For a snapshot slot, build the maintenance branch.
 
-GitHub registers `workflow_dispatch` inputs from the **default branch**. The new `next-snapshot` and `older` choices appear in that UI only after this change is merged up from `7.0.x` through `7.1.x` / `7.2.x` onto the default line. Until then, dispatch from a maintenance branch that already contains the updated workflow file, or package and upload locally as below.
+GitHub registers `workflow_dispatch` inputs from the **default branch**. The `auto` (default), `latest`, and eleven fruit slot choices appear in that UI only after this change is merged up from `7.0.x` through the maintenance branches onto the default line. Because older release tags do not contain the fruit slot options (or may pin outdated actions), dispatch from the default branch (or any branch with the updated workflow) and pass the release tag in the `ref` input; the workflow automatically detects `grails-forge-web` (`8.1+`) vs `grails-forge-web-netty` (`<=8.0.x`).
 
-| Slot | Host | Typical ref |
-| --- | --- | --- |
-| `latest` | `latest.grails.org` | release tag of the current release line, for example `v7.2.4` |
-| `snapshot` | `snapshot.grails.org` | current snapshot branch, for example `8.0.x` |
-| `next` | `next.grails.org` | milestone / RC release tag, for example `v8.0.0-RC1` |
-| `next-snapshot` | `next-snapshot.grails.org` | next snapshot branch, currently `8.0.0-SNAPSHOT` from `8.0.x` |
-| `prev` | `prev.grails.org` | release tag of the previous release line |
-| `prev-snapshot` | `prev-snapshot.grails.org` | previous snapshot branch |
-| `older` | `older.grails.org` | release tag of an older release line, for example `v7.0.17` |
+Leave `slot` set to **`auto`** for routine releases, snapshots, new minor lines, and GA promotions to `latest`: the workflow inspects the twelve live slots via AWS and `/versions`, automatically:
+
+- **Promotes a newer GA minor/major (e.g. `9.0.0`, `10.0.0`) to `latest`**: first backfills the outgoing `latest` EB version (zero rebuild) into the fruit slot that held the new line's milestone/RC (or the first empty fruit slot, or the oldest release fruit slot), verifies it, and then deploys the new GA to `latest`.
+- **Reuses the matching `major.minor` slot** for patches (including `latest` for GA patches on `latest`'s minor) and snapshots, rejecting automatic downgrades.
+- **Picks the first empty fruit slot** for a brand-new minor release or snapshot, or **evicts the oldest fruit slot of the same kind** (`release` vs `snapshot`) when all eleven fruit slots are occupied.
+
+Select an explicit slot only for intentional rollbacks/downgrades, fixing duplicates, or deploying a newer GA without promoting it to `latest`.
+
+There are twelve Forge API slots behind the shared ALB (enough for up to six minor release lines with both a release and a snapshot slot, or five active pairs plus two older release-only slots):
+
+| Workflow slot | Primary URL | Legacy alias / EB environment | Role |
+| --- | --- | --- | --- |
+| `latest` | `latest.grails.org` | `grails-forge-latest` | Current recommended stable release tag (hardcoded by the IntelliJ Grails plugin and preselected as the default in Forge UI) |
+| `apple` | `apple.grails.org` | `grails-forge-apple` | General slot |
+| `pear` | `pear.grails.org` | `grails-forge-pear` | General slot |
+| `banana` | `banana.grails.org` | `grails-forge-banana` | General slot |
+| `cherry` | `cherry.grails.org` | `grails-forge-cherry` | General slot |
+| `grape` | `grape.grails.org` | `grails-forge-grape` | General slot |
+| `orange` | `orange.grails.org` | `snapshot.grails.org` (`grails-forge-snapshot`) | General slot |
+| `peach` | `peach.grails.org` | `next.grails.org` (`grails-forge-next`) | General slot |
+| `mango` | `mango.grails.org` | `next-snapshot.grails.org` (`grails-forge-next-snapshot`) | General slot |
+| `lemon` | `lemon.grails.org` | `prev.grails.org` (`grails-forge-prev`) | General slot |
+| `lime` | `lime.grails.org` | `prev-snapshot.grails.org` (`grails-forge-prev-snapshot`) | General slot |
+| `plum` | `plum.grails.org` | `older.grails.org` (`grails-forge-older`) | General slot |
+
+Only `latest` carries external semantic meaning; Forge UI fetches `/versions` from every slot and sorts options automatically by Grails version and `endOfSupport` date regardless of slot name. Follow these slot-rotation rules when deploying:
+
+- **`latest`**: Always keep this on the current recommended stable GA release tag. With `slot: auto`, deploying a GA release on a newer `major.minor` (such as `9.0.0` or `10.0.0`) automatically preserves the outgoing `latest` release on a fruit slot (preferring the slot that held the new line's milestone/RC) before updating `latest`, preventing dropped or duplicated versions.
+- **Patch releases and snapshots on an existing minor line**: Deploy over whichever slot currently hosts that `major.minor` release (for example `8.0.2` replaces `8.0.1`), and deploy the bumped snapshot over whichever slot currently hosts that `major.minor` snapshot.
+- **New minor lines**: Deploy the new minor release and its snapshot into free slots, or evict the oldest minor line's release and snapshot slots when all twelve are occupied.
+
+To check which Grails version each slot currently serves before choosing a target:
+
+```bash
+for slot in latest apple pear banana cherry grape orange peach mango lemon lime plum; do
+  printf '%-10s %s\n' "$slot" "$(curl -fsSm 10 "https://${slot}.grails.org/versions" 2>/dev/null | jq -er '.versions["grails.version"]' 2>/dev/null || echo 'unreachable/empty')"
+done
+```
 
 Do not deploy a release slot from its maintenance branch. After the release, that branch has moved on to the next `-SNAPSHOT` version.
 
@@ -388,13 +417,7 @@ A release tag keeps the workflow file it was cut with. When that file can no lon
 
 Forge reports the last supported day of its release line as `endOfSupport` (an ISO `yyyy-MM-dd` date) from `/versions`, and Forge UI uses it to flag deprecated or unsupported Grails versions. The date comes from `grailsEndOfSupport` in the root `gradle.properties` and is checked in per release branch, so keep each branch's own value when merging up. Both release and snapshot builds report it when the property is set. A value that is not a valid date fails the Forge build.
 
-Tags created before the AWS workflow was added (for example `v7.0.16`, `v7.1.6`, `v7.2.3`, and `v8.0.0-M6` or earlier) do not contain the workflow file, so they cannot be selected. Package these locally, then upload to Elastic Beanstalk. From a checkout of that tag, copy `grails-forge/grails-forge-web-netty/aws/` from the matching maintenance branch, then from `grails-forge` run:
-
-```bash
-./gradlew grails-forge-web-netty:awsElasticBeanstalk
-```
-
-The bundle is `grails-forge-web-netty/build/distributions/grails-forge-web-netty-aws.zip`. See [AWS Elastic Beanstalk Deployment Runbook](grails-forge/docs/aws-elastic-beanstalk.md).
+Tags from `v7.0.17`, `v7.1.7`, `v7.2.4`, `v8.0.0`, `v8.1.0`, and `v9.0.0-M1` onward include the `awsElasticBeanstalk` packaging task and can be deployed via the `ref` input from a branch with the updated workflow (the workflow restores `.github/actions/gradle-cache-policy` from the dispatched branch automatically if an older tag lacks it). Earlier tags such as `v7.0.16`, `v7.1.6`, `v7.2.3`, and `v8.0.0-M6` or earlier lack the `awsElasticBeanstalk` Gradle task itself; package those older tags locally (backporting the `aws/` directory and `awsElasticBeanstalk` task locally from the matching maintenance branch) and upload the resulting ZIP to Elastic Beanstalk. See [AWS Elastic Beanstalk Deployment Runbook](grails-forge/docs/aws-elastic-beanstalk.md).
 
 (The `release` job in the `Release` workflow includes a step titled `🚀 MANUAL - Deploy Grails Forge` that serves as a reminder to perform the deployment described above.)
 
@@ -425,7 +448,7 @@ The last step in the `grails-core` release workflow is to run the `Close Release
 
 If the post-release step fails, for example because GitHub refuses to let the workflow token push a merge branch that it considers to change a workflow file, the `Close Release` job still runs its remaining steps.  The `🩹 MANUAL - Finish post-release` step then raises a warning, and the workflow summary lists the commands to create the merge branch and PR by hand.
 
-After this PR is merged, deploy the new SNAPSHOT to Forge via https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml (Use workflow from the snapshot branch, slot `snapshot`).
+After this PR is merged, deploy the new SNAPSHOT to Forge via https://github.com/apache/grails-core/actions/workflows/forge-deploy-aws.yml (Use workflow from the snapshot branch, `slot: auto`).
 
 ### Update the `grails-static-website`
 
@@ -460,6 +483,48 @@ This rollback will perform the following:
 3. Cancel the GitHub Action `Release` (this may need to be manually cancelled depending on the workflow state)
 4. Remove the GitHub Release from GitHub
 5. Remove the Git tag
+
+# Appendix: Optional upload to Apache Trusted Releases
+
+The [ATR upload workflow](.github/workflows/release-atr-upload.yml) lets a release manager evaluate a draft using the
+same signed files as the regular release. It runs only on request. Keep the normal SVN and Nexus staging, verification,
+vote and publication steps above. In particular, conduct **one vote** using the email from the `upload` job in `Release`.
+Do not start a second vote in ATR or publish the draft.
+
+## Before the first upload
+
+1. Review [ATR's GitHub Actions requirements](https://releases.apache.org/docs/github-actions-uploads) with the PMC.
+   Confirm the automated signing approval and the independent rebuild process on release-manager-controlled hardware.
+   The Infra-issued `Apache Grails Automated Release Signing <private@grails.apache.org>` key in `KEYS` already meets
+   the naming requirement. Ensure ATR has imported the committee's current `KEYS`.
+2. A PMC member must check **Allow uploads from GitHub Actions** under the committee's **Permissions**. This affects
+   all its projects. Confirm that the `grails` project's **Repositories** includes `https://github.com/apache/grails-core`.
+3. In the project's **Advanced settings**, restrict GitHub OIDC uploads to `.github/workflows/release-atr-upload.yml`
+   on tags matching `v*`. Set up GitHub rulesets for tag creation and updates before cutting the tag, accounting for the
+   pre-release workflow's tag update. Review [ATR's protection checks](https://releases.apache.org/docs/github-actions-uploads#protecting-the-branch-or-tag)
+   with Infra. The workflow uses GitHub OIDC. No ATR secret is needed.
+
+## Check a staged candidate
+
+1. Wait for the `Release` workflow's `upload` job to finish. The pre-release step moves the tag, so dispatch only after
+   staging. The workflow file must be on the default branch and in the chosen tag. As a PMC member or designated release
+   manager with a linked GitHub account, substitute the actual tag in the command below.
+
+   ```bash
+   gh workflow run release-atr-upload.yml --repo apache/grails-core --ref v8.1.0-M1
+   ```
+
+2. Review the tag and approve **Release - Upload a draft to ATR** in the `release` environment. Leave the main
+   workflow's **VOTE SUCCEEDED** jobs pending. If an upload fails, inspect the draft and start a new dispatch.
+   ATR refuses GitHub re-runs.
+3. Check the revision and source commit in [ATR](https://releases.apache.org/). Compare the twelve files with the
+   verified staging area. Expect the source ZIP under `sources/`, the CLI, wrapper and documentation ZIPs under
+   `distribution/`, and a signature and SHA-512 checksum beside each ZIP. Review the source comparison, including
+   the generated `BUILD_DATE`, `CHECKSUMS`, `GIT_TAGS` and `PUBLISHED_ARTIFACTS` files.
+4. Record the results and remove the evaluation draft in ATR, including on rollback. The abort workflow cleans up only
+   the regular release. A future switch to ATR for voting would require a separate decision. [Starting and resolving
+   votes, recording final distributions and sending announcements](https://releases.apache.org/docs/github-actions-uploads#after-the-vote)
+   remain release manager actions.
 
 # Appendix: GPG Configuration
 If you wish to verify any artifact manually, you must trust the key used to build Grails. To do so, it's best to download the KEYS file that was published to the official location:
@@ -509,7 +574,7 @@ same version and the images leave out the JDK sources (`lib/src.zip`).
 
 Build the image from a checkout of the release tag (`git checkout <git-tag-of-release>`), because the image takes its verification scripts from `etc/bin` and its JDK from `etc/bin/Dockerfile` of the checkout it is built from; an image built from another branch can look for release files that the release does not have, or build the release with a different JDK.
 
-Please note that the argument `-p 8080:8080` is used to expose the port 8080 of the container to the host machine's port 8080 (fromContainerPort:toHostPort). This allows you to access any running Grails application in the container from your host. If you have another application on port 8080, you can change the port mapping to avoid conflicts, e.g., `-p 8080:8081`. 
+Please note that the argument `-p 8080:8080` is used to expose the port 8080 of the container to the host machine's port 8080 (`hostPort:containerPort`). This allows you to access any running Grails application in the container from your host. If you have another application on port 8080, you can change the host port, which comes first, to avoid conflicts, e.g., `-p 8081:8080`.
 
 In the event that artifacts differ, simply copy them to your project directory and work on your local machine instead of the docker image: 
 

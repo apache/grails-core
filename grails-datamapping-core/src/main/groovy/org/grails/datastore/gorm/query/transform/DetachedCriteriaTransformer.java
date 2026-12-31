@@ -177,6 +177,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
     /** every name the query being transformed declares or reads: a variable of the generated closure takes none of them */
     private Set<String> namesOfTheQuery = Collections.emptySet();
 
+    /** The where closures of the class being visited that were rewritten. */
+    private final List<ClosureExpression> rewrittenClosures = new ArrayList<>();
+
     public DetachedCriteriaTransformer(SourceUnit sourceUnit) {
         this.sourceUnit = sourceUnit;
     }
@@ -188,6 +191,9 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
             this.appliedWhereTransform = false;
             super.visitClass(node);
             if (appliedWhereTransform) {
+                // The scope pass below reads a call that the rewrite wrote, such as eq(...), as a call of any variable
+                // of the same name that the call can see, so the calls are kept from those variables first.
+                rewrittenClosures.forEach(closure -> ClosureReceivers.apply(closure, sourceUnit));
                 // The nested closures generated for association criteria share the outer
                 // where-closure's VariableScope, which still references every local variable the
                 // original closure used. Which locals a generated closure captures then depends on
@@ -200,12 +206,16 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 SourceUnit dummySourceUnit = new SourceUnit("dummy", "dummy", sourceUnit.getConfiguration(),
                         sourceUnit.getClassLoader(), new ErrorCollector(sourceUnit.getConfiguration()));
                 AstUtils.processVariableScopes(dummySourceUnit, node, null);
+                // once the whole class is rewritten, so that a closure is completed with the closures it holds as they
+                // end up: the scope pass leaves out what a closure hands on to an anonymous class inside it
+                rewrittenClosures.forEach(ClosureCaptures::complete);
             }
         } catch (Exception e) {
             logTransformationError(node, e);
         } finally {
             currentClassNode = null;
             detachedCriteriaVariables.clear();
+            rewrittenClosures.clear();
         }
     }
 
@@ -671,6 +681,7 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                 closureExpression.putNodeMetaData(TRANSFORMED_MARKER, Boolean.TRUE);
                 closureExpression.setCode(newCode);
                 appliedWhereTransform = true;
+                rewrittenClosures.add(closureExpression);
             }
         } finally {
             this.currentClassNode = previousClassNode;

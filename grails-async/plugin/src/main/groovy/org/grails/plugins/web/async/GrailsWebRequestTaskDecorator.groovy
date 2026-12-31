@@ -53,7 +53,8 @@ class GrailsWebRequestTaskDecorator implements TaskDecorator {
 
     /**
      * Decorates a task with the web request of the request it is started during. Decorate it while that request is
-     * live: decorating it reads the request, which can fail once the container has recycled the request.
+     * live: decorating it reads the request, which can fail once the container has recycled the request. Running the
+     * decorated task doesn't read the request.
      *
      * @param task the task
      * @param captured the web request the task is started with, or {@code null} when it is started outside a request
