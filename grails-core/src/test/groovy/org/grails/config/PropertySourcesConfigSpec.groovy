@@ -31,6 +31,11 @@ import spock.lang.Ignore
 import spock.lang.Issue
 import spock.lang.Specification
 
+import java.lang.management.ManagementFactory
+import java.lang.ref.WeakReference
+
+import com.sun.management.ThreadMXBean
+import groovy.transform.CompileStatic
 import jakarta.persistence.FlushModeType
 
 /**
@@ -142,6 +147,167 @@ class PropertySourcesConfigSpec extends Specification {
         and: "a key that runs past a scalar is absent, where Grails 8 answered with the scalar"
         config.getProperty('plain.nested.value.deeper') == null
         !config.containsProperty('plain.nested.value.deeper')
+    }
+
+    void 'a dotted key that has been read gives the value the config holds after it is changed by #description'() {
+        given: 'a config whose keys have been read'
+        def config = new PropertySourcesConfig()
+        config.merge(['app.db': [url: 'before', ports: [1, 2]], 'app.name': 'name'])
+        def keys = ['app.db.url', 'app.db.ports[1]', 'app.db.ports.1', 'app.db.added']
+
+        expect:
+        keys.collect { config.getProperty(it) } == ['before', '2', '2', null]
+
+        when:
+        change.call(config)
+
+        then:
+        keys.collect { config.getProperty(it) } == after
+
+        where:
+        description                 | after                         | change
+        'a merge'                   | ['after', '2', '2', null]     | { it.merge(['app.db.url': 'after']) }
+        'a property of a map in it' | ['after', '2', '2', null]     | { it.app.db.url = 'after' }
+        'a put into a map in it'    | ['after', '2', '2', null]     | { it.navigate('app', 'db').put('url', 'after') }
+        'an entry of a map in it'   | ['after', '2', '2', null]     | { it.navigate('app', 'db').entrySet().find { it.key == 'url' }.value = 'after' }
+        'a key set of a map in it'  | [null, '2', '2', null]        | { it.navigate('app', 'db').keySet().remove('url'); it.remove('app.db.url') }
+        'a key that was missing'    | ['before', '2', '2', 'added'] | { it.navigate('app', 'db').put('added', 'added') }
+        'an element of a list'      | ['before', '9', '9', null]    | { it.navigate('app', 'db', 'ports').set(1, 9) }
+        'a flat indexed key'        | ['before', '7', '2', null]    | { it.put('app.db.ports[1]', 7) }
+        'a plain map in its place'  | ['plain', null, null, null]   | { it.navigate('app').put('db', [url: 'plain']) }
+        'a scalar in its place'     | ['before', null, null, null]  | { it.navigate('app').put('db', 'scalar') }
+        'the removal of its root'   | [null, null, null, null]      | { it.remove('app'); it.keySet().removeIf { it.startsWith('app.') } }
+        'a clear'                   | [null, null, null, null]      | { it.clear() }
+    }
+
+    void 'each of more keys than are kept parsed gives its value, however often it is read'() {
+        given:
+        def config = new PropertySourcesConfig()
+        config.merge([app: (0..<3000).collectEntries { ["k$it".toString(), [value: it]] }])
+
+        expect:
+        2.times {
+            assert (0..<3000).every { config.getProperty("app.k${it}.value", Integer) == it }
+            assert (0..<3000).every { config.getProperty("app.missing${it}.value") == null }
+        }
+    }
+
+    void 'a key that is null in a map below a dotted key is absent, and a map with a default is not asked to create it'() {
+        given:
+        def withDefault = [:].withDefault { 'created' }
+        def config = new PropertySourcesConfig()
+        config.merge(['app.db.url': 'url'])
+        config.navigate('app', 'db').put('empty', null)
+        config.navigate('app', 'db').put('empty[0]', null)
+        config.navigate('app').put('defaults', withDefault)
+
+        and: "no environment variables, which every config reads first: the key '.' matches the variable '_' that a shell sets"
+        config.refreshSystemEnvironment([:], false)
+
+        expect:
+        config.getProperty('app.db.empty', String, 'default') == 'default'
+        config.getProperty('app.db.empty[0]', String, 'default') == 'default'
+        config.getProperty('app.defaults.missing', String, 'default') == 'default'
+        withDefault.isEmpty()
+        config.getProperty('', String, 'default') == 'default'
+        config.getProperty('.', String, 'default') == 'default'
+    }
+
+    void 'a map of a NavigableMap subclass is only asked for the keys it holds'() {
+        given:
+        def nested = new CreatingNavigableMap()
+        nested.put('held', 'value')
+        def config = new PropertySourcesConfig()
+        config.put('nested', nested)
+
+        expect:
+        config.getProperty('nested.missing', String, 'fallback') == 'fallback'
+        config.getProperty('nested.held', String, 'fallback') == 'value'
+    }
+
+    void 'a key of #length characters is read as a short one is'() {
+        given:
+        def name = 'n' * length
+        def config = new PropertySourcesConfig()
+        config.put('app', [(name): [value: 'found', ports: [1, 2]]])
+
+        expect:
+        config.getProperty("app.${name}.value") == 'found'
+        config.getProperty(".app..${name}.value.") == 'found'
+        config.getProperty("app.${name}.ports[1]", Integer) == 2
+        config.getProperty("app.${name}.ports.1", Integer) == 2
+        config.getProperty("app.${name}.missing", String, 'fallback') == 'fallback'
+        config.getProperty("app.${name}.value.deeper", String, 'fallback') == 'fallback'
+        config.getProperty('.' * length, String, 'fallback') == 'fallback'
+
+        when: 'the whole key is stored as written'
+        config.put("app.${name}.ports[1]".toString(), 3)
+
+        then: 'it wins over the element'
+        config.getProperty("app.${name}.ports[1]", Integer) == 3
+
+        where:
+        length << [10, 256, 257, 513, 4000]
+    }
+
+    void 'a long missing key is read up to its first missing segment and is not kept'() {
+        given:
+        def config = new PropertySourcesConfig()
+        config.merge(['app.name': 'name'])
+        config.getProperty('app.missing.warm.up')
+
+        when: 'keys of 200,000 characters and 100,000 segments are missing from the first or second segment on'
+        def reads = ['a.' * 100_000, 'app.' + 'a.' * 100_000].collect { readMissing(config, it) }
+
+        then: 'reading one takes less memory than a copy of it does'
+        reads.every { it.allocated < 100_000 }
+
+        when: 'many missing keys are read'
+        def references = (0..<900).collect { new WeakReference<Object>(readKey(config, "missing${it}." + 'a.' * 1750)) }
+
+        then: 'none of them stays in memory'
+        areCollected(references)
+
+        and: 'the config is still in use'
+        config.getProperty('app.name') == 'name'
+    }
+
+    @CompileStatic
+    private static Map<String, Long> readMissing(PropertySourcesConfig config, String key) {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean()
+        long threadId = Thread.currentThread().threadId()
+        long before = threads.getThreadAllocatedBytes(threadId)
+        String value = config.getProperty(key)
+        long allocated = threads.getThreadAllocatedBytes(threadId) - before
+        assert value == null
+        return [allocated: allocated]
+    }
+
+    @CompileStatic
+    private static String readKey(PropertySourcesConfig config, String key) {
+        String value = config.getProperty(key)
+        assert value == null
+        return key
+    }
+
+    @CompileStatic
+    private static boolean areCollected(List<WeakReference<Object>> references) {
+        for (int i = 0; i < 50; i++) {
+            System.gc()
+            if (references.every { WeakReference<Object> reference -> reference.get() == null }) {
+                return true
+            }
+            Thread.sleep(20)
+        }
+        return false
+    }
+
+    static class CreatingNavigableMap extends NavigableMap {
+
+        @Override
+        Object get(Object key) {
+            containsKey(key) ? super.get(key) : 'created'
+        }
     }
 
     void 'a dotted key that runs past a value that is not a map is absent'() {

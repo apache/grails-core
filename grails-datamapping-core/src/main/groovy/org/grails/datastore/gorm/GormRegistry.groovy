@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.util.logging.Slf4j
 
 import org.springframework.transaction.PlatformTransactionManager
@@ -59,6 +60,12 @@ import org.grails.datastore.mapping.transactions.TransactionCapableDatastore
 @CompileStatic
 class GormRegistry {
 
+    /**
+     * The normalized names of the entity classes. Each is kept with its class, so none of them keeps a class or its
+     * class loader in memory.
+     */
+    private static final ClassValue<String> NORMALIZED_ENTITY_KEYS = new NormalizedEntityKeys()
+
     private static final GormRegistry instance = new GormRegistry()
 
     /**
@@ -77,7 +84,6 @@ class GormRegistry {
     // strips the DEFAULT routing can be repaired deterministically rather than falling back to
     // entityDatastores' unspecified ConcurrentHashMap iteration order.
     private final Map<String, List<String>> entityConnectionOrder = new ConcurrentHashMap<>()
-    private final Map<Class, String> normalizedEntityKeysByClass = new ConcurrentHashMap<>()
     private final Map<String, String> normalizedEntityKeysByName = new ConcurrentHashMap<>()
     private final Map<String, String> normalizedQualifiers = new ConcurrentHashMap<>()
     final Map<Class, Datastore> datastoresByType = new ConcurrentHashMap<>()
@@ -110,7 +116,6 @@ class GormRegistry {
         datastoresByQualifier.clear()
         entityDatastores.clear()
         entityConnectionOrder.clear()
-        normalizedEntityKeysByClass.clear()
         normalizedEntityKeysByName.clear()
         normalizedQualifiers.clear()
         datastoresByType.clear()
@@ -346,6 +351,26 @@ class GormRegistry {
     }
 
     /**
+     * The datastore of an entity that is mapped to no other one: the entity has only a default route, or it has no
+     * routes of its own and takes the default datastore.
+     *
+     * @param normalizedClassName The normalized name of the entity
+     * @return The datastore, or {@code null} if the entity has several routes or no datastore, or if this is a subclass
+     *         of the registry, which may override the methods that tell the datastores of an entity
+     */
+    @PackageScope
+    Datastore findOnlyDatastore(String normalizedClassName) {
+        if (normalizedClassName == null || getClass() != GormRegistry) {
+            return null
+        }
+        Map<String, Datastore> mappedDatastores = entityDatastores.get(normalizedClassName)
+        if (mappedDatastores == null) {
+            return getDatastoreDirect(normalizedClassName, ConnectionSource.DEFAULT)
+        }
+        return mappedDatastores.size() == 1 ? mappedDatastores.get(ConnectionSource.DEFAULT) : null
+    }
+
+    /**
      * Internal method to avoid ambiguity.
      */
     Datastore getDatastoreByString(String className, String qualifier) {
@@ -486,12 +511,10 @@ class GormRegistry {
         validationApiRegistry.removeDatastore(datastore)
 
         // When the last datastore goes away (application shutdown, or test/dev-reload cycles),
-        // drop the normalization caches too: normalizedEntityKeysByClass holds strong Class
-        // references (classloader retention across reloads) and normalizedQualifiers grows by one
-        // entry per tenant identifier ever seen.
+        // drop the normalization caches too: normalizedQualifiers grows by one entry per tenant
+        // identifier ever seen.
         if (allDatastores.isEmpty()) {
             removeConstraints()
-            normalizedEntityKeysByClass.clear()
             normalizedEntityKeysByName.clear()
             normalizedQualifiers.clear()
         }
@@ -695,6 +718,15 @@ class GormRegistry {
         }
     }
 
+    private static final class NormalizedEntityKeys extends ClassValue<String> {
+
+        @Override
+        protected String computeValue(Class<?> type) {
+            String normalized = NameUtils.getClassName(type).trim()
+            return normalized.isEmpty() ? null : normalized
+        }
+    }
+
     GormStaticApi resolveStaticApi(Class entityClass) {
         return resolveStaticApi(entityClass, (String) null)
     }
@@ -879,17 +911,9 @@ class GormRegistry {
         }
         if (entityKey instanceof Class) {
             Class entityClass = (Class) entityKey
-            String existing = normalizedEntityKeysByClass.get(entityClass)
-            if (existing != null) {
-                return existing
-            }
-            String computed = NameUtils.getClassName(entityClass)
-            String normalized = normalizeEntityKey(computed)
-            if (normalized == null) {
-                return null
-            }
-            String prior = normalizedEntityKeysByClass.putIfAbsent(entityClass, normalized)
-            return prior != null ? prior : normalized
+            // A subclass may override how a name is normalized, so it is asked for the name of the class too.
+            return getClass() == GormRegistry ? NORMALIZED_ENTITY_KEYS.get(entityClass) :
+                    normalizeEntityKey(NameUtils.getClassName(entityClass))
         } else {
             String className = entityKey.toString()
             String existing = normalizedEntityKeysByName.get(className)

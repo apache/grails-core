@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import groovy.util.ConfigObject;
@@ -65,6 +66,24 @@ public abstract class NavigableMapConfig implements Config {
      * A key in brackets that is not an index and holds no dot, {@code [x]} of {@code routes[x]}.
      */
     private static final Pattern NAMED_SUBSCRIPT = Pattern.compile("\\[([^.\\[\\]]*[^.\\[\\]0-9][^.\\[\\]]*)]");
+
+    /**
+     * How many keys are kept parsed. An application reads a limited set of keys again and again, so this is only reached
+     * when keys are made up at runtime, and then the parsed keys are dropped and the ones still in use are parsed again.
+     */
+    private static final int MAX_PARSED_KEYS = 1024;
+
+    /**
+     * The longest key that is kept parsed. The keys an application is configured with are far shorter; without a limit,
+     * long keys made up at runtime could fill the heap before {@link #MAX_PARSED_KEYS} of them are reached.
+     */
+    private static final int MAX_PARSED_KEY_LENGTH = 256;
+
+    /**
+     * The segments of the dotted keys read before. They depend on the key alone and not on what the config holds, so a
+     * change to the config, to a map or list in it or to the environment never makes them stale.
+     */
+    private final Map<String, String[]> parsedKeys = new ConcurrentHashMap<>();
     protected ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
     protected ConfigurableConversionService conversionService = new DefaultConversionService();
     private volatile SystemEnvironmentIndex systemEnvironment = new SystemEnvironmentIndex(System.getenv());
@@ -521,20 +540,29 @@ public abstract class NavigableMapConfig implements Config {
             return null;
         }
 
+        // a long key is split as it is walked, so that nothing past its first missing segment is read or kept
+        String[] segments = key.length() > MAX_PARSED_KEY_LENGTH ? null : segmentsOf(key);
         Object value = null;
-        boolean first = true;
         boolean storedKeyRead = false;
-        int length = key.length();
         int start = 0;
-        while (start < length) {
-            int end = key.indexOf('.', start);
-            if (end < 0) {
-                end = length;
+        for (int i = 0; segments == null || i < segments.length; i++) {
+            String segment;
+            if (segments != null) {
+                segment = segments[i];
+            } else {
+                start = segmentStart(key, start);
+                if (start == key.length()) {
+                    break;
+                }
+                int end = segmentEnd(key, start);
+                segment = key.substring(start, end);
+                start = end;
             }
-            if (end > start) {
-                String segment = key.substring(start, end);
-                Object parent = first ? configMap : value;
-                first = false;
+            Object parent = i == 0 ? configMap : value;
+            // a value a nested map holds is read at once; any other kind of map, a subclass of NavigableMap included,
+            // may create an entry it is asked for, so it is asked whether it holds the key first
+            value = parent.getClass() == NavigableMap.class ? ((NavigableMap) parent).get(segment) : null;
+            if (value == null) {
                 if (parent instanceof Map<?, ?> map && map.containsKey(segment)) {
                     value = map.get(segment);
                 } else {
@@ -548,13 +576,54 @@ public abstract class NavigableMapConfig implements Config {
                         storedKeyRead = true;
                     }
                 }
-                if (value == null) {
-                    return null;
-                }
             }
-            start = end + 1;
+            if (value == null) {
+                return null;
+            }
         }
         return value;
+    }
+
+    /**
+     * The parts of the key between its dots, without the empty ones.
+     */
+    private String[] segmentsOf(String key) {
+        String[] segments = parsedKeys.get(key);
+        if (segments == null) {
+            segments = parse(key);
+            if (parsedKeys.size() >= MAX_PARSED_KEYS) {
+                parsedKeys.clear();
+            }
+            parsedKeys.put(key, segments);
+        }
+        return segments;
+    }
+
+    private static String[] parse(String key) {
+        List<String> segments = new ArrayList<>();
+        int start = segmentStart(key, 0);
+        while (start < key.length()) {
+            int end = segmentEnd(key, start);
+            segments.add(key.substring(start, end));
+            start = segmentStart(key, end);
+        }
+        return segments.toArray(new String[0]);
+    }
+
+    /**
+     * Where the next segment that is not empty starts, or the length of the key if there is none.
+     */
+    private static int segmentStart(String key, int from) {
+        int start = from;
+        while (start < key.length() && key.charAt(start) == '.') {
+            start++;
+        }
+        return start;
+    }
+
+    private static int segmentEnd(String key, int start) {
+        int end = key.indexOf('.', start);
+        return end < 0 ? key.length() : end;
     }
 
     private static Object childOf(Object value, String segment) {

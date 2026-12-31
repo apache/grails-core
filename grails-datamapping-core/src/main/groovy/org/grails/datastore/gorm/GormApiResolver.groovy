@@ -58,21 +58,29 @@ class GormApiResolver {
         this.defaultDatastoreSelector = new DefaultDatastoreSelector()
     }
 
-    @CompileDynamic
     Datastore findDatastore(Class entity, String qualifier = null) {
         int depth = stateRegistry.getResolvingDatastoreDepth()
         if (depth > 5) {
             return registry.datastoresByQualifier.get(ConnectionSource.DEFAULT)
         }
 
+        boolean defaultQualifier = qualifier == null || ConnectionSource.DEFAULT.equals(qualifier)
+        Datastore selected
+        if (defaultQualifier && entity != null && stateRegistry.getPreferredDatastore() == null) {
+            selected = findOnlyDatastore(entity)
+            if (selected != null) {
+                return selected
+            }
+        }
+
         String className = entity != null ? NameUtils.getClassName(entity) : null
 
-        Datastore selected = preferredDatastoreSelector.select(registry, stateRegistry, entity, qualifier, className, depth, this)
+        selected = preferredDatastoreSelector.select(registry, stateRegistry, entity, qualifier, className, depth, this)
         if (selected != null) {
             return selected
         }
 
-        if (qualifier != null && !ConnectionSource.DEFAULT.equals(qualifier)) {
+        if (!defaultQualifier) {
             return qualifiedDatastoreSelector.select(registry, stateRegistry, className, qualifier, depth)
         }
 
@@ -94,6 +102,22 @@ class GormApiResolver {
             throw stateException(entity)
         }
         return defaultDs
+    }
+
+    /**
+     * The datastore of an entity that has only one, whatever session is active and whatever tenant is bound: the
+     * entity is mapped to no other datastore, so an active session of another is never one of its own, and it does not
+     * follow the tenant. This answers the lookups of a typical entity without looking at the resources bound to the
+     * thread. It holds inside a connection scope too, as {@link #findDatastore} is given the connection explicitly.
+     *
+     * @return the datastore, or {@code null} if the entity has to go through the selectors
+     */
+    private Datastore findOnlyDatastore(Class entity) {
+        Datastore datastore = registry.findOnlyDatastore(registry.normalizeEntityKey(entity))
+        if (datastore instanceof MultiTenantCapableDatastore && PreferredDatastoreSelector.followsTenant(entity)) {
+            return null
+        }
+        return datastore
     }
 
     Datastore findDatastoreByType(Class<? extends Datastore> datastoreType) {
@@ -168,7 +192,8 @@ class GormApiResolver {
     }
 
     PersistentEntity findEntity(Class entity, String qualifier = null) {
-        String resolvedQualifier = qualifier ?: findTenantId(entity)
+        String resolvedQualifier = qualifier != null && !qualifier.isEmpty() ? qualifier : findTenantId(entity)
+        // The mapping context knows the entity by its class name, which is not the key of a registry that overrides it.
         String className = entity != null ? NameUtils.getClassName(entity) : null
         return findDatastore(entity, resolvedQualifier)?.mappingContext?.getPersistentEntity(className)
     }
@@ -208,14 +233,13 @@ class PreferredDatastoreSelector {
         return entity == null || MultiTenant.isAssignableFrom(entity)
     }
 
-    @CompileDynamic
     Datastore select(GormRegistry registry, GormEnhancerRegistry stateRegistry, Class entity, String qualifier, String className, int depth, GormApiResolver resolver) {
         Datastore preferred = stateRegistry.getPreferredDatastore()
         if (preferred == null) {
             return null
         }
         if (className != null) {
-            if (preferred.mappingContext?.getPersistentEntity(className) == null) {
+            if (!DynamicDatastoreCalls.mapsEntity(preferred, className)) {
                 return null
             }
             Datastore defaultDs = registry.getDatastore(className, ConnectionSource.DEFAULT)
@@ -231,7 +255,7 @@ class PreferredDatastoreSelector {
                 try {
                     Serializable tid = CurrentTenantHolder.get((Datastore) mtds)
                     if (tid == null && entity != null) {
-                        tid = mtds.tenantResolver.resolveTenantIdentifier()
+                        tid = DynamicDatastoreCalls.resolveTenantIdentifier(mtds)
                     }
                     if (tid != null && !ConnectionSource.DEFAULT.equals(tid.toString())) {
                         stateRegistry.setResolvingDatastoreDepth(depth + 1)
@@ -252,7 +276,7 @@ class PreferredDatastoreSelector {
 
         if (preferred instanceof MultipleConnectionSourceCapableDatastore) {
             try {
-                Datastore ds = ((MultipleConnectionSourceCapableDatastore) preferred).getDatastoreForConnection(qualifier)
+                Datastore ds = DynamicDatastoreCalls.getDatastoreForConnection((MultipleConnectionSourceCapableDatastore) preferred, qualifier)
                 if (ds != null) {
                     return ds
                 }
@@ -268,7 +292,6 @@ class PreferredDatastoreSelector {
 @Slf4j
 class QualifiedDatastoreSelector {
 
-    @CompileDynamic
     Datastore select(GormRegistry registry, GormEnhancerRegistry stateRegistry, String className, String qualifier, int depth) {
         Object resource = TransactionSynchronizationManager.getResource(qualifier)
         if (resource instanceof Datastore) {
@@ -289,7 +312,7 @@ class QualifiedDatastoreSelector {
         // name. Discriminator switching happens at the Hibernate session/filter level, so the parent
         // datastore must be returned. (SCHEMA tenants are already handled above via the entity map.)
         if (defaultDs instanceof MultiTenantCapableDatastore) {
-            MultiTenancySettings.MultiTenancyMode mode = ((MultiTenantCapableDatastore) defaultDs).getMultiTenancyMode()
+            MultiTenancySettings.MultiTenancyMode mode = DynamicDatastoreCalls.getMultiTenancyMode((MultiTenantCapableDatastore) defaultDs)
             if (mode == MultiTenancySettings.MultiTenancyMode.DISCRIMINATOR) {
                 return defaultDs
             }
@@ -298,7 +321,7 @@ class QualifiedDatastoreSelector {
         if (defaultDs instanceof MultipleConnectionSourceCapableDatastore) {
             try {
                 stateRegistry.setResolvingDatastoreDepth(depth + 1)
-                ds = ((MultipleConnectionSourceCapableDatastore) defaultDs).getDatastoreForConnection(qualifier)
+                ds = DynamicDatastoreCalls.getDatastoreForConnection((MultipleConnectionSourceCapableDatastore) defaultDs, qualifier)
                 if (ds != null && ds != defaultDs) {
                     return ds
                 }
@@ -311,7 +334,7 @@ class QualifiedDatastoreSelector {
         if (defaultDs instanceof MultiTenantCapableDatastore) {
             try {
                 stateRegistry.setResolvingDatastoreDepth(depth + 1)
-                ds = ((MultiTenantCapableDatastore) defaultDs).getDatastoreForTenantId(qualifier)
+                ds = DynamicDatastoreCalls.getDatastoreForTenantId((MultiTenantCapableDatastore) defaultDs, qualifier)
                 if (ds != null && ds != defaultDs) {
                     return ds
                 }
@@ -328,36 +351,34 @@ class QualifiedDatastoreSelector {
 @CompileStatic
 class ActiveSessionDatastoreSelector {
 
-    @CompileDynamic
+    /**
+     * The number of registered datastores up to which each of them is asked for a current session.
+     */
+    private static final int MAX_SCANNED_DATASTORES = 10
+
     Datastore select(GormRegistry registry, String className) {
+        Datastore defaultDs = null
+        if (className != null) {
+            Datastore onlyDs = registry.findOnlyDatastore(registry.normalizeEntityKey(className))
+            if (onlyDs != null) {
+                // No other datastore can be selected, so there is no need to go through the bound resources.
+                return isActive(registry, onlyDs) && !shouldSkipActiveDatastore(onlyDs, className, onlyDs) ? onlyDs : null
+            }
+            defaultDs = registry.getDatastore(className, ConnectionSource.DEFAULT)
+        }
+
         // Optimization: Use TransactionSynchronizationManager.getResourceMap() to only check datastores with active sessions in the current thread.
         // This avoids O(M) iteration over all registered datastores (which can be thousands in multi-tenancy).
-        Map resourceMap = TransactionSynchronizationManager.getResourceMap()
-        if (resourceMap != null && !resourceMap.isEmpty()) {
-            for (Object key : resourceMap.keySet()) {
-                if (key instanceof Datastore) {
-                    Datastore ds = (Datastore) key
-                    if (!ds.hasCurrentSession()) {
-                        continue
-                    }
-                    if (className != null) {
-                        Datastore defaultDs = registry.getDatastore(className, ConnectionSource.DEFAULT)
-                        if (defaultDs == ds || registry.isDatastoreRegisteredForEntity(className, ds)) {
-                            if (shouldSkipActiveDatastore(ds, className, defaultDs)) {
-                                continue
-                            }
-                            return ds
-                        }
-                    } else {
-                        if (shouldSkipActiveDatastore(ds, null, null)) {
-                            continue
-                        }
-                        return ds
-                    }
+        for (Object key : TransactionSynchronizationManager.getResourceMap().keySet()) {
+            if (key instanceof Datastore) {
+                Datastore ds = (Datastore) key
+                if (DynamicDatastoreCalls.hasCurrentSession(ds) && isCandidate(registry, ds, className, defaultDs) &&
+                        !shouldSkipActiveDatastore(ds, className, defaultDs)) {
+                    return ds
                 }
             }
         }
-        
+
         // Fallback: If no datastore found in TransactionSynchronizationManager,
         // we might still have a non-transactional session bound for one of the registered datastores.
         // This scan is the only path that discovers sessions bound under non-Datastore TSM keys
@@ -366,27 +387,38 @@ class ActiveSessionDatastoreSelector {
         // unresolved lookup outweighs the benefit, and routing falls back to the entity's DEFAULT
         // datastore instead. Deployments with more than 10 datastores should bind sessions
         // explicitly (transactions or Tenants.withId) rather than rely on this discovery.
-        if (registry.allDatastores.size() <= 10) {
-            for (Datastore registeredDs in registry.allDatastores) {
-                if (registeredDs.hasCurrentSession()) {
-                    if (className != null) {
-                        Datastore defaultDs = registry.getDatastore(className, ConnectionSource.DEFAULT)
-                        if (defaultDs == registeredDs || registry.isDatastoreRegisteredForEntity(className, registeredDs)) {
-                            if (shouldSkipActiveDatastore(registeredDs, className, defaultDs)) {
-                                continue
-                            }
-                            return registeredDs
-                        }
-                    } else if (registry.allDatastores.size() == 1) {
-                        if (shouldSkipActiveDatastore(registeredDs, null, null)) {
-                            continue
-                        }
-                        return registeredDs
-                    }
+        Set<Datastore> allDatastores = registry.allDatastores
+        int registered = allDatastores.size()
+        // a lookup that names no entity follows the session of a registered datastore only when there is no other
+        if (className != null ? registered <= MAX_SCANNED_DATASTORES : registered == 1) {
+            for (Datastore ds : allDatastores) {
+                if (DynamicDatastoreCalls.hasCurrentSession(ds) && isCandidate(registry, ds, className, defaultDs) &&
+                        !shouldSkipActiveDatastore(ds, className, defaultDs)) {
+                    return ds
                 }
             }
         }
         return null
+    }
+
+    /**
+     * Whether the scans of {@link #select} would find the session of the datastore: it has one, and either the
+     * datastore itself is bound to the thread or it is one of few enough registered datastores to be asked.
+     */
+    private static boolean isActive(GormRegistry registry, Datastore ds) {
+        if (!DynamicDatastoreCalls.hasCurrentSession(ds)) {
+            return false
+        }
+        Set<Datastore> allDatastores = registry.allDatastores
+        return (allDatastores.size() <= MAX_SCANNED_DATASTORES && allDatastores.contains(ds)) ||
+                TransactionSynchronizationManager.hasResource(ds)
+    }
+
+    /**
+     * Whether the datastore is one the entity is mapped to. Any datastore is for a lookup that names no entity.
+     */
+    private static boolean isCandidate(GormRegistry registry, Datastore ds, String className, Datastore defaultDs) {
+        return className == null || defaultDs == ds || registry.isDatastoreRegisteredForEntity(className, ds)
     }
 
     private boolean shouldSkipActiveDatastore(Datastore ds, String className, Datastore defaultDs) {
@@ -430,17 +462,16 @@ class ActiveSessionDatastoreSelector {
 @CompileStatic
 class DefaultDatastoreSelector {
 
-    @CompileDynamic
     Datastore select(GormRegistry registry, GormEnhancerRegistry stateRegistry, Class entity, String className, int depth, GormApiResolver resolver) {
         Datastore defaultDs = registry.getDatastoreByString(className, ConnectionSource.DEFAULT)
         if (defaultDs instanceof MultiTenantCapableDatastore && PreferredDatastoreSelector.followsTenant(entity)) {
             MultiTenantCapableDatastore multiTenantCapableDatastore = (MultiTenantCapableDatastore) defaultDs
-            boolean isDatabaseMode = multiTenantCapableDatastore.getMultiTenancyMode() ==
+            boolean isDatabaseMode = DynamicDatastoreCalls.getMultiTenancyMode(multiTenantCapableDatastore) ==
                     MultiTenancySettings.MultiTenancyMode.DATABASE
             try {
                 Serializable currentTenantId = CurrentTenantHolder.get(defaultDs)
                 if (currentTenantId == null && entity != null) {
-                    currentTenantId = multiTenantCapableDatastore.tenantResolver.resolveTenantIdentifier()
+                    currentTenantId = DynamicDatastoreCalls.resolveTenantIdentifier(multiTenantCapableDatastore)
                 }
 
                 if (ConnectionSource.DEFAULT.equals(currentTenantId)) {
@@ -457,12 +488,53 @@ class DefaultDatastoreSelector {
                 }
             } catch (Throwable e) {
                 if (entity != null && e instanceof TenantNotFoundException) {
-                    if (isDatabaseMode || multiTenantCapableDatastore.getMultiTenancyMode() == MultiTenancySettings.MultiTenancyMode.SCHEMA) {
+                    if (isDatabaseMode || DynamicDatastoreCalls.getMultiTenancyMode(multiTenantCapableDatastore) == MultiTenancySettings.MultiTenancyMode.SCHEMA) {
                         throw e
                     }
                 }
             }
         }
         return defaultDs
+    }
+}
+
+/**
+ * The calls that the selectors make on a datastore and on its tenant resolver through the meta class, so that a method
+ * set on the meta class of an instance or a class, a category in use on the thread and a {@link GroovyInterceptable}
+ * are honored. A plain meta class does not tell that none of them applies, so there is no static shortcut.
+ */
+@CompileDynamic
+@PackageScope
+final class DynamicDatastoreCalls {
+
+    private DynamicDatastoreCalls() {
+    }
+
+    static boolean mapsEntity(Datastore datastore, String className) {
+        return datastore.mappingContext?.getPersistentEntity(className) != null
+    }
+
+    static boolean hasCurrentSession(Datastore datastore) {
+        return datastore.hasCurrentSession()
+    }
+
+    static MultiTenancySettings.MultiTenancyMode getMultiTenancyMode(MultiTenantCapableDatastore datastore) {
+        return datastore.getMultiTenancyMode()
+    }
+
+    static Serializable resolveTenantIdentifier(MultiTenantCapableDatastore datastore) {
+        return datastore.tenantResolver.resolveTenantIdentifier()
+    }
+
+    static Datastore getDatastoreForConnection(MultipleConnectionSourceCapableDatastore datastore, String connectionName) {
+        return datastore.getDatastoreForConnection(connectionName)
+    }
+
+    /**
+     * A datastore may also add an overload for a {@code String} to the method for a {@code Serializable} of the
+     * interface, which is the only one a static call can select.
+     */
+    static Datastore getDatastoreForTenantId(MultiTenantCapableDatastore datastore, String tenantId) {
+        return datastore.getDatastoreForTenantId(tenantId)
     }
 }

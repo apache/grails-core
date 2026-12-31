@@ -22,7 +22,14 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 import groovy.transform.Generated
+import groovyjarjarasm.asm.ClassReader
+import groovyjarjarasm.asm.ClassVisitor
+import groovyjarjarasm.asm.Handle
+import groovyjarjarasm.asm.MethodVisitor
+import groovyjarjarasm.asm.Opcodes
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 
 import spock.lang.Specification
 
@@ -30,6 +37,7 @@ import grails.gorm.annotation.Entity
 import org.grails.datastore.gorm.GormEntity
 import org.grails.datastore.gorm.GormValidateable
 import org.grails.datastore.mapping.dirty.checking.DirtyCheckable
+import org.grails.datastore.mapping.dirty.checking.DirtyCheckingSupport
 
 /**
  * @author graemerocher
@@ -417,6 +425,148 @@ class GormEntityTransformSpec extends Specification{
             }
             throw e
         }
+    }
+
+    void 'the generated setter of a #type property of a domain class stores and tracks the value, #description'() {
+        given:
+        def unit = new CompilationUnit()
+        unit.addSource('Domains.groovy', """
+            import grails.gorm.annotation.Entity
+
+            $source
+        """)
+
+        when:
+        unit.compile(Phases.CLASS_GENERATION)
+        def owner = unit.classes.find { it.name == 'Owner' }
+
+        then: 'only a statically compiled setter calls rewrap directly'
+        dynamicCallsOf(owner.bytes, 'setItems').any { it.startsWith('invoke(') } == (form != 'static')
+
+        when: 'the setter is used'
+        def loader = new GroovyClassLoader()
+        unit.classes.each { loader.defineClass(it.name, it.bytes) }
+        def instance = loader.loadClass('Owner').getDeclaredConstructor().newInstance()
+        def items = value.asType(Class.forName("java.util.$type"))
+        instance.items = items
+
+        then: 'it stores the value given'
+        instance.items.is(items)
+
+        when: 'the property is changed while changes are tracked'
+        instance.trackChanges()
+        instance.items = null
+
+        then:
+        instance.items == null
+        instance.listDirtyPropertyNames() == ['items']
+        instance.getOriginalValue('items').is(items)
+
+        cleanup:
+        loader.close()
+
+        where:
+        [type, form] << [['Set', 'List', 'Collection', 'SortedSet', 'Map'], ['plain', 'static', 'child']].combinations()
+        value = type == 'Map' ? [a: 'b'] : ['a'] as TreeSet
+        description = [plain: 'as written', static: 'statically compiled', child: 'below a domain class compiled after it'][form]
+        source = [
+            plain : "@Entity class Owner { $type items }",
+            static: "@groovy.transform.CompileStatic @Entity class Owner { $type items }",
+            child : "@Entity class Owner extends Parent { $type items }; @Entity class Parent { String name }"
+        ][form]
+    }
+
+    void 'a tracked Set property takes a collection that is both a List and a Set, #description'() {
+        given:
+        def loader = new GroovyClassLoader()
+        def owner = loader.parseClass("""
+            import grails.gorm.annotation.Entity
+
+            $annotation @Entity class Owner { Set things }
+        """).getDeclaredConstructor().newInstance()
+        owner.things = DirtyCheckingSupport.wrap(['before'] as Set, owner, 'things')
+        def value = new ListAndSet()
+        value.add('after')
+
+        when:
+        owner.things = value
+
+        then:
+        owner.things instanceof Set
+        owner.things.toList() == ['after']
+
+        cleanup:
+        loader.close()
+
+        where:
+        description           | annotation
+        'as written'          | ''
+        'statically compiled' | '@groovy.transform.CompileStatic'
+    }
+
+    void 'the generated setter of a dynamically compiled domain class honors a meta class override of rewrap'() {
+        given:
+        def loader = new GroovyClassLoader()
+        def owner = loader.parseClass('''
+            import grails.gorm.annotation.Entity
+
+            @Entity class Owner { Set items }
+        ''').getDeclaredConstructor().newInstance()
+        def assigned = ['assigned'] as Set
+        def replaced = ['replaced'] as Set
+
+        when: 'the setter has been called before'
+        owner.items = assigned
+
+        then:
+        owner.items.is(assigned)
+
+        when:
+        def overridden
+        try {
+            DirtyCheckingSupport.metaClass.static.rewrap = { DirtyCheckable parent, String property, Object oldValue, Object newValue ->
+                replaced
+            }
+            owner.items = assigned
+            overridden = owner.items
+        }
+        finally {
+            GroovySystem.metaClassRegistry.removeMetaClass(DirtyCheckingSupport)
+        }
+
+        then:
+        overridden.is(replaced)
+
+        when: 'the override is gone'
+        owner.items = assigned
+
+        then:
+        owner.items.is(assigned)
+
+        cleanup:
+        loader.close()
+    }
+
+    static class ListAndSet extends ArrayList<String> implements Set<String> {
+    }
+
+    private static List<String> dynamicCallsOf(byte[] bytecode, String methodName) {
+        List<String> calls = []
+        new ClassReader(bytecode).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                if (name != methodName) {
+                    return null
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    void visitInvokeDynamicInsn(String callName, String callDescriptor, Handle bootstrap, Object... args) {
+                        calls << callName + callDescriptor
+                    }
+                }
+            }
+        }, 0)
+        calls
     }
 
     void 'test that all DirtyCheckingTransformer added methods are marked as Generated'() {
