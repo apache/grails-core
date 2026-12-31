@@ -1084,6 +1084,7 @@ GORM for Hibernate 5 only. No setting restores the old result.
 ## Indexed access to lazy MongoDB entity finder results
 
 - Check calls to `get(index)` on lazy lists of entities returned by MongoDB finders. On a fresh list, `get(1)` used to return the first entity; it now returns the second. If the application needs the first entity, use `get(0)`. There is no compatibility setting. MongoDB criteria queries that project property values instead of returning entities are unchanged.
+- Check paged finder calls for one-based indexes. On a fresh two-entity page, `get(2)` used to return the last entity but now throws `IndexOutOfBoundsException`, even if more entities match. Use `get(1)` for the second entity and keep the index below the number of entities returned on the page.
 
 ## A detached MongoDB instance with an assigned id is updated
 
