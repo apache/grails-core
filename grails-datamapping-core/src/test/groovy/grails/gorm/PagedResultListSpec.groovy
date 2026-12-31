@@ -25,23 +25,6 @@ import spock.lang.Specification
 
 class PagedResultListSpec extends Specification {
 
-    void "projected total falls back to scalar count when the cloned query loses projections"() {
-        given:
-        TestQuery clone = new TestQuery([6])
-        TestQuery query = new TestQuery(['page'], clone)
-
-        when:
-        PagedResultList results = new PagedResultList(query, true)
-        int totalCount = results.totalCount
-
-        then:
-        results == ['page']
-        totalCount == 6
-        !clone.listCalled
-        !clone.projections().isEmpty()
-        query.cloneCalled
-    }
-
     void "scalar total uses a projection-free clone"() {
         given:
         TestQuery clone = new TestQuery([6])
@@ -62,7 +45,6 @@ class PagedResultListSpec extends Specification {
     private static class TestQuery extends Query {
         private final List results
         private final Query clonedQuery
-        boolean listCalled
         boolean cloneCalled
 
         TestQuery(List results, Query clonedQuery = null) {
@@ -79,7 +61,6 @@ class PagedResultListSpec extends Specification {
 
         @Override
         List list() {
-            listCalled = true
             results
         }
 

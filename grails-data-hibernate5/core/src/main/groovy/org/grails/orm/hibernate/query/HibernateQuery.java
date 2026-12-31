@@ -18,6 +18,7 @@
  */
 package org.grails.orm.hibernate.query;
 
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -26,19 +27,29 @@ import org.hibernate.Criteria;
 import org.hibernate.FlushMode;
 import org.hibernate.SessionFactory;
 import org.hibernate.criterion.DetachedCriteria;
+import org.hibernate.criterion.IdentifierProjection;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.function.SQLFunction;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.engine.spi.SessionImplementor;
 import org.hibernate.internal.CriteriaImpl;
+import org.hibernate.persister.entity.OuterJoinLoadable;
 import org.hibernate.persister.entity.PropertyMapping;
 import org.hibernate.type.BasicType;
 import org.hibernate.type.TypeResolver;
 
+import org.springframework.context.ApplicationEventPublisher;
+
 import grails.orm.HibernateCriteriaBuilder;
 import grails.orm.RlikeExpression;
+import org.grails.datastore.gorm.query.internal.ProjectedPageCount;
+import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.model.PersistentEntity;
+import org.grails.datastore.mapping.query.Query;
 import org.grails.datastore.mapping.query.api.QueryArgumentsAware;
 import org.grails.datastore.mapping.query.api.QueryableCriteria;
+import org.grails.datastore.mapping.query.event.PostQueryEvent;
+import org.grails.datastore.mapping.query.event.PreQueryEvent;
 import org.grails.orm.hibernate.AbstractHibernateSession;
 import org.grails.orm.hibernate.GrailsHibernateTemplate;
 import org.grails.orm.hibernate.HibernateSession;
@@ -50,7 +61,7 @@ import org.grails.orm.hibernate.HibernateSession;
  * @since 1.0
  */
 @SuppressWarnings("rawtypes")
-public class HibernateQuery extends AbstractHibernateQuery implements QueryArgumentsAware {
+public class HibernateQuery extends AbstractHibernateQuery implements QueryArgumentsAware, ProjectedPageCount {
 
     /** The flush mode and the timeout of the query arguments, which a copy of the query for a count has to keep. */
     private FlushMode flushMode;
@@ -180,6 +191,40 @@ public class HibernateQuery extends AbstractHibernateQuery implements QueryArgum
     @Deprecated
     protected Dialect getDialect(SessionFactory sessionFactory) {
         return ((SessionFactoryImplementor) sessionFactory).getDialect();
+    }
+
+    @Override
+    public Integer countProjectedRows(Query unpaged) {
+        org.hibernate.criterion.ProjectionList projections = hibernateProjectionList.getHibernateProjectionList();
+        if (!changesRowCount(projections)) {
+            return null;
+        }
+        HibernateQuery copy = (HibernateQuery) unpaged;
+        CriteriaImpl criteria = (CriteriaImpl) copy.criteria;
+        criteria.setProjection(projections);
+        Datastore datastore = session.getDatastore();
+        ApplicationEventPublisher publisher = datastore.getApplicationEventPublisher();
+        if (publisher != null) {
+            publisher.publishEvent(new PreQueryEvent(datastore, copy));
+        }
+        copy.applyDeferredJoins();
+        SessionImplementor implementor = (SessionImplementor) criteria.getSession();
+        OuterJoinLoadable persister = (OuterJoinLoadable) implementor.getFactory().getMetamodel().entityPersister(criteria.getEntityOrClassName());
+        int total = ProjectedRowCount.count(implementor, criteria, persister, flushMode);
+        if (publisher != null) {
+            publisher.publishEvent(new PostQueryEvent(datastore, copy, Collections.singletonList(total)));
+        }
+        return total;
+    }
+
+    private static boolean changesRowCount(org.hibernate.criterion.ProjectionList projections) {
+        for (int i = 0; i < projections.getLength(); i++) {
+            org.hibernate.criterion.Projection projection = projections.getProjection(i);
+            if (projection.isGrouped() || !(projection instanceof IdentifierProjection || projection instanceof org.hibernate.criterion.PropertyProjection)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

@@ -25,6 +25,6 @@ import org.grails.datastore.mapping.query.Query;
 @Internal
 public interface ProjectedPageCount {
 
-    /** Copy the projections to the unpaged clone only if they change the number of result rows. */
-    void copyIfNeeded(Query clone);
+    /** Returns the projected row count, or null when an ordinary row count is sufficient. */
+    Integer countProjectedRows(Query unpaged);
 }

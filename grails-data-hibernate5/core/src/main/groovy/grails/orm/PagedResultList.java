@@ -18,11 +18,9 @@
  */
 package grails.orm;
 
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 
 import org.hibernate.Criteria;
@@ -30,24 +28,13 @@ import org.hibernate.HibernateException;
 import org.hibernate.Session;
 import org.hibernate.criterion.Projection;
 import org.hibernate.criterion.Projections;
-import org.hibernate.engine.spi.LoadQueryInfluencers;
-import org.hibernate.engine.spi.QueryParameters;
-import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
-import org.hibernate.engine.spi.SharedSessionContractImplementor;
-import org.hibernate.event.service.spi.EventListenerRegistry;
-import org.hibernate.event.spi.AutoFlushEvent;
-import org.hibernate.event.spi.AutoFlushEventListener;
-import org.hibernate.event.spi.EventSource;
-import org.hibernate.event.spi.EventType;
 import org.hibernate.internal.CriteriaImpl;
-import org.hibernate.loader.criteria.CriteriaLoader;
-import org.hibernate.loader.spi.AfterLoadAction;
 import org.hibernate.persister.entity.OuterJoinLoadable;
-import org.hibernate.transform.ResultTransformer;
 
 import org.grails.orm.hibernate.GrailsHibernateTemplate;
 import org.grails.orm.hibernate.query.HibernateQuery;
+import org.grails.orm.hibernate.query.ProjectedRowCount;
 
 /**
  * A result list for Criteria list calls, which is aware of the totalCount for
@@ -170,64 +157,7 @@ public class PagedResultList extends grails.gorm.PagedResultList {
         CriteriaImpl grouped = (CriteriaImpl) rootOfTotalCriteria(implementor, impl);
         joinAsNested(impl, grouped);
         grouped.setProjection(projection);
-        // the query cache keys a result on the grouped query, which holds the groups of an unpaged list, not their number
-        grouped.setCacheable(false);
-        SessionFactoryImplementor factory = implementor.getFactory();
-        String rootName = grouped.getEntityOrClassName();
-        CriteriaLoader loader = new GroupCountLoader(persister, factory, grouped, rootName, implementor.getLoadQueryInfluencers());
-        // CriteriaImpl.list() flushes what the query reads, as the flush mode of the criteria or the session says, before it calls the
-        // loader, inside a transaction; the loader is called here, so that step is done here, or a change of a managed instance is not in the count
-        org.hibernate.FlushMode previousFlushMode = implementor.getHibernateFlushMode();
-        if (flushMode != null) {
-            implementor.setHibernateFlushMode(flushMode);
-        }
-        List<?> counted;
-        try {
-            // SessionImpl.autoFlushIfRequired flushes only inside a transaction: outside one, a query writes nothing
-            if (implementor.isTransactionInProgress()) {
-                factory.getServiceRegistry().getService(EventListenerRegistry.class).getEventListenerGroup(EventType.AUTO_FLUSH)
-                        .fireEventOnEachListener(new AutoFlushEvent(loader.getQuerySpaces(), (EventSource) implementor), AutoFlushEventListener::onAutoFlush);
-            }
-            counted = loader.list(implementor);
-        }
-        finally {
-            implementor.setHibernateFlushMode(previousFlushMode);
-            // SessionImpl.list ends each operation as this does: outside a transaction the connection goes back as the connection handling mode says
-            if (!implementor.isTransactionInProgress()) {
-                implementor.getJdbcCoordinator().afterTransaction();
-            }
-        }
-        return ((Number) counted.get(0)).intValue();
-    }
-
-    /**
-     * Runs the grouped query that Hibernate builds for a criteria, inside <code>select count(*) from (...)</code>, so the
-     * database counts the groups. Hibernate binds the parameters of the query as it does for
-     * the query itself.
-     */
-    private static final class GroupCountLoader extends CriteriaLoader {
-
-        GroupCountLoader(OuterJoinLoadable persister, SessionFactoryImplementor factory, CriteriaImpl criteria, String rootEntityName,
-                         LoadQueryInfluencers loadQueryInfluencers) {
-            super(persister, factory, criteria, rootEntityName, loadQueryInfluencers);
-        }
-
-        @Override
-        protected String preprocessSQL(String sql, QueryParameters parameters, SessionFactoryImplementor factory,
-                                       List<AfterLoadAction> afterLoadActions) {
-            return "select count(*) from (" + super.preprocessSQL(sql, parameters, factory, afterLoadActions) + ") grouped_rows";
-        }
-
-        @Override
-        protected Object[] getResultRow(Object[] row, ResultSet rs, SharedSessionContractImplementor session) throws SQLException {
-            return new Object[] {rs.getLong(1)};
-        }
-
-        @Override
-        protected Object getResultColumnOrRow(Object[] row, ResultTransformer transformer, ResultSet rs,
-                                              SharedSessionContractImplementor session) throws SQLException {
-            return rs.getLong(1);
-        }
+        return ProjectedRowCount.count(implementor, grouped, persister, flushMode);
     }
 
     public void setTotalCount(int totalCount) {
