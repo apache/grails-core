@@ -356,6 +356,26 @@ class DataBindingUtilsSpec extends Specification {
         secondContext.close()
     }
 
+    void 'only an application registry can replace an existing binding source'() {
+        given:
+        def source = new SimpleMapDataBindingSource(name: 'original')
+        def replacement = new SimpleMapDataBindingSource(name: 'custom')
+        def registry = Stub(DataBindingSourceRegistry) {
+            createDataBindingSource(_, NoWhitelistCommand, source) >> replacement
+        }
+        def context = createContext([(DataBindingSourceRegistry.BEAN_NAME): registry])
+        def application = Stub(GrailsApplication) {
+            getMainContext() >> context
+        }
+
+        expect:
+        DataBindingUtils.createDataBindingSource(null, NoWhitelistCommand, source).is(source)
+        DataBindingUtils.createDataBindingSource(application, NoWhitelistCommand, source).is(replacement)
+
+        cleanup:
+        context.close()
+    }
+
     private static StaticApplicationContext createContext(Map<String, Object> beans) {
         def context = new StaticApplicationContext()
         context.refresh()

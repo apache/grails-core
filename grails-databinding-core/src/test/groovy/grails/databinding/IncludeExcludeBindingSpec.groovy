@@ -72,6 +72,21 @@ class IncludeExcludeBindingSpec extends Specification {
         greek.gamma == 3
         greek.delta == 4
     }
+
+    void 'Test white list entry whose toString() returns null is ignored'() {
+        given:
+        def binder = new SimpleDataBinder()
+        def holder = new GreekHolder(name: 'Original')
+        def whiteList = [new NullToStringEntry(), 'greek.alpha']
+
+        when:
+        binder.bind holder, new SimpleMapDataBindingSource([name: 'Changed', greek: [alpha: 1]]), whiteList
+
+        then:
+        noExceptionThrown()
+        holder.name == 'Original'
+        holder.greek.alpha == 1
+    }
 }
 
 class Greek {
@@ -79,4 +94,17 @@ class Greek {
     def beta
     def gamma
     def delta
+}
+
+class GreekHolder {
+    String name
+    Greek greek
+}
+
+class NullToStringEntry {
+
+    @Override
+    String toString() {
+        null
+    }
 }

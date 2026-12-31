@@ -18,6 +18,7 @@
  */
 package org.grails.web.databinding;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -39,11 +40,13 @@ import org.codehaus.groovy.transform.trait.Traits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import grails.config.Config;
 import grails.config.Settings;
 import grails.core.GrailsApplication;
 import grails.util.Environment;
 import grails.util.Holders;
 import org.grails.config.NavigableMap;
+import org.grails.config.NavigableMapConfig;
 
 /**
  * The properties data binding binds on a type: the include list Grails generates for a domain class
@@ -65,6 +68,19 @@ public final class BindingIncludeLists {
     private static final Map<Class, List> CLASS_TO_LEGACY_BINDING_INCLUDE_LIST = new ConcurrentHashMap<>();
     private static final String CONSTRAINTS_MAP_ACCESSOR = "getConstraintsMap";
     private static final String VALIDATEABLE_TRAIT = "grails.validation.Validateable";
+    private static volatile BindingPolicy lastPolicy;
+
+    private record BindingPolicy(WeakReference<Config> config, Object value, boolean enabled) {
+    }
+
+    private static final ClassValue<Boolean> DECLARES_INCLUDE_LIST = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(final Class<?> type) {
+            return getPublicDeclaredField(type, DefaultASTDatabindingHelper.DEFAULT_DATABINDING_WHITELIST) != null ||
+                    getPublicDeclaredField(type, DefaultASTDatabindingHelper.LEGACY_DATABINDING_WHITELIST) != null;
+        }
+    };
+
     // Asked on every bind, so it is answered once for each class; a ClassValue does not keep a reloaded class reachable.
     private static final ClassValue<Boolean> INHERITS_CONSTRAINTS_MAP = new ClassValue<>() {
         @Override
@@ -111,11 +127,9 @@ public final class BindingIncludeLists {
                 CLASS_TO_BINDING_INCLUDE_LIST : CLASS_TO_LEGACY_BINDING_INCLUDE_LIST;
         List includeList = null;
         try {
-            if (includeListCache.containsKey(type)) {
-                includeList = includeListCache.get(type);
-                if (includeList == NO_BINDING_INCLUDE_LIST) {
-                    includeList = null;
-                }
+            final List cached = includeListCache.get(type);
+            if (cached != null) {
+                return cached == NO_BINDING_INCLUDE_LIST ? null : cached;
             } else {
                 // Resolve the runtime-derived bindable names only on a cache miss - this walks the
                 // target's constraints and would otherwise run on every bind of a cached class.
@@ -167,8 +181,7 @@ public final class BindingIncludeLists {
      * Whether a type declares an include list of its own, as every class Grails gives one does.
      */
     public static boolean declaresIncludeList(final Class type) {
-        return getPublicDeclaredField(type, DefaultASTDatabindingHelper.DEFAULT_DATABINDING_WHITELIST) != null ||
-                getPublicDeclaredField(type, DefaultASTDatabindingHelper.LEGACY_DATABINDING_WHITELIST) != null;
+        return DECLARES_INCLUDE_LIST.get(type);
     }
 
     /**
@@ -195,12 +208,34 @@ public final class BindingIncludeLists {
      * Whether {@code grails.databinding.denyByDefault} is enabled in the running application.
      */
     public static boolean isDenyByDefaultEnabled() {
-        GrailsApplication application = Holders.findApplication();
-        if (application != null) {
-            return resolveDenyByDefault(
-                    application.getConfig().getProperty(Settings.DATABINDING_DENY_BY_DEFAULT, Object.class, null));
+        final GrailsApplication application = Holders.findApplication();
+        final Config config = application != null ? application.getConfig() : Holders.getConfig();
+        if (config == null) {
+            return false;
         }
-        return resolveDenyByDefault(Holders.getFlatConfig().get(Settings.DATABINDING_DENY_BY_DEFAULT));
+        final String key = Settings.DATABINDING_DENY_BY_DEFAULT;
+        final Object value;
+        if (application != null) {
+            value = config.getProperty(key, Object.class, null);
+        } else if (config instanceof NavigableMapConfig && !config.keySet().contains(key)) {
+            // Its get answers an absent key with a navigator, and logs a warning. Its keySet names every key
+            // get has a value for, which other configs do not promise: a PrefixedConfig, alone or in a
+            // CompositeConfig, is asked for a key relative to its prefix, but lists its keys with the prefix.
+            value = null;
+        } else {
+            // Standalone setAt and put replace only the flat key, which get reads. Both getProperty and
+            // containsKey prefer the nested value.
+            value = config.get(key);
+        }
+        final BindingPolicy cached = lastPolicy;
+        if (cached != null && cached.config().refersTo(config) && cached.value() == value) {
+            return cached.enabled();
+        }
+        final boolean enabled = resolveDenyByDefault(value);
+        if (value == null || value instanceof Boolean || value instanceof String) {
+            lastPolicy = new BindingPolicy(new WeakReference<>(config), value, enabled);
+        }
+        return enabled;
     }
 
     /**
@@ -243,6 +278,7 @@ public final class BindingIncludeLists {
      * Forgets the include lists read, so they are read again, as when the classes are reloaded.
      */
     public static void clearCaches() {
+        lastPolicy = null;
         CLASS_TO_BINDING_INCLUDE_LIST.clear();
         CLASS_TO_LEGACY_BINDING_INCLUDE_LIST.clear();
     }

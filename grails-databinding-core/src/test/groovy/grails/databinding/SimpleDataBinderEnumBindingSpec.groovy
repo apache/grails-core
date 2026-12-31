@@ -37,6 +37,12 @@ class SimpleDataBinderEnumBindingSpec extends Specification {
         holder.sizes?.size() == 2
         holder.sizes[0] == HatSize.LARGE
         holder.sizes[1] == HatSize.SMALL
+
+        when: 'a filtered source adds just one index'
+        binder.bind(holder, new SimpleMapDataBindingSource(['hat.sizes[ 2 ]': 'MEDIUM', 'sizes[3]': 'SMALL']), 'hat', null, null)
+
+        then:
+        holder.sizes == [HatSize.LARGE, HatSize.SMALL, HatSize.MEDIUM]
     }
 
 }

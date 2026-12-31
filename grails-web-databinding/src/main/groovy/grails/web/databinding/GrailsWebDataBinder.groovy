@@ -204,16 +204,22 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         BeanPropertyBindingResult bindingResult = (BeanPropertyBindingResult) errors
         def errorHandlingListener = new GrailsWebDataBindingListener(messageSource)
 
-        List<DataBindingListener> allListeners = []
-        allListeners << errorHandlingListener
+        List<DataBindingListener> allListeners = new ArrayList<>(listeners.size() + 1)
+        allListeners.add(errorHandlingListener)
         if (listener instanceof DataBindingEventMulticastListener) {
-            allListeners.addAll(listener.listeners.findAll { DataBindingListener nestedListener ->
-                !(nestedListener instanceof GrailsWebDataBindingListener) && !listeners.contains(nestedListener)
-            })
+            for (DataBindingListener nestedListener : listener.listeners) {
+                if (!(nestedListener instanceof GrailsWebDataBindingListener) && !listeners.contains(nestedListener)) {
+                    allListeners.add(nestedListener)
+                }
+            }
         } else if (listener != null) {
-            allListeners << listener
+            allListeners.add(listener)
         }
-        allListeners.addAll(listeners.findAll { DataBindingListener l -> l.supports(object.getClass()) })
+        for (DataBindingListener registered : listeners) {
+            if (registered.supports(object.getClass())) {
+                allListeners.add(registered)
+            }
+        }
 
         def listenerWrapper = new DataBindingEventMulticastListener(allListeners)
 
@@ -440,10 +446,10 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     @Override
     protected processProperty(obj, MetaProperty metaProperty, val, DataBindingSource source, DataBindingListener listener, errors) {
         boolean needsBinding = true
-        List nestedIncludeList = getNestedBindingIncludeList(metaProperty.name)
-
         if (source.dataSourceAware) {
             def propName = metaProperty.name
+            List nestedIncludeList = val instanceof Map || val instanceof DataBindingSource || val instanceof Collection ?
+                    getNestedBindingIncludeList(propName) : null
             def propertyType = getDomainClassType(obj, metaProperty.name)
             if (propertyType && isDomainClass(propertyType)) {
                 def idValue = getIdentifierValueFrom(val)
@@ -946,8 +952,8 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         }
 
         if (!isSet) {
-            List nestedIncludeList = getNestedBindingIncludeList(propName)
             if (propertyValue instanceof Map || propertyValue instanceof DataBindingSource) {
+                List nestedIncludeList = getNestedBindingIncludeList(propName)
                 List previousNestedIncludeList = nestedBindingIncludeList.get()
                 if (nestedIncludeList != null) {
                     nestedBindingIncludeList.set(nestedIncludeList)
@@ -975,10 +981,7 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             return null
         }
         boolean generatedIncludeList = DataBindingUtils.isGeneratedBindingIncludeList(includeList)
-        if (!generatedIncludeList && includeList.any { item ->
-            String includeName = item?.toString()
-            includeName == propertyName || includeName == propertyName + '.*' || includeName == propertyName + '_*'
-        }) {
+        if (!generatedIncludeList && includesWholeProperty(includeList, propertyName)) {
             // In compatibility mode the white list generated on a class is not marked as generated and
             // names every property of the class, so naming a property there is no request to bind all
             // of its value: the nested object is bound by its own white list, which leaves out
@@ -987,18 +990,22 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             // property or its wildcard form, as it was before the secure mode existed.
             return DataBindingUtils.isDenyByDefaultEnabled() ? getBindAllBindingIncludeList() : null
         }
-        List nestedIncludeList = []
+        List nestedIncludeList = null
         String dotPrefix = propertyName + '.'
         String underscorePrefix = propertyName + '_'
-        includeList.each { item ->
+        for (Object item : includeList) {
             String includeName = item?.toString()
-            if (includeName?.startsWith(dotPrefix) && includeName != propertyName + '.*') {
-                nestedIncludeList << includeName.substring(dotPrefix.length())
-            } else if (includeName?.startsWith(underscorePrefix) && includeName != propertyName + '_*') {
-                nestedIncludeList << includeName.substring(underscorePrefix.length())
+            if (includeName != null && (includeName.startsWith(dotPrefix) || includeName.startsWith(underscorePrefix))) {
+                String nestedName = includeName.substring(dotPrefix.length())
+                if (nestedName != '*') {
+                    if (nestedIncludeList == null) {
+                        nestedIncludeList = []
+                    }
+                    nestedIncludeList.add(nestedName)
+                }
             }
         }
-        if (nestedIncludeList) {
+        if (nestedIncludeList != null) {
             return generatedIncludeList ? DataBindingUtils.asGeneratedBindingIncludeList(nestedIncludeList) : nestedIncludeList
         }
         if (generatedIncludeList && !includeList.contains(propertyName + '.*') &&
@@ -1007,6 +1014,17 @@ class GrailsWebDataBinder extends SimpleDataBinder {
                     [DefaultASTDatabindingHelper.NO_BINDABLE_PROPERTIES])
         }
         null
+    }
+
+    private static boolean includesWholeProperty(List includeList, String propertyName) {
+        for (Object item : includeList) {
+            String name = item?.toString()
+            if (name == propertyName || (name != null && name.length() == propertyName.length() + 2 &&
+                    name.startsWith(propertyName) && (name.endsWith('.*') || name.endsWith('_*')))) {
+                return true
+            }
+        }
+        false
     }
 
     private void bindNested(Object object, DataBindingSource source, List includeList, DataBindingListener listener) {

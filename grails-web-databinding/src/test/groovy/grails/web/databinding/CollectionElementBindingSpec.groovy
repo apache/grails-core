@@ -21,8 +21,40 @@ package grails.web.databinding
 import spock.lang.Specification
 
 import grails.databinding.SimpleMapDataBindingSource
+import grails.databinding.converters.ValueConverter
+import grails.databinding.events.DataBindingListenerAdapter
 
 class CollectionElementBindingSpec extends Specification {
+
+    void 'nested binds notify a registered listener once and keep custom converters local to the binder'() {
+        given:
+        def binder = new GrailsWebDataBinder(null)
+        def events = []
+        binder.setDataBindingListeners([new DataBindingListenerAdapter() {
+            @Override
+            Boolean beforeBinding(Object target, Object errors) {
+                events.add(target.getClass())
+                true
+            }
+        }] as DataBindingListenerAdapter[])
+        binder.registerConverter(Stub(ValueConverter) {
+            getTargetType() >> Integer
+            canConvert('42') >> true
+            convert('42') >> 17
+        })
+        def source = new SimpleMapDataBindingSource(elements: [[count: '42']])
+        def first = new ElementContainer()
+        def second = new ElementContainer()
+
+        when:
+        binder.bind(first, source, ['elements.count'])
+        new GrailsWebDataBinder(null).bind(second, source, ['elements.count'])
+
+        then:
+        events == [ElementContainer, BindingElement]
+        first.elements*.count == [17]
+        second.elements*.count == [42]
+    }
 
     void 'list binding preserves existing elements and binds map elements'() {
         given:
@@ -81,4 +113,5 @@ class ElementContainer {
 
 class BindingElement {
     String name
+    Integer count
 }

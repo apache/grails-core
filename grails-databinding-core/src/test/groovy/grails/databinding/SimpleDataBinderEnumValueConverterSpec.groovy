@@ -30,6 +30,11 @@ class SimpleDataBinderEnumValueConverterSpec extends Specification {
     void 'Test ValueConverter for enum'() {
         given:
         def binder = new SimpleDataBinder()
+        def declining = Stub(ValueConverter) {
+            getTargetType() >> Color
+            canConvert(_) >> false
+        }
+        binder.registerConverter(declining)
         binder.registerConverter(new ColorConverter())
         def hat = new Hat()
         

@@ -250,6 +250,8 @@ class ValidateableTraitSpec extends Specification {
 
     void "Test that default and shared constraints can be applied from configuration"() {
         given:
+        def unconfigured = new MyValidateable(name: 'Kirk', age: 47, town: '')
+        assert unconfigured.validate()
         GenericApplicationContext applicationContext = new GenericApplicationContext()
         applicationContext.refresh()
         def defaultConstraints = new ClosureToMapPopulator().populate {
@@ -280,6 +282,8 @@ class ValidateableTraitSpec extends Specification {
         and: 'default constraints "*"'
         constraints.name.hasAppliedConstraint 'blank'
         constraints.town.hasAppliedConstraint 'blank'
+        !unconfigured.validate()
+        unconfigured.errors['town'].code == 'blank'
 
         and: 'shared constraints'
         constraints.town.hasAppliedConstraint 'matches'
@@ -287,6 +291,7 @@ class ValidateableTraitSpec extends Specification {
 
         cleanup:
         Holders.clear()
+        applicationContext?.close()
     }
 
     void 'Ensure properties of super class is inherited'() {

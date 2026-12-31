@@ -534,6 +534,11 @@ public class DataBindingUtils {
     }
 
     public static DataBindingSource createDataBindingSource(GrailsApplication grailsApplication, Class bindingTargetType, Object bindingSource) {
+        // The standalone registry would only return this source unchanged. An application
+        // can supply a custom registry, so always give it a chance to handle the source.
+        if (grailsApplication == null && bindingSource instanceof DataBindingSource source) {
+            return source;
+        }
         final DataBindingSourceRegistry registry = getDataBindingSourceRegistry(grailsApplication);
         final MimeType mimeType = getMimeType(grailsApplication, bindingSource);
         return registry.createDataBindingSource(mimeType, bindingTargetType, bindingSource);
