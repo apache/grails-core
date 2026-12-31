@@ -369,7 +369,7 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
      * @see Criteria
      */
     Criteria order(String propertyName, String direction) {
-        orders << new Query.Order(propertyName, Query.Order.Direction.valueOf(direction.toUpperCase()))
+        orders << new Query.Order(propertyName, Query.Order.Direction.valueOf(DynamicFinder.sortDirection(propertyName, direction).toUpperCase(Locale.ENGLISH)))
         return this
     }
 
@@ -965,7 +965,7 @@ abstract class AbstractDetachedCriteria<T> implements Criteria, Cloneable {
      */
     AbstractDetachedCriteria<T> sort(String property, String direction) {
         AbstractDetachedCriteria newCriteria = this.clone()
-        newCriteria.orders.add(new Query.Order(property, 'desc'.equalsIgnoreCase(direction) ? Query.Order.Direction.DESC : Query.Order.Direction.ASC))
+        newCriteria.orders.add(new Query.Order(property, Query.Order.Direction.valueOf(DynamicFinder.sortDirection(property, direction).toUpperCase(Locale.ENGLISH))))
         return newCriteria
     }
 

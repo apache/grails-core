@@ -1649,6 +1649,19 @@ When the application runs in an embedded server, the Spring Security plugin now 
 [[grails-7-0-19]]
 === Grails 7.0.19
 
+==== A sort direction that is not asc or desc is refused
+
+A sort direction is `asc` or `desc`, in any case. With GORM for Hibernate 5, any other direction, such as `list(sort: 'title', order: 'sideways')` or `list(sort: [title: 'sideways'])`, sorted ascending without an error, and some forms failed with a `ClassCastException` for a value that is not a string. These calls now throw an `IllegalArgumentException` that names the property and the direction. The same applies to the other datastores for `list`, `findWhere`, `findAllWhere`, finders, `where` queries, detached criteria and criteria builders.
+
+`createCriteria().list { order('title', 'DESC') }` sorted ascending, because only the lower case `desc` was read. It now sorts descending.
+
+A direction that is missing, `null` or empty is ascending, as before. A controller that passes request parameters to a query, such as `Book.list(params)`, now fails for a request with `order=sideways` when the request also names a `sort`; `listOrderBy*` methods fail without one. A `sort` set in the `mapping` block of a domain class is read as before. To keep the earlier rows, check the value first:
+
+[source,groovy]
+----
+params.order = params.order?.toLowerCase() in ['asc', 'desc'] ? params.order : 'asc'
+----
+
 ==== Saving a detached MongoDB instance with an assigned identifier
 
 With `id generator: 'assigned'`, GORM for MongoDB inserted an instance that the session did not hold, so saving an instance that was loaded in another session failed with a duplicate key error. `save()` and `merge()` now update such an instance when it has a `version` and its row is stored:
@@ -1665,6 +1678,12 @@ With a `version` and `id generator: 'assigned'`, an instance that the session ho
 * An instance whose insert was rejected as a duplicate, saved again in the same session, updated the stored row with the same identifier. It is now inserted again, and rejected again.
 * An instance whose update failed with an `OptimisticLockingException`, saved again, wrote over the other change. It now fails again.
 * When a flush fails, an instance whose update was not confirmed gets its old `version` back, also one whose row was written, as when another instance of its class was stale. Saving that instance again throws an `OptimisticLockingException` until it is read again. It used to save.
+
+==== Hibernate 5: discriminator tenant identifiers must map to one column
+
+Before 7.0.19, an application using `DISCRIMINATOR` multi-tenancy could start and save instances even if a tenant identifier mapped to multiple columns (for example, through a custom Hibernate `UserType`). Tenant-scoped queries for those instances failed with an SQL error, but reads and updates inside `Tenants.withoutId` worked.
+
+In 7.0.19, the datastore rejects the mapping at startup with a `MappingException` that names the domain class and property. No setting restores the previous behavior. Before upgrading, migrate the tenant identifier and its data to a single column with the default column name for the property (for example, `firm_id` for `firmId`).
 
 ==== In-memory datastore: a block on an association that is mapped under another key
 
@@ -1699,6 +1718,27 @@ With `grails.gorm.leftJoinAssociationInOr: true`:
 * A block in a `not` requires the association too, also when the `not` is a branch of an `or`: the entities without the association are found by the other branches, not by the negation. An `or` inside a `not`, as in `not { or { ... } }`, keeps the entities without the association.
 * The setting changes only the joins that the query leaves to GORM. An association that the query gives an alias, with `createAlias` or as in `def c = child` in a where query, is joined as before, and so is one that the query requests a join type for. A block that names its alias, as in `club('c') { }` of a detached criteria, requires the association of the whole query, also when an unnamed block in an `or` made the join first.
 
+==== A query inside the `@Where` of a data service no longer filters the enclosing query
+
+In the `@Where` of a data service, the criteria of a query built inside the closure were also applied to the enclosing query, so a method listed, counted or deleted the wrong rows, without an error (issue https://github.com/apache/grails-core/issues/17689[#17689]). As of Grails 7.0.19 they apply to the inner query only, as they do in `Item.where { .. }` with the same closure.
+
+The same method before and after, with items whose `qty` is 1, 2, 3, 4 and 10:
+
+[source,groovy]
+----
+@Where({ qty < (Item.where { qty > 1 }.count() as Integer) })
+List<Item> list()
+// before: 2, 3 and 4, `qty > 1` filtered the list too
+// as of 7.0.19: 1, 2 and 3
+----
+
+* Search data services for a `@Where` that builds another query inside its closure, and check those that delete first. A method that relied on the inner criteria to filter its own rows has to repeat them outside the inner query. That alone does not restore the earlier results: the inner query is filtered as well now, so its count can differ. In the example, `@Where({ qty > 1; qty < Item.count() })` gives 2, 3 and 4 again.
+* A closure that is stored in a variable first, or passed to a method of your own that builds the query, still filters the enclosing query. Write the closure directly in the call to `where`, `count` or another query method.
+* In a `@Where`, the projections `max`, `min`, `sum`, `avg`, `property`, `distinct` with a property, `id` and `count` of a `projections { .. }` block are applied now, also in the outermost query. They could be lost before, so the query selected the entities. In such a block, a projection such as `count()` is called and not a method of the service with the same name. Write the block directly in the call to `projections`, with one projection per statement, and do not store a projection in a variable: a method that stores one, as in `def p = max('qty'); p.min('qty')`, returned the entities before and throws a `GroovyCastException` now.
+* Comparisons with an aggregate function, such as `qty == max(qty)` and `qty == max(qty).of { qty < 4 }`, can be used in a `@Where` now. They could fail before.
+* A `@Where` with no such query, projections or aggregate function, also one with blocks such as `or { .. }`, gives the same results as before.
+* There is no setting to restore the earlier results.
+
 ==== `length` on the id in `MappingBuilder.orm` sizes the id column
 
 As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifier in `MappingBuilder.orm`, as in `id generator: 'assigned', length: 20`, sizes the id column, as it does in a `mapping` closure. Previously it was ignored, and an otherwise unconfigured string identifier column was created with the default length of 255. A column that Grails creates now has the length given, which is shorter than 255 in a case such as `length: 20` and refuses a longer identifier, and so does a foreign key column that refers to the entity. A length above 255 widens the column, a length that the declaration of the column sets itself (`column { length 40 }`) keeps the column as it is, and a string constraint or an explicit SQL type can also decide the width. Compare the generated length of each identifier and of each foreign key column with the longest identifier that the application stores before you decide to adjust or remove the mapping. To keep the previous column, remove `length` from the identifier in `MappingBuilder.orm`. No setting does it: a `mapping` closure sized the id column already, and this brings `MappingBuilder.orm` in line. The same holds for `MappingBuilder.define`, also when `orm` or `define` is imported statically.
@@ -1707,7 +1747,7 @@ As of Grails 7.0.19, with GORM for Hibernate 5, a `length` given to the identifi
 
 `Person.where { age > avg(age) }` and the other aggregate subqueries documented for `where` returned no rows on MongoDB, because the subquery was compared as an object instead of being run (issue https://github.com/apache/grails-core/issues/16809[#16809]). MongoDB now runs the subquery first and compares with its result: `==`, `!=`, `>`, `>=`, `<` and `<=` against `avg`, `max`, `min` and `sum`, and `inList` / `notIn` against a subquery that selects a property. A `!=` against a subquery returned every row when the subquery returned none, and `notIn` threw `Queries of type NotIn are not supported`. A comparison against a subquery that returns more than one row, and the `exists`, `notExists`, `all`, `some`, `count`, `countDistinct` and `groupProperty` forms, and a subquery that selects more than one value per row, now throw an `InvalidDataAccessResourceUsageException` that names the form, and so does `inList` or `notIn` against a subquery for an embedded property, which returned the wrong rows, and a comparison other than `==` of an embedded property with a subquery. `inList` and `notIn` against a subquery leave out a row that has no value for the property, as SQL does.
 
-A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is not run, and behaves as before. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
+A comparison against a subquery that returns no row matches no row, as in SQL, where the comparison is unknown. A comparison against a subquery also leaves out a row that has no value for the property, also under `not`: `where { age != max(age) }` lists the rows whose `age` is another value than the maximum and leaves out a row with no `age`, where the literal `where { age != 40 }` lists it, so an application that replaces a literal with a subquery sees that difference. A subquery over a sum compares with the sum that MongoDB returns for the same criteria, which is `0` when no row has a value, as `projections { sum('age') }` returns it. Its negation is unknown too, so `not { age > (an empty subquery) }` matches no row either. A subquery runs on the connection of its own criteria: a subquery written with `Person.where { }` or `avg(age).of { }` runs on the default connection, so for a query on another connection build the subquery with `withConnection`, as in `Person.where { }.withConnection('archive').property('age')`. A subquery used with `get()` is run too. A subquery inside an association block is run too. `deleteAll()` and `updateAll()` of such a query run the subquery as well, so they select the rows a `list()` of the same query finds.
 
 ==== A `unique` Constraint Checks the Connection a Save Names
 
@@ -1801,6 +1841,21 @@ names the bean and the cause.
 * An application that restricts URLs with `interceptUrlMap` or `Requestmap` needs a rule that permits `/login/**`, or the redirect to
 the login form is itself rejected.
 
+==== GORM for Hibernate 5: `merge(flush: true)` of a detached instance writes its changes
+
+`merge` with arguments, such as `merge(flush: true)`, copies a detached instance onto the instance that the session manages. The copied changes are now written to the row. Before, only the returned instance had them, and the row kept its old values. `merge()` without arguments is not affected: it saves the instance itself, as `save()` does.
+
+An instance built by hand with the id and version of a row, one restored from a serialized copy, and one marked dirty as a whole have all of their properties written.
+
+Search the application for `merge` calls with arguments, and check these:
+
+* A call that only attaches an instance again, such as one kept in the HTTP session. If the instance was changed before, the changes are now written. Call `discard()` on it, or load it again, to keep the row as it is.
+* A call on a new instance with the id of a stored row. Where the class has `version false`, the row is now overwritten. With a version, the call is refused as before, unless the insert of that row is still pending in the session: then the newer values are written.
+* Changes of associated instances, such as the children of a detached parent, are still not written. `save(flush: true)` of the parent writes them.
+* An instance that the session already manages is returned as it is.
+
+GORM for Hibernate 5 only. No setting restores the old result.
+
 ==== The total of a paged criteria with groupProperty counts the groups
 
 With Hibernate 5, the `totalCount` of a paged criteria result that uses a `groupProperty` projection, for example
@@ -1808,6 +1863,12 @@ With Hibernate 5, the `totalCount` of a paged criteria result that uses a `group
 belongs to is. Previously it was the number of rows before grouping, so a page of 3 groups from 6 rows reported a total of 6.
 Code that paged through such a result by `totalCount` now stops after the last group, and code that worked around the
 larger number needs no workaround for a criteria. A page of a `where` query or a `DetachedCriteria` still counts the rows, so keep a workaround there. Criteria without a grouping projection count rows as before, and so does a grouping that is set on the criteria of an association (a nested `createCriteria`) or a criteria whose root is an interface that one mapped class implements. A criteria whose root is an interface that several unrelated mapped classes implement keeps the count that 7.0.x gave: Hibernate runs one count for each implementing class, so reading `totalCount` can return the count of one of them, or fail with an exception, as it did before.
+
+==== A `where` query that compares a property of an alias the query cannot write is refused
+
+A comparison in a `where` query that names an alias of a class, such as `def t = Team`, is written inside an `exists(...)` subquery when a path of the alias that follows an association to its identifier is on the right: `exists(Club.where { id == t.club.id })` compares the identifier of the queried class with the identifier of the association of the alias. With the alias on the left, such as `t.name == name` or `t.club.id == id`, the query reads as it did in 7.0.x, which leaves the comparison out, so write the alias on the right. The path on the right is not written in a `notExists`, `inList`, `notIn` or aggregate subquery, including one nested in `exists`, for another property of the association (`name == t.club.name`), through a collection (`t.players.id`), or through an alias spelled like the root that a subquery generates for itself (`Team_alias`): there the query fails when it is built, with a `MissingPropertyException`, as in 7.0.x. A path through a collection that ends in `id` fails when the query runs, with a `QueryException`. A comparison of such a path on the right with a local variable used to be left out of the query without a message, so the query returned more rows, and with a literal it used to fail when the query ran. Both now stop compilation with `Cannot write the comparison`. A variable declared inside the closure with the name of a property, such as `def id = 2L`, is a local variable and is no longer taken for the property in that comparison. An alias of a property, `def c = club`, is written on the association as it always was. A dynamic finder on a query that compares with such a path, as in `findAllByNameLike`, fails with a `HibernateException`; use `list()`, `count()` or a page.
+
+Search the `where` queries that declare an alias (`def t = Team`) for a comparison against a local variable or another expression, and compare with a property of the queried class or write the condition in a subquery.
 
 ==== Hibernate 5: composite id sorts, a sorted hasMany and a criteria builder of its own
 
@@ -1911,3 +1972,81 @@ Now only a GET that is not an Ajax call and not the request for the login form i
 The filter skips the request cache for a request with another method, an Ajax call and a request for the login form. A GET page request is still saved, also when a subclass or a bean of the application's own sets no success handler and the request goes on down the chain. A request that changes data and carries only the remember-me cookie now can run its action on that first request, as it already did on every later request of the session, so it needs the same protection against cross-site requests (the token of a form, `SameSite` on the cookie) as the requests that follow it.
 
 A custom `authenticationSuccessHandler` that handled the remember-me login of a POST, a PUT, a PATCH, a DELETE, a HEAD or an Ajax request is not called for it now: that request reaches its action, which a redirect would have replaced. An application that needs its own logic for such a login overrides `onSuccessfulAuthentication` in a subclass of the filter, calling `super`, as that method runs once, at the login, for every request.
+
+==== The query cache follows the `cache` option of a criteria
+
+With Hibernate 5, some queries were put in the query cache against the `cache` argument or the `cache` call that was given for them, and some were put in it that no mapping or argument had asked for. A query is now cached when the mapping of its entity caches, or when `cache: true` or `cache(true)` asks for it, and an explicit `false` keeps it out. `hibernate.cache.queries`, set to `true`, also caches every query except a criteria query, of which it caches only the query that counts the rows of a page. With that setting, a static `list(cache: false)` and the query that counts the rows of a paged list are still put in the query cache, as before. The first two columns below say what changes.
+
+[cols="3,2,2"]
+|===
+|Query |Before |Now
+
+|`createCriteria().list([:]) { cache(false) }` on an entity whose mapping caches
+|cached
+|not cached
+
+|`list(max: 2, sort: 'author.name', cache: false)` or `cache(false)` in a criteria, when `author` is a cached entity
+|cached
+|not cached
+
+|`findAllWhere(props, [sort: 'author.name', cache: false])`
+|cached
+|not cached
+
+|`findWhere`, `findAllWhere`, `find(example, args)` and `findAll(example, args)` with `sort: 'author.name'`, on an entity whose mapping does not cache, when `author` is a cached entity
+|cached
+|not cached
+
+|a criteria list with `sort: 'author.name'` on an entity whose mapping does not cache, when `author` is a cached entity
+|cached
+|not cached
+
+|a criteria list with `lock: true` and `sort: 'author.name'`
+|cached
+|not cached
+
+|`createCriteria().list(max: 2, cache: true) { cache(false) }`
+|cached
+|not cached
+
+|`createCriteria().list(max: 2, cache: false) { cache(true) }`
+|not cached
+|cached
+
+|===
+
+To cache one of these queries again, other than the one with `lock: true`, ask for it on that query: pass `cache: true`, or call `cache(true)` in the criteria, and leave out the `cache: false` argument and the `cache(false)` call, which keep it out. A criteria query with `lock: true` is not put in the query cache, whatever `cache` says. The two sources do not combine: a `cache(false)` call in the closure wins over `cache: true`, so `list(max: 2, cache: true) { cache(false) }` stays out of the cache and `cache: true` does not restore the old result; remove the `cache(false)` call instead. In the other direction, `cache(true)` in the closure wins over `cache: false`, so `list(max: 2, cache: false) { cache(true) }` is cached now. A query that nothing asked to cache, whose entity does not cache, is no longer cached because of the entity it sorts through; `cache: true` or `cache(true)` on that query caches it.
+
+==== Negated conditions on an embedded value in MongoDB
+
+A negated condition on a property of an embedded value, such as `address { ne('city', 'Paris') }`, `not { address { eq('city', 'Paris') } }` or `where { address.city != 'Paris' }`, also matches an owner that has no embedded value on MongoDB, because `$ne`, `$nin`, `$not` and `$nor` match a missing field (issue https://github.com/apache/grails-core/issues/17187[#17187]). Hibernate does not return such an owner. As of 7.0.19 an application can turn that off:
+
+[source,yaml]
+----
+grails:
+    mongodb:
+        requireEmbeddedValueForNegation: true
+----
+
+The setting is `false` by default in Grails 7 and 8, so these queries return what they returned before. Grails 9 turns it on by default and Grails 10 removes it. With `true`, the query requires the embedded value, in the `or` branch that holds the negation and not in the whole query. An owner whose embedded value exists but has the property unset, `address` with no `city`, still matches, as MongoDB treats a plain property that is missing or null. `deleteAll()` and `updateAll()` select the same rows as `list()`. To keep the owners without an embedded value in one query with the setting on, ask for them: `or { isNull('address'); address { ne('city', 'Paris') } }`. See link:upgrading.html#compatibilitySettings[Compatibility Settings].
+
+Three changes need no setting:
+
+* A `not` or an `or` inside an embedded block, `address { not { eq('city', 'Paris') } }`, matched no owner; it now returns the owners that satisfy it.
+* A subquery inside an association block is run.
+* A comparison of two properties inside an embedded block, such as `address { eqProperty('city', 'zip') }`, matched no owner, even where the two are equal. It now throws an `UnsupportedOperationException`.
+
+==== A formula property of a joined or union subclass
+
+As of Grails 7.0.19, with GORM for Hibernate 5, a formula property of a joined or union subclass is read from the formula and has no column. An enum property with a formula changes in the same way, in any class.
+
+Four kinds of property keep their column, as before: an association with a formula in a joined or union subclass, a collection of enums, an enum of an embedded object or a formula property of an embedded joined or union subclass, and a property that a unique group or a natural id names.
+
+Before, such a property was mapped to a column. It was read from that column, so it was `null` unless the application, or something else that writes to the database, had given it a value.
+
+* A value that the application set was stored and read back. The formula is now read instead. Check the values in the column before you upgrade.
+* The column is no longer written. Hibernate `update` leaves it in place, so if it is `NOT NULL` without a default, remove it or drop the constraint, or new rows cannot be inserted.
+
+Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
+
+To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.

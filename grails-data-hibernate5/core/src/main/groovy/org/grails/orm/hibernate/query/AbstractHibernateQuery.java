@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -1359,8 +1360,15 @@ public abstract class AbstractHibernateQuery extends Query {
                     criteria.setCacheable(true);
                 }
 
+                // a mapping default sort reads anything but desc as ascending; it is not refused
                 Map sortMap = mapping.getSort().getNamesAndDirections();
-                DynamicFinder.applySortForMap(this, sortMap, true);
+                Map<Object, String> directions = new LinkedHashMap<>();
+                for (Object property : sortMap.keySet()) {
+                    String direction = String.valueOf(sortMap.get(property));
+                    directions.put(property, DynamicFinder.ORDER_DESC.equalsIgnoreCase(direction) ?
+                            DynamicFinder.ORDER_DESC : DynamicFinder.ORDER_ASC);
+                }
+                DynamicFinder.applySortForMap(this, directions, true);
 
             }
         }

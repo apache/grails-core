@@ -75,6 +75,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.config.GormProperties;
@@ -157,7 +158,7 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
         if (offset > -1) {
             c.setFirstResult(offset);
         }
-        String orderParam = (String) argMap.get(ARGUMENT_ORDER);
+        Object orderParam = argMap.get(ARGUMENT_ORDER);
         Object fetchObj = argMap.get(ARGUMENT_FETCH);
         if (fetchObj instanceof Map) {
             Map fetch = (Map) fetchObj;
@@ -195,12 +196,12 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             if (sortObj instanceof Map) {
                 Map sortMap = (Map) sortObj;
                 for (Object sort : sortMap.keySet()) {
-                    final String order = ORDER_DESC.equalsIgnoreCase((String) sortMap.get(sort)) ? ORDER_DESC : ORDER_ASC;
+                    final String order = DynamicFinder.sortDirection(sort, sortMap.get(sort));
                     addOrderPossiblyNested(datastore, c, targetClass, (String) sort, order, ignoreCase);
                 }
             } else {
                 final String sort = (String) sortObj;
-                final String order = ORDER_DESC.equalsIgnoreCase(orderParam) ? ORDER_DESC : ORDER_ASC;
+                final String order = DynamicFinder.sortDirection(sort, orderParam);
                 addOrderPossiblyNested(datastore, c, targetClass, sort, order, ignoreCase);
             }
         }
@@ -294,7 +295,8 @@ public class GrailsHibernateUtil extends HibernateRuntimeUtils {
             criteria = getOrCreateSortCriteria(c, criteria, associationPath, sortHead, persistentProperty instanceof ToMany,
                     isLeftJoinAssociationSort(persistentProperty.getOwner()));
             currentClass = ((Association) persistentProperty).getAssociatedEntity().getJavaClass();
-            GrailsHibernateUtil.cacheCriteriaByMapping(datastore, currentClass, criteria);
+            // the cache setting of a query comes from its own entity, the cache argument and the cache call: the mapping of an
+            // entity that is only sorted through is no part of it, and a sub-criteria shares the setting of its root
             property = property.substring(firstDotPos + 1);
         }
         addOrder(criteria, property, order, ignoreCase);
