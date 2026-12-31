@@ -145,13 +145,14 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             bind(target, source, null, getBindingIncludeList(target), null, listener)
             return
         }
-        // Callbacks inside bind start independent binds; the short override can delegate again after it returns.
+        if (pending.includes() != null && isChildTarget(target, pending.target())) {
+            // A six-argument override may translate the source and delegate back to a short overload.
+            bind(target, source, null, pending.includes(), null, listener)
+            return
+        }
         pendingChildBind.remove()
         try {
-            List includes = pending.includes() != null && isChildTarget(target, pending.target())
-                    ? pending.includes()
-                    : getBindingIncludeList(target)
-            bind(target, source, null, includes, null, listener)
+            bind(target, source, null, getBindingIncludeList(target), null, listener)
         } finally {
             pendingChildBind.set(pending)
         }
@@ -190,7 +191,18 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     void bind(object, DataBindingSource source, String filter, List whiteList, List blackList, DataBindingListener listener) {
-        bindInternal(object, source, filter, normalizeBindingIncludeList(object, whiteList), blackList, listener)
+        // Delegation ends here. Binds started by listeners during binding are independent.
+        PendingChildBind pending = pendingChildBind.get()
+        if (pending != null) {
+            pendingChildBind.remove()
+        }
+        try {
+            bindInternal(object, source, filter, normalizeBindingIncludeList(object, whiteList), blackList, listener)
+        } finally {
+            if (pending != null) {
+                pendingChildBind.set(pending)
+            }
+        }
     }
 
     private void bindInternal(object, DataBindingSource source, String filter, List whiteList, List blackList,

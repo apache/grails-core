@@ -654,6 +654,10 @@ The cache annotations and `GrailsCacheAdminService` cache with the bean named `g
 
 # Grails 9.0.0
 
+## Independent binds during child binding
+
+Check custom `GrailsWebDataBinder` overrides and binding listeners that call `bind` on another object without an include list. The call now uses that object's own binding rules, not the enclosing child's includes. A bindable property previously skipped because it was absent from the child's includes can now be set. Pass an explicit include list if the separate call should be narrower, and test both a property it should set and one it should leave alone. A `super.bind` delegation for the same child still honors the parent's nested selection.
+
 ## The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
 
 With GORM for Hibernate 5 and Hibernate 7, a sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, so `list`, `findWhere`, `findAllWhere`, dynamic finders, criteria queries (including `order('author.name')`), where queries and detached criteria return and count the books without an author. That is what `grails.gorm.leftJoinAssociationSort: true` selected; Grails 8.1 and 9.0.0-M1 turned it on by default, and Grails 8.0 had it off. The setting is removed, and a value configured for it is ignored.

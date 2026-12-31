@@ -528,6 +528,28 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         [admin: true, name: 'Changed'] | ['child.admin']               | 'Original'
     }
 
+    void 'a listener starting another bind on the same child uses the child defaults'() {
+        given:
+        grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)
+        def parent = new GeneratedBindingParent(child: new GeneratedBindingChild())
+        def webBinder = new GrailsWebDataBinder(grailsApplication)
+        def listener = new DataBindingListenerAdapter() {
+            @Override
+            void afterBinding(Object object, String propertyName, Object errors) {
+                if (object.is(parent.child) && propertyName == 'admin') {
+                    webBinder.bind(object, new SimpleMapDataBindingSource([name: 'Independent', admin: false]))
+                }
+            }
+        }
+
+        when:
+        webBinder.bind(parent, new SimpleMapDataBindingSource([child: [admin: true]]), null, ['child.admin'], null, listener)
+
+        then:
+        parent.child.admin
+        parent.child.name == 'Independent'
+    }
+
     void 'delegation to the backing instance of an existing proxy child keeps the parent selection'() {
         given:
         grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)

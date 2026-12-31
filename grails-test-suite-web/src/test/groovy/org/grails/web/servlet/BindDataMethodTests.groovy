@@ -684,6 +684,30 @@ class BindDataMethodTests extends Specification implements ControllerUnitTest<Bi
         true         | false
     }
 
+    void 'a six-argument override can translate a child source and delegate to a short bind'() {
+        given:
+        enableSecureBinding()
+        def target = new GeneratedNestedContainerCommandObject()
+        def binder = new GrailsWebDataBinder(grailsApplication) {
+            @Override
+            void bind(Object object, DataBindingSource source, String filter, List includes, List excludes, DataBindingListener listener) {
+                if (object instanceof GeneratedNestedChildCommandObject && source.containsProperty('alias')) {
+                    def translated = new SimpleMapDataBindingSource([admin: source.getPropertyValue('alias'), name: 'Excluded'])
+                    super.bind(object, translated, listener)
+                } else {
+                    super.bind(object, source, filter, includes, excludes, listener)
+                }
+            }
+        }
+
+        when:
+        binder.bind(target, new SimpleMapDataBindingSource([child: [alias: true]]), ['child.admin'])
+
+        then:
+        target.child.admin
+        target.child.name == null
+    }
+
     void 'nested binding preserves the short bind overload for #path (veto: #veto)'() {
         given:
         enableSecureBinding()

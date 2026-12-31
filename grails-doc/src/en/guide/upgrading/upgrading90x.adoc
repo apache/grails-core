@@ -1719,6 +1719,12 @@ The string and list forms of the constraint, such as `url: /pattern/`, also acce
 [[grails-9-0-0]]
 === Grails 9.0.0
 
+==== Independent Data Binding Uses the Target's Own Bindable Properties
+
+If a custom `GrailsWebDataBinder` override or a binding listener calls `bind` on another object without an include list while binding a child, that object no longer inherits the child's includes. For example, when the parent includes only `address.postalCode`, a separate bind on an audit object can now set its bindable `note` property; previously `note` was skipped. Delegating to `super.bind` for the address itself still honors `address.postalCode`, even if the override translates the input first.
+
+Review these separate calls and pass an explicit include list if they should bind fewer properties than the target normally allows.
+
 ==== The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
 
 A sort by a property of an association to a single instance, such as `Book.list(sort: 'author.name')`, always joins the association with a left join, with GORM for Hibernate 5 and with GORM for Hibernate 7, so the query returns and counts the books without an author. That is what the `grails.gorm.leftJoinAssociationSort` setting selected, which Grails 7.0.18 and 8.0.1 added and Grails 8.1 and 9.0.0-M1 turned on by default. The setting is removed, and a value configured for it is ignored. This applies to `list`, to `findWhere` and `findAllWhere`, to dynamic finders, to criteria queries, including `order('author.name')`, and to where queries and detached criteria.
