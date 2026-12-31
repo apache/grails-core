@@ -30,6 +30,7 @@ import org.grails.web.util.GrailsApplicationAttributes
 import org.grails.plugins.web.mime.MimeTypesConfiguration
 import org.grails.web.mime.DefaultMimeUtility
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.context.ApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.MapPropertySource
@@ -226,7 +227,8 @@ class RequestAndResponseMimeTypesApiSpec extends Specification{
             def context = (GenericWebApplicationContext) webRequest.applicationContext
             def own = new DefaultMimeUtility((buildMimeTypes() + new MimeType('application/vnd.own+json', 'own')) as MimeType[])
             def configurer = Spy(MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(
-                    Stub(ObjectProvider) { getObject() >> own }, (GrailsApplication) application, Stub(ObjectProvider)))
+                    Stub(ObjectProvider) { getObject() >> own }, (GrailsApplication) application, Stub(ObjectProvider),
+                    new DefaultListableBeanFactory()))
             context.beanFactory.registerSingleton('grailsMimeTypesWebMvcConfigurer', configurer)
             webRequest.currentRequest.addHeader('Accept', accept)
 
@@ -481,7 +483,8 @@ class RequestAndResponseMimeTypesApiSpec extends Specification{
             webRequest.currentRequest.addHeader('User-Agent', 'Trident/7.0')
 
         expect: 'the configurer is created, and the other entry is found'
-            MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(Stub(ObjectProvider), (GrailsApplication) application, Stub(ObjectProvider))
+            MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(Stub(ObjectProvider), (GrailsApplication) application, Stub(ObjectProvider),
+                    new DefaultListableBeanFactory())
             webRequest.currentResponse.withFormat {
                 json { 'got json' }
                 html { 'got html' }
@@ -495,7 +498,8 @@ class RequestAndResponseMimeTypesApiSpec extends Specification{
             application.setConfig(config)
 
         when: 'the configurer an application has is created'
-            MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(Stub(ObjectProvider), (GrailsApplication) application, Stub(ObjectProvider))
+            MimeTypesConfiguration.grailsMimeTypesWebMvcConfigurer(Stub(ObjectProvider), (GrailsApplication) application, Stub(ObjectProvider),
+                    new DefaultListableBeanFactory())
 
         then:
             IllegalArgumentException e = thrown()

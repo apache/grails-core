@@ -24,6 +24,7 @@ import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.Map;
@@ -78,16 +79,22 @@ public class GrailsFlashScope implements FlashScope {
         out.writeFields();
     }
 
-    public synchronized void next() {
-        if (current != null) {
-            current.clear();
-            current = null;
-        }
-        if (next != null && !next.isEmpty()) {
-            current = new ConcurrentHashMap(next);
+    public void next() {
+        Map advanced;
+        synchronized (this) {
+            if (current != null) {
+                current.clear();
+                current = null;
+            }
+            if (next == null || next.isEmpty()) {
+                return;
+            }
+            advanced = new ConcurrentHashMap(next);
             next.clear();
-            reassociateObjectsWithErrors(current);
+            current = advanced;
         }
+        // Calls the setErrors() of the stored objects, which can take locks of their own.
+        reassociateObjectsWithErrors(advanced);
     }
 
     public synchronized Map getNow() {
@@ -208,7 +215,7 @@ public class GrailsFlashScope implements FlashScope {
         return currentOrEmpty().get(key);
     }
 
-    public synchronized Object remove(Object key) {
+    public Object remove(Object key) {
         Objects.requireNonNull(key);
         Object removed = currentOrEmpty().remove(key);
         return removed != null ? removed : nextOrEmpty().remove(key);
@@ -217,6 +224,10 @@ public class GrailsFlashScope implements FlashScope {
     public Object put(String key, Object value) {
         registerWithSessionIfNecessary();
         Objects.requireNonNull(key);
+        // Calls the getErrors() of the stored objects, which can take locks of their own. The errors are
+        // added together with the value, so that a concurrent next() advances both or neither.
+        Map errors = new HashMap();
+        storeErrorsIfPossible(errors, value);
         synchronized (this) {
             currentOrEmpty().remove(key);
             if (value == null) {
@@ -225,7 +236,9 @@ public class GrailsFlashScope implements FlashScope {
             if (next == null) {
                 next = new ConcurrentHashMap();
             }
-            storeErrorsIfPossible(next, value);
+            if (!errors.isEmpty()) {
+                next.putAll(errors);
+            }
             return next.put(key, value);
         }
     }

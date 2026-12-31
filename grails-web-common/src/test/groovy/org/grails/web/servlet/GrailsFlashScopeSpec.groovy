@@ -18,6 +18,12 @@
  */
 package org.grails.web.servlet
 
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+
 import spock.lang.Specification
 
 class GrailsFlashScopeSpec extends Specification {
@@ -48,5 +54,138 @@ class GrailsFlashScopeSpec extends Specification {
         flash.entrySet().isEmpty()
         flash.@current == null
         flash.@next == null
+    }
+
+    void 'storing a form whose getErrors() waits for its lock does not block flash.now for the thread that holds it'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        def form = new LockingForm(['invalid'])
+
+        when:
+        def previous = whileFormLockIsHeld(flash, form) { flash.put('form', form) }
+
+        then:
+        previous == null
+        flash.now == [progress: 42]
+        flash.form.is(form)
+
+        when: 'the errors read are restored by the next request'
+        form.setErrors(null)
+        flash.next()
+
+        then:
+        form.getErrors() == ['invalid']
+        flash.form.is(form)
+        flash.progress == null
+    }
+
+    void 'advancing to a form whose setErrors() waits for its lock does not block flash.now for the thread that holds it'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        def form = new LockingForm(['invalid'])
+        flash.put('form', form)
+        form.setErrors(null)
+
+        when:
+        whileFormLockIsHeld(flash, form) { flash.next() }
+
+        then:
+        form.getErrors() == ['invalid']
+        flash.form.is(form)
+        flash.progress == 42
+
+        when:
+        flash.next()
+
+        then:
+        flash.isEmpty()
+    }
+
+    void 'a form whose getErrors() fails leaves the flash as it was'() {
+        given:
+        def flash = new GrailsFlashScope(false)
+        flash.put('form', 'earlier')
+
+        when:
+        flash.put('form', [new LockingForm(['invalid']), new FailingForm()])
+
+        then:
+        thrown(IllegalStateException)
+        flash.keySet() == ['form'] as Set
+        flash.form == 'earlier'
+    }
+
+    /**
+     * Runs the operation, which calls an accessor of the form, on one thread while another holds the lock of the form
+     * and, once the accessor waits for that lock, writes to flash.now.
+     */
+    private static Object whileFormLockIsHeld(GrailsFlashScope flash, LockingForm form, Callable<Object> operation) {
+        def lockHeld = new CountDownLatch(1)
+        def accessorEntered = new CountDownLatch(1)
+        form.accessorEntered = accessorEntered
+        def executor = Executors.newFixedThreadPool(2)
+        try {
+            def holder = executor.submit({
+                form.lock.lockInterruptibly()
+                try {
+                    lockHeld.countDown()
+                    assert accessorEntered.await(10, TimeUnit.SECONDS)
+                    flash.getNow().put('progress', 42)
+                }
+                finally {
+                    form.lock.unlock()
+                }
+            } as Callable)
+            def result = executor.submit({
+                assert lockHeld.await(10, TimeUnit.SECONDS)
+                operation.call()
+            } as Callable)
+            holder.get(10, TimeUnit.SECONDS)
+            return result.get(10, TimeUnit.SECONDS)
+        }
+        finally {
+            // Interrupts the accessor, so that a lock cycle fails the feature and leaves no threads behind
+            executor.shutdownNow()
+        }
+    }
+
+    private static class LockingForm {
+
+        final ReentrantLock lock = new ReentrantLock()
+        volatile CountDownLatch accessorEntered
+        private Object errors
+
+        LockingForm(Object errors) {
+            this.errors = errors
+        }
+
+        Object getErrors() {
+            accessorEntered?.countDown()
+            lock.lockInterruptibly()
+            try {
+                return this.@errors
+            }
+            finally {
+                lock.unlock()
+            }
+        }
+
+        void setErrors(Object errors) {
+            accessorEntered?.countDown()
+            lock.lockInterruptibly()
+            try {
+                this.@errors = errors
+            }
+            finally {
+                lock.unlock()
+            }
+        }
+    }
+
+    private static class FailingForm {
+
+        Object getErrors() {
+            throw new IllegalStateException('errors unavailable')
+        }
     }
 }
