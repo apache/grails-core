@@ -20,6 +20,7 @@ package grails.test.mixin.hibernate
 
 import grails.gorm.annotation.Entity
 import grails.test.hibernate.HibernateSpec
+import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider
 
 /**
  * Created by graemerocher on 15/07/2016.
@@ -55,6 +56,15 @@ class HibernateSpecSpec extends HibernateSpec {
         !new Player(sport:"Football", name: "Cantona").validate()
         !new Player(sport:"Football", name: "Cantona", age:70).validate()
         new Player(sport:"Football", name: "Cantona", age:50).validate()
+    }
+
+    void "the bytecode provider is the one the initializer defines"() {
+        expect:
+        applicationContext.getBeanNamesForType(GrailsBytecodeProvider) as List == ['hibernateBytecodeProvider']
+        applicationContext.getBean('hibernateBytecodeProvider').getClass() == GrailsBytecodeProvider
+
+        and: 'a metadata collector can be built with it'
+        collector != null
     }
 
     void "Configuration defaults are correct"() {

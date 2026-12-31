@@ -57,7 +57,6 @@ import org.hibernate.boot.internal.MetadataBuilderImpl
 import org.hibernate.boot.registry.BootstrapServiceRegistry
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder
 import org.hibernate.dialect.H2Dialect
-import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider
 import org.hibernate.internal.SessionFactoryImpl
 import org.hibernate.service.spi.ServiceRegistryImplementor
 import org.springframework.context.ApplicationContext
@@ -116,7 +115,6 @@ abstract class HibernateSpec extends Specification {
                     username = 'sa'
                     password = ''
                 }
-                hibernateBytecodeProvider(GrailsBytecodeProvider)
             }
 
             applicationContext = initializer.configure()
