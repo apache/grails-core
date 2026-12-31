@@ -130,6 +130,61 @@ class GrailsWebRequestHasParameterSpec extends Specification {
         'a null value'   | [null]          || false
     }
 
+    void 'a null value is answered as the params answer it for the parameters #parameters'() {
+        given:
+        parameters.each { name, value -> request.setParameter(name, [value] as String[]) }
+
+        when:
+        def before = webRequest.hasParameter('format')
+        def value = webRequest.params.get('format')
+
+        then:
+        before == expected
+        (value != null) == expected
+        webRequest.hasParameter('format') == expected
+
+        where:
+        parameters                                                   || expected
+        ['format.name': 'json', 'format': null]                      || false
+        ['_format.name': 'json', 'format': null]                     || false
+        ['format': null, 'format.name': 'json']                      || true
+        ['format.name': 'json', 'format': null, 'format.ext': 'xml'] || true
+        ['format.name': 'json', 'format': 'xml']                     || true
+        ['format.name': null]                                        || true
+        ['format.name': 'json', 'other': null]                       || true
+    }
+
+    void 'a null value is answered as the params answer it for the parameters #parameters, text fields #textFields and files #files'() {
+        given:
+        def multipartRequest = new MockMultipartHttpServletRequest()
+        parameters.each { name, value -> request.setParameter(name, [value] as String[]) }
+        textFields.each { name, value -> multipartRequest.setParameter(name, [value] as String[]) }
+        files.each { multipartRequest.addFile(new MockMultipartFile(it, 'content'.bytes)) }
+        request.setAttribute(WebUtils.MULTIPART_HTTP_SERVLET_REQUEST_ATTRIBUTE, multipartRequest)
+
+        when:
+        def before = webRequest.hasParameter('format')
+        def value = webRequest.params.get('format')
+
+        then:
+        before == expected
+        (value != null) == expected
+        webRequest.hasParameter('format') == expected
+
+        where:
+        parameters                              | textFields              | files           || expected
+        ['format': null]                        | ['format': 'json']      | []              || false
+        ['format': null]                        | ['format': 'json']      | ['other']       || false
+        ['format': null]                        | ['other': 'value']      | ['format']      || true
+        ['format': null]                        | ['format.name': 'json'] | []              || true
+        ['format': null]                        | [:]                     | ['format.name'] || true
+        ['format.name': 'json']                 | ['format': null]        | []              || false
+        ['format.name': 'json']                 | ['format': null]        | ['format']      || true
+        ['format.name': 'json', 'format': null] | ['format.name': 'xml']  | ['format.name'] || false
+        [:]                                     | ['format': null]        | ['format.name'] || true
+        [:]                                     | ['format': null]        | []              || false
+    }
+
     void 'asking for the prefix of a nested parameter does not create the params'() {
         given:
         request.addParameter('format.name', 'json')

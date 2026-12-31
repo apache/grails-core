@@ -22,8 +22,10 @@ import java.io.IOException;
 import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletRequest;
@@ -344,37 +346,56 @@ public class GrailsWebRequest extends DispatcherServletWebRequest {
             return originalParams.get(name) != null;
         }
         HttpServletRequest request = getRequest();
-        if (hasValue(WebUtils.readParameterMap(request), name)) {
+        Map<String, ?> parameters = WebUtils.readParameterMap(request);
+        if (isValue(parameters.get(name))) {
             return true;
         }
         MultipartHttpServletRequest multipartRequest = WebUtils.resolveMultipartRequest(request);
         if (multipartRequest == null) {
-            return false;
+            return hasNestedValue(parameters.keySet(), name);
         }
-        return (multipartRequest != request && hasValue(WebUtils.readParameterMap(multipartRequest), name)) ||
-                hasValue(multipartRequest.getMultiFileMap(), name);
+        // Merged as GrailsParameterMap does: a file displaces a parameter, but a text field does not displace a
+        // parameter of the request, not even one with a null value
+        Map<String, ?> textFields = multipartRequest == request ? parameters : WebUtils.readParameterMap(multipartRequest);
+        Map<String, ?> files = multipartRequest.getMultiFileMap();
+        if (files.get(name) != null || (parameters.get(name) == null && isValue(textFields.get(name)))) {
+            return true;
+        }
+        Set<String> names = new LinkedHashSet<>(parameters.keySet());
+        names.addAll(textFields.keySet());
+        names.addAll(files.keySet());
+        return hasNestedValue(names, name);
     }
 
     /**
-     * Whether a {@link GrailsParameterMap} created from the given values would have one for the name: its own, or the
-     * nested map that is created for the part of a name before its first dot, less one leading underscore.
+     * Whether a {@link GrailsParameterMap} has a value for a parameter with the given one, which it unwraps from an
+     * array of one element.
      */
-    private static boolean hasValue(Map<String, ?> values, String name) {
-        Object value = values.get(name);
-        if (value instanceof String[] strings && strings.length == 1 ? strings[0] != null : value != null) {
-            return true;
-        }
-        for (String key : values.keySet()) {
-            int dot = key.indexOf('.');
-            if (dot == -1) {
-                continue;
+    private static boolean isValue(Object value) {
+        return value instanceof String[] strings && strings.length == 1 ? strings[0] != null : value != null;
+    }
+
+    /**
+     * Whether a {@link GrailsParameterMap} created from parameters with the given names, in that order, would have
+     * nested params for the name, which has no value of its own. They are created for the part of a parameter name
+     * before its first dot, less one leading underscore, and are lost to a later parameter of exactly that name, as its
+     * null value replaces them.
+     */
+    private static boolean hasNestedValue(Set<String> parameterNames, String name) {
+        boolean nested = false;
+        for (String parameterName : parameterNames) {
+            if (parameterName.equals(name)) {
+                nested = false;
             }
-            int start = key.charAt(0) == '_' ? 1 : 0;
-            if (dot - start == name.length() && key.startsWith(name, start)) {
-                return true;
+            else if (!nested) {
+                int dot = parameterName.indexOf('.');
+                if (dot != -1) {
+                    int start = parameterName.charAt(0) == '_' ? 1 : 0;
+                    nested = dot - start == name.length() && parameterName.startsWith(name, start);
+                }
             }
         }
-        return false;
+        return nested;
     }
 
     /**
