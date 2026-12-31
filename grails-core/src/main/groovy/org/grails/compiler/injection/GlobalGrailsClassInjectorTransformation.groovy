@@ -48,7 +48,10 @@ import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.GStringExpression
+import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.SpreadExpression
@@ -56,6 +59,7 @@ import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.ast.stmt.Statement
+import org.codehaus.groovy.ast.tools.GenericsUtils
 import org.codehaus.groovy.control.CompilationFailedException
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.ResolveVisitor
@@ -63,6 +67,8 @@ import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.ASTTransformation
 import org.codehaus.groovy.transform.GroovyASTTransformation
 import org.codehaus.groovy.transform.TransformWithPriority
+import org.codehaus.groovy.transform.stc.ExtensionMethodNode
+import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport
 
 import org.jspecify.annotations.Nullable
 import org.xml.sax.SAXException
@@ -564,7 +570,7 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
     private static boolean reportBeanBuilderStatements(List<Statement> statements, ClassNode classNode, SourceUnit source) {
         boolean reported = false
         for (Statement statement : statements) {
-            MethodCallExpression definition = beanBuilderDefinition(statement, classNode)
+            MethodCallExpression definition = beanBuilderDefinition(statement, classNode, source)
             if (definition != null) {
                 GrailsASTUtils.error(source, statement, beanBuilderMessage(definition, classNode, source), false)
                 reported = true
@@ -575,20 +581,21 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     /**
      * The call a statement makes when it can only be a bean builder definition: an unqualified call,
-     * not one of the DSL's own and not an existing method on the enclosing class hierarchy, whose
-     * first positional argument is a class literal - {@code name(Type, args...)} - or whose closure
-     * looks up another bean with {@code ref(...)}.
+     * not one of the DSL's own and not an existing method or Groovy extension method on the
+     * enclosing class hierarchy, whose first positional argument is a class literal -
+     * {@code name(Type, args...)} - or whose closure looks up another bean with {@code ref(...)}.
      *
      * @return the call, or {@code null} when the statement is anything else
      */
-    private static @Nullable MethodCallExpression beanBuilderDefinition(Statement statement, ClassNode classNode) {
+    private static @Nullable MethodCallExpression beanBuilderDefinition(Statement statement, ClassNode classNode,
+            SourceUnit source) {
         if (!(statement instanceof ExpressionStatement) ||
                 !(((ExpressionStatement) statement).expression instanceof MethodCallExpression)) {
             return null
         }
         MethodCallExpression call = (MethodCallExpression) ((ExpressionStatement) statement).expression
         if (!call.implicitThis || call.methodAsString == null || call.methodAsString in BEANS_DSL_ROOT_CALLS ||
-                hasEnclosingMethod(classNode, call)) {
+                hasEnclosingMethod(classNode, call, source)) {
             return null
         }
         List<Expression> arguments = positionalArguments(call)
@@ -599,11 +606,183 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         last instanceof ClosureExpression && looksUpBean((ClosureExpression) last) ? call : null
     }
 
-    private static boolean hasEnclosingMethod(ClassNode classNode, MethodCallExpression call) {
+    private static boolean hasEnclosingMethod(ClassNode classNode, MethodCallExpression call, SourceUnit source) {
         List<Expression> rawArgs = call.arguments instanceof TupleExpression ?
                 ((TupleExpression) call.arguments).expressions : [call.arguments]
-        boolean hasSpread = rawArgs.any { Expression arg -> arg instanceof SpreadExpression }
-        hasMethodInHierarchy(classNode, call.methodAsString, rawArgs.size(), hasSpread, new HashSet<ClassNode>())
+        List<Expression> expandedArgs = expandKnownSpreads(rawArgs)
+        boolean hasSpread = expandedArgs.any { Expression arg -> arg instanceof SpreadExpression }
+        if (hasMethodInHierarchy(classNode, call.methodAsString, expandedArgs.size(), hasSpread, new HashSet<ClassNode>())) {
+            return true
+        }
+        hasExtensionMethod(classNode, call.methodAsString, expandedArgs, hasSpread, source)
+    }
+
+    private static List<Expression> expandKnownSpreads(List<Expression> rawArgs) {
+        List<Expression> expanded = []
+        for (Expression arg : rawArgs) {
+            if (arg instanceof SpreadExpression && ((SpreadExpression) arg).expression instanceof ListExpression) {
+                expanded.addAll(expandKnownSpreads(((ListExpression) ((SpreadExpression) arg).expression).expressions))
+            } else {
+                expanded.add(arg)
+            }
+        }
+        expanded
+    }
+
+    private static boolean hasExtensionMethod(ClassNode classNode, String methodName, List<Expression> rawArgs,
+            boolean hasSpread, SourceUnit source) {
+        ClassLoader loader = source?.classLoader ?: GlobalGrailsClassInjectorTransformation.classLoader
+        for (MethodNode method : StaticTypeCheckingSupport.findDGMMethodsForClassNode(loader, classNode, methodName)) {
+            if (method instanceof ExtensionMethodNode && ((ExtensionMethodNode) method).staticExtension) {
+                continue
+            }
+            if (hasSpread) {
+                if (matchesExtensionArgumentsWithSpread(method, rawArgs)) {
+                    return true
+                }
+            } else if (matchesArity(method, rawArgs.size()) && matchesExtensionArguments(method, rawArgs)) {
+                return true
+            }
+        }
+        false
+    }
+
+    private static boolean matchesExtensionArguments(MethodNode method, List<Expression> rawArgs) {
+        Parameter[] params = method.parameters
+        boolean varargs = params.length > 0 && params[params.length - 1].type.isArray()
+        for (int i = 0; i < rawArgs.size(); i++) {
+            ClassNode paramType = varargs && i >= params.length - 1 ?
+                    params[params.length - 1].type : params[i].type
+            boolean allowVarargsComponent = varargs && i >= params.length - 1
+            boolean allowDirectParam = !varargs || i < params.length - 1 ||
+                    (i == params.length - 1 && rawArgs.size() == params.length)
+            if (!matchesExtensionArgument(paramType, rawArgs[i], allowDirectParam, allowVarargsComponent)) {
+                return false
+            }
+        }
+        true
+    }
+
+    private static boolean matchesExtensionArgumentsWithSpread(MethodNode method, List<Expression> rawArgs) {
+        Parameter[] params = method.parameters
+        boolean varargs = params.length > 0 && params[params.length - 1].type.isArray()
+        Boolean[][] memo = new Boolean[rawArgs.size() + 1][params.length + 1]
+        matchesSpreadState(params, varargs, rawArgs, 0, 0, memo)
+    }
+
+    private static boolean matchesSpreadState(Parameter[] params, boolean varargs, List<Expression> rawArgs,
+            int argIndex, int paramIndex, Boolean[][] memo) {
+        Boolean cached = memo[argIndex][paramIndex]
+        if (cached != null) {
+            return cached
+        }
+        boolean result = false
+        if (argIndex == rawArgs.size()) {
+            result = true
+            for (int p = paramIndex; p < params.length; p++) {
+                if (!params[p].hasInitialExpression() && !(varargs && p == params.length - 1)) {
+                    result = false
+                    break
+                }
+            }
+        } else {
+            Expression arg = rawArgs[argIndex]
+            if (arg instanceof SpreadExpression) {
+                for (int nextParam = paramIndex; nextParam <= params.length; nextParam++) {
+                    if (matchesSpreadState(params, varargs, rawArgs, argIndex + 1, nextParam, memo)) {
+                        result = true
+                        break
+                    }
+                }
+            } else if (paramIndex < params.length) {
+                if (varargs && paramIndex == params.length - 1) {
+                    ClassNode varargsType = params[paramIndex].type
+                    if (matchesExtensionArgument(varargsType.componentType, arg, true, false) &&
+                            matchesSpreadState(params, varargs, rawArgs, argIndex + 1, params.length, memo)) {
+                        result = true
+                    } else if (allRemainingAreSpreads(rawArgs, argIndex + 1) &&
+                            matchesExtensionArgument(varargsType, arg, true, false)) {
+                        result = true
+                    }
+                } else if (matchesExtensionArgument(params[paramIndex].type, arg, true, false) &&
+                        matchesSpreadState(params, varargs, rawArgs, argIndex + 1, paramIndex + 1, memo)) {
+                    result = true
+                }
+            } else if (varargs) {
+                ClassNode componentType = params[params.length - 1].type.componentType
+                result = matchesExtensionArgument(componentType, arg, true, false) &&
+                        matchesSpreadState(params, varargs, rawArgs, argIndex + 1, params.length, memo)
+            }
+        }
+        memo[argIndex][paramIndex] = result
+        result
+    }
+
+    private static boolean allRemainingAreSpreads(List<Expression> rawArgs, int startIndex) {
+        for (int i = startIndex; i < rawArgs.size(); i++) {
+            if (!(rawArgs[i] instanceof SpreadExpression)) {
+                return false
+            }
+        }
+        true
+    }
+
+    private static boolean matchesExtensionArgument(ClassNode paramType, Expression arg,
+            boolean allowDirectParam, boolean allowVarargsComponent) {
+        if (arg instanceof ClosureExpression) {
+            return (allowDirectParam && acceptsClosure(paramType)) ||
+                    (allowVarargsComponent && paramType.isArray() && acceptsClosure(paramType.componentType))
+        }
+        if (arg instanceof ConstantExpression && ((ConstantExpression) arg).nullExpression) {
+            return (allowDirectParam && !ClassHelper.isPrimitiveType(paramType)) ||
+                    (allowVarargsComponent && paramType.isArray() && !ClassHelper.isPrimitiveType(paramType.componentType))
+        }
+        ClassNode argType = knownArgumentType(arg)
+        if (argType == null) {
+            return true
+        }
+        (allowDirectParam && acceptsArgument(paramType, argType)) ||
+                (allowVarargsComponent && paramType.isArray() && acceptsArgument(paramType.componentType, argType))
+    }
+
+    private static @Nullable ClassNode knownArgumentType(Expression arg) {
+        if (arg instanceof ClassExpression) {
+            return ClassHelper.CLASS_Type
+        }
+        if (arg instanceof MapExpression) {
+            return ClassHelper.make(LinkedHashMap)
+        }
+        if (arg instanceof ListExpression) {
+            return ClassHelper.make(ArrayList)
+        }
+        if (arg instanceof GStringExpression) {
+            return ClassHelper.GSTRING_TYPE
+        }
+        if (arg instanceof ConstantExpression) {
+            return arg.type
+        }
+        if (arg instanceof ConstructorCallExpression) {
+            return arg.type
+        }
+        null
+    }
+
+    private static boolean acceptsArgument(ClassNode paramType, ClassNode argType) {
+        ClassNode resolved = paramType.redirect()
+        if (ClassHelper.isObjectType(resolved) || resolved.isGenericsPlaceHolder()) {
+            return true
+        }
+        StaticTypeCheckingSupport.isAssignableTo(argType, GenericsUtils.nonGeneric(resolved))
+    }
+
+    private static boolean acceptsClosure(ClassNode paramType) {
+        ClassNode resolved = paramType.redirect()
+        ClassHelper.isObjectType(resolved) ||
+                resolved.isGenericsPlaceHolder() ||
+                ClassHelper.CLOSURE_TYPE.equals(resolved) ||
+                ClassHelper.CLOSURE_TYPE.isDerivedFrom(resolved) ||
+                ClassHelper.CLOSURE_TYPE.implementsInterface(resolved) ||
+                ClassHelper.isSAMType(resolved)
     }
 
     private static boolean hasMethodInHierarchy(@Nullable ClassNode type, String methodName, int argCount,

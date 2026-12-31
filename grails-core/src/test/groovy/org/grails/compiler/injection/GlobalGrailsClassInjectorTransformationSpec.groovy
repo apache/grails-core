@@ -33,6 +33,7 @@ import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.customizers.CompilationCustomizer
+import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport
 
 import ch.qos.logback.classic.Level
 import spock.lang.Specification
@@ -1142,9 +1143,177 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     "lookupWithDefault(String)",
                     "inheritedLookup(String)",
                     "Mock(Runnable)",
+                    "use(String) { 'category block' }",
+                    "asType(String)",
                     "String.valueOf(3600)",
                     "println 'not the DSL'"
             ]
+    }
+
+    void "an incompatible Groovy extension method does not suppress a bean builder migration error (#callText)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/IncompatibleExtensionMethodSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class IncompatibleExtensionMethodSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        ${callText}
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains("${expectedName}(...) is a bean builder definition")
+
+        where:
+            callText                                     | expectedName
+            'sleep(String)'                              | 'sleep'
+            'with(String)'                               | 'with'
+            'each(String)'                               | 'each'
+            'hasProperty(String)'                        | 'hasProperty'
+            'respondsTo(String)'                         | 'respondsTo'
+            "sleep('invalid') { dependency = ref('a') }" | 'sleep'
+            "sleep(null) { dependency = ref('a') }"      | 'sleep'
+    }
+
+    void "custom Groovy extension method compatibility checks SAM interfaces, String params, spreads, and LinkedHashMap literals"() {
+        given: "an extension module defining SAM, non-SAM, String, and LinkedHashMap extension methods on Object"
+            File extDir = new File(tempDir, 'ext-classes')
+            extDir.mkdirs()
+            CompilerConfiguration extConfig = new CompilerConfiguration()
+            extConfig.targetDirectory = extDir
+            CompilationUnit extUnit = new CompilationUnit(extConfig)
+            extUnit.addSource('CustomTestExtensions.groovy', '''
+                package testing.ext
+                class CustomTestExtensions {
+                    static void extSam(Object self, Class<?> type, Runnable action) { }
+                    static void extNonSam(Object self, Class<?> type, List<?> items) { }
+                    static void extText(Object self, String value) { }
+                    static void extLinkedMap(Object self, LinkedHashMap<?, ?> options, Class<?> type) { }
+                    static void extVarargs(Object self, Class<?> type, String... names) { }
+                }
+            ''')
+            extUnit.compile()
+            File descriptor = new File(extDir, 'META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule')
+            descriptor.parentFile.mkdirs()
+            descriptor.text = '''moduleName=custom-test-extensions
+moduleVersion=1.0
+extensionClasses=testing.ext.CustomTestExtensions
+'''
+            GroovyClassLoader extLoader = new GroovyClassLoader(getClass().classLoader)
+            extLoader.addURL(extDir.toURI().toURL())
+
+        when: "an unrelated beans closure calls SAM, valid spread, and LinkedHashMap extension methods"
+            File allowedSpec = new File(tempDir, 'src/test/groovy/AllowedExtensionSpec.groovy')
+            allowedSpec.parentFile.mkdirs()
+            allowedSpec.text = '''
+                class AllowedExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    List args = []
+                    def beans = {
+                        extSam(String) { dependency = ref('other') }
+                        extSam(*args) { dependency = ref('other') }
+                        extLinkedMap(a: 1, String)
+                        extVarargs(String)
+                        extVarargs(String, 'one')
+                        extVarargs(String, 'one', 'two')
+                    }
+                }
+            '''
+            CompilationUnit allowedUnit = unitTestCompilation(allowedSpec, extLoader)
+            allowedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "all calls are recognized as valid extension methods"
+            noExceptionThrown()
+            allowedUnit.AST.getClass('AllowedExtensionSpec$BeansConfiguration') == null
+
+        when: "a beans closure passes a class literal to an extension method expecting String"
+            File textSpec = new File(tempDir, 'src/test/groovy/RejectedTextExtensionSpec.groovy')
+            textSpec.text = '''
+                class RejectedTextExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extText(String)
+                    }
+                }
+            '''
+            CompilationUnit textUnit = unitTestCompilation(textSpec, extLoader)
+            textUnit.compile(Phases.CANONICALIZATION)
+
+        then: "String parameter does not accept a class literal under method-dispatch rules"
+            MultipleCompilationErrorsException textErr = thrown(MultipleCompilationErrorsException)
+            textErr.message.contains('extText(...) is a bean builder definition')
+
+        when: "a beans closure passes a closure to an extension method whose parameter is a non-functional interface"
+            File rejectedSpec = new File(tempDir, 'src/test/groovy/RejectedNonSamExtensionSpec.groovy')
+            rejectedSpec.text = '''
+                class RejectedNonSamExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extNonSam(String) { dependency = ref('other') }
+                    }
+                }
+            '''
+            CompilationUnit rejectedUnit = unitTestCompilation(rejectedSpec, extLoader)
+            rejectedUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the non-SAM extension method does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('extNonSam(...) is a bean builder definition')
+
+        when: "a beans closure has a spread followed by an incompatible trailing closure"
+            File spreadSpec = new File(tempDir, 'src/test/groovy/RejectedSpreadNonSamExtensionSpec.groovy')
+            spreadSpec.text = '''
+                class RejectedSpreadNonSamExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    List items = []
+                    def beans = {
+                        extNonSam(String, *items) { dependency = ref('other') }
+                    }
+                }
+            '''
+            CompilationUnit spreadUnit = unitTestCompilation(spreadSpec, extLoader)
+            spreadUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the trailing closure is still validated against possible parameter positions"
+            MultipleCompilationErrorsException spreadErr = thrown(MultipleCompilationErrorsException)
+            spreadErr.message.contains('extNonSam(...) is a bean builder definition')
+
+        when: "a beans closure expands a statically known list-literal spread to incompatible arguments"
+            File literalSpreadSpec = new File(tempDir, 'src/test/groovy/RejectedLiteralSpreadExtensionSpec.groovy')
+            literalSpreadSpec.text = '''
+                class RejectedLiteralSpreadExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extSam(String, *[123]) { dependency = ref('other') }
+                    }
+                }
+            '''
+            CompilationUnit literalSpreadUnit = unitTestCompilation(literalSpreadSpec, extLoader)
+            literalSpreadUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the expanded list-literal spread fails arity/type matching and does not suppress the diagnostic"
+            MultipleCompilationErrorsException literalSpreadErr = thrown(MultipleCompilationErrorsException)
+            literalSpreadErr.message.contains('extSam(...) is a bean builder definition')
+
+        when: "a beans closure passes an incompatible varargs element after a fixed Class parameter"
+            File badVarargsSpec = new File(tempDir, 'src/test/groovy/RejectedVarargsExtensionSpec.groovy')
+            badVarargsSpec.text = '''
+                class RejectedVarargsExtensionSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    def beans = {
+                        extVarargs(String, 123)
+                    }
+                }
+            '''
+            CompilationUnit badVarargsUnit = unitTestCompilation(badVarargsSpec, extLoader)
+            badVarargsUnit.compile(Phases.CANONICALIZATION)
+
+        then: "the incompatible varargs argument does not suppress the bean builder diagnostic"
+            MultipleCompilationErrorsException badVarargsErr = thrown(MultipleCompilationErrorsException)
+            badVarargsErr.message.contains('extVarargs(...) is a bean builder definition')
+
+        cleanup:
+            StaticTypeCheckingSupport.clearExtensionMethodCache(extLoader)
+            extLoader?.close()
     }
 
     void "an incompatible same-name method on the spec does not suppress a bean builder migration error (#methodDecl)"() {
@@ -1199,11 +1368,15 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
     }
 
     /** A compilation of a test source alongside a stand-in for the testing support's trait. */
-    private CompilationUnit unitTestCompilation(File spec) {
+    private CompilationUnit unitTestCompilation(File spec, GroovyClassLoader loader = null) {
         def trait = new File(tempDir, 'src/test/groovy/org/grails/testing/GrailsUnitTest.groovy')
         trait.parentFile.mkdirs()
         trait.text = 'package org.grails.testing\ninterface GrailsUnitTest { }\n'
-        def cu = new CompilationUnit(new CompilerConfiguration(targetDirectory: new File(tempDir, 'build/classes/groovy/test')))
+        def cu = new CompilationUnit(
+                new CompilerConfiguration(targetDirectory: new File(tempDir, 'build/classes/groovy/test')),
+                null,
+                loader
+        )
         cu.addSource(trait)
         cu.addSource(spec)
         cu
