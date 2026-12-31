@@ -424,6 +424,15 @@ class DataServiceSpec extends Specification {
         products.every { it.attributes.isInitialized() }
     }
 
+    void 'a single finder reads options immediately after its required operand'() {
+        given:
+        ['Alpha', 'Bravo'].each { new Product(name: it, type: 'Fruit').save(flush: true, failOnError: true) }
+
+        expect:
+        Product.findAllByType('Fruit', [max: 1]).size() == 1
+        Product.findAllByType('Fruit', 99, [max: 1])*.name.sort() == ['Alpha', 'Bravo']
+    }
+
     void 'joined finder pages parents with complete collections'() {
         given:
         ProductService service = datastore.getService(ProductService)

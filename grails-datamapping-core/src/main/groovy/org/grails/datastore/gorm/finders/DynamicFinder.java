@@ -376,7 +376,9 @@ public abstract class DynamicFinder extends AbstractFinder implements QueryBuild
                 }
             }
             Object[] soloArgs = hasOptions ? Arrays.copyOf(arguments, operandCount) : arguments;
-            totalRequiredArguments += soloArgs.length;
+            // Expressions validate all positional arguments, but query options are read only
+            // from the position immediately following the required operands.
+            totalRequiredArguments += requiredArguments;
             solo = getInitializedExpression(solo, soloArgs);
             PersistentEntity persistentEntity = mappingContext.getPersistentEntity(clazz.getName());
             try {
