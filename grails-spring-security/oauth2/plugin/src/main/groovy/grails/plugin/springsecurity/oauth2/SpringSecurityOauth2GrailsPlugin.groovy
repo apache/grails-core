@@ -21,7 +21,10 @@ package grails.plugin.springsecurity.oauth2
 
 import groovy.util.logging.Slf4j
 
-import grails.plugin.springsecurity.ReflectionUtils
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
+import org.springframework.core.env.Environment
+
 import grails.plugin.springsecurity.SpringSecurityUtils
 import grails.plugins.Plugin
 
@@ -42,38 +45,43 @@ This plugin provides the capability to authenticate via oauth. Depends on grails
     def profiles = ['web']
     def license = 'APACHE'
 
+    /**
+     * Registers no beans: it loads the OAuth2 defaults into the security configuration and opens the
+     * OAuth2 endpoints, before the core plugin reads the static rules when the application context is
+     * ready. The core plugin has set up {@link SpringSecurityUtils} for this application before any
+     * bean registrar runs, and the plugins whose {@code doWithSpring} hooks ran since have registered
+     * their filters and providers there, so it is left as it is.
+     */
     @Override
-    Closure doWithSpring() {
-        { ->
-            ReflectionUtils.application = grailsApplication
-            if (grailsApplication.warDeployed) {
-                SpringSecurityUtils.resetSecurityConfig()
-            }
-            SpringSecurityUtils.application = grailsApplication
+    BeanRegistrar beanRegistrar() {
+        { BeanRegistry registry, Environment env ->
+            configureSecurity()
+        } as BeanRegistrar
+    }
 
-            // Check if there is an SpringSecurity configuration
-            def coreConf = SpringSecurityUtils.securityConfig
-            boolean printStatusMessages = (coreConf.printStatusMessages instanceof Boolean) ? coreConf.printStatusMessages : true
-            if (!coreConf || !coreConf.active) {
-                if (printStatusMessages) {
-                    println('ERROR: There is no SpringSecurity configuration or SpringSecurity is disabled')
-                    println('ERROR: Stopping configuration of SpringSecurity Oauth2')
-                }
-                return
-            }
-
+    private void configureSecurity() {
+        // Check if there is an SpringSecurity configuration
+        def coreConf = SpringSecurityUtils.securityConfig
+        boolean printStatusMessages = (coreConf.printStatusMessages instanceof Boolean) ? coreConf.printStatusMessages : true
+        if (!coreConf || !coreConf.active) {
             if (printStatusMessages) {
-                println('Configuring Spring Security OAuth2 plugin...')
+                println('ERROR: There is no SpringSecurity configuration or SpringSecurity is disabled')
+                println('ERROR: Stopping configuration of SpringSecurity Oauth2')
             }
+            return
+        }
 
-            SpringSecurityUtils.loadSecondaryConfig('DefaultSpringSecurityOAuth2Config')
-            SpringSecurityUtils.securityConfig.controllerAnnotations.staticRules.add([pattern: '/oauth2/**', access: ['permitAll']])
+        if (printStatusMessages) {
+            println('Configuring Spring Security OAuth2 plugin...')
+        }
 
-            grailsApplication.getArtefact('Domain', 'User')
+        SpringSecurityUtils.loadSecondaryConfig('DefaultSpringSecurityOAuth2Config')
+        SpringSecurityUtils.securityConfig.controllerAnnotations.staticRules.add([pattern: '/oauth2/**', access: ['permitAll']])
 
-            if (printStatusMessages) {
-                println('... finished configuring Spring Security OAuth2\n')
-            }
+        grailsApplication.getArtefact('Domain', 'User')
+
+        if (printStatusMessages) {
+            println('... finished configuring Spring Security OAuth2\n')
         }
     }
 
