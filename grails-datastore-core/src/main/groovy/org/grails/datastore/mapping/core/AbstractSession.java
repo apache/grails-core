@@ -121,6 +121,36 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
         }
     }
 
+    private record FlushHookOverrides(boolean inserts, boolean updates, boolean deletes) { }
+
+    /**
+     * Which flush hooks a session class overrides. An overridden hook may enqueue the first operation of its kind and
+     * then delegate to the default implementation, so it has to be given the live map rather than an empty placeholder.
+     */
+    private static final ClassValue<FlushHookOverrides> FLUSH_HOOK_OVERRIDES = new ClassValue<>() {
+        @Override
+        protected FlushHookOverrides computeValue(Class<?> type) {
+            return new FlushHookOverrides(
+                    overridesFlushHook(type, "flushPendingInserts"),
+                    overridesFlushHook(type, "flushPendingUpdates"),
+                    overridesFlushHook(type, "flushPendingDeletes")
+            );
+        }
+    };
+
+    private static boolean overridesFlushHook(Class<?> type, String methodName) {
+        // The hooks are protected, so Class.getMethod does not find them.
+        for (Class<?> current = type; current != AbstractSession.class; current = current.getSuperclass()) {
+            try {
+                current.getDeclaredMethod(methodName, Map.class);
+                return true;
+            } catch (NoSuchMethodException e) {
+                // not declared here, look in the superclass
+            }
+        }
+        return false;
+    }
+
     protected Map<Class, Persister> persisters = new ConcurrentHashMap<>(2);
     protected boolean isSynchronizedWithTransaction = false;
     private MappingContext mappingContext;
@@ -424,9 +454,10 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
 
             hasInserts = hasPendingOperations();
             if (hasInserts) {
-                flushPendingInserts(pendingInsertsForFlush());
-                flushPendingUpdates(pendingUpdatesForFlush());
-                flushPendingDeletes(pendingDeletesForFlush());
+                FlushHookOverrides overridden = FLUSH_HOOK_OVERRIDES.get(getClass());
+                flushPendingInserts(overridden.inserts() ? getPendingInserts() : pendingInsertsForFlush());
+                flushPendingUpdates(overridden.updates() ? getPendingUpdates() : pendingUpdatesForFlush());
+                flushPendingDeletes(overridden.deletes() ? getPendingDeletes() : pendingDeletesForFlush());
 
                 firstLevelCollectionCache.clear();
 

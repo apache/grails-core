@@ -1375,6 +1375,60 @@ class GormStaticApiSpec extends Specification {
         context?.close()
     }
 
+    void "#method dispatches through an overridden inConnectionScope on a default-qualified api"() {
+        given: "a different book on each connection"
+        def books = new SimpleMapDatastore(['secondary'], GormStaticApiConnectionBook)
+        GormStaticApiConnectionBook.withTransaction {
+            new GormStaticApiConnectionBook(title: 'main').save(flush: true)
+        }
+        GormStaticApiConnectionBook.secondary.withTransaction {
+            new GormStaticApiConnectionBook(title: 'other').secondary.save(flush: true)
+        }
+        def api = apiType.newInstance(GormStaticApiConnectionBook, books)
+
+        expect: "the callback reads the connection that the override routes to"
+        api.qualifier == ConnectionSource.DEFAULT
+        api."$method" { GormStaticApiConnectionBook.list()*.title } == ['other']
+
+        and: "nothing is routed outside the callback"
+        GormStaticApiConnectionBook.list()*.title == ['main']
+
+        cleanup:
+        books?.close()
+
+        where:
+        [method, apiType] << [
+                ['withSession', 'withNewSession', 'withTransaction', 'withNewTransaction'],
+                [SecondaryScopedGormStaticApi, InheritedSecondaryScopedGormStaticApi]
+        ].combinations()
+    }
+
+    void "withSession dispatches through an inConnectionScope replaced on the metaclass or by a category"() {
+        given: "a different book on each connection"
+        def books = new SimpleMapDatastore(['secondary'], GormStaticApiConnectionBook)
+        GormStaticApiConnectionBook.withTransaction {
+            new GormStaticApiConnectionBook(title: 'main').save(flush: true)
+        }
+        GormStaticApiConnectionBook.secondary.withTransaction {
+            new GormStaticApiConnectionBook(title: 'other').secondary.save(flush: true)
+        }
+        def replaced = new GormStaticApi(GormStaticApiConnectionBook, books, [])
+        replaced.metaClass.inConnectionScope = { Closure callable ->
+            GormRegistry.withConnectionScope(GormStaticApiConnectionBook, 'secondary', callable)
+        }
+        def stock = new GormStaticApi(GormStaticApiConnectionBook, books, [])
+        def titles = { GormStaticApiConnectionBook.list()*.title }
+
+        expect:
+        replaced.withSession(titles) == ['other']
+        stock.withSession(titles) == ['main']
+        use(SecondaryConnectionScopeCategory) { stock.withSession(titles) } == ['other']
+        stock.withSession(titles) == ['main']
+
+        cleanup:
+        books?.close()
+    }
+
     interface MultipleConnectionSourceDatastoreForTest extends Datastore, MultipleConnectionSourceCapableDatastore {}
     interface MultiTenantDatastoreForTest extends Datastore, MultiTenantCapableDatastore {}
 }
@@ -1448,6 +1502,45 @@ class GormStaticApiTenantThing implements MultiTenant<GormStaticApiTenantThing> 
 
     String name
     String tenantId
+}
+
+@Entity
+class GormStaticApiConnectionBook {
+
+    String title
+
+    static mapping = {
+        connection ConnectionSource.ALL
+    }
+}
+
+/**
+ * A static api of the default connection that routes the operations made inside its callbacks to another connection.
+ */
+class SecondaryScopedGormStaticApi<D> extends GormStaticApi<D> {
+
+    SecondaryScopedGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore, [])
+    }
+
+    @Override
+    protected <T> T inConnectionScope(Closure<T> callable) {
+        GormRegistry.withConnectionScope(persistentClass, 'secondary', callable)
+    }
+}
+
+class InheritedSecondaryScopedGormStaticApi<D> extends SecondaryScopedGormStaticApi<D> {
+
+    InheritedSecondaryScopedGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore)
+    }
+}
+
+class SecondaryConnectionScopeCategory {
+
+    static <T> T inConnectionScope(GormStaticApi self, Closure<T> callable) {
+        GormRegistry.withConnectionScope(GormStaticApiConnectionBook, 'secondary', callable)
+    }
 }
 
 /**

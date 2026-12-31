@@ -231,6 +231,81 @@ class AbstractSessionPendingOperationsSpec extends Specification {
         hookSession.deletesMapPassed.isEmpty()
     }
 
+    void 'the first #kind enqueued inside an overridden flush hook runs in that flush and only once'() {
+        given: 'a session with one pending operation of another kind'
+        def hookSession = new EnqueuingFlushHooksSession(Stub(Datastore), Stub(MappingContext), persister)
+        def trigger = Mock(triggerType) {
+            getEntity() >> entity
+            getObject() >> 'trigger'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        def audit = Mock(auditType) {
+            getEntity() >> entity
+            getObject() >> 'audit'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        hookSession.enqueueInHook[kind] = audit
+        hookSession."${triggerMethod}"(trigger)
+
+        when:
+        hookSession.flush()
+
+        then:
+        1 * trigger.run()
+        1 * audit.run()
+        !hookSession.hasPendingOperations()
+
+        when:
+        hookSession.flush()
+
+        then:
+        0 * trigger.run()
+        0 * audit.run()
+
+        where:
+        kind     | auditType     | triggerType   | triggerMethod
+        'insert' | PendingInsert | PendingUpdate | 'addPendingUpdate'
+        'update' | PendingUpdate | PendingInsert | 'addPendingInsert'
+        'delete' | PendingDelete | PendingInsert | 'addPendingInsert'
+    }
+
+    void 'only the overridden hook is given a live map, also when the override is inherited'() {
+        given:
+        def hookSession = new InheritedAuditingUpdatesSession(Stub(Datastore), Stub(MappingContext), persister)
+        def insert = Mock(PendingInsert) {
+            getEntity() >> entity
+            getObject() >> 'saved'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        def audit = Mock(PendingUpdate) {
+            getEntity() >> entity
+            getObject() >> 'audit'
+            getPreOperations() >> []
+            getCascadeOperations() >> []
+        }
+        hookSession.audit = audit
+
+        when: 'nothing is pending'
+        hookSession.flush()
+
+        then: 'the hook does not run and no map is created'
+        0 * audit.run()
+        hookSession.pendingUpdatesForFlush().is(Collections.emptyMap())
+
+        when:
+        hookSession.addPendingInsert(insert)
+        hookSession.flush()
+
+        then:
+        1 * insert.run()
+        1 * audit.run()
+        !hookSession.pendingUpdatesForFlush().is(Collections.emptyMap())
+        hookSession.pendingDeletesForFlush().is(Collections.emptyMap())
+    }
+
     void 'concurrent first pending inserts across threads never lose entries'() {
         given:
         int threads = 8
@@ -446,6 +521,58 @@ class AbstractSessionPendingOperationsSpec extends Specification {
             flushedHooks.add('deletes')
             deletesMapPassed = deletes
             super.flushPendingDeletes(deletes)
+        }
+    }
+
+    private static class EnqueuingFlushHooksSession extends TestSession {
+        final Map<String, Object> enqueueInHook = [:]
+
+        EnqueuingFlushHooksSession(Datastore datastore, MappingContext context, Persister persister) {
+            super(datastore, context, persister)
+        }
+
+        @Override
+        protected void flushPendingInserts(Map<PersistentEntity, Collection<PendingInsert>> inserts) {
+            if (enqueueInHook.insert) {
+                addPendingInsert((PendingInsert) enqueueInHook.remove('insert'))
+            }
+            super.flushPendingInserts(inserts)
+        }
+
+        @Override
+        protected void flushPendingUpdates(Map<PersistentEntity, Collection<PendingUpdate>> updates) {
+            if (enqueueInHook.update) {
+                addPendingUpdate((PendingUpdate) enqueueInHook.remove('update'))
+            }
+            super.flushPendingUpdates(updates)
+        }
+
+        @Override
+        protected void flushPendingDeletes(Map<PersistentEntity, Collection<PendingDelete>> deletes) {
+            if (enqueueInHook.delete) {
+                addPendingDelete((PendingDelete) enqueueInHook.remove('delete'))
+            }
+            super.flushPendingDeletes(deletes)
+        }
+    }
+
+    private static class AuditingUpdatesSession extends TestSession {
+        PendingUpdate audit
+
+        AuditingUpdatesSession(Datastore datastore, MappingContext context, Persister persister) {
+            super(datastore, context, persister)
+        }
+
+        @Override
+        protected void flushPendingUpdates(Map<PersistentEntity, Collection<PendingUpdate>> updates) {
+            addPendingUpdate(audit)
+            super.flushPendingUpdates(updates)
+        }
+    }
+
+    private static class InheritedAuditingUpdatesSession extends AuditingUpdatesSession {
+        InheritedAuditingUpdatesSession(Datastore datastore, MappingContext context, Persister persister) {
+            super(datastore, context, persister)
         }
     }
 

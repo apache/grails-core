@@ -23,6 +23,7 @@ import java.lang.reflect.UndeclaredThrowableException
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
+import org.codehaus.groovy.runtime.GroovyCategorySupport
 import org.codehaus.groovy.runtime.ScriptBytecodeAdapter
 
 import jakarta.persistence.FlushModeType
@@ -103,6 +104,29 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
                 }
                 throw new UndeclaredThrowableException(failure)
             }
+        }
+    }
+
+    /**
+     * Whether an API class overrides {@link GormStaticApi#inConnectionScope}, resolved once per class.
+     */
+    @CompileStatic
+    private static final class ConnectionScopeOverride extends ClassValue<Boolean> {
+
+        static final ConnectionScopeOverride INSTANCE = new ConnectionScopeOverride()
+
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> current = type; current != GormStaticApi; current = current.superclass) {
+                try {
+                    current.getDeclaredMethod('inConnectionScope', Closure)
+                    return true
+                }
+                catch (NoSuchMethodException ignored) {
+                    // not declared here, look in the superclass
+                }
+            }
+            return false
         }
     }
 
@@ -1051,17 +1075,30 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     @CompileStatic
     def <T1> T1 withSession(Closure<T1> callable) {
         String currentQualifier = getQualifier()
-        if ((currentQualifier == null || ConnectionSource.DEFAULT == currentQualifier) && !GormRegistry.insideConnectionScope()) {
+        if ((currentQualifier == null || ConnectionSource.DEFAULT == currentQualifier) &&
+                !GormRegistry.insideConnectionScope() && usesDefaultConnectionScope()) {
             return execute(new ClosureSessionCallback<T1>(callable))
         }
         return withScopedSession(callable)
     }
 
-    @CompileStatic
+    // Dynamically dispatched, as in the other scoped methods, so that inConnectionScope can also be replaced through
+    // the metaclass or a category.
     private <T1> T1 withScopedSession(Closure<T1> callable) {
-        return inConnectionScope {
+        inConnectionScope {
             execute(new ClosureSessionCallback<T1>(callable))
         }
+    }
+
+    /**
+     * @return whether a call to {@link #inConnectionScope} is known to reach the implementation of this class, which
+     * has nothing to do for the default connection outside every scope, so that the call can be left out
+     */
+    @CompileStatic
+    private boolean usesDefaultConnectionScope() {
+        !ConnectionScopeOverride.INSTANCE.get(getClass()) &&
+                getMetaClass().getClass() == MetaClassImpl &&
+                !GroovyCategorySupport.hasCategoryInCurrentThread()
     }
 
     @Override
