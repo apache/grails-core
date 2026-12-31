@@ -316,6 +316,26 @@ class GrailsAppRecompileSpec extends Specification {
         'false'          | 'true'
     }
 
+    void 'a stale pending recompilations file from another JVM process is cleaned up when watching starts'() {
+        given:
+        Path application = project('app')
+        Path staleFile = Files.createDirectories(application.resolve('build')).resolve('.grails-pending-recompile')
+        Path service = Files.createDirectories(application.resolve('grails-app/services/demo')).resolve('StaleService.groovy')
+        Files.writeString(service, 'package demo\nclass StaleService {}\n')
+        Files.write(staleFile, [
+                '0@previous-jvm',
+                application.toFile().canonicalPath,
+                application.resolve(BuildSettings.BUILD_CLASSES_PATH).toFile().canonicalPath,
+                service.toFile().canonicalPath
+        ])
+
+        when:
+        watching(application)
+
+        then:
+        !Files.exists(staleFile)
+    }
+
     void 'an options file that cannot be read does not stop reloading'() {
         given:
         Path application = project('app')

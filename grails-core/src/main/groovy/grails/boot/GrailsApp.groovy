@@ -19,9 +19,13 @@
 
 package grails.boot
 
+import java.lang.management.ManagementFactory
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.stream.Stream
 import java.util.zip.CRC32
 
@@ -90,6 +94,8 @@ class GrailsApp extends SpringApplication {
 
     private static boolean developmentModeActive = false
     private static DirectoryWatcher directoryWatcher
+    private static volatile AtomicBoolean activeWatcher
+    private static final Object RECOMPILE_LOCK = new Object()
 
     /**
      * The exploded plugins whose sources are watched: the directory of the project of each, and the directory its
@@ -273,11 +279,19 @@ class GrailsApp extends SpringApplication {
         def location = environment.getReloadLocation()
 
         if (location) {
-            directoryWatcher = new DirectoryWatcher()
+            // retire any previous watcher so a fast DevTools restart cannot leave an old thread running
+            activeWatcher?.set(false)
+            if (directoryWatcher != null) {
+                directoryWatcher.active = false
+            }
+            AtomicBoolean watcherActive = new AtomicBoolean(true)
+            activeWatcher = watcherActive
+            DirectoryWatcher currentWatcher = new DirectoryWatcher()
+            directoryWatcher = currentWatcher
 
             Queue<File> changedFiles = new ConcurrentLinkedQueue<>()
 
-            directoryWatcher.addListener(new FileExtensionFileChangeListener(['groovy', 'java']) {
+            currentWatcher.addListener(new FileExtensionFileChangeListener(['groovy', 'java']) {
                 @Override
                 void onChange(File file, List<String> extensions) {
                     changedFiles << file.canonicalFile
@@ -291,9 +305,13 @@ class GrailsApp extends SpringApplication {
 
             def pluginManager = applicationContext.getBean(GrailsPluginManager)
             def pluginManagerListener = createPluginManagerListener(applicationContext)
-            directoryWatcher.addListener(pluginManagerListener)
+            currentWatcher.addListener(pluginManagerListener)
 
             File baseDir = new File(location).canonicalFile
+            File buildDir = resolveBuildDirectory(baseDir)
+            File classesDir = resolveClassesDirectory(baseDir)
+            PendingRecompilations pendingRecompilations = new PendingRecompilations(baseDir, buildDir, classesDir)
+            pendingRecompilations.pruneMissing()
             String baseDirPath = baseDir.canonicalPath
             List<File> watchBaseDirectories = [baseDir]
             for (GrailsPlugin plugin in pluginManager.allPlugins) {
@@ -316,7 +334,7 @@ class GrailsApp extends SpringApplication {
             }
 
             for (dir in watchBaseDirectories) {
-                configureDirectoryWatcher(directoryWatcher, dir.absolutePath)
+                configureDirectoryWatcher(currentWatcher, dir.absolutePath)
             }
 
             for (GrailsPlugin plugin in pluginManager.allPlugins) {
@@ -343,11 +361,11 @@ class GrailsApp extends SpringApplication {
                             if (wp.file) {
                                 String relativePath = wp.file.canonicalPath - baseDirPath
                                 def resolvedPath = new File(watchBase, relativePath)
-                                directoryWatcher.addWatchFile(resolvedPath)
+                                currentWatcher.addWatchFile(resolvedPath)
                             } else if (wp.directory && wp.extension) {
                                 String relativePath = wp.directory.canonicalPath - baseDirPath
                                 def resolvedPath = new File(watchBase, relativePath)
-                                directoryWatcher.addWatchDirectory(resolvedPath, wp.extension)
+                                currentWatcher.addWatchDirectory(resolvedPath, wp.extension)
                             }
                         }
                     }
@@ -359,11 +377,13 @@ class GrailsApp extends SpringApplication {
             developmentModeActive = true
             Thread.start {
                 CompilerConfiguration compilerConfig = new CompilerConfiguration()
-                compilerConfig.setTargetDirectory(new File(location, BuildSettings.BUILD_CLASSES_PATH))
-                List<File> refused = []
+                compilerConfig.setTargetDirectory(classesDir)
 
-                while (isDevelopmentModeActive()) {
+                while (isDevelopmentModeActive() && watcherActive.get()) {
                     for (File redefined in redefinedClasses.redefined()) {
+                        if (!watcherActive.get()) {
+                            break
+                        }
                         log.debug('The class compiled from [{}] was redefined after the plugins were told of it, telling them again', redefined)
                         pluginManager.informOfFileChange(redefined)
                     }
@@ -371,31 +391,40 @@ class GrailsApp extends SpringApplication {
                     // Workaround for some IDE / OS combos - 2 events (new + update) for the same file
                     def uniqueChangedFiles = changedFiles as Set<File>
 
-                    if (uniqueChangedFiles) {
+                    if (uniqueChangedFiles && watcherActive.get()) {
                         changedFiles.clear()
                         // Groovy files within the 'conf' directory are not compiled
                         String confPath = "${File.separator}grails-app${File.separator}conf${File.separator}"
                         List<File> changed = uniqueChangedFiles.findAll { File file -> !file.path.contains(confPath) }.toList()
                         List<File> retried = []
+                        List<File> refused = []
                         if (changed) {
-                            // what was refused may compile now that another class has changed
-                            retried = refused.findAll { File file -> !(file in changed) && file.exists() }
-                            refused = recompile(changed, retried, compilerConfig, location)
+                            synchronized (RECOMPILE_LOCK) {
+                                // what was refused may compile now that another class has changed
+                                retried = pendingRecompilations.pendingExcluding(changed)
+                                refused = recompile(changed, retried, compilerConfig, location)
+                                pendingRecompilations.record(changed + retried, refused)
+                            }
                         }
                         List<File> reloaded = (uniqueChangedFiles + retried - refused).toList()
                         for (File file in reloaded) {
+                            if (!watcherActive.get()) {
+                                break
+                            }
                             redefinedClasses.tell(file) { pluginManager.informOfFileChange(file) }
-                            if (reloaded.size() > 1) {
+                            if (reloaded.size() > 1 && watcherActive.get()) {
                                 sleep(1000)
                             }
                         }
                     }
 
-                    sleep(1000)
+                    if (watcherActive.get()) {
+                        sleep(1000)
+                    }
                 }
 
             }
-            directoryWatcher.start()
+            currentWatcher.start()
         }
     }
 
@@ -419,12 +448,29 @@ class GrailsApp extends SpringApplication {
         }
     }
 
+    private static File resolveBuildDirectory(File applicationDir) {
+        String targetDirectory = System.getProperty('project.target.dir') ?: System.getProperty(BuildSettings.PROJECT_TARGET_DIR)
+        if (targetDirectory) {
+            File directory = new File(targetDirectory)
+            return (directory.absolute ? directory : new File(applicationDir, targetDirectory)).canonicalFile
+        }
+        new File(applicationDir, 'build').canonicalFile
+    }
+
+    private static File resolveClassesDirectory(File applicationDir) {
+        File classes = new File(BuildSettings.BUILD_CLASSES_PATH)
+        (classes.absolute ? classes : new File(applicationDir, BuildSettings.BUILD_CLASSES_PATH)).canonicalFile
+    }
+
     static boolean isDevelopmentModeActive() {
         return developmentModeActive
     }
 
     static void setDevelopmentModeActive(boolean active) {
         developmentModeActive = active
+        if (!active) {
+            activeWatcher?.set(false)
+        }
         if (directoryWatcher != null) {
             directoryWatcher.active = active
         }
@@ -762,6 +808,141 @@ class GrailsApp extends SpringApplication {
      */
     static ConfigurableApplicationContext run(Class<?>[] sources, String[] args) {
         new GrailsApp(sources).run(args)
+    }
+
+    /**
+     * Retains canonical source paths of files that failed to compile so they are retried after
+     * a Spring Boot DevTools context replacement, scoped to the running application and its build
+     * directory. Stores only plain path strings so no objects from a replaced application class
+     * loader are retained, and mirrors them to a JVM-scoped file in the build directory so they
+     * also survive when {@code GrailsApp} itself is reloaded by a new class loader.
+     */
+    @CompileStatic
+    private static final class PendingRecompilations {
+
+        private static final String FILE_NAME = '.grails-pending-recompile'
+        private static final String JVM_ID = ManagementFactory.runtimeMXBean.name
+        private static final Map<String, Set<String>> IN_MEMORY = new ConcurrentHashMap<>()
+        private static final Object LOCK = new Object()
+
+        private final String applicationPath
+        private final String classesPath
+        private final String scopeKey
+        private final File storageFile
+
+        PendingRecompilations(File applicationDir, File buildDir, File classesDir) {
+            this.applicationPath = applicationDir.canonicalPath
+            this.classesPath = classesDir.canonicalPath
+            this.scopeKey = "${applicationPath}\n${classesPath}".toString()
+            this.storageFile = new File(buildDir.canonicalFile, FILE_NAME)
+        }
+
+        void pruneMissing() {
+            synchronized (LOCK) {
+                Set<String> paths = loadLocked()
+                if (paths.removeIf { String path -> !new File(path).exists() }) {
+                    saveLocked(paths)
+                }
+            }
+        }
+
+        List<File> pendingExcluding(Collection<File> excluded) {
+            Set<String> excludedPaths = excluded.collect { File file -> file.canonicalPath } as Set<String>
+            synchronized (LOCK) {
+                Set<String> paths = loadLocked()
+                if (paths.removeIf { String path -> !new File(path).exists() }) {
+                    saveLocked(paths)
+                }
+                paths.findAll { String path -> !(path in excludedPaths) }.collect { String path -> new File(path) }
+            }
+        }
+
+        void record(Collection<File> attempted, Collection<File> stillRefused) {
+            Set<String> attemptedPaths = attempted.collect { File file -> file.canonicalPath } as Set<String>
+            Set<String> refusedPaths = stillRefused.findAll { File file -> file.exists() }
+                    .collect { File file -> file.canonicalPath } as Set<String>
+            synchronized (LOCK) {
+                Set<String> paths = loadLocked()
+                paths.removeAll(attemptedPaths)
+                paths.removeIf { String path -> !new File(path).exists() }
+                paths.addAll(refusedPaths)
+                saveLocked(paths)
+            }
+        }
+
+        private Set<String> loadLocked() {
+            Set<String> existing = IN_MEMORY.get(scopeKey)
+            if (existing != null) {
+                return new LinkedHashSet<>(existing)
+            }
+            Set<String> fromFile = readFromStorage()
+            if (fromFile) {
+                IN_MEMORY.put(scopeKey, new LinkedHashSet<>(fromFile))
+            }
+            fromFile
+        }
+
+        private Set<String> readFromStorage() {
+            Set<String> paths = new LinkedHashSet<>()
+            if (!storageFile.file) {
+                return paths
+            }
+            try {
+                List<String> lines = Files.readAllLines(storageFile.toPath(), StandardCharsets.UTF_8)
+                if (lines.size() < 3 || lines[0] != JVM_ID || lines[1] != applicationPath || lines[2] != classesPath) {
+                    if (lines && lines[0] != JVM_ID) {
+                        Files.deleteIfExists(storageFile.toPath())
+                    }
+                    return paths
+                }
+                for (int i = 3; i < lines.size(); i++) {
+                    String path = lines[i]
+                    if (path) {
+                        paths.add(path)
+                    }
+                }
+            }
+            catch (IOException e) {
+                log.debug('Could not read pending recompilations from [{}]: {}', storageFile, e.message)
+            }
+            paths
+        }
+
+        private void saveLocked(Set<String> paths) {
+            if (paths.isEmpty()) {
+                IN_MEMORY.remove(scopeKey)
+                deleteStorage()
+                return
+            }
+            IN_MEMORY.put(scopeKey, new LinkedHashSet<>(paths))
+            try {
+                File parent = storageFile.parentFile
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs()
+                }
+                List<String> lines = [JVM_ID, applicationPath, classesPath]
+                lines.addAll(paths)
+                Files.write(storageFile.toPath(), lines, StandardCharsets.UTF_8)
+            }
+            catch (IOException e) {
+                log.debug('Could not persist pending recompilations to [{}]: {}', storageFile, e.message)
+            }
+        }
+
+        private void deleteStorage() {
+            if (!storageFile.file) {
+                return
+            }
+            try {
+                List<String> lines = Files.readAllLines(storageFile.toPath(), StandardCharsets.UTF_8)
+                if (lines.size() < 3 || (lines[0] == JVM_ID && lines[1] == applicationPath && lines[2] == classesPath)) {
+                    Files.deleteIfExists(storageFile.toPath())
+                }
+            }
+            catch (IOException e) {
+                log.debug('Could not delete pending recompilations file [{}]: {}', storageFile, e.message)
+            }
+        }
     }
 
     /**

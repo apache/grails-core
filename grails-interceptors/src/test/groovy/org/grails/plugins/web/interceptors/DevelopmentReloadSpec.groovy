@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
 
 import javax.tools.StandardJavaFileManager
 import javax.tools.ToolProvider
@@ -37,6 +38,8 @@ import org.codehaus.groovy.transform.GroovyASTTransformation
 import org.codehaus.groovy.transform.GroovyASTTransformationClass
 import org.springframework.boot.WebApplicationType
 import org.springframework.boot.bootstrap.BootstrapRegistry
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.core.io.DefaultResourceLoader
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -49,6 +52,8 @@ import grails.util.BuildSettings
 import grails.util.Environment
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
+import org.apache.grails.core.plugins.PluginMetadata
+import org.apache.grails.core.plugins.filters.PluginFilter
 
 /**
  * Changes the sources of an application that {@link GrailsApp#run} started in development, in a JVM of its own and
@@ -317,6 +322,153 @@ class DevelopmentReloadSpec extends Specification {
         run('LaterInterceptor') == 'two'
     }
 
+    void 'a refused interceptor survives a DevTools context restart and reloads once its service is saved'() {
+        given: 'a standalone development app whose context restarts when RestartTriggerService reloads'
+        Path isolatedRoot = Files.createTempDirectory(tempDir.toRealPath(), 'devtools-restart')
+        Path appDir = Files.createDirectories(isolatedRoot.resolve('app'))
+        Path classesDir = Files.createDirectories(appDir.resolve('build/classes/groovy/main'))
+        File appLog = isolatedRoot.resolve('application.log').toFile()
+        writeOptionsFile(appDir.resolve('build'), appDir, classesDir, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'true',
+                (BuildSettings.COMPILE_STATIC_SERVICES): 'true'
+        ])
+
+        List<File> initialSources = [
+                writeIn(appDir, service('DevtoolsLater'), 'String one() { "one" }'),
+                writeIn(appDir, interceptor('DevtoolsLater'), calling('DevtoolsLater', 'one')),
+                writeIn(appDir, service('RestartTrigger'), 'String one() { "one" }'),
+                writeIn(appDir, service('UnrelatedValid'), 'String one() { "one" }')
+        ]
+        compileGroovy(classesDir, initialSources)
+
+        Process restartProcess = startRestartableApp(appDir, appLog, [classesDir], 'RestartTriggerService', [])
+        try {
+            eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+
+            when: 'a broken interceptor is saved alongside an unrelated valid edit that triggers a DevTools restart'
+            writeIn(appDir, interceptor('DevtoolsLater'), calling('DevtoolsLater', 'two'))
+            writeIn(appDir, service('RestartTrigger'), 'String one() { "restarted" }')
+
+            then: 'the interceptor is refused, the valid service triggers a context replacement, and pending work is persisted'
+            eventuallyIn(appLog) {
+                assert appLog.text.contains('Cannot find matching method demo.DevtoolsLaterService#two()')
+                assert appLog.text.contains('RELOADED RestartTriggerService')
+                assert appLog.text.contains('RESTARTED')
+            }
+            !appLog.text.contains('RELOADED DevtoolsLaterInterceptor')
+            appDir.resolve('build/.grails-pending-recompile').toFile().file
+
+            when: 'the missing service method is added after restart without touching the interceptor again'
+            String beforeFix = appLog.text
+            writeIn(appDir, service('DevtoolsLater'), 'String one() { "one" }\n    String two() { "two" }')
+
+            then: 'both the service and the previously refused interceptor reload in the new context'
+            eventuallyIn(appLog) {
+                String afterFix = appLog.text.substring(beforeFix.length())
+                assert afterFix.contains('RELOADED DevtoolsLaterService')
+                assert afterFix.contains('RELOADED DevtoolsLaterInterceptor')
+            }
+            runFrom(classesDir, appLog, 'DevtoolsLaterInterceptor') == 'two'
+            !appDir.resolve('build/.grails-pending-recompile').toFile().exists()
+
+            when: 'a refused file is deleted instead of fixed and another file changes'
+            File doomed = writeIn(appDir, interceptor('DeletedLater'), calling('DevtoolsLater', 'neverAdded'))
+            eventuallyIn(appLog) { assert appLog.text.contains('Cannot find matching method demo.DevtoolsLaterService#neverAdded()') }
+            assert appDir.resolve('build/.grails-pending-recompile').toFile().file
+            Files.delete(doomed.toPath())
+            writeIn(appDir, service('UnrelatedValid'), 'String one() { "updated" }')
+
+            then: 'the deleted entry is cleared and valid changes still reload cleanly'
+            eventuallyIn(appLog) { assert appLog.text.contains('RELOADED UnrelatedValidService') }
+            !appDir.resolve('build/.grails-pending-recompile').toFile().exists()
+        }
+        finally {
+            stopProcess(restartProcess)
+        }
+    }
+
+    void 'alternating application and external-build exploded plugin edits retain project ownership across retries and restarts'() {
+        given: 'an application with static compilation off and an inline plugin with an external build directory and static compilation on'
+        Path isolatedRoot = Files.createTempDirectory(tempDir.toRealPath(), 'external-plugin-reload')
+        Path appDir = Files.createDirectories(isolatedRoot.resolve('app'))
+        Path appClasses = Files.createDirectories(appDir.resolve('build/classes/groovy/main'))
+        Path pluginDir = Files.createDirectories(appDir.resolve('plugins/reports'))
+        Path externalPluginBuild = Files.createDirectories(isolatedRoot.resolve('output/reports'))
+        Path pluginClasses = Files.createDirectories(externalPluginBuild.resolve('classes/groovy/main'))
+        File appLog = isolatedRoot.resolve('application.log').toFile()
+
+        writeOptionsFile(appDir.resolve('build'), appDir, appClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'false',
+                (BuildSettings.COMPILE_STATIC_SERVICES): 'false'
+        ])
+        writeOptionsFile(externalPluginBuild, pluginDir, pluginClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'true',
+                (BuildSettings.COMPILE_STATIC_SERVICES): 'true'
+        ])
+
+        List<File> pluginSources = [
+                writeIn(pluginDir, 'src/main/groovy/demo/ReportsGrailsPlugin.groovy', 'def version = "1.0"'),
+                writeIn(pluginDir, service('Reports'), 'String one() { "one" }'),
+                writeIn(pluginDir, interceptor('Reports'), calling('Reports', 'one'))
+        ]
+        compileGroovy(pluginClasses, pluginSources)
+        Path pluginDescriptor = Files.createDirectories(pluginClasses.resolve('META-INF')).resolve('grails-plugin.xml')
+        Files.writeString(pluginDescriptor, "<plugin name='reports' version='1.0'><type>demo.ReportsGrailsPlugin</type></plugin>")
+
+        List<File> appSources = [
+                writeIn(appDir, service('AppTrigger'), 'String one() { "one" }'),
+                writeIn(appDir, interceptor('AppDynamic'), 'boolean before() { true }\n    def run() { "initial" }')
+        ]
+        compileGroovy(appClasses, appSources)
+
+        Process restartProcess = startRestartableApp(appDir, appLog, [appClasses, pluginClasses], 'AppTriggerService', ['reports'])
+        try {
+            eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+
+            when: 'the plugin interceptor calls a not-yet-added plugin service method'
+            writeIn(pluginDir, interceptor('Reports'), calling('Reports', 'two'))
+
+            then: 'the external-build plugin enforces its own compileStatic=true option and does not fall back to plugins/reports/build'
+            eventuallyIn(appLog) { assert appLog.text.contains('Cannot find matching method demo.ReportsService#two()') }
+            !appLog.text.contains('RELOADED ReportsInterceptor')
+            !Files.exists(pluginDir.resolve('build'))
+
+            when: 'an application interceptor with a dynamic call is saved in the application'
+            writeIn(appDir, interceptor('AppDynamic'), 'boolean before() { true }\n    def run() { "dynamic" }\n    def check() { Integer n = 5; n.noSuchMethodHere() }')
+
+            then: 'the application compiles dynamically with interceptors=false while the retried plugin interceptor keeps its static ownership'
+            eventuallyIn(appLog) { assert appLog.text.contains('RELOADED AppDynamicInterceptor') }
+            !appLog.text.contains('RELOADED ReportsInterceptor')
+            runFrom(appClasses, appLog, 'AppDynamicInterceptor') == 'dynamic'
+
+            when: 'another valid application edit triggers a DevTools context restart while the plugin interceptor is still pending'
+            writeIn(appDir, service('AppTrigger'), 'String one() { "trigger" }')
+
+            then: 'the context restarts and the pending plugin interceptor remains refused'
+            eventuallyIn(appLog) {
+                assert appLog.text.contains('RELOADED AppTriggerService')
+                assert appLog.text.contains('RESTARTED')
+            }
+            !appLog.text.contains('RELOADED ReportsInterceptor')
+
+            when: 'the plugin service adds the missing method after the restart without touching ReportsInterceptor again'
+            String beforePluginFix = appLog.text
+            writeIn(pluginDir, service('Reports'), 'String one() { "one" }\n    String two() { "from-plugin" }')
+
+            then: 'both plugin classes reload into the external classes directory and ReportsInterceptor runs against the updated service'
+            eventuallyIn(appLog) {
+                String afterPluginFix = appLog.text.substring(beforePluginFix.length())
+                assert afterPluginFix.contains('RELOADED ReportsService')
+                assert afterPluginFix.contains('RELOADED ReportsInterceptor')
+            }
+            !Files.exists(pluginDir.resolve('build'))
+            runFrom(pluginClasses, appLog, 'ReportsInterceptor') == 'from-plugin'
+        }
+        finally {
+            stopProcess(restartProcess)
+        }
+    }
+
     private static String service(String name) {
         "grails-app/services/demo/${name}Service.groovy"
     }
@@ -338,31 +490,85 @@ class DevelopmentReloadSpec extends Specification {
     }
 
     private File write(String path, String body, String modifier = '') {
-        Path source = application.resolve(path)
+        writeIn(application, path, body, modifier)
+    }
+
+    private static File writeIn(Path projectDir, String path, String body, String modifier = '') {
+        Path source = projectDir.resolve(path)
         Files.createDirectories(source.parent)
         Files.writeString(source, "package demo;\n\n${modifier}class ${source.fileName.toString().replaceFirst(/\.\w+$/, '')} {\n    ${body}\n}\n")
         source.toFile()
     }
 
+    private static void writeOptionsFile(Path buildDir, Path projectDir, Path classesDir, Map<String, String> optIns) {
+        Files.createDirectories(buildDir)
+        List<String> lines = [
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${projectDir.toString().replace(File.separator, '/')}",
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir.toString().replace(File.separator, '/')}"
+        ]*.toString()
+        optIns.each { String key, String value -> lines.add("${key}=${value}".toString()) }
+        Files.write(buildDir.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), lines)
+    }
+
+    private static void compileGroovy(Path classesDir, List<File> sources) {
+        CompilerConfiguration configuration = new CompilerConfiguration()
+        configuration.targetDirectory = classesDir.toFile()
+        CompilationUnit unit = new CompilationUnit(configuration)
+        unit.addSources(sources as File[])
+        unit.compile()
+    }
+
+    private static Process startRestartableApp(Path appDir, File appLog, List<Path> classDirs,
+            String restartTriggerClassName, List<String> extraPluginClassNames) {
+        List<String> command = [
+                Path.of(System.getProperty('java.home'), 'bin', 'java').toString(),
+                "-D${Environment.KEY}=development".toString(),
+                "-D${Environment.RELOAD_LOCATION}=${appDir}".toString(),
+                "-D${BuildSettings.PROJECT_CLASSES_DIR}=build/classes/groovy/main".toString(),
+                '-cp', System.getProperty('java.class.path'),
+                RestartingReloadedApplication.name,
+                classDirs*.toString().join(File.pathSeparator),
+                restartTriggerClassName,
+                extraPluginClassNames.join(',')
+        ]
+        new ProcessBuilder(command).directory(appDir.toFile()).redirectErrorStream(true).redirectOutput(appLog).start()
+    }
+
+    private static void stopProcess(Process target) {
+        target?.destroy()
+        if (target && !target.waitFor(10, TimeUnit.SECONDS)) {
+            target.destroyForcibly()
+        }
+    }
+
     /** What a class returns when it is run from the class files as they are now, by a class loader that never saw others. */
     private String run(String className) {
-        withLog {
-            new URLClassLoader([application.resolve('build/classes/groovy/main').toUri().toURL()] as URL[], getClass().classLoader).withCloseable {
+        runFrom(application.resolve('build/classes/groovy/main'), log, className)
+    }
+
+    private String runFrom(Path classesDir, File targetLog, String className) {
+        withLog(targetLog) {
+            new URLClassLoader([classesDir.toUri().toURL()] as URL[], getClass().classLoader).withCloseable {
                 it.loadClass("demo.${className}").getDeclaredConstructor().newInstance().run().toString()
             }
         }
     }
 
     private void eventually(Closure<?> conditions) {
-        withLog { new PollingConditions(timeout: 45, delay: 0.2).eventually(conditions) }
+        eventuallyIn(log, conditions)
     }
 
-    private <T> T withLog(Closure<T> action) {
+    private void eventuallyIn(File targetLog, Closure<?> conditions) {
+        withLog(targetLog) { new PollingConditions(timeout: 45, delay: 0.2).eventually(conditions) }
+    }
+
+    private <T> T withLog(File targetLog, Closure<T> action) {
         try {
             action.call()
         }
         catch (Throwable e) {
-            throw new AssertionError((Object) "${e}\n--- log of the application ---\n${log.text.readLines().findAll { !it.startsWith('\tat ') }.takeRight(60).join('\n')}".toString())
+            String content = targetLog.exists() ? targetLog.text.readLines().findAll { !it.startsWith('\tat ') }.takeRight(80).join('\n') : '<no log>'
+            throw new AssertionError((Object) "${e}\n--- log of the application ---\n${content}".toString())
         }
     }
 }
@@ -401,6 +607,9 @@ class ReloadedApplication extends GrailsAutoConfiguration {
 
 class ReloadObserverGrailsPlugin extends Plugin {
 
+    static volatile Runnable onRestartTrigger
+    static volatile String restartTriggerClassName
+
     def version = '1.0'
     def watchedResources = [
             'file:./grails-app/services/**/*Service.groovy',
@@ -414,5 +623,60 @@ class ReloadObserverGrailsPlugin extends Plugin {
         Object source = event.source
         String name = source instanceof Class ? ((Class<?>) source).simpleName : source?.toString()
         println "RELOADED ${name}"
+        if (name && name == restartTriggerClassName && onRestartTrigger != null) {
+            Runnable trigger = onRestartTrigger
+            onRestartTrigger = null
+            Thread.start('devtools-simulated-restart', trigger)
+        }
+    }
+}
+
+class RestartingReloadedApplication extends GrailsAutoConfiguration {
+
+    static void main(String[] args) {
+        URL[] urls = args[0].split(Pattern.quote(File.pathSeparator))
+                .findAll { it }
+                .collect { new File(it).toURI().toURL() } as URL[]
+        String triggerClassName = args[1]
+        List<String> extraPluginNames = args.length > 2 && args[2] ? args[2].split(',').toList() : []
+
+        ClassLoader baseLoader = RestartingReloadedApplication.classLoader
+        URLClassLoader firstLoader = new URLClassLoader(urls, baseLoader)
+        ConfigurableApplicationContext firstContext = startContext(firstLoader, extraPluginNames)
+        ReloadObserverGrailsPlugin.restartTriggerClassName = triggerClassName
+        ReloadObserverGrailsPlugin.onRestartTrigger = {
+            try {
+                firstContext.close()
+                firstLoader.close()
+                URLClassLoader secondLoader = new URLClassLoader(urls, baseLoader)
+                startContext(secondLoader, extraPluginNames)
+                println 'RESTARTED'
+            }
+            catch (Throwable t) {
+                t.printStackTrace()
+            }
+        }
+        println 'WATCHING'
+        Thread.currentThread().join()
+    }
+
+    private static ConfigurableApplicationContext startContext(ClassLoader classLoader, List<String> extraPluginNames) {
+        Thread.currentThread().contextClassLoader = classLoader
+        DefaultPluginDiscovery discovery = new DefaultPluginDiscovery([ReloadObserverGrailsPlugin] as Class<?>[])
+        if (extraPluginNames) {
+            Set<String> allowed = (['reloadObserver'] + extraPluginNames) as Set<String>
+            discovery.loadPluginsFromClasspath = true
+            discovery.pluginFilter = { List<PluginMetadata> plugins ->
+                plugins.findAll { PluginMetadata metadata -> metadata.name in allowed }
+            } as PluginFilter
+        } else {
+            discovery.loadPluginsFromClasspath = false
+        }
+        GrailsApp app = new GrailsApp(new DefaultResourceLoader(classLoader), RestartingReloadedApplication)
+        app.webApplicationType = WebApplicationType.NONE
+        app.addBootstrapRegistryInitializer { BootstrapRegistry registry ->
+            registry.register(PluginDiscovery, BootstrapRegistry.InstanceSupplier.of(discovery))
+        }
+        app.run()
     }
 }
