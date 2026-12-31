@@ -21,7 +21,7 @@ under the License.
 
 This guide outlines the changes introduced in Grails 10 and the steps required to upgrade your application.
 
-Grails 10 changes how applications render, parse and bind JSON by default. Explicit settings in your application still take precedence.
+Grails 10 changes how applications render, parse and bind JSON, and how they resolve request and response formats, by default. Explicit settings in your application still take precedence.
 
 [TIP]
 ====
@@ -81,9 +81,50 @@ grails.converters.json.legacy = true
 grails.databinding.json.jackson = false
 ----
 
-==== 3. Other Defaults Announced by Grails 9
+[[upgradingSpringFormatNegotiationDefault]]
+==== 3. Grails Formats Are Resolved with Spring MVC Content Negotiation
 
-The following settings are still at their Grails 9 defaults.
+`grails.mime.negotiation.spring` is now `true` by default. `request.format`, `response.format`, `withFormat` and the
+format `respond` writes in are resolved with Spring MVC's content negotiation manager, so that the
+`spring.mvc.contentnegotiation.*` settings apply to them, and the `format` parameter, URL extensions and the `grails.mime`
+settings of the `Accept` header decide what Spring MVC writes for an action too, such as a `ResponseEntity` it returns
+(see <<springFormatNegotiation,Resolving Formats with Spring MVC Content Negotiation>>). An application that does not set
+the setting answers some requests differently than on Grails 9, among them:
+
+* `Accept: */*, application/json` is the `json` format, where it was `all`, since Spring MVC takes a more specific type
+ahead of a less specific one of equal quality.
+* A request that accepts no configured type, such as one that sends only `Accept: image/png`, or whose `Accept` header
+Spring cannot read, has no format: `response.format` and `response.mimeType` are `null`, and `respond` answers
+`406 Not Acceptable`, where Grails 9 answered as for a client that accepts any type.
+* A `format` parameter or URL extension no type is configured for is not acceptable, where Grails 9 answered in the
+first configured format.
+* `/book/show/1.json` of an action that returns a `ResponseEntity` is answered in JSON whatever the `Accept` header asks
+for, and `/book/show/1.html` of an action that returns a map with `406`, since no message converter writes a map as HTML.
+
+<<upgradingSpringFormatNegotiation,Opt Into Spring MVC Content Negotiation for Grails Formats>>, in the guide to
+upgrading from Grails 8 to Grails 9, lists every kind of answer that changes. A Spring MVC endpoint, and Spring
+Security's filters before a URL mapping has matched a request, negotiate as before.
+
+===== Required Actions
+
+* An application that set `grails.mime.negotiation.spring: true` on Grails 9 answers as it did, and can remove the
+setting.
+* An application that did not set it checks the answers above, and code that reads `response.format` or
+`response.mimeType` allows for `null`.
+* To keep the Grails rules, set the setting to `false`:
++
+[source,yaml]
+.grails-app/conf/application.yml
+----
+grails:
+    mime:
+        negotiation:
+            spring: false
+----
+
+==== 4. Other Defaults Announced by Grails 9
+
+The following settings are still at their Grails 9 defaults. Set each one explicitly while the application is on Grails 9, so that a later upgrade changes nothing unannounced.
 
 [options="header",cols="2,3,1,1"]
 |===
@@ -105,7 +146,7 @@ The following settings are still at their Grails 9 defaults.
 
 The Grails 9 guide also announces that the web starter and `grails-web-boot` stop bringing `org.apache.grails:grails-xml` in Grails 10, and that `@Resource` then defaults to JSON only. An application that serves or reads XML declares the module itself.
 
-==== 4. Open Hibernate Sessions on Demand (Optional)
+==== 5. Open Hibernate Sessions on Demand (Optional)
 
 With Hibernate 7, Open Session in View (OSIV) still opens a session for each datasource at the start of request handling by default.
 If many requests use only some datasources or serve cached responses, you can defer opening each session until the request first needs it.
