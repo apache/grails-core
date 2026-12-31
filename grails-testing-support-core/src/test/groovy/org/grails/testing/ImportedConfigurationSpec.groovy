@@ -28,6 +28,7 @@ import java.nio.file.Path
 
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
+import org.springframework.aop.scope.ScopedProxyUtils
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
@@ -1952,5 +1953,98 @@ class BaseSpecAndInterfaceImportsWithSkippedWrapperSpec extends BaseSpecWithActi
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
         applicationContext.getBean('messageSource') instanceof InterfaceImportedMessageSource
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import(SelectedConfiguration)
+class ScopedTargetClassImportingSpec extends Specification implements GrailsUnitTest {
+
+    void "a TARGET_CLASS scoped-proxy importing spec removes both proxy and target definitions while keeping imported beans usable"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
+        applicationContext.getBeanNamesForType(ScopedTargetClassImportingSpec).length == 0
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedTargetClassImportingSpec.name)
+        !applicationContext.beanFactory.containsBeanDefinition(
+                ScopedProxyUtils.getTargetBeanName(ScopedTargetClassImportingSpec.name)
+        )
+    }
+}
+
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.INTERFACES)
+@Import([SelectedConfiguration, CollaboratorObservingConfiguration])
+class ScopedInterfacesImportingSpec extends Specification implements GrailsUnitTest, SpecCollaborator {
+
+    @Configuration
+    static class NestedCollaboratorCheckConfiguration {
+
+        @Bean
+        @ConditionalOnBean(SpecCollaborator)
+        String nestedUsesCollaborator(SpecCollaborator collaborator) {
+            collaborator.class.name
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(SpecCollaborator)
+        String nestedFallback() {
+            'nested-fallback'
+        }
+    }
+
+    void "an INTERFACES scoped-proxy importing spec removes both proxy and target definitions before conditions evaluate"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        !applicationContext.containsBean('usesCollaborator')
+        !applicationContext.containsBean('nestedUsesCollaborator')
+        applicationContext.getBean('importedFallback') == 'imported-fallback'
+        applicationContext.getBean('nestedFallback') == 'nested-fallback'
+        applicationContext.getBeanNamesForType(ScopedInterfacesImportingSpec).length == 0
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedInterfacesImportingSpec.name)
+        !applicationContext.beanFactory.containsBeanDefinition(
+                ScopedProxyUtils.getTargetBeanName(ScopedInterfacesImportingSpec.name)
+        )
+    }
+}
+
+@Component('namedScopedImportedSpec')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import(SelectedConfiguration)
+class NamedScopedTargetClassImportingSpec extends Specification implements GrailsUnitTest {
+
+    void "a named stereotype scoped-proxy importing spec removes both custom-named proxy and target definitions"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('selectedGreeting').toString() == 'selected'
+        applicationContext.getBeanNamesForType(NamedScopedTargetClassImportingSpec).length == 0
+        !applicationContext.beanFactory.containsBeanDefinition('namedScopedImportedSpec')
+        !applicationContext.beanFactory.containsBeanDefinition(
+                ScopedProxyUtils.getTargetBeanName('namedScopedImportedSpec')
+        )
+        !applicationContext.beanFactory.containsBeanDefinition(NamedScopedTargetClassImportingSpec.name)
+    }
+}
+
+@Scope(value = 'prototype', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import([ScopedProxyConfigClassImportConfiguration, ScopedProxyBeanMethodImportConfiguration])
+class ScopedSpecWithScopedProxyImportsSpec extends Specification implements GrailsUnitTest {
+
+    void "removing a scoped-proxy importing spec keeps legitimate imported scoped-proxy configurations and beans intact"() {
+        expect:
+        applicationContext.active
+        applicationContext.getBean('scopedConfigClassBean') == 'from-scoped-config-class'
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'scopedConfigClassBean')
+        GrailsApplicationBuilder.isDeclaredByTest(
+                applicationContext.beanFactory, ScopedProxyConfigClassImportConfiguration.name
+        )
+        applicationContext.getBean('messageSource') instanceof ScopedProxyActiveMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+        applicationContext.getBeanNamesForType(ScopedSpecWithScopedProxyImportsSpec).length == 0
+        !applicationContext.beanFactory.containsBeanDefinition(ScopedSpecWithScopedProxyImportsSpec.name)
+        !applicationContext.beanFactory.containsBeanDefinition(
+                ScopedProxyUtils.getTargetBeanName(ScopedSpecWithScopedProxyImportsSpec.name)
+        )
     }
 }

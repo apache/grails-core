@@ -26,6 +26,7 @@ import groovy.transform.CompileStatic
 
 import jakarta.servlet.ServletContext
 
+import org.springframework.aop.scope.ScopedProxyFactoryBean
 import org.springframework.asm.AnnotationVisitor
 import org.springframework.asm.ClassReader
 import org.springframework.asm.ClassVisitor
@@ -319,6 +320,39 @@ class GrailsApplicationBuilder {
     private static void removeBeanDefinitionIfPresent(BeanDefinitionRegistry registry, String beanName) {
         if (beanName && registry.containsBeanDefinition(beanName)) {
             registry.removeBeanDefinition(beanName)
+        }
+    }
+
+    private static boolean isTemporaryTestClassDefinition(BeanDefinition definition, String testClassName) {
+        testClassName != null && definition != null &&
+                definition.factoryMethodName == null &&
+                definition.beanClassName == testClassName
+    }
+
+    private static boolean isTemporaryTestBeanDefinition(BeanDefinition definition, String testClassName) {
+        if (isTemporaryTestClassDefinition(definition, testClassName)) {
+            return true
+        }
+        if (definition != null &&
+                definition.factoryMethodName == null &&
+                definition.beanClassName == ScopedProxyFactoryBean.name) {
+            BeanDefinition decorated = definition instanceof RootBeanDefinition
+                    ? ((RootBeanDefinition) definition).decoratedDefinition?.beanDefinition
+                    : null
+            return isTemporaryTestClassDefinition(decorated, testClassName) ||
+                    isTemporaryTestClassDefinition(definition.originatingBeanDefinition, testClassName)
+        }
+        false
+    }
+
+    private static void removeTemporaryTestBeanDefinitions(BeanDefinitionRegistry registry, String testClassName) {
+        if (!testClassName) {
+            return
+        }
+        for (String name : registry.beanDefinitionNames) {
+            if (isTemporaryTestBeanDefinition(registry.getBeanDefinition(name), testClassName)) {
+                registry.removeBeanDefinition(name)
+            }
         }
     }
 
@@ -708,13 +742,13 @@ class GrailsApplicationBuilder {
                     (Map<String, BeanDefinition>) importsDefinition.getAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
             importsDefinition.removeAttribute(BEFORE_TEST_BEANS_ATTRIBUTE)
             if (before == null) {
-                removeBeanDefinitionIfPresent(registry, testClassName)
+                removeTemporaryTestBeanDefinitions(registry, testClassName)
                 return
             }
             for (String name : registry.beanDefinitionNames) {
                 BeanDefinition definition = registry.getBeanDefinition(name)
                 if (!before[name].is(definition)) {
-                    if (definition.factoryMethodName == null && definition.beanClassName == testClassName) {
+                    if (isTemporaryTestBeanDefinition(definition, testClassName)) {
                         registry.removeBeanDefinition(name)
                     } else {
                         definition.setAttribute(DECLARED_BY_TEST, Boolean.TRUE)
