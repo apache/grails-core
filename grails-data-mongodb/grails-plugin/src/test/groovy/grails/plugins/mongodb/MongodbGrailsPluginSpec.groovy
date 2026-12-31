@@ -18,6 +18,11 @@
  */
 package grails.plugins.mongodb
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory
+import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.BeanRegistryAdapter
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.support.GenericApplicationContext
 
 import grails.config.Config
@@ -25,9 +30,16 @@ import grails.core.GrailsApplication
 import grails.core.GrailsClass
 import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
-import grails.spring.BeanBuilder
+import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.mapping.mongo.MongoDatastore
+import spock.lang.AutoCleanup
 import spock.lang.Specification
 
+/**
+ * Drives {@link MongodbGrailsPlugin#beanRegistrar()} through the adapter Spring applies a
+ * {@link BeanRegistrar} with, against a context that does not allow a bean to be defined twice, so a
+ * name the plugin registered twice, or over a bean registered before it, fails the registration.
+ */
 class MongodbGrailsPluginSpec extends Specification {
 
     GrailsApplication grailsApplication = Stub(GrailsApplication) {
@@ -36,12 +48,17 @@ class MongodbGrailsPluginSpec extends Specification {
         getClassLoader() >> getClass().classLoader
     }
 
+    @AutoCleanup
     GenericApplicationContext applicationContext = new GenericApplicationContext()
 
     MongodbGrailsPlugin plugin = new MongodbGrailsPlugin(
             grailsApplication: grailsApplication,
             applicationContext: applicationContext
     )
+
+    void setup() {
+        applicationContext.allowBeanDefinitionOverriding = false
+    }
 
     void "exposes the expected Grails plugin descriptor metadata"() {
         expect:
@@ -56,62 +73,99 @@ class MongodbGrailsPluginSpec extends Specification {
         plugin.loadAfter == ['domainClass', 'hibernate', 'services']
     }
 
-    void "doWithSpring registers the core MongoDB datastore bean definitions"() {
+    void "beanRegistrar registers the MongoDB datastore beans once"() {
         given:
-        plugin.pluginManager = Stub(GrailsPluginManager) {
-            getAllPlugins() >> ([] as GrailsPlugin[])
-        }
+        withPlugins()
 
         when:
-        def beanClosure = plugin.doWithSpring()
-        def bb = new BeanBuilder()
-        bb.beans(beanClosure)
+        register()
 
         then:
-        beanClosure != null
-        bb.beanDefinitions.keySet().containsAll(['mongoDatastore', 'mongoMappingContext', 'mongoTransactionManager'])
+        ['mongoDatastore', 'mongoMappingContext', 'mongoTransactionManager', 'mongo', 'mongoConnectionSourceFactory',
+         'mongoAutoTimestampEventListener', 'mongoPersistenceInterceptor', 'mongoPersistenceContextInterceptorAggregator',
+         'grailsDatastoreEventPublisher'].every { applicationContext.containsBeanDefinition(it) }
+        applicationContext.getBeanDefinition('mongoDatastore').beanClassName == MongoDatastore.name
+        applicationContext.getBeanDefinition('grailsDatastoreEventPublisher').beanClassName == ConfigurableApplicationContextEventPublisher.name
+
+        and: 'the factory-method beans keep their factory method'
+        applicationContext.getBeanDefinition('mongoTransactionManager').factoryBeanName == 'mongoDatastore'
+        applicationContext.getBeanDefinition('mongoTransactionManager').factoryMethodName == 'getTransactionManager'
+        applicationContext.getBeanDefinition('mongo').factoryMethodName == 'getMongoClient'
+
+        and: 'the connection source factory keeps its autowiring'
+        ((AbstractBeanDefinition) applicationContext.getBeanDefinition('mongoConnectionSourceFactory')).autowireMode ==
+                AutowireCapableBeanFactory.AUTOWIRE_BY_NAME
     }
 
-    void "doWithSpring registers the domain mapping context alias when Hibernate is not present"() {
+    void "beanRegistrar aliases the mongo transaction manager as the default transactionManager bean"() {
         given:
-        plugin.pluginManager = Stub(GrailsPluginManager) {
-            getAllPlugins() >> ([] as GrailsPlugin[])
-        }
+        withPlugins()
 
         when:
-        def bb = new BeanBuilder()
-        bb.beans(plugin.doWithSpring())
-
-        then:
-        bb.springConfig.unrefreshedApplicationContext.isAlias('grailsDomainClassMappingContext')
-    }
-
-    void "doWithSpring does not register the domain mapping context alias when Hibernate is present"() {
-        given:
-        plugin.pluginManager = Stub(GrailsPluginManager) {
-            getAllPlugins() >> ([Stub(GrailsPlugin) { getName() >> 'hibernate' }] as GrailsPlugin[])
-        }
-
-        when:
-        def bb = new BeanBuilder()
-        bb.beans(plugin.doWithSpring())
-
-        then:
-        !bb.springConfig.unrefreshedApplicationContext.isAlias('grailsDomainClassMappingContext')
-    }
-
-    void "doWithSpring aliases the mongo transaction manager as the default transactionManager bean"() {
-        given:
-        plugin.pluginManager = Stub(GrailsPluginManager) {
-            getAllPlugins() >> ([] as GrailsPlugin[])
-        }
-
-        when:
-        def bb = new BeanBuilder()
-        bb.beans(plugin.doWithSpring())
+        register()
 
         then:
         applicationContext.isAlias('transactionManager')
         applicationContext.getAliases('mongoTransactionManager').contains('transactionManager')
+    }
+
+    void "the domain mapping context alias the initializer gives the bean builder does not reach the context, as from doWithSpring"() {
+        given: 'no GORM for Hibernate, which is when the initializer asks for the alias'
+        withPlugins()
+
+        when:
+        register()
+
+        then: 'the initializer registers it on the bean builder rather than on the registry, and the builder keeps it'
+        !applicationContext.containsBean('grailsDomainClassMappingContext')
+    }
+
+    void "with GORM for Hibernate the beans it registered first are kept and none of them is aliased"() {
+        given: 'the beans GORM for Hibernate, which loads first, registers under the names they share'
+        withPlugins('hibernate')
+        def hibernateBeans = ['transactionManager', 'grailsDatastoreEventPublisher', 'grailsDomainClassMappingContext']
+        Map<String, RootBeanDefinition> registered = hibernateBeans.collectEntries { [(it): new RootBeanDefinition(Object)] }
+        registered.each { String name, RootBeanDefinition definition -> applicationContext.registerBeanDefinition(name, definition) }
+
+        when:
+        register()
+
+        then: 'each name is still the bean registered first'
+        hibernateBeans.every { applicationContext.getBeanDefinition(it).is(registered[it]) }
+        hibernateBeans.every { !applicationContext.isAlias(it) }
+
+        and: 'the MongoDB beans are registered all the same'
+        applicationContext.containsBeanDefinition('mongoDatastore')
+        applicationContext.containsBeanDefinition('mongoTransactionManager')
+        applicationContext.getAliases('mongoTransactionManager').length == 0
+    }
+
+    void "a #beanName bean registered before the plugin's, as a doWithSpring bean is, is kept"() {
+        given:
+        withPlugins()
+        def provided = new RootBeanDefinition(Object)
+        applicationContext.registerBeanDefinition(beanName, provided)
+
+        when:
+        register()
+
+        then:
+        applicationContext.getBeanDefinition(beanName).is(provided)
+        applicationContext.containsBeanDefinition('mongoDatastore') || beanName == 'mongoDatastore'
+
+        where:
+        beanName << ['mongoDatastore', 'mongoTransactionManager', 'mongo', 'grailsDatastoreEventPublisher']
+    }
+
+    private void withPlugins(String... names) {
+        plugin.pluginManager = Stub(GrailsPluginManager) {
+            getAllPlugins() >> (names.collect { String name -> Stub(GrailsPlugin) { getName() >> name } } as GrailsPlugin[])
+        }
+    }
+
+    private void register() {
+        BeanRegistrar registrar = plugin.beanRegistrar()
+        new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
+                .register(registrar)
     }
 }

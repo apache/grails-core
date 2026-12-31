@@ -21,8 +21,10 @@ package grails.plugins.mongodb
 
 import groovy.transform.CompileStatic
 
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.core.env.Environment
 import org.springframework.core.env.PropertyResolver
 import org.springframework.transaction.PlatformTransactionManager
 
@@ -32,6 +34,7 @@ import grails.plugins.GrailsPlugin
 import grails.plugins.Plugin
 import grails.util.Metadata
 import org.grails.core.artefact.DomainClassArtefactHandler
+import org.grails.datastore.gorm.plugin.support.BeanDefinitionsSupport
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
 import org.grails.datastore.mapping.mongo.MongoDatastore
 
@@ -48,19 +51,30 @@ class MongodbGrailsPlugin extends Plugin {
     def description = 'A plugin that integrates the MongoDB document datastore into the Grails framework, providing a GORM API onto it'
     def documentation = 'https://grails.apache.org/docs/latest/grails-data/mongodb/manual/'
 
+    /**
+     * Registers the beans {@link MongoDbDataStoreSpringInitializer} defines. Their definitions use
+     * factory methods and autowiring, which a {@code BeanRegistry} cannot express, so they are
+     * registered as the bean definitions the initializer describes, under every name the context does
+     * not already have: a bean a plugin or the application provides under one of them is kept, and so
+     * is the bean GORM for Hibernate, which loads first, registered under a name both define.
+     */
     @Override
     @CompileStatic
-    Closure doWithSpring() {
-        ConfigSupport.prepareConfig(config, (ConfigurableApplicationContext) applicationContext)
-        def initializer = new MongoDbDataStoreSpringInitializer((PropertyResolver) config, grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE).collect() { GrailsClass cls -> cls.clazz })
+    BeanRegistrar beanRegistrar() {
+        return { BeanRegistry registry, Environment environment ->
+            ConfigSupport.prepareConfig(config, applicationContext)
+            def initializer = new MongoDbDataStoreSpringInitializer((PropertyResolver) config, grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE).collect() { GrailsClass cls -> cls.clazz })
 
-        def applicationName = Metadata.getCurrent().getApplicationName()
-        if (!applicationName.contains('@')) {
-            initializer.databaseName = applicationName
+            def applicationName = Metadata.getCurrent().getApplicationName()
+            if (!applicationName.contains('@')) {
+                initializer.databaseName = applicationName
+            }
+            initializer.setSecondaryDatastore(hasHibernatePlugin())
+
+            BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
+            BeanDefinitionsSupport.registerMissing(definitionRegistry,
+                    initializer.getBeanDefinitions(definitionRegistry), grailsApplication.classLoader)
         }
-        initializer.setSecondaryDatastore(hasHibernatePlugin())
-
-        return initializer.getBeanDefinitions((BeanDefinitionRegistry) applicationContext)
     }
 
     @CompileStatic
