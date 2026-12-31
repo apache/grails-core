@@ -18,6 +18,7 @@
  */
 package grails.spring
 
+import com.sun.management.ThreadMXBean
 import grails.util.Holders
 import grails.core.DefaultGrailsApplication
 import org.grails.config.NavigableMapPropertySource
@@ -35,6 +36,7 @@ import org.springframework.boot.convert.ApplicationConversionService
 import org.springframework.boot.env.OriginTrackedMapPropertySource
 import org.springframework.boot.env.PropertySourceInfo
 import org.springframework.boot.env.RandomValuePropertySource
+import org.springframework.boot.env.YamlPropertySourceLoader as SpringBootYamlPropertySourceLoader
 import org.springframework.boot.origin.Origin
 import org.springframework.boot.origin.OriginLookup
 import org.springframework.boot.origin.OriginTrackedValue
@@ -55,8 +57,11 @@ import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.io.ByteArrayResource
 import spock.lang.Issue
+import spock.lang.Requires
 import spock.lang.Specification
 
+import java.lang.management.ManagementFactory
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
@@ -483,7 +488,7 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
         }
 
         where:
-        configuration << [new LinkedHashMap<String, Object>(), new HashMap<String, Object>(), new ConcurrentHashMap<String, Object>()]
+        configuration << [new LinkedHashMap<String, Object>(), new HashMap<String, Object>(), new ConcurrentHashMap<String, Object>(), new Properties()]
         type = configuration.getClass().simpleName
     }
 
@@ -561,7 +566,7 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
 
         where:
         [configuration, attached] << [
-                new LinkedHashMap<String, Object>(), new HashMap<String, Object>(), new ConcurrentHashMap<String, Object>()
+                new LinkedHashMap<String, Object>(), new HashMap<String, Object>(), new ConcurrentHashMap<String, Object>(), new Properties()
         ].collectMany { [[it.getClass().newInstance(), true], [it.getClass().newInstance(), false]] }
         type = configuration.getClass().simpleName
         description = attached ? 'attached' : 'not attached'
@@ -586,6 +591,116 @@ class GrailsPlaceholderConfigurerSpec extends Specification {
 
         where:
         attached << [true, false]
+    }
+
+    void "a placeholder resolved again follows the changes behind the unmodifiable map of a loaded configuration file"() {
+        given: 'many unrelated settings around the list, one of them without a value'
+        Map<String, Object> configuration = [:]
+        500.times { configuration["app.before$it".toString()] = 'value' }
+        configuration['app.unset'] = null
+        configuration['app.names[0]'] = 'one'
+        500.times { configuration["app.after$it".toString()] = 'value' }
+        def environment = new CountingEnvironment()
+        def runner = contextRunner(load('app.unrelated: value')).withInitializer { context ->
+            context.environment = environment
+            // as Spring Boot loads a configuration file
+            environment.propertySources.addFirst(
+                    new OriginTrackedMapPropertySource('loaded', Collections.unmodifiableMap(configuration), true))
+            ConfigurationPropertySources.attach(environment)
+        }
+
+        expect:
+        runner.run { context ->
+            assert !context.startupFailure
+            // each asserts that the list is bound anew after the change, and then not again
+            assertBoundOnce(context, environment, '${app.names:none}', 'one')
+
+            // a value of the list
+            configuration['app.names[0]'] = 'two'
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+
+            // a value of the last setting
+            configuration['app.after499'] = 'other'
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+
+            // from no value to one, and back
+            configuration['app.unset'] = 'set'
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+            configuration['app.unset'] = null
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+
+            // the same entries in another order
+            configuration['app.before0'] = configuration.remove('app.before0')
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+
+            // as many entries, one key swapped for another
+            configuration.remove('app.before0')
+            configuration['app.swapped'] = 'value'
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+
+            // more entries, and fewer
+            configuration['app.names[1]'] = 'three'
+            assertBoundOnce(context, environment, '${app.names:none}', 'two,three')
+            configuration.remove('app.names[1]')
+            assertBoundOnce(context, environment, '${app.names:none}', 'two')
+            configuration.remove('app.names[0]')
+            assertBoundOnce(context, environment, '${app.names:none}', 'none')
+        }
+    }
+
+    @Requires({ ManagementFactory.threadMXBean instanceof ThreadMXBean && ManagementFactory.threadMXBean.threadAllocatedMemorySupported })
+    void "resolving #placeholder again allocates nothing for each setting of a loaded configuration file"() {
+        given:
+        int settings = 5000
+        def yaml = 'app.names: [one, two]\nother:\n' + (0..<settings).collect { "  setting$it: value$it" }.join('\n')
+        def source = new SpringBootYamlPropertySourceLoader().load('loaded', new ByteArrayResource(yaml.bytes)).first()
+        def threads = (ThreadMXBean) ManagementFactory.threadMXBean
+        boolean enabled = threads.threadAllocatedMemoryEnabled
+        threads.threadAllocatedMemoryEnabled = true
+
+        expect:
+        environmentRunner(true) { it.addLast(source) }.run { context ->
+            assert !context.startupFailure
+            def beanFactory = context.beanFactory
+            10.times { assert beanFactory.resolveEmbeddedValue(placeholder) == value }
+
+            int calls = 200
+            long before = threads.currentThreadAllocatedBytes
+            for (int i = 0; i < calls; i++) {
+                beanFactory.resolveEmbeddedValue(placeholder)
+            }
+            long allocated = (threads.currentThreadAllocatedBytes - before).intdiv(calls)
+            // the smallest object takes 16 bytes, or 8 with the compact headers of later JDKs
+            assert allocated < 8 * settings
+        }
+
+        cleanup:
+        threads.threadAllocatedMemoryEnabled = enabled
+
+        where:
+        placeholder               | value
+        '${app.names:empty}'      | 'one,two'
+        '${app.missing:fallback}' | 'fallback'
+    }
+
+    void "a placeholder resolved again does not wait for the lock of a source backed by Properties"() {
+        given:
+        def configuration = new Properties()
+        configuration['app.names[0]'] = 'one'
+        def executor = Executors.newSingleThreadExecutor()
+
+        expect:
+        environmentRunner(false) { it.addFirst(new MapPropertySource('mutable', configuration)) }.run { context ->
+            assert !context.startupFailure
+            def names = { context.beanFactory.resolveEmbeddedValue('${app.names:none}') }
+            assert names() == 'one'
+            synchronized (configuration) {
+                assert executor.submit(names as Callable<String>).get(30, TimeUnit.SECONDS) == 'one'
+            }
+        }
+
+        cleanup:
+        executor.shutdownNow()
     }
 
     void "a placeholder resolved again follows a change inside a mutable value"() {

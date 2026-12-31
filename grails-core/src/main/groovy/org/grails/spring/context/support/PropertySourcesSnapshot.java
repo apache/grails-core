@@ -34,6 +34,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 
 import org.springframework.boot.context.properties.source.ConfigurationProperty;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyCaching;
@@ -286,30 +287,35 @@ final class PropertySourcesSnapshot {
 
     private static Object[] entriesOf(Map<?, ?> map) {
         List<Object> entries = new ArrayList<>(2 * map.size());
-        for (Map.Entry<?, ?> entry : map.entrySet()) {
-            entries.add(entry.getKey());
-            entries.add(entry.getValue());
-        }
+        map.forEach((key, value) -> {
+            entries.add(key);
+            entries.add(value);
+        });
         return entries.toArray();
     }
 
     /**
      * Compares the entries in the order the map iterates them, which hashes nothing and finds the same objects as
      * long as the map is unchanged. A map iterating the same entries in another order is taken as changed.
+     *
+     * <p>The entry set of an unmodifiable map, which holds a configuration file Spring Boot loaded, wraps each entry
+     * anew each time, so the map is asked to present its entries instead. A {@link Hashtable}, such as the system
+     * properties, locks itself to do that, which threads resolving placeholders would wait for.</p>
      */
     private static boolean hasEntries(Map<?, ?> map, Object[] entries) {
         if (2 * map.size() != entries.length) {
             return false;
         }
-        int index = 0;
-        for (Map.Entry<?, ?> entry : map.entrySet()) {
-            if (index == entries.length || !Objects.equals(entries[index], entry.getKey()) ||
-                    !isSameValue(entries[index + 1], entry.getValue())) {
-                return false;
+        EntryMatcher matcher = new EntryMatcher(entries);
+        if (map instanceof Hashtable) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                matcher.accept(entry.getKey(), entry.getValue());
             }
-            index += 2;
         }
-        return index == entries.length;
+        else {
+            map.forEach(matcher);
+        }
+        return matcher.matchedAll();
     }
 
     private static boolean isSameValue(Object value, Object current) {
@@ -459,6 +465,40 @@ final class PropertySourcesSnapshot {
 
         /** Not known. */
         UNKNOWN
+    }
+
+    /**
+     * Compares the entries it is given, in turn, with the captured ones.
+     */
+    private static final class EntryMatcher implements BiConsumer<Object, Object> {
+
+        private final Object[] entries;
+
+        private int index;
+
+        private boolean mismatch;
+
+        EntryMatcher(Object[] entries) {
+            this.entries = entries;
+        }
+
+        @Override
+        public void accept(Object key, Object value) {
+            if (this.mismatch) {
+                return;
+            }
+            // there are more entries than captured when one is added while they are read
+            if (this.index == this.entries.length || !Objects.equals(this.entries[this.index], key) ||
+                    !isSameValue(this.entries[this.index + 1], value)) {
+                this.mismatch = true;
+                return;
+            }
+            this.index += 2;
+        }
+
+        boolean matchedAll() {
+            return !this.mismatch && this.index == this.entries.length;
+        }
     }
 
     /**
