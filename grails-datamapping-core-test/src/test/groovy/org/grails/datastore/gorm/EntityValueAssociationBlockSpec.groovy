@@ -157,7 +157,40 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         new DetachedCriteria(EntityValueBlockOwner).build { holder { ne('annex', townA) } }.list()*.label == ['other']
     }
 
-    void "eq and ne on an entity in a block inside a block return what they returned before, also for a count and an update"() {
+    void "eq on an entity inside not and or in a block compares identifiers"() {
+        given:
+        seed()
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { holder { not { eq('town', townA) } } }*.label == ['other']
+        EntityValueBlockOwner.createCriteria().list { holder { or { eq('town', townA); eq('name', 'x') } } }*.label == ['linked']
+    }
+
+    void "eq on an entity next to a criterion that a block does not evaluate returns what it returned before, also for a count and an update"() {
+        given: 'no holder has two former towns, and a block leaves sizeEq out'
+        seed()
+        manager.session.clear()
+        EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+
+        expect:
+        EntityValueBlockOwner.createCriteria().list { holder { eq('town', townA); sizeEq('formerTowns', 2) } }*.label == []
+        EntityValueBlockOwner.createCriteria().list { holder { or { eq('town', townA); sizeEq('formerTowns', 2) } } }*.label == []
+
+        when: 'the same criteria select the owners to count and to update'
+        Number counted = new DetachedCriteria(EntityValueBlockOwner).build { holder { eq('town', townA); sizeEq('formerTowns', 2) } }.count()
+        Number updated = new DetachedCriteria(EntityValueBlockOwner).build { holder { eq('town', townA); sizeEq('formerTowns', 2) } }.updateAll(label: 'unexpected')
+        manager.session.flush()
+        manager.session.clear()
+
+        then: 'the stored owners keep their labels'
+        counted == 0
+        updated == 0
+        EntityValueBlockOwner.list()*.label.sort() == ['linked', 'other']
+    }
+
+    void "eq and ne on an entity in a block inside a block return what they returned before, and eq also for a count and an update"() {
         given: 'route 1 with a holder in town A, route 2 with a holder in town B, and the only owner, on route 2'
         EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
         EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)
@@ -168,6 +201,7 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         EntityValueBlockOwner owner = new EntityValueBlockOwner(label: 'onB', holder: inB, route: second).save(flush: true, failOnError: true)
         manager.session.clear()
         EntityValueBlockTown townA = EntityValueBlockTown.findByName('A')
+        EntityValueBlockTown townB = EntityValueBlockTown.findByName('B')
         EntityValueBlockHolder holderInB = EntityValueBlockHolder.findByName('inB')
 
         expect: 'the route that the owner is not on has the identifier of the owner, and the town of the owner is B'
@@ -175,6 +209,10 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         EntityValueBlockOwner.get(owner.id).route.holder.town.name == 'B'
         EntityValueBlockOwner.createCriteria().list { route { holder { eq('town', townA) } } }*.label == []
         EntityValueBlockOwner.createCriteria().list { route { holder { ne('town', townA) } } }*.label == ['onB']
+        EntityValueBlockOwner.createCriteria().list { route { or { holder { eq('town', townA) } } } }*.label == []
+
+        and: 'a block on a to-one association after such a block compares identifiers'
+        EntityValueBlockOwner.createCriteria().list { route { holder { ne('town', townA) } }; holder { eq('town', townB) } }*.label == ['onB']
 
         and: 'eq on an entity next to the inner block: no route has the holder in B and a holder named inA'
         EntityValueBlockOwner.createCriteria().list { route { eq('holder', holderInB); holder { eq('name', 'inA') } } }*.label == []
@@ -197,7 +235,7 @@ class EntityValueAssociationBlockSpec extends GrailsDataTckSpec {
         EntityValueBlockOwner.get(owner.id).label == 'onB'
     }
 
-    void "eq and ne on an entity in a block on a to-many association return what they returned before, also for a count and an update"() {
+    void "eq and ne on an entity in a block on a to-many association return what they returned before, and eq also for a count and an update"() {
         given: 'an owner with a red holder in town A and a blue holder in town B, and an owner with the red holder only'
         EntityValueBlockTown a = new EntityValueBlockTown(name: 'A').save(failOnError: true)
         EntityValueBlockTown b = new EntityValueBlockTown(name: 'B').save(failOnError: true)

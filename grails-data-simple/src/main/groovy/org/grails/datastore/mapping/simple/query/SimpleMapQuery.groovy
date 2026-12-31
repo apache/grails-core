@@ -181,8 +181,11 @@ class SimpleMapQuery extends Query {
         return sortedResults[from..to]
     }
 
-    /** Set while evaluating a block that holds another block: it reads associations by name and compares in eq and ne, as before. */
+    /** Set while evaluating a block that holds another block: it reads associations by name, as before. */
     private boolean blockHoldsBlocks
+
+    /** Set while evaluating a block that holds another block, or a criterion that no block handler evaluates: eq and ne compare as before. */
+    private boolean blockComparesAsBefore
 
     def associationQueryHandlers = [
         (AssociationQuery): { allEntities, Association association, AssociationQuery aq ->
@@ -332,13 +335,14 @@ class SimpleMapQuery extends Query {
      * without an identifier, such as a persistent collection, which the proxy factory takes for a proxy, and every
      * value of a property that the entity a block is on embeds.
      *
-     * In a block that holds another block, the inner block included, and in a block on a to-many association, every
-     * value is returned as it is, so eq and ne compare as before: the matches of an inner block are not traced back
-     * to the owners, and each criterion of a block on a to-many association is answered for any element of the
-     * collection.
+     * In a block that holds another block, the inner block included, in a block that holds a criterion without a
+     * block handler, and in a block on a to-many association, every value is returned as it is, so eq and ne compare
+     * as before: the matches of an inner block are not traced back to the owners, a criterion without a handler is
+     * left out of the result, and each criterion of a block on a to-many association is answered for any element of
+     * the collection.
      */
     private identifierIfEntity(Association association, String propertyName, value) {
-        if (blockHoldsBlocks || !(association instanceof ToOne)) {
+        if (blockComparesAsBefore || !(association instanceof ToOne)) {
             return value
         }
         if (association.associatedEntity.getPropertyByName(propertyName) instanceof Embedded) {
@@ -378,6 +382,13 @@ class SimpleMapQuery extends Query {
         }
     }
 
+    /** Whether a block holds a criterion that {@link #executeAssociationSubQuery} leaves out: one without a block handler. */
+    private boolean holdsCriteriaWithoutHandler(Query.Junction junction) {
+        junction.criteria.any { criterion ->
+            criterion instanceof Query.Junction ? holdsCriteriaWithoutHandler((Query.Junction) criterion) : !associationQueryHandlers.containsKey(criterion.getClass())
+        }
+    }
+
     def functionHandlers = [
             second: { it[Calendar.SECOND] },
             minute: { it[Calendar.MINUTE] },
@@ -412,11 +423,13 @@ class SimpleMapQuery extends Query {
             // an entity found through a nested block cannot be traced back to its owner, so such a block
             // reads no association under a mapped key: that would return owners which do not match
             blockHoldsBlocks = holdsBlocks(queryCriteria)
+            blockComparesAsBefore = blockHoldsBlocks || holdsCriteriaWithoutHandler(queryCriteria)
             try {
                 return executeAssociationSubQuery(datastore[family], aq.association.associatedEntity, queryCriteria, property)
             }
             finally {
                 blockHoldsBlocks = false
+                blockComparesAsBefore = false
             }
         },
         (Query.EqualsAll): { Query.EqualsAll equalsAll, PersistentProperty property, Closure function=null, boolean onValue = false ->
