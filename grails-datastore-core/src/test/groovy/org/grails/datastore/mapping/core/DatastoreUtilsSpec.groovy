@@ -230,9 +230,13 @@ class DatastoreUtilsSpec extends Specification {
         given:
         StandardEnvironment env = new StandardEnvironment()
         env.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'app.databaseName': 'externalDb',
+                'app.escapedNested': '\\${nestedLiteral}',
                 'grails.dbSuffix': 'resolved',
                 'dataSource.url': 'jdbc:h2:mem:\\${literal}',
                 'dataSources.books.url': 'jdbc:h2:mem:\\${booksLiteral}',
+                'dataSources.external.url': 'jdbc:h2:mem:${app.databaseName}',
+                'dataSources.externalEscaped.url': 'jdbc:h2:mem:${app.escapedNested}',
                 'dataSources.resolved.url': 'jdbc:h2:mem:${grails.dbSuffix}',
                 'dataSources.doubleEscaped': [
                         url: 'jdbc:h2:mem:\\\\${grails.dbSuffix}'
@@ -243,10 +247,14 @@ class DatastoreUtilsSpec extends Specification {
         PropertyResolver resolver = DatastoreUtils.preparePropertyResolver(env, 'dataSource', 'hibernate', 'grails')
 
         then:
+        resolver.getProperty('app.databaseName', String) == null
         resolver.getProperty('dataSource.url', String) == 'jdbc:h2:mem:${literal}'
         resolver.getProperty('dataSource.url', String) == env.getProperty('dataSource.url', String)
         resolver.getProperty('dataSources.books.url', String) == 'jdbc:h2:mem:${booksLiteral}'
         resolver.getProperty('dataSources.books.url', String) == env.getProperty('dataSources.books.url', String)
+        resolver.getProperty('dataSources.external.url', String) == 'jdbc:h2:mem:externalDb'
+        resolver.getProperty('dataSources.externalEscaped.url', String) == 'jdbc:h2:mem:${nestedLiteral}'
+        resolver.getProperty('dataSources.externalEscaped.url', String) == env.getProperty('dataSources.externalEscaped.url', String)
         resolver.getProperty('dataSources.resolved.url', String) == 'jdbc:h2:mem:resolved'
         resolver.getProperty('dataSources.doubleEscaped.url', String) == 'jdbc:h2:mem:\\${grails.dbSuffix}'
         resolver.getProperty('dataSources.doubleEscaped.url', String) == env.resolveRequiredPlaceholders('jdbc:h2:mem:\\\\${grails.dbSuffix}')

@@ -17,6 +17,7 @@ package org.grails.datastore.mapping.core;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -38,11 +39,13 @@ import org.springframework.core.convert.ConversionException;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.core.env.CompositePropertySource;
 import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.ConfigurablePropertyResolver;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.PropertySourcesPropertyResolver;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -535,7 +538,8 @@ public abstract class DatastoreUtils {
             }
             flattenCollidingMaps(env, configuration);
             deduplicateDataSourcePoolProperties(env, configuration);
-            return createPropertyResolver(configuration);
+            return populateDatastoreEnvironment(
+                    new PreparedDatastoreEnvironment(env), Collections.singletonList(configuration));
         }
         else {
             return propertyResolver;
@@ -974,7 +978,12 @@ public abstract class DatastoreUtils {
      * @return A {@link PropertyResolver} instance
      */
     public static PropertyResolver createPropertyResolvers(Collection<Map<String, Object>> configurations) {
-        DatastoreEnvironment env = new DatastoreEnvironment();
+        return populateDatastoreEnvironment(new DatastoreEnvironment(), configurations);
+    }
+
+    private static PropertyResolver populateDatastoreEnvironment(
+            DatastoreEnvironment env,
+            Collection<Map<String, Object>> configurations) {
         env.getConversionService().addConverter(new Converter<String, Class>() {
             @Override
             public Class convert(String source) {
@@ -1054,6 +1063,30 @@ public abstract class DatastoreUtils {
             else {
                 rootConfig.put(prefix + key, value);
             }
+        }
+    }
+
+    private static final class PreparedDatastoreEnvironment extends DatastoreEnvironment {
+
+        private ConfigurableEnvironment placeholderSource;
+
+        private PreparedDatastoreEnvironment(ConfigurableEnvironment placeholderSource) {
+            this.placeholderSource = placeholderSource;
+        }
+
+        @Override
+        protected ConfigurablePropertyResolver createPropertyResolver(MutablePropertySources propertySources) {
+            return new PropertySourcesPropertyResolver(propertySources) {
+                @Override
+                protected String getPropertyAsRawString(String key) {
+                    String value = super.getPropertyAsRawString(key);
+                    if (value != null || PreparedDatastoreEnvironment.this.placeholderSource == null) {
+                        return value;
+                    }
+                    Object fallback = readEffectiveProperty(PreparedDatastoreEnvironment.this.placeholderSource, key);
+                    return fallback != null ? convertValueIfNecessary(fallback, String.class) : null;
+                }
+            };
         }
     }
 

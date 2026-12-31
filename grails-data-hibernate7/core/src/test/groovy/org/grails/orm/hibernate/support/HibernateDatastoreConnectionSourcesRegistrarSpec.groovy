@@ -1991,22 +1991,28 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         given:
         StandardEnvironment environment = new StandardEnvironment()
         environment.propertySources.addFirst(new MapPropertySource('application.yml', [
+                'app.booksDb': 'resolvedBooksFromApp',
                 'dataSource.url': 'jdbc:h2:mem:\\${literalDefault};DB_CLOSE_DELAY=-1',
-                'dataSources.books.url': 'jdbc:h2:mem:\\${literalBooks};DB_CLOSE_DELAY=-1'
+                'dataSources.books.url': 'jdbc:h2:mem:\\${literalBooks};DB_CLOSE_DELAY=-1',
+                'dataSources.external.url': 'jdbc:h2:mem:${app.booksDb};DB_CLOSE_DELAY=-1'
         ]))
 
         when:
         HibernateDatastore datastore = new HibernateDatastore(environment, new Class[0])
         def defaultSource = datastore.connectionSources.defaultConnectionSource
         def booksSource = datastore.connectionSources.getConnectionSource('books')
+        def externalSource = datastore.connectionSources.getConnectionSource('external')
         String defaultUrl = defaultSource.dataSource.connection.withCloseable { it.metaData.URL }
         String booksUrl = booksSource.dataSource.connection.withCloseable { it.metaData.URL }
+        String externalUrl = externalSource.dataSource.connection.withCloseable { it.metaData.URL }
 
         then:
         defaultSource.settings.dataSource.url == 'jdbc:h2:mem:${literalDefault};DB_CLOSE_DELAY=-1'
         booksSource.settings.dataSource.url == 'jdbc:h2:mem:${literalBooks};DB_CLOSE_DELAY=-1'
+        externalSource.settings.dataSource.url == 'jdbc:h2:mem:resolvedBooksFromApp;DB_CLOSE_DELAY=-1'
         defaultUrl == 'jdbc:h2:mem:${literalDefault}'
         booksUrl == 'jdbc:h2:mem:${literalBooks}'
+        externalUrl == 'jdbc:h2:mem:resolvedBooksFromApp'
 
         cleanup:
         datastore?.destroy()
