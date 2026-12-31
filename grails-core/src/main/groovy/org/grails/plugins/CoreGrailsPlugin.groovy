@@ -110,7 +110,7 @@ class CoreGrailsPlugin extends Plugin {
         }
 
         // GroovyPagesGrailsPlugin registers its own caching, GSP-aware locator under this name
-        // from doWithSpring, which runs earlier, so this backs off when GSP is present.
+        // before the auto-configurations are read, so this backs off when GSP is present.
         bean('grailsResourceLocator', DefaultResourceLocator).conditionalOnMissingBeanName() {
             new DefaultResourceLocator().tap {
                 searchLocations = [BuildSettings.BASE_DIR.absolutePath]

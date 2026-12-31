@@ -18,11 +18,14 @@
  */
 package org.grails.plugins.web
 
+import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.support.AbstractBeanDefinition
+import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
+import org.springframework.beans.factory.support.BeanRegistryAdapter
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
+import org.springframework.core.env.StandardEnvironment
 
 import grails.core.DefaultGrailsApplication
-import grails.spring.BeanBuilder
 import spock.lang.Specification
 
 /**
@@ -43,9 +46,9 @@ class GroovyPagesGrailsPluginPrecompiledSpec extends Specification {
         application.initialise()
         def plugin = new Plugin(developmentMode: developmentMode, grailsApplication: application)
         def beanFactory = new DefaultListableBeanFactory()
-        def builder = new BeanBuilder(null, null, getClass().classLoader)
-        builder.beans(plugin.doWithSpring())
-        builder.registerBeans(beanFactory)
+        BeanRegistrar registrar = plugin.beanRegistrar()
+        new BeanRegistryAdapter(beanFactory, beanFactory, new StandardEnvironment(), registrar.getClass()).register(registrar)
+        beanFactory.getBeansOfType(BeanDefinitionRegistryPostProcessor).values()*.postProcessBeanDefinitionRegistry(beanFactory)
         (AbstractBeanDefinition) beanFactory.getBeanDefinition(LOCATOR)
     }
 
