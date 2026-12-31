@@ -17,12 +17,9 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-[[querying-hql]]
-== HQL Queries
-
 GORM supports querying using http://docs.jboss.org/hibernate/orm/current/querylanguage/html_single/Hibernate_Query_Language_Guide.html[Hibernate Query Language (HQL)], which is an object-oriented query language similar to SQL but operating on domain class names and properties rather than table and column names.
 
-=== Basic HQL
+==== Basic HQL
 
 The following static methods accept HQL strings:
 
@@ -31,7 +28,7 @@ The following static methods accept HQL strings:
 * `executeQuery(CharSequence)` — returns a list (supports projections)
 * `executeUpdate(CharSequence)` — executes a bulk update/delete, returns the count
 
-=== Safe Parameterization with GString
+==== Safe Parameterization with GString
 
 GORM automatically converts Groovy http://docs.groovy-lang.org/latest/html/documentation/#_string_interpolation[GString] interpolations into safe named parameters before the query reaches Hibernate. This is the **preferred** way to pass user-supplied values.
 
@@ -66,7 +63,7 @@ Book.findAll(hql)
 Book.findAll("from Book where title = :title", [title: userInput])
 ----
 
-=== Named Parameters
+==== Named Parameters
 
 Use the `(CharSequence, Map)` overload to pass named parameters explicitly. This also accepts a plain `String`, making it safe for dynamically constructed queries where GString syntax is inconvenient.
 
@@ -82,7 +79,7 @@ Book.executeUpdate(
     [flag: false, genre: 'Horror'])
 ----
 
-=== Positional Parameters
+==== Positional Parameters
 
 [source,groovy]
 ----
@@ -92,7 +89,7 @@ List results = Book.executeQuery(
     ['%Groovy%', 'Tech'])
 ----
 
-=== Query Settings
+==== Query Settings
 
 `find`, `findAll`, and `executeQuery` overloads accept a settings map as the last argument. Use it for pagination and Hibernate query settings such as `cache`, `readOnly`, `fetchSize`, `timeout`, `flushMode`, and `lock`:
 
@@ -115,7 +112,7 @@ List locked = Book.findAll(
 
 When `lock: true` is used, GORM requests a pessimistic write lock and disables query caching for that query.
 
-=== Bulk Updates and Deletes
+==== Bulk Updates and Deletes
 
 [source,groovy]
 ----

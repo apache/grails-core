@@ -80,7 +80,14 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         session.clear()
 
         when:
-        def instance = HibernateGormStaticApiEntity.read(entityId)
+        def instance = HibernateGormStaticApiEntity.read(entityId.toString())
+
+        then:
+        manager.hibernateSession.isReadOnly(instance)
+        !manager.hibernateSession.defaultReadOnly
+        HibernateGormStaticApiEntity.get(entityId).is(instance)
+
+        when:
         instance.name = "modified"
         session.flush()
 
@@ -89,8 +96,24 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         def reloadedInstance = HibernateGormStaticApiEntity.get(entityId)
 
         then:
-        "the change was not persisted"
         reloadedInstance.name == "test"
+        !manager.hibernateSession.isReadOnly(reloadedInstance)
+    }
+
+    void 'read unwraps an existing proxy and ignores an unconvertible id'() {
+        given:
+        def id = new Club(name: 'Arsenal').save(flush: true, failOnError: true).id
+        session.clear()
+        def proxy = Club.load(id)
+
+        when:
+        def club = Club.read(id)
+
+        then:
+        Hibernate.isInitialized(proxy)
+        club.is(Hibernate.unproxy(proxy))
+        club.name == 'Arsenal'
+        Club.read('invalid') == null
     }
 
     void "Test that load returns"() {

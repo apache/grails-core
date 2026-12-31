@@ -41,6 +41,7 @@ class AppBenchInterceptorDemoSpec extends Specification implements HttpClientSup
         ) {
             def response = http('/interceptorDemo/one')
             response.assertStatus(200)
+            response.assertContains('interceptor did match for the one action')
         }
 
         then:

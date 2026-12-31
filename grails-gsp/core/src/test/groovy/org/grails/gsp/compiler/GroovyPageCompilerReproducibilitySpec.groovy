@@ -18,6 +18,10 @@
  */
 package org.grails.gsp.compiler
 
+import groovyjarjarasm.asm.ClassReader
+import groovyjarjarasm.asm.ClassVisitor
+import groovyjarjarasm.asm.FieldVisitor
+import groovyjarjarasm.asm.Opcodes
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -30,6 +34,9 @@ import org.grails.gsp.GroovyPageMetaInfo
  * that into the generated class made otherwise identical jars differ on every checkout, and because
  * {@code LAST_MODIFIED} was a compile-time constant the difference survived Gradle's compile-classpath
  * normalization, so every downstream task missed the build cache.
+ *
+ * For the same reason the checksum that replaced it must not be a compile-time constant either: it changes with
+ * every edit of the page, and as a constant it would change the API of the jar the page is packaged in.
  */
 class GroovyPageCompilerReproducibilitySpec extends Specification {
 
@@ -79,6 +86,33 @@ class GroovyPageCompilerReproducibilitySpec extends Specification {
 
         then: 'the runtime can still tell that the page changed'
         before.sourceChecksum != after.sourceChecksum
+    }
+
+    void 'an edited source changes no constant of the compiled class'() {
+        given:
+        Map<String, Object> before = constantsOf(compileToBytes('unedited'))
+
+        when:
+        this.page.text = '<html><body>something else entirely</body></html>'
+        Map<String, Object> after = constantsOf(compileToBytes('edited'))
+
+        then: 'the checksum is not inlined, so modules compiled against the jar keep their cache hits'
+        !before.containsKey(GroovyPageParser.CONSTANT_NAME_SOURCE_CHECKSUM)
+        before == after
+    }
+
+    private static Map<String, Object> constantsOf(byte[] classBytes) {
+        Map<String, Object> constants = [:]
+        new ClassReader(classBytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                if (value != null) {
+                    constants[name] = value
+                }
+                null
+            }
+        }, ClassReader.SKIP_CODE)
+        constants
     }
 
     private Map compile(File targetDir) {

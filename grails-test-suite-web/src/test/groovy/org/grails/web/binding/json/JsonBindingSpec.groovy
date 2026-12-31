@@ -159,6 +159,29 @@ class JsonBindingSpec extends Specification implements ControllerUnitTest<Bindin
         expect:
         request.JSON.toString() == '{"data":"Multibyte characters: äöåÄÖÅ"}'
     } 
+
+    void 'an integer beyond the range of a long is not bound to a different value: #number'() {
+        given: 'a request body with the integer in properties of several types'
+        request.contentType = JSON_CONTENT_TYPE
+        request.method = 'POST'
+        request.content = "{\"longValue\": $number, \"bigIntegerValue\": $number, \"bigDecimalValue\": $number, \"mapData\": {\"value\": $number}}".bytes
+
+        when: 'it is bound to a command object'
+        final numbers = controller.createNumbers().numbers
+
+        then: 'the property it does not fit in is rejected'
+        numbers.longValue == null
+        numbers.errors.errorCount == 1
+        numbers.errors.getFieldError('longValue').code == 'typeMismatch'
+
+        and: 'the others get the value that was sent'
+        numbers.bigIntegerValue == new BigInteger(number)
+        numbers.bigDecimalValue == new BigDecimal(number)
+        numbers.mapData.value == new BigInteger(number)
+
+        where:
+        number << ['9223372036854775808', '-9223372036854775809', '1234567890123456789012345']
+    }
 }
 
 class JacksonJsonBindingSpec extends Specification implements ControllerUnitTest<BindingController> {
@@ -217,6 +240,10 @@ class BindingController {
     def createFamily(Family family) {
         [family: family]
     }
+
+    def createNumbers(Numbers numbers) {
+        [numbers: numbers]
+    }
 }
 
 class Person {
@@ -227,5 +254,12 @@ class Person {
 class Family {
     String lastName
     List<Person> familyMembers
+    Map mapData
+}
+
+class Numbers {
+    Long longValue
+    BigInteger bigIntegerValue
+    BigDecimal bigDecimalValue
     Map mapData
 }
