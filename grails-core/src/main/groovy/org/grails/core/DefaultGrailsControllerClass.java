@@ -23,6 +23,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -115,7 +116,7 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
         // An action of a superclass replaces one of the same name: a superclass method that is overridden still runs the
         // override, and a static action answers with the version of the uppermost class that declares it
         for (Class<?> type = getClazz(); type != null && type != Object.class && type != GroovyObject.class; type = type.getSuperclass()) {
-            for (Method method : type.getDeclaredMethods()) {
+            for (Method method : declaredMethods(type)) {
                 if (isAction(method)) {
                     methodNames.put(method.getName(), actionHandle(lookup, method));
                 }
@@ -127,6 +128,21 @@ public class DefaultGrailsControllerClass extends AbstractInjectableGrailsClass 
 
         if (methodNames.size() == 1 && !isActionMethod(defaultActionName) && !isReadableProperty("scaffold")) {
             defaultActionName = methodNames.keySet().iterator().next();
+        }
+    }
+
+    /**
+     * The methods a class declares itself, or only its public ones, which every action is, when the types of the others
+     * cannot be resolved: a private helper may refer to an optional dependency that is absent.
+     */
+    private static Method[] declaredMethods(Class<?> type) {
+        try {
+            return type.getDeclaredMethods();
+        }
+        catch (LinkageError e) {
+            return Arrays.stream(type.getMethods())
+                    .filter(method -> method.getDeclaringClass() == type)
+                    .toArray(Method[]::new);
         }
     }
 

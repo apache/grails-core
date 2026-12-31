@@ -202,15 +202,21 @@ public class ClassPropertyFetcher {
             }
             // This lookup, unlike getMetaClass(), never creates a MetaClass
             if (info.getMetaClassForClass() == null) {
-                Method getter = staticGetter(clazz, name);
-                if (getter != null && !MissingProperties.hasCompetingAccessor(clazz, name) && getter.trySetAccessible()) {
-                    return returnOnlyIfInstanceOf(invokeStaticGetter(clazz, getter), requiredType);
+                // Each check has to come before the lookup it guards. Both also rule out a hierarchy whose members cannot
+                // be read: the lookup fails on a private method that needs an absent class, which a MetaClass tolerates.
+                if (!MissingProperties.hasCompetingAccessor(clazz, name)) {
+                    Method getter = staticGetter(clazz, name);
+                    if (getter != null && getter.trySetAccessible()) {
+                        return returnOnlyIfInstanceOf(invokeStaticGetter(clazz, getter), requiredType);
+                    }
                 }
-                Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
                 // An accessor, even of an instance or in another case, can shadow the field or make the property non-static
-                if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) &&
-                        !MissingProperties.hasAccessor(clazz, name) && field.trySetAccessible()) {
-                    return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.getField(field, null), requiredType);
+                if (!MissingProperties.hasAccessor(clazz, name)) {
+                    Field field = org.springframework.util.ReflectionUtils.findField(clazz, name);
+                    if (field != null && Modifier.isStatic(field.getModifiers()) && Modifier.isPublic(field.getModifiers()) &&
+                            field.trySetAccessible()) {
+                        return returnOnlyIfInstanceOf(org.springframework.util.ReflectionUtils.getField(field, null), requiredType);
+                    }
                 }
             }
         }

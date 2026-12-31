@@ -139,7 +139,10 @@ final class MissingProperties {
         return isMissing(clazz, name, false);
     }
 
-    /** @return whether any type of the hierarchy, or an extension module, may have an accessor of the property */
+    /**
+     * @return whether any type of the hierarchy, or an extension module, may have an accessor of the property, as a type
+     * whose members cannot be read may
+     */
     static boolean hasAccessor(Class<?> clazz, String name) {
         String[] accessors = accessorNames(name);
         for (ClassInfo info : ClassInfo.getClassInfo(clazz).getCachedClass().getHierarchy()) {
@@ -155,7 +158,7 @@ final class MissingProperties {
      * Several accessors of one property compete, and which one a MetaClass picks depends on more than their names.
      *
      * @return whether the property may have any other accessor than one kind of static getter, <code>getFoo()</code>
-     * or <code>isFoo()</code>, and the static setter that belongs to it
+     * or <code>isFoo()</code>, and the static setter that belongs to it, as a type whose members cannot be read may
      */
     static boolean hasCompetingAccessor(Class<?> clazz, String name) {
         String[] accessors = accessorNames(name);

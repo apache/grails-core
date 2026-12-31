@@ -525,6 +525,55 @@ class StaticPropertyFetcherSpec extends Specification {
         ErrorFailure      | AssertionError | 'does not declare'
     }
 
+    void 'static properties are read below a superclass with a private method that needs an absent class'() {
+        given: 'a class loader that does not have the optional dependency'
+        def loader = compileFixture('''
+            package optional;
+            public class Fixture {
+                public static class Dependency {}
+                public static class Parent {
+                    private Dependency convert(Dependency value) { return value; }
+                }
+                public static class Child extends Parent {
+                    public static String constant = "field";
+                    public static String getScope() { return "getter"; }
+                }
+            }
+        ''')
+        Files.delete(fixtures.resolve('optional/Fixture$Dependency.class'))
+        def type = loader.loadClass('optional.Fixture$Child')
+        def parent = loader.loadClass('optional.Fixture$Parent')
+        def read = {
+            [
+                ClassPropertyFetcher.getStaticPropertyValue(type, 'scope', String),
+                ClassPropertyFetcher.getStaticPropertyValue(type, 'constant', String),
+                ClassPropertyFetcher.getStaticPropertyValue(type, 'missing', String),
+                ClassPropertyFetcher.getStaticPropertyValuesFromInheritanceHierarchy(type, 'scope', String),
+                ClassPropertyFetcher.getPropertyType(type, 'scope'),
+                ClassPropertyFetcher.getPropertyType(type, 'missing')
+            ]
+        }
+
+        when: 'the types of the private method are resolved'
+        parent.getDeclaredMethods()
+
+        then: 'the optional dependency is missing'
+        thrown(NoClassDefFoundError)
+
+        when: 'the properties are read before and after Groovy creates the metaclass'
+        assert ClassInfo.getClassInfo(type).metaClassForClass == null
+        def cold = read()
+        GroovySystem.metaClassRegistry.getMetaClass(type)
+        def warm = read()
+
+        then:
+        cold == ['getter', 'field', null, ['getter'], String, null]
+        warm == cold
+
+        cleanup:
+        loader?.close()
+    }
+
     void 'there is no property without a name'() {
         expect:
         ClassPropertyFetcher.getStaticPropertyValue(NamelessProperties, name, Object) == null

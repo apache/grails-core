@@ -273,6 +273,63 @@ class DefaultGrailsControllerClassSpec extends Specification {
         'implements an interface that extends it' | 'ExtendedExports'
     }
 
+    void 'actions are found below a superclass with a private method that needs an absent class #description'() {
+        given: 'a class loader that does not have the optional dependency'
+        def loader = new GroovyClassLoader(getClass().classLoader)
+        def classes = compile('''
+            class OptionalDependency {}
+
+            abstract class HelperController {
+                @grails.web.Action
+                String index() { 'declared by the superclass' }
+
+                @grails.web.Action
+                String inherited() { 'inherited result' }
+
+                private OptionalDependency convert(OptionalDependency dependency) { dependency }
+            }
+
+            class OptionalController extends HelperController {
+                static namespace = 'admin'
+                static scope = 'prototype'
+
+                @Override
+                @grails.web.Action
+                String index() { 'index result' }
+            }
+        ''')
+        def superclass = loader.defineClass('HelperController', classes.HelperController)
+        def controller = loader.defineClass('OptionalController', classes.OptionalController)
+
+        when: 'the types of the private method are resolved'
+        superclass.getDeclaredMethods()
+
+        then: 'the optional dependency is missing'
+        def error = thrown(NoClassDefFoundError)
+        error.message == 'OptionalDependency'
+
+        when: 'the controller is described'
+        assert ClassInfo.getClassInfo(controller).metaClassForClass == null
+        if (initialized) {
+            GroovySystem.metaClassRegistry.getMetaClass(controller)
+        }
+        def controllerClass = new DefaultGrailsControllerClass(controller)
+
+        then: 'its conventions and actions work without the dependency'
+        controllerClass.namespace == 'admin'
+        controllerClass.scope == 'prototype'
+        controllerClass.defaultAction == 'index'
+        controllerClass.actions == ['index', 'inherited'] as Set
+        controllerClass.invoke(controller.newInstance(), null) == 'index result'
+        controllerClass.invoke(controller.newInstance(), 'index') == 'index result'
+        controllerClass.invoke(controller.newInstance(), 'inherited') == 'inherited result'
+
+        where:
+        description                   | initialized
+        'before there is a metaclass' | false
+        'once there is a metaclass'   | true
+    }
+
     private static void assertOnlyAction(Class<?> controller, String action) {
         def controllerClass = new DefaultGrailsControllerClass(controller)
         assert controllerClass.actions == [action] as Set
