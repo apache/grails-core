@@ -90,10 +90,11 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
                 sessionFactoryBean.setConstructorArgumentValues(
                         args
                 )
-                registry.registerBeanDefinition(
-                        sessionFactoryName,
-                        sessionFactoryBean
-                )
+                // A bean a plugin or the application registered under the name of the session factory or
+                // of the transaction manager, also as a singleton or an alias, is the one to keep
+                if (!registry.isBeanNameInUse(sessionFactoryName)) {
+                    registry.registerBeanDefinition(sessionFactoryName, sessionFactoryBean)
+                }
 
                 def transactionManagerBean = new RootBeanDefinition()
                 transactionManagerBean.setTargetType(PlatformTransactionManager)
@@ -103,10 +104,9 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
                 transactionManagerBean.setConstructorArgumentValues(
                         txMgrArgs
                 )
-                registry.registerBeanDefinition(
-                        transactionManagerBeanName,
-                        transactionManagerBean
-                )
+                if (!registry.isBeanNameInUse(transactionManagerBeanName)) {
+                    registry.registerBeanDefinition(transactionManagerBeanName, transactionManagerBean)
+                }
             }
         }
     }

@@ -114,6 +114,48 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         }
     }
 
+    @Unroll
+    void "the #beanName of an additional data source that is already registered as #registeredAs is kept"() {
+        given: 'a registry that does not allow a bean to be defined twice, with the bean a plugin or the application provides'
+        def registry = new DefaultListableBeanFactory()
+        registry.allowBeanDefinitionOverriding = false
+        def provided = new Object()
+        register(registry, beanName, provided)
+        def registrar = new HibernateDatastoreConnectionSourcesRegistrar([Settings.SETTING_DATASOURCE, 'readOnly'])
+
+        when:
+        registrar.postProcessBeanDefinitionRegistry(registry)
+
+        then: 'the name is still the provided bean'
+        registry.getBean(beanName).is(provided)
+
+        and: 'the other beans of the data source are registered all the same'
+        registry.containsBeanDefinition(otherBeanName)
+        registry.containsBeanDefinition("${Settings.SETTING_DATASOURCE}_readOnly")
+
+        where:
+        beanName                      | otherBeanName                 | registeredAs   | register
+        'sessionFactory_readOnly'     | 'transactionManager_readOnly' | 'a definition' | DEFINITION
+        'sessionFactory_readOnly'     | 'transactionManager_readOnly' | 'a singleton'  | SINGLETON
+        'sessionFactory_readOnly'     | 'transactionManager_readOnly' | 'an alias'     | ALIAS
+        'transactionManager_readOnly' | 'sessionFactory_readOnly'     | 'a definition' | DEFINITION
+        'transactionManager_readOnly' | 'sessionFactory_readOnly'     | 'a singleton'  | SINGLETON
+        'transactionManager_readOnly' | 'sessionFactory_readOnly'     | 'an alias'     | ALIAS
+    }
+
+    private static final Closure DEFINITION = { DefaultListableBeanFactory beanFactory, String name, Object instance ->
+        beanFactory.registerBeanDefinition(name, new RootBeanDefinition(Object, { instance }))
+    }
+
+    private static final Closure SINGLETON = { DefaultListableBeanFactory beanFactory, String name, Object instance ->
+        beanFactory.registerSingleton(name, instance)
+    }
+
+    private static final Closure ALIAS = { DefaultListableBeanFactory beanFactory, String name, Object instance ->
+        beanFactory.registerBeanDefinition('providedBean', new RootBeanDefinition(Object, { instance }))
+        beanFactory.registerAlias('providedBean', name)
+    }
+
     void "inside a Grails application, which grails.util.BuildSettings marks, the registrar registers the data sources"() {
         given:
         def registry = new DefaultListableBeanFactory()
