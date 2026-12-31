@@ -153,6 +153,11 @@ public class TagLibraryLookup implements ApplicationContextAware, GrailsApplicat
                 registered.remove(tagName);
             }
         }
+        // the setting applies to the namespace, so it can include tags of the libraries registered earlier
+        for (String tagName : taglib.getTagNamesThatReturnObject()) {
+            registered.computeIfPresent(tagName, (name, tag) -> tag.returnsObject() ? tag :
+                    new TagDescriptor(tag.library(), name, true, tag.encodeAs()));
+        }
     }
 
     /** Resolve a GSP call without looking up each piece of dispatch metadata separately. */

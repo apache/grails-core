@@ -299,6 +299,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     int readerCount = 0;
     boolean hasReaders = false;
     int bufferChangesCounter = 0;
+    // changes when the existing content is removed, which invalidates the positions of the readers
+    private int contentResetCounter = 0;
 
     boolean notifyParentBuffersEnabled = true;
     boolean subBuffersEnabled = true;
@@ -357,6 +359,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
      */
     public final void reset(boolean resetChunkSize) {
         markBufferChanged();
+        contentResetCounter++;
         firstChunk = null;
         lastChunk = null;
         totalCharsInList = 0;
@@ -620,17 +623,31 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     /**
-     * Returns a buffer with the content of this buffer that can be linked as a sub-buffer of the
-     * buffer targeted by the given writer without creating a reference cycle.
+     * Appends the buffer content to a target writer without flushing the target. A snapshot is
+     * appended when this buffer is, or contains, the buffer targeted by the writer.
      *
-     * @param target the writer the returned buffer is going to be written to
-     * @return this buffer, or an independent snapshot that retains the encoding states when this
-     * buffer is, or directly or transitively contains, the buffer targeted by the writer
+     * @param target the writer to append to
+     * @throws IOException if writing to the target fails
      */
-    StreamCharBuffer detachedFrom(Writer target) {
-        return detachedFrom(findTargetBuffer(target));
+    void appendTo(Writer target) throws IOException {
+        if (target instanceof StreamCharBufferWriter bufferWriter) {
+            bufferWriter.write(this, null);
+            return;
+        }
+        StreamCharBuffer source = detachedFrom(findTargetBuffer(target));
+        if (!writeToEncodedAppender(source, target, null, false)) {
+            source.writeToImpl(target, false, false);
+        }
     }
 
+    /**
+     * Returns a buffer with the content of this buffer that can be linked as a sub-buffer of the
+     * target buffer without creating a reference cycle.
+     *
+     * @param targetBuffer the buffer the returned buffer is going to be written to, might be null
+     * @return this buffer, or an independent snapshot that retains the encoding states when this
+     * buffer is, or directly or transitively contains, the target buffer
+     */
     private StreamCharBuffer detachedFrom(StreamCharBuffer targetBuffer) {
         if (targetBuffer == null || !refersTo(targetBuffer)) {
             return this;
@@ -760,6 +777,7 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     protected void emptyAfterReading() {
+        contentResetCounter++;
         firstChunk = null;
         lastChunk = null;
         totalCharsInList = 0;
@@ -1090,10 +1108,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     AbstractChunk addChunk(AbstractChunk newChunk) {
         if (lastChunk != null) {
             lastChunk.next = newChunk;
-            if (hasReaders) {
-                // double link only if there are active readers since backwards iterating is only required for simultaneous writer & reader
-                newChunk.prev = lastChunk;
-            }
         }
         lastChunk = newChunk;
         if (firstChunk == null) {
@@ -1291,7 +1305,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
 
         boolean appendSubBuffer(StreamCharBuffer subBuffer, List<Encoder> encoders) throws IOException {
-            if (isAllowSubBuffers() && (subBuffer.isPreferSubChunkWhenWritingToOtherBuffer() ||
+            // the size of a linked buffer is cached, so its content is copied when it can't notify about changes
+            if (isAllowSubBuffers() && subBuffer.isNotifyParentBuffersEnabled() && (subBuffer.isPreferSubChunkWhenWritingToOtherBuffer() ||
                     subBuffer.isSizeLarger(Math.max(subBufferChunkMinSize, getNewChunkMinSize())))) {
                 if (subBuffer.isPreferSubChunkWhenWritingToOtherBuffer()) {
                     StreamCharBuffer.this.setPreferSubChunkWhenWritingToOtherBuffer(true);
@@ -1484,7 +1499,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         boolean eofException = false;
         int eofReachedCounter = EOF_NOT_REACHED;
         ChunkReader chunkReader;
-        ChunkReader lastChunkReader;
+        // continues after the end of the content when more content is written
+        AllocatedBufferReader exhaustedBufferReader;
         boolean removeAfterReading;
 
         public StreamCharBufferReader(boolean remove) {
@@ -1497,13 +1513,18 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
                     eofReachedCounter = EOF_NOT_REACHED;
                     eofException = false;
                     if (!removeAfterReading) {
-                        repositionChunkReader();
+                        chunkReader = exhaustedBufferReader;
                     }
                 }
             }
-            if (removeAfterReading && chunkReader instanceof AllocatedBufferReader allocBufferReader && !allocBufferReader.isAtStartOfBuffer()) {
-                // the unread chars have been moved to a chunk by a write
-                chunkReader = null;
+            /* adds support for reading and writing simultaneously in the same thread */
+            if (chunkReader instanceof AllocatedBufferReader allocBufferReader) {
+                if (!removeAfterReading) {
+                    chunkReader = allocBufferReader.findUnreadContent();
+                } else if (!allocBufferReader.isAtStartOfBuffer()) {
+                    // the unread chars have been moved to a chunk by a write
+                    chunkReader = null;
+                }
             }
             // the unread content is always at the start of the buffer when the content is removed after reading
             if (chunkReader == null && eofReachedCounter == EOF_NOT_REACHED) {
@@ -1518,6 +1539,9 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             if (chunkReader != null) {
                 available = chunkReader.getReadLenLimit(len);
                 while (available == 0 && chunkReader != null) {
+                    if (chunkReader instanceof AllocatedBufferReader allocBufferReader) {
+                        exhaustedBufferReader = allocBufferReader;
+                    }
                     chunkReader = chunkReader.next();
                     if (chunkReader != null) {
                         available = chunkReader.getReadLenLimit(len);
@@ -1532,39 +1556,8 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
                 } else {
                     eofReachedCounter = 1;
                 }
-            } else if (hasReaders) {
-                lastChunkReader = chunkReader;
             }
             return available;
-        }
-
-        /* adds support for reading and writing simultaneously in the same thread */
-        private void repositionChunkReader() {
-            if (lastChunkReader instanceof AllocatedBufferReader) {
-                if (lastChunkReader.isValid()) {
-                    chunkReader = lastChunkReader;
-                } else {
-                    AllocatedBufferReader allocBufferReader = (AllocatedBufferReader) lastChunkReader;
-                    // find out what is the CharBufferChunk that was read by the AllocatedBufferReader already
-                    int currentPosition = allocBufferReader.position;
-                    AbstractChunk chunk = lastChunk;
-                    while (chunk != null && chunk.writerUsedCounter >= lastChunkReader.getWriterUsedCounter()) {
-                        if (chunk instanceof CharBufferChunk) {
-                            CharBufferChunk charBufChunk = (CharBufferChunk) chunk;
-                            if (charBufChunk.allocatedBufferId == allocBufferReader.parent.id) {
-                                if (currentPosition >= charBufChunk.offset && currentPosition <= charBufChunk.lastposition) {
-                                    CharBufferChunkReader charBufChunkReader = (CharBufferChunkReader) charBufChunk.getChunkReader(false);
-                                    // skip the already read chars
-                                    charBufChunkReader.pointer = currentPosition;
-                                    chunkReader = charBufChunkReader;
-                                    break;
-                                }
-                            }
-                        }
-                        chunk = chunk.prev;
-                    }
-                }
-            }
         }
 
         @Override
@@ -1633,28 +1626,13 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
     abstract class AbstractChunk implements StreamEncodeable, StreamingEncoderWritable {
         AbstractChunk next;
-        AbstractChunk prev;
-        int writerUsedCounter;
         EncodingState encodingState;
-
-        public AbstractChunk() {
-            if (hasReaders) {
-                writerUsedCounter = writer.writerUsedCounter;
-            }
-            else {
-                writerUsedCounter = 1;
-            }
-        }
 
         public abstract void writeTo(Writer target) throws IOException;
 
         public abstract ChunkReader getChunkReader(boolean removeAfterReading);
 
         public abstract int size();
-
-        public int getWriterUsedCounter() {
-            return writerUsedCounter;
-        }
 
         public void subtractFromTotalCount() {
             totalCharsInList -= size();
@@ -1683,10 +1661,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         public abstract int getReadLenLimit(int askedAmount);
 
         public abstract ChunkReader next();
-
-        public abstract int getWriterUsedCounter();
-
-        public abstract boolean isValid();
     }
 
     final class AllocatedBuffer {
@@ -2062,11 +2036,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
         }
 
         @Override
-        public boolean isValid() {
-            return true;
-        }
-
-        @Override
         public final int getReadLenLimit(int askedAmount) {
             if (removeAfterReading && firstChunk != parentChunk) {
                 // the chunk has been read completely and removed
@@ -2098,8 +2067,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             firstChunk = parentChunk.next;
             if (firstChunk == null) {
                 lastChunk = null;
-            } else {
-                firstChunk.prev = null;
             }
         }
 
@@ -2121,11 +2088,6 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             }
 
             return new AllocatedBufferReader(allocBuffer, removeAfterReading);
-        }
-
-        @Override
-        public int getWriterUsedCounter() {
-            return parentChunk.getWriterUsedCounter();
         }
     }
 
@@ -2351,6 +2313,10 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             if (isPartiallyRemoved()) {
                 appender.append(encodeToEncoder, copyRemainingChars());
             }
+            else if (appender.isIgnoreEncodingState()) {
+                // only the given encoder is forced, not the encoders that are pending for this chunk
+                appender.append(encodeToEncoder, getEncodedBuffer());
+            }
             else if (appender instanceof StreamCharBufferEncodedAppender &&
                     getSourceBuffer().isPreferSubChunkWhenWritingToOtherBuffer() &&
                     ((StreamCharBufferEncodedAppender) appender).getWriter().getBuffer().isAllowSubBuffers()) {
@@ -2456,15 +2422,22 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     final class StreamCharBufferSubChunkReader extends AbstractChunkReader {
         StreamCharBufferSubChunk parent;
         private StreamCharBufferReader reader;
+        private int readerContentResetCounter;
         private int position;
 
         public StreamCharBufferSubChunkReader(StreamCharBufferSubChunk parent, boolean removeAfterReading) {
             super(parent, removeAfterReading);
             this.parent = parent;
-            reader = (StreamCharBufferReader) parent.getEncodedBuffer().getReader();
-            if (parent.isPartiallyRemoved()) {
+            openReader(parent.getEncodedBuffer(), parent.removedChars);
+        }
+
+        private void openReader(StreamCharBuffer encodedBuffer, int startPosition) {
+            reader = (StreamCharBufferReader) encodedBuffer.getReader();
+            readerContentResetCounter = encodedBuffer.contentResetCounter;
+            position = 0;
+            if (startPosition > 0) {
                 try {
-                    position = (int) reader.skip(parent.removedChars);
+                    position = (int) reader.skip(startPosition);
                 }
                 catch (IOException e) {
                     throw new RuntimeException("Unexpected IOException", e);
@@ -2474,6 +2447,11 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
 
         @Override
         int getUnreadLenLimit(int askedAmount) {
+            StreamCharBuffer encodedBuffer = parent.getEncodedBuffer();
+            if (reader.getBuffer() != encodedBuffer || readerContentResetCounter != encodedBuffer.contentResetCounter) {
+                // the content is encoded again when the source changes
+                openReader(encodedBuffer, position);
+            }
             return reader.getReadLenLimit(askedAmount);
         }
 
@@ -2489,23 +2467,19 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     final class AllocatedBufferReader extends ChunkReader {
         AllocatedBuffer parent;
         int position;
-        int writerUsedCounter;
         boolean removeAfterReading;
+        // the chunk before the content of the allocated buffer
+        private final AbstractChunk previousChunk = lastChunk;
 
         public AllocatedBufferReader(AllocatedBuffer parent, boolean removeAfterReading) {
             this.parent = parent;
             position = parent.chunkStart;
-            if (hasReaders) {
-                writerUsedCounter = writer.writerUsedCounter;
-            } else {
-                writerUsedCounter = 1;
-            }
             this.removeAfterReading = removeAfterReading;
         }
 
         @Override
         public int getReadLenLimit(int askedAmount) {
-            return Math.min(parent.used - position, askedAmount);
+            return Math.max(Math.min(parent.used - position, askedAmount), 0);
         }
 
         @Override
@@ -2526,19 +2500,29 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
             return firstChunk == null && allocBuffer == parent && position == parent.chunkStart;
         }
 
+        /**
+         * Finds the content after the position of this reader, which has been moved to a chunk when
+         * the allocated buffer has been filled up or when another kind of chunk has been added.
+         *
+         * @return this reader, or the reader to continue with when the unread content has been moved
+         */
+        ChunkReader findUnreadContent() {
+            AbstractChunk chunk = previousChunk != null ? previousChunk.next : firstChunk;
+            if (chunk == null) {
+                return allocBuffer == parent ? this : new AllocatedBufferReader(allocBuffer, removeAfterReading);
+            }
+            ChunkReader reader = chunk.getChunkReader(removeAfterReading);
+            if (reader instanceof CharBufferChunkReader chunkReader && chunkReader.parent.allocatedBufferId == parent.id &&
+                    position >= chunkReader.parent.offset && position <= chunkReader.parent.lastposition) {
+                // skip the already read chars
+                chunkReader.pointer = position;
+            }
+            return reader;
+        }
+
         @Override
         public ChunkReader next() {
             return null;
-        }
-
-        @Override
-        public int getWriterUsedCounter() {
-            return writerUsedCounter;
-        }
-
-        @Override
-        public boolean isValid() {
-            return (allocBuffer == parent && (lastChunk == null || lastChunk.writerUsedCounter < writerUsedCounter));
         }
     }
 
@@ -3127,7 +3111,9 @@ public class StreamCharBuffer extends GroovyObjectSupport implements Writable, C
     }
 
     public void encodeTo(EncodedAppender appender, Encoder encoder) throws IOException {
-        if (isPreferSubChunkWhenWritingToOtherBuffer() && appender instanceof StreamCharBufferEncodedAppender) {
+        // a linked buffer is encoded according to its encoding state, which the appender might ignore
+        if (isPreferSubChunkWhenWritingToOtherBuffer() && appender instanceof StreamCharBufferEncodedAppender &&
+                (encoder == null || !appender.isIgnoreEncodingState())) {
             StreamCharBufferWriter writer = ((StreamCharBufferEncodedAppender) appender).getWriter();
             if (writer.appendSubBuffer(this, encoder != null ? Collections.singletonList(encoder) : null)) {
                 // subbuffer was appended, so return

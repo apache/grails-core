@@ -18,6 +18,7 @@
  */
 package org.grails.buffer;
 
+import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.CharArrayWriter;
@@ -40,6 +41,7 @@ import org.grails.encoder.Encoder;
 import org.grails.encoder.EncodesToWriterAdapter;
 import org.grails.encoder.EncodingStateRegistry;
 import org.grails.encoder.StreamingEncoder;
+import org.grails.encoder.WriterEncodedAppender;
 import org.grails.encoder.impl.HTMLEncoder;
 import org.grails.encoder.impl.RawCodec;
 import org.junit.jupiter.api.BeforeEach;
@@ -656,7 +658,7 @@ public class StreamCharBufferTests {
         assertEquals("ab&lt;&lt;i&gt;&amp;", encodeToWriter(source));
         assertEquals("ab&lt;&lt;i&gt;&amp;", encodeToWriter(source.clone()));
 
-        // a buffer appended to itself is detached and large snapshots are linked instead of copied
+        // a buffer appended to itself is detached, so the snapshot is copied
         for (int length : new int[] {1, 2000}) {
             String prefix = "x".repeat(length);
             StreamCharBuffer page = mixedEncodingBuffer(prefix);
@@ -664,6 +666,245 @@ public class StreamCharBufferTests {
             String expected = prefix + "&lt;&lt;i&gt;&amp;";
             assertEquals(expected + expected, encodeToWriter(page));
         }
+    }
+
+    @Test
+    public void appendableDoesNotFlushTheDestination() throws IOException {
+        for (boolean nested : new boolean[] {false, true}) {
+            StringWriter target = new StringWriter();
+            BufferedWriter buffered = new BufferedWriter(target);
+            Writer encodingWriter = new EncodedAppenderWriter(new WriterEncodedAppender(buffered), new HTMLEncoder(), null);
+            StreamCharBuffer part = subChunkBuffer("A&B");
+            if (nested) {
+                StreamCharBuffer container = subChunkBuffer("");
+                appendTo(container).append(part);
+                part = container;
+            }
+            GrailsPrintWriter writer = new GrailsPrintWriter(encodingWriter);
+            ((Appendable) writer).append(part);
+            assertEquals("", target.toString());
+            writer.flush();
+            assertEquals("A&amp;B", target.toString());
+        }
+    }
+
+    @Test
+    public void appendableEncodesAgainWhenTheDestinationIgnoresEncodingStates() throws IOException {
+        HTMLEncoder html = new HTMLEncoder();
+        for (boolean allowSubBuffers : new boolean[] {true, false}) {
+            StreamCharBuffer encodedPart = subChunkBuffer("");
+            encodedPart.getWriterForEncoder(html, null).write("A&B");
+            assertEquals("A&amp;amp;B", appendIgnoringEncodingStates(encodedPart, allowSubBuffers));
+
+            // the encoding of the linked part is pending
+            StreamCharBuffer container = subChunkBuffer("");
+            new GrailsPrintWriter(container.getWriterForEncoder(html, null)).append((CharSequence) subChunkBuffer("A&B"));
+            assertEquals("A&amp;amp;B", appendIgnoringEncodingStates(container, allowSubBuffers));
+
+            assertEquals("A&amp;B", appendIgnoringEncodingStates(subChunkBuffer("A&B"), allowSubBuffers));
+        }
+    }
+
+    @Test
+    public void bufferIsWrittenWithoutEncoderWhenEncodingStatesAreIgnored() throws IOException {
+        for (boolean allowSubBuffers : new boolean[] {true, false}) {
+            HTMLEncoder html = new HTMLEncoder();
+            StreamCharBuffer container = subChunkBuffer("<");
+            new GrailsPrintWriter(container.getWriterForEncoder(html, null)).append((CharSequence) subChunkBuffer("&"));
+            StreamCharBuffer page = new StreamCharBuffer();
+            page.setAllowSubBuffers(allowSubBuffers);
+            page.getWriterForEncoder(html, null, true).write("&");
+            // shares the appender that ignores the encoding states
+            appendTo(page).append(container);
+            assertEquals("&amp;<&amp;", page.toString());
+        }
+    }
+
+    private static String appendIgnoringEncodingStates(StreamCharBuffer part, boolean allowSubBuffers) throws IOException {
+        StreamCharBuffer page = new StreamCharBuffer();
+        page.setAllowSubBuffers(allowSubBuffers);
+        Appendable layout = new GrailsPrintWriter(page.getWriterForEncoder(new HTMLEncoder(), null, true));
+        layout.append(part);
+        return page.toString();
+    }
+
+    @Test
+    public void appendableSnapshotsBufferThatCannotNotifyItsParent() throws IOException {
+        for (int length : new int[] {3, 2000}) {
+            String content = "abc".repeat(length).substring(0, length);
+            for (boolean encoded : new boolean[] {false, true}) {
+                for (boolean flush : new boolean[] {false, true}) {
+                    StreamCharBuffer original = new StreamCharBuffer();
+                    original.getWriter().write(content);
+                    StreamCharBuffer part = original.clone();
+                    part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+                    StreamCharBuffer page = new StreamCharBuffer();
+                    Appendable layout = new GrailsPrintWriter(encoded ?
+                            page.getWriterForEncoder(new HTMLEncoder(), null) : page.getWriter());
+                    layout.append(part);
+                    assertEquals(length, page.size());
+
+                    part.getWriter().write("de");
+                    if (flush) {
+                        part.getWriter().flush();
+                    }
+                    assertEquals(length, page.size());
+                    assertEquals(content, page.toString());
+                    assertEquals(content + "de", part.toString());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void writeSnapshotsBufferThatCannotNotifyItsParent() throws IOException {
+        for (int length : new int[] {3, 2000}) {
+            StreamCharBuffer part = subChunkBuffer("x".repeat(length)).clone();
+            StreamCharBuffer page = new StreamCharBuffer();
+            part.writeTo(page.getWriter());
+            assertEquals(length, page.size());
+            part.getWriter().write("de");
+            part.getWriter().flush();
+            assertEquals("x".repeat(length), page.toString());
+        }
+    }
+
+    @Test
+    public void appendableSnapshotOfCloneKeepsEncodingStates() throws IOException {
+        StreamCharBuffer part = mixedEncodingBuffer("ab").clone();
+        part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        StreamCharBuffer page = new StreamCharBuffer();
+        new GrailsPrintWriter(page.getWriterForEncoder(new HTMLEncoder(), null)).append((CharSequence) part);
+        assertEquals("ab&lt;&lt;i&gt;&amp;", page.toString());
+    }
+
+    @Test
+    public void openRemovingReaderFollowsSubBufferGrowingAcrossChunks() throws IOException {
+        for (int chunkSize : new int[] {1, 2, 3, 4, 5, 512}) {
+            for (String added : new String[] {"d", "de", "defghijklmnop", "y".repeat(2000)}) {
+                String initial = chunkSize < 5 ? "abc" : "a" + "x".repeat(chunkSize - 2);
+                StreamCharBuffer part = new StreamCharBuffer(chunkSize);
+                part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+                part.getWriter().write(initial);
+                StreamCharBuffer page = new StreamCharBuffer();
+                appendTo(page).append(part).append('|');
+
+                Reader reader = page.getReader(true);
+                assertEquals('a', reader.read());
+                part.getWriter().write(added);
+                part.getWriter().flush();
+                String expected = initial.substring(1) + added + "|";
+                assertRemaining(expected, page);
+                StringWriter target = new StringWriter();
+                assertEquals(expected.length(), reader.transferTo(target));
+                assertEquals(expected, target.toString());
+                assertRemaining("", page);
+                assertEquals(initial + added, part.toString());
+            }
+        }
+    }
+
+    @Test
+    public void openReaderFollowsEveryGrowthOfSubBuffer() throws IOException {
+        HTMLEncoder html = new HTMLEncoder();
+        for (boolean encoded : new boolean[] {false, true}) {
+            for (boolean remove : new boolean[] {false, true}) {
+                StreamCharBuffer part = new StreamCharBuffer(4);
+                part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+                part.getWriter().write("<0>");
+                StreamCharBuffer page = new StreamCharBuffer(4);
+                new GrailsPrintWriter(encoded ? page.getWriterForEncoder(html, null) : page.getWriter()).append((CharSequence) part);
+                page.getWriter().write("|");
+
+                StringBuilder source = new StringBuilder("<0>");
+                StringBuilder actual = new StringBuilder();
+                Reader reader = page.getReader(remove);
+                for (int i = 1; i <= 40; i++) {
+                    actual.append((char) reader.read());
+                    // alternates the kinds of the chunks in the sub-buffer
+                    String added = i % 8 == 0 ? ("<" + i + ">").repeat(200) : "<" + i + ">";
+                    if (i % 5 == 0) {
+                        appendTo(part).append(subChunkBuffer(added));
+                    } else {
+                        part.getWriter().write(added);
+                    }
+                    part.getWriter().flush();
+                    source.append(added);
+                    String expected = (encoded ? html.encode(source).toString() : source.toString()) + "|";
+                    if (remove) {
+                        assertRemaining(expected.substring(actual.length()), page);
+                    } else {
+                        assertRemaining(expected, page);
+                    }
+                    assertEquals(expected.substring(0, actual.length()), actual.toString());
+                }
+                actual.append(IOUtils.toString(reader));
+                assertEquals((encoded ? html.encode(source).toString() : source.toString()) + "|", actual.toString());
+                assertRemaining(remove ? "" : actual.toString(), page);
+            }
+        }
+    }
+
+    @Test
+    public void openReaderFollowsUnflushedGrowthOfSubBuffer() throws IOException {
+        for (boolean remove : new boolean[] {false, true}) {
+            StreamCharBuffer part = new StreamCharBuffer(4);
+            part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+            part.getWriter().write("abc");
+            StreamCharBuffer page = new StreamCharBuffer();
+            appendTo(page).append(part).append('|');
+            Reader reader = page.getReader(remove);
+            assertEquals('a', reader.read());
+            part.getWriter().write("de");
+            assertEquals("bcde|", IOUtils.toString(reader));
+        }
+    }
+
+    @Test
+    public void openReaderFollowsReplacedContentOfSubBuffer() throws IOException {
+        StreamCharBuffer part = new StreamCharBuffer(4);
+        part.setPreferSubChunkWhenWritingToOtherBuffer(true);
+        part.getWriter().write("abcdefg");
+        StreamCharBuffer page = new StreamCharBuffer();
+        appendTo(page).append(part).append('|');
+        Reader reader = page.getReader(true);
+        char[] chars = new char[5];
+        assertEquals(5, reader.read(chars));
+        part.clear();
+        part.getWriter().write("0123456789");
+        part.getWriter().flush();
+        assertRemaining("56789|", page);
+        assertEquals("56789|", IOUtils.toString(reader));
+        assertRemaining("", page);
+    }
+
+    @Test
+    public void openReaderFindsContentMovedToChunksInOrder() throws IOException {
+        String large = "0123456789".repeat(60);
+        StreamCharBuffer buffer = new StreamCharBuffer(8);
+        Reader reader = buffer.getReader();
+        buffer.getWriter().write("abc");
+        assertEquals('a', reader.read());
+        buffer.getWriter().write(large);
+        buffer.getWriter().write("de");
+        assertEquals("bc" + large + "de", IOUtils.toString(reader));
+        buffer.getWriter().write("f");
+        buffer.getWriter().write(large);
+        buffer.getWriter().write("g");
+        assertEquals("f" + large + "g", IOUtils.toString(reader));
+    }
+
+    @Test
+    public void readerContinuesAfterSubBufferAtTheEndOfTheContent() throws IOException {
+        StreamCharBuffer page = new StreamCharBuffer();
+        Reader reader = page.getReader();
+        appendTo(page).append(subChunkBuffer("abc"));
+        assertEquals("abc", IOUtils.toString(reader));
+        page.getWriter().write("d");
+        assertEquals("d", IOUtils.toString(reader));
+        appendTo(page).append(subChunkBuffer("ef")).append('g');
+        assertEquals("efg", IOUtils.toString(reader));
+        assertEquals("abcdefg", page.toString());
     }
 
     /**

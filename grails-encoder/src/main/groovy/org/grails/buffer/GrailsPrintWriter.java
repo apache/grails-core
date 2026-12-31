@@ -465,16 +465,18 @@ public class GrailsPrintWriter extends Writer implements GrailsWrappedWriter, En
         // chunks and encoding states when composing another buffered result, but
         // write a snapshot when the buffer already contains the destination. A
         // String with a registered encoding state is written as a String, since
-        // only the destination knows the registry.
-        if (!trouble && csq instanceof StreamCharBuffer buffer && buffer.isPreferSubChunkWhenWritingToOtherBuffer()) {
-            Writer currentOut = getOut();
-            if ((currentOut instanceof EncodedAppenderWriter || currentOut instanceof StreamCharBuffer.StreamCharBufferWriter) &&
-                    !buffer.hasRegisteredEncodingState(currentOut)) {
-                write(buffer.detachedFrom(currentOut));
-                return this;
-            }
-        }
+        // only the destination knows the registry. Appending never flushes the
+        // destination, since that could commit the response.
         try {
+            if (!trouble && csq instanceof StreamCharBuffer buffer && buffer.isPreferSubChunkWhenWritingToOtherBuffer()) {
+                Writer currentOut = getOut();
+                if ((currentOut instanceof EncodedAppenderWriter || currentOut instanceof StreamCharBuffer.StreamCharBufferWriter) &&
+                        !buffer.hasRegisteredEncodingState(currentOut)) {
+                    usageFlag = true;
+                    buffer.appendTo(currentOut);
+                    return this;
+                }
+            }
             usageFlag = true;
             if (csq == null)
                 appendNullCharSequence();

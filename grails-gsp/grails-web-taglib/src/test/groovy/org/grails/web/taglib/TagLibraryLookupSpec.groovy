@@ -20,6 +20,8 @@ package org.grails.web.taglib
 
 import grails.core.DefaultGrailsApplication
 import grails.gsp.TagLib
+import org.grails.core.gsp.DefaultGrailsTagLibClass
+import org.grails.gsp.GroovyPagesTemplateEngine
 import org.grails.taglib.NamespacedTagDispatcher
 import org.grails.taglib.TagLibraryLookup
 import org.grails.web.servlet.mvc.GrailsWebRequest
@@ -82,6 +84,60 @@ class TagLibraryLookupSpec extends Specification {
             RequestContextHolder.resetRequestAttributes()
 
     }
+
+    void "returnObjectForTags applies to the tags of the libraries registered earlier in the namespace"() {
+        given: "a stock lookup with two libraries that share a namespace"
+            def lookup = new TagLibraryLookup()
+            def applicationContext = new GenericWebApplicationContext()
+            applicationContext.defaultListableBeanFactory.registerSingleton(BookCodeTagLib.name, new BookCodeTagLib(tagLibraryLookup: lookup))
+            applicationContext.defaultListableBeanFactory.registerSingleton(BookNameTagLib.name, new BookNameTagLib(tagLibraryLookup: lookup))
+            applicationContext.refresh()
+            lookup.applicationContext = applicationContext
+            lookup.registerTagLib(new DefaultGrailsTagLibClass(BookCodeTagLib))
+
+        expect: "the setting of the first library does not return the object"
+            !lookup.doesTagReturnObject("book", "code")
+            !lookup.lookupTag("book", "code").returnsObject()
+
+        when: "the second library declares the return value of both tags"
+            lookup.registerTagLib(new DefaultGrailsTagLibClass(BookNameTagLib))
+
+        then:
+            lookup.doesTagReturnObject("book", "code")
+            lookup.lookupTag("book", "code").returnsObject()
+            lookup.lookupTag("book", "code").library() instanceof BookCodeTagLib
+            lookup.lookupTag("book", "code").encodeAs().taglib == "none"
+            lookup.lookupTag("book", "code").is(lookup.lookupTag("book", "code"))
+
+        and: "a tag that no library declares is not registered by the setting"
+            lookup.lookupTag("book", "missing") == null
+
+        when: "the tags are rendered"
+            def source = '<book:code/>|<book:name/>|${book.code([:])}'
+            def engine = new GroovyPagesTemplateEngine()
+            engine.tagLibraryLookup = lookup
+            engine.afterPropertiesSet()
+            def output = new StringWriter()
+            engine.createTemplate(source, "bookTags").make().writeTo(output)
+
+        then:
+            output.toString() == "abc|def|abc"
+
+        cleanup:
+            applicationContext.close()
+    }
+}
+@TagLib
+class BookCodeTagLib {
+    static namespace = "book"
+    static defaultEncodeAs = "none"
+    def code(Map attrs) { "abc" }
+}
+@TagLib
+class BookNameTagLib {
+    static namespace = "book"
+    static returnObjectForTags = ["code", "name", "missing"]
+    def name(Map attrs) { "def" }
 }
 @TagLib
 class OneTagLib {
