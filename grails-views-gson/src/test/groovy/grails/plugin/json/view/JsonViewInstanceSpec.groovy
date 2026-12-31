@@ -337,7 +337,10 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         result.jsonText.contains('"amount":1.50')
     }
 
-    @Requires({ ManagementFactory.threadMXBean instanceof ThreadMXBean })
+    @Requires({
+        def bean = ManagementFactory.threadMXBean
+        bean instanceof ThreadMXBean && bean.isThreadAllocatedMemorySupported() && bean.isThreadAllocatedMemoryEnabled()
+    })
     void 'writing numbers does not allocate a cache for each of them'() {
         given: 'a view that writes 100 numbers'
         Template template = templateEngine.createTemplate(NUMBERS)
@@ -351,7 +354,8 @@ class JsonViewInstanceSpec extends Specification implements JsonViewUnitTest {
         100.times { text(template, model) }
         long perRender = (threads.getThreadAllocatedBytes(thread) - before).intdiv(100)
 
-        then: 'far below the 5 MB that a cache of 50 KB for each number takes'
+        then: 'measured, and far below the 5 MB that a cache of 50 KB for each number takes'
+        perRender > 0
         perRender < 500_000
     }
 
