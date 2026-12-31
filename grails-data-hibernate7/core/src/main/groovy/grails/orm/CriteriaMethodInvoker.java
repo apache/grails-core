@@ -35,6 +35,9 @@ import jakarta.persistence.metamodel.Attribute;
 import jakarta.persistence.metamodel.EntityType;
 import jakarta.persistence.metamodel.Metamodel;
 
+import org.hibernate.Hibernate;
+import org.hibernate.NonUniqueResultException;
+
 import org.springframework.beans.BeanUtils;
 
 import grails.gorm.DetachedCriteria;
@@ -115,7 +118,16 @@ public class CriteriaMethodInvoker {
         if (method == null || !isCriteriaConstructionMethod(method, args)) {
             return UNHANDLED;
         }
+        try {
+            return runCriteria(method, args);
+        } catch (RuntimeException | Error e) {
+            // the session the builder opened is closed when the call throws, as it is when the call returns
+            builder.closeSessionAfterFailure();
+            throw e;
+        }
+    }
 
+    private Object runCriteria(CriteriaMethods method, Object... args) {
         try {
             return runCriteriaConstruction(method, args);
         } finally {
@@ -148,6 +160,7 @@ public class CriteriaMethodInvoker {
         if (method == CriteriaMethods.LIST_CALL && args.length == 2) {
             builder.setPaginationEnabledList(true);
             if (args[0] instanceof Map<?, ?> map) {
+                hibernateQuery.setArguments(map);
                 if (map.get("max") instanceof Number max) {
                     hibernateQuery.maxResults(max.intValue());
                 }
@@ -166,47 +179,63 @@ public class CriteriaMethodInvoker {
             joinBlocksInJunctions(hibernateQuery);
         }
 
-        Object result;
-        if (!builder.isUniqueResult()) {
-            if (builder.isDistinct()) {
-                hibernateQuery.distinct();
-                result = hibernateQuery.list();
-            } else if (builder.isCount()) {
-                // countResults() never pages, so firstResult/maxResults in the closure do not skip the count row
-                result = hibernateQuery.countResults();
-            } else if (builder.isPaginationEnabledList()) {
-                Map<?, ?> argMap = (Map<?, ?>) args[0];
-                // the same checks list() and the dynamic finders apply, so sort arguments taken
-                // from request parameters fail the same way on every entry point; the direction
-                // is checked even without a sort key rather than being silently ignored
-                final String direction = DynamicFinder.normalizeDirection(
-                        (String) argMap.get(HibernateQueryArgument.ORDER.value()));
-                final String sortField = (String) argMap.get(HibernateQueryArgument.SORT.value());
-                if (sortField != null) {
-                    final boolean ignoreCase =
-                            !(argMap.get(HibernateQueryArgument.IGNORE_CASE.value()) instanceof Boolean b) || b;
-                    DynamicFinder.validateSortProperty(hibernateQuery.getEntity(), sortField);
-                    final Query.Order order = DynamicFinder.ORDER_DESC.equals(direction) ?
-                            Query.Order.desc(sortField) :
-                            Query.Order.asc(sortField);
-                    if (ignoreCase) {
-                        order.ignoreCase();
-                    }
-                    hibernateQuery.order(order);
-                }
-                result = new HibernatePagedResultList(hibernateQuery);
-            } else if (builder.isScroll()) {
-                result = hibernateQuery.scroll();
-            } else {
-                result = hibernateQuery.list();
-            }
-        } else {
-            result = hibernateQuery.singleResult();
-        }
+        Object result = builder.isUniqueResult() ? uniqueResult(hibernateQuery) : manyResult(hibernateQuery, args);
         if (!builder.isParticipate()) {
             builder.closeSession();
         }
         return result;
+    }
+
+    /** The one row that matches: null for none, and an exception for several. */
+    private Object uniqueResult(HibernateQuery hibernateQuery) {
+        if (Integer.valueOf(1).equals(hibernateQuery.getMax())) {
+            // one row cannot be several, and the query for a single instance does not join two collections that repeat each other
+            return Hibernate.unproxy(hibernateQuery.singleResult());
+        }
+        List<?> rows = hibernateQuery.list();
+        if (rows.size() > 1) {
+            throw new NonUniqueResultException(rows.size());
+        }
+        // the row may be a proxy that the session already held; a get answers with the instance, as on Hibernate 5
+        return rows.isEmpty() ? null : Hibernate.unproxy(rows.get(0));
+    }
+
+    /** The result of a call that can find several rows, in the form that the call asks for. */
+    private Object manyResult(HibernateQuery hibernateQuery, Object[] args) {
+        if (builder.isDistinct()) {
+            hibernateQuery.distinct();
+            return hibernateQuery.list();
+        }
+        if (builder.isCount()) {
+            // countResults() never pages, so firstResult/maxResults in the closure do not skip the count row
+            return hibernateQuery.countResults();
+        }
+        if (builder.isPaginationEnabledList()) {
+            return pagedResult(hibernateQuery, (Map<?, ?>) args[0]);
+        }
+        return builder.isScroll() ? hibernateQuery.scroll() : hibernateQuery.list();
+    }
+
+    private static HibernatePagedResultList pagedResult(HibernateQuery hibernateQuery, Map<?, ?> argMap) {
+        // the same checks list() and the dynamic finders apply, so sort arguments taken
+        // from request parameters fail the same way on every entry point; the direction
+        // is checked even without a sort key rather than being silently ignored
+        final String direction = DynamicFinder.normalizeDirection(
+                (String) argMap.get(HibernateQueryArgument.ORDER.value()));
+        final String sortField = (String) argMap.get(HibernateQueryArgument.SORT.value());
+        if (sortField != null) {
+            final boolean ignoreCase =
+                    !(argMap.get(HibernateQueryArgument.IGNORE_CASE.value()) instanceof Boolean b) || b;
+            DynamicFinder.validateSortProperty(hibernateQuery.getEntity(), sortField);
+            final Query.Order order = DynamicFinder.ORDER_DESC.equals(direction) ?
+                    Query.Order.desc(sortField) :
+                    Query.Order.asc(sortField);
+            if (ignoreCase) {
+                order.ignoreCase();
+            }
+            hibernateQuery.order(order);
+        }
+        return new HibernatePagedResultList(hibernateQuery);
     }
 
     /**

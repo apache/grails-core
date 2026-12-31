@@ -36,8 +36,11 @@ class CurrentTenantHolder {
 
     /**
      * The tenant id bound by {@link #withoutTenant(Datastore, Closure)}. It is an instance of its own, so that running
-     * without a tenant id can be told apart from a tenant id that only equals {@link ConnectionSource#DEFAULT}. It never
-     * leaves this class: {@link #get(Datastore)} and {@link #get()} return {@link ConnectionSource#DEFAULT} in its place.
+     * without a tenant id can be told apart from a tenant id that only equals {@link ConnectionSource#DEFAULT}. A tenant
+     * resolver can return such a tenant id from request input, for example {@code SubDomainTenantResolver} for the host
+     * {@code default.example.com}, and it has to restrict GORM to that tenant rather than turn tenant isolation off. It
+     * never leaves this class: {@link #get(Datastore)} and {@link #get()} return {@link ConnectionSource#DEFAULT} in its
+     * place.
      */
     private static final String WITHOUT_TENANT = new String(ConnectionSource.DEFAULT)
 

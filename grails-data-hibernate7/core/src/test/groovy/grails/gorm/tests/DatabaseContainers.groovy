@@ -22,10 +22,12 @@ import java.time.Duration
 
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
+import org.testcontainers.cockroachdb.CockroachContainer
 import org.testcontainers.containers.ContainerFetchException
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.db2.Db2Container
 import org.testcontainers.mariadb.MariaDBContainer
+import org.testcontainers.mssqlserver.MSSQLServerContainer
 import org.testcontainers.mysql.MySQLContainer
 import org.testcontainers.oracle.OracleContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -68,15 +70,37 @@ final class DatabaseContainers {
 
     /**
      * Db2 for Linux, UNIX and Windows. IBM publishes the image for amd64 only, so the Db2 rows run on the amd64 CI
-     * runners and are skipped on arm64 machines. It starts in one to three minutes.
+     * runners and on arm64 machines that opt in to emulation, see {@link #cannotRun(String)}. It starts in one to
+     * three minutes.
      */
     static final Db2Container DB2 = new Db2Container(DB2_IMAGE)
             .acceptLicense()
             .withStartupTimeout(Duration.ofMinutes(10))
 
+    /**
+     * SQL Server. Microsoft publishes the image for amd64 only, so on an arm64 machine Docker runs it under emulation,
+     * which makes it slow to start; the startup timeout allows for that.
+     */
+    static final MSSQLServerContainer SQL_SERVER = new MSSQLServerContainer('mcr.microsoft.com/mssql/server:2022-latest')
+            .acceptLicense()
+            .withStartupTimeout(Duration.ofMinutes(10))
+
+    static final CockroachContainer COCKROACH = new CockroachContainer('cockroachdb/cockroach:v24.3.0')
+            .withStartupTimeout(Duration.ofMinutes(3))
+
     private static final ImageFetch DB2_IMAGE_FETCH = new ImageFetch(DB2, DB2_IMAGE)
 
     private DatabaseContainers() {
+    }
+
+    /**
+     * Whether the rows of a database cannot run on this machine. The Db2 and SQL Server images are amd64 only: on arm64,
+     * set {@code GRAILS_TEST_AMD64_EMULATION=true} to run them when Docker can emulate amd64. Gradle does not track this
+     * variable as a test input, so use {@code --rerun} or {@code DO_NOT_CACHE_TESTS=1} after changing it.
+     */
+    static boolean cannotRun(String db) {
+        db in ['DB2', 'SQL Server'] && System.getProperty('os.arch') in ['aarch64', 'arm64'] &&
+                System.getenv('GRAILS_TEST_AMD64_EMULATION') != 'true'
     }
 
     /**
