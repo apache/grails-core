@@ -19,45 +19,32 @@
 package org.grails.orm.hibernate.query;
 
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.ServiceLoader;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Collectors;
 
 import jakarta.persistence.criteria.AbstractQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.From;
-import jakarta.persistence.criteria.Join;
-import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
-import org.hibernate.query.criteria.JpaSubQuery;
 
 import org.springframework.core.convert.ConversionService;
 
-import grails.gorm.DetachedCriteria;
 import org.grails.datastore.gorm.query.criteria.DetachedAssociationCriteria;
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.model.PersistentEntity;
 import org.grails.datastore.mapping.model.PersistentProperty;
 import org.grails.datastore.mapping.model.types.Association;
-import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.orm.hibernate.cfg.domainbinding.hibernate.GrailsHibernatePersistentEntity;
-import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernatePersistentProperty;
-import org.grails.orm.hibernate.cfg.domainbinding.hibernate.HibernateToManyProperty;
 
 /**
  * A class that generates predicates for a given list of criteria.
@@ -122,6 +109,48 @@ public class PredicateGenerator {
 
     private static final AtomicBoolean SERVICE_LOADERS_INITIALIZED = new AtomicBoolean(false);
 
+    private static final Map<Class<?>, InternalCriterionHandler<?>> BUILTIN_HANDLERS = new HashMap<>();
+
+    static {
+        register(SqlRestriction.class, new SqlRestrictionCriterionHandler());
+        register(Query.Junction.class, new JunctionCriterionHandler());
+        register(Query.DistinctProjection.class, (context, projection) -> context.getCriteriaBuilder().conjunction());
+        register(DetachedAssociationCriteria.class, AssociationCriterionHandlers::handleAssociationCriteria);
+        register(HibernateAssociationQuery.class, AssociationCriterionHandlers::handleHibernateAssociationQuery);
+        register(Query.SubqueryCriterion.class, new SubqueryCriterionHandler());
+        register(Query.IdEquals.class, (context, idEquals) -> {
+            String propertyName = context.getEntity().getIdentity().getName();
+            Expression<?> propertyPath = context.getQueryContext().getFullyQualifiedExpression(propertyName);
+            return context.getCriteriaBuilder().equal(propertyPath, context.convertValue(propertyName, idEquals.getValue(), propertyPath));
+        });
+        register(Query.PropertyCriterion.class, new PropertyCriterionHandler());
+        register(Query.PropertyComparisonCriterion.class, new PropertyComparisonCriterionHandler());
+        register(Query.PropertyNameCriterion.class, new PropertyNameCriterionHandler());
+        register(Query.Exists.class, new ExistsCriterionHandler());
+        register(Query.NotExists.class, (context, notExists) -> context.getCriteriaBuilder().not(
+                new ExistsCriterionHandler().handle(context, new Query.Exists(notExists.getSubquery()))));
+        // Metadata only, handled by JpaQueryContext
+        register(HibernateAlias.class, (context, alias) -> null);
+    }
+
+    private static <T extends Query.QueryElement> void register(Class<T> type, InternalCriterionHandler<? super T> handler) {
+        BUILTIN_HANDLERS.put(type, handler);
+    }
+
+    /**
+     * Returns the handler of the class of a criterion, or else of its nearest superclass that has one.
+     */
+    @SuppressWarnings("unchecked")
+    private static InternalCriterionHandler<Query.QueryElement> findHandler(Class<?> criterionClass) {
+        for (Class<?> type = criterionClass; type != null; type = type.getSuperclass()) {
+            InternalCriterionHandler<?> handler = BUILTIN_HANDLERS.get(type);
+            if (handler != null) {
+                return (InternalCriterionHandler<Query.QueryElement>) handler;
+            }
+        }
+        return null;
+    }
+
     private static void loadServiceProviders() {
         if (SERVICE_LOADERS_INITIALIZED.compareAndSet(false, true)) {
             ServiceLoader.load(CriterionHandlerProvider.class,
@@ -174,25 +203,6 @@ public class PredicateGenerator {
         this.comparedAsStatement = comparedAsStatement;
     }
 
-    /**
-     * Creates the query of a subquery, which compares as the query that it belongs to does.
-     */
-    private JpaCriteriaQueryCreator<?> subqueryCreator(Query.ProjectionList projections, QueryableCriteria<?> subquery) {
-        var creator = new JpaCriteriaQueryCreator<>(projections, criteriaBuilder,
-                (GrailsHibernatePersistentEntity) subquery.getPersistentEntity(), (DetachedCriteria<?>) subquery, conversionService);
-        creator.setComparedAsStatement(comparedAsStatement);
-        return creator;
-    }
-
-    /**
-     * Selects the instances of a subquery that has no projection, as the statement of an update or a delete does.
-     */
-    @SuppressWarnings("unchecked")
-    private static void selectInstances(Subquery<?> subquery) {
-        Root<?> root = subquery.getRoots().iterator().next();
-        ((Subquery<Object>) subquery).select((Expression<Object>) (Expression<?>) root);
-    }
-
     public Predicate[] getPredicates(
         AbstractQuery<?> criteriaQuery,
         From<?, ?> root,
@@ -204,13 +214,6 @@ public class PredicateGenerator {
             .filter(Objects::nonNull)
             .toList()
             .toArray(new Predicate[0]);
-    }
-
-    private boolean isCollectionPath(Expression<?> expression) {
-        if (expression instanceof jakarta.persistence.criteria.Path<?> path) {
-            return Collection.class.isAssignableFrom(path.getJavaType());
-        }
-        return false;
     }
 
     public Predicate handleCriterion(
@@ -229,271 +232,13 @@ public class PredicateGenerator {
             }
         }
 
-        if (criterion instanceof SqlRestriction sqlRestriction) {
-            return handleSqlRestriction(root, fromsByProvider, entity, sqlRestriction);
-        } else if (criterion instanceof Query.Junction junction) {
-            return handleJunction(criteriaQuery, root, fromsByProvider, entity, junction);
-        } else if (criterion instanceof Query.DistinctProjection) {
-            return criteriaBuilder.conjunction();
-        } else if (criterion instanceof DetachedAssociationCriteria<?> c) {
-            return handleAssociationCriteria(criteriaQuery, fromsByProvider, c);
-        } else if (criterion instanceof HibernateAssociationQuery haq) {
-            return handleHibernateAssociationQuery(criteriaQuery, fromsByProvider, haq);
-        } else if (criterion instanceof Query.SubqueryCriterion c) {
-            return handleSubqueryCriterion(criteriaQuery, root, fromsByProvider, entity, c);
-        } else if (criterion instanceof Query.IdEquals idEquals) {
-            String propertyName = entity.getIdentity().getName();
-            Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(propertyName);
-            return criteriaBuilder.equal(propertyPath, convertValue(entity, propertyName, idEquals.getValue(), propertyPath));
-        } else if (criterion instanceof Query.PropertyCriterion pc) {
-            return handlePropertyCriterion(criteriaQuery, root, fromsByProvider, entity, pc);
-        } else if (criterion instanceof Query.PropertyComparisonCriterion c) {
-            return handlePropertyComparisonCriterion(fromsByProvider, c);
-        } else if (criterion instanceof Query.PropertyNameCriterion c) {
-            return handlePropertyNameCriterion(fromsByProvider, c);
-        } else if (criterion instanceof Query.Exists c) {
-            return handleExists(
-                criteriaQuery, fromsByProvider, c);
-        } else if (criterion instanceof Query.NotExists c) {
-            return criteriaBuilder.not(handleExists(
-                criteriaQuery, fromsByProvider, new Query.Exists(c.getSubquery())));
-        } else if (criterion instanceof HibernateAlias) {
-            return null; // Metadata only, handled by JpaQueryContext
+        InternalCriterionHandler<Query.QueryElement> handler = findHandler(criterion.getClass());
+        if (handler != null) {
+            CriterionContext context = new CriterionContext(criteriaQuery, root, fromsByProvider, entity, this,
+                    criteriaBuilder, conversionService, comparedAsStatement);
+            return handler.handle(context, criterion);
         }
         throw new IllegalArgumentException("Unsupported criterion: " + criterion);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Predicate handleSubqueryCriterion(AbstractQuery<?> criteriaQuery, From<?, ?> root, JpaQueryContext fromsByProvider, GrailsHibernatePersistentEntity entity, Query.SubqueryCriterion c) {
-        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
-        QueryableCriteria<?> qc = c.getValue();
-
-        // If it's a comparison criterion, we expect the subquery to return the same type as the property
-        Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
-
-        // the statement of an update or a delete compares with the instances of a subquery without a projection
-        boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
-        // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
-        if (qc.getProjections().isEmpty() && !selectsInstances) {
-            PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(c.getProperty());
-            if (prop != null) {
-                ((QueryableCriteria) qc).getProjections().add(Projections.property(c.getProperty()));
-            }
-        }
-
-        Query.ProjectionList projectionList = new Query.ProjectionList();
-        for (Query.Projection p : qc.getProjections()) {
-            projectionList.add(p);
-        }
-
-        Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-        var creator = subqueryCreator(projectionList, qc);
-        creator.setParentContext(fromsByProvider);
-
-        creator.populateSubquery((JpaSubQuery) subquery);
-        if (selectsInstances) {
-            selectInstances(subquery);
-        }
-
-        if (c instanceof Query.EqualsAll) {
-            return criteriaBuilder.equal(propertyPath, (Expression) criteriaBuilder.all(subquery));
-        } else if (c instanceof Query.NotEqualsAll) {
-            return criteriaBuilder.notEqual(propertyPath, (Expression) criteriaBuilder.all(subquery));
-        } else if (c instanceof Query.GreaterThanAll) {
-            return criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.all(subquery));
-        } else if (c instanceof Query.GreaterThanSome) {
-            return criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.some(subquery));
-        } else if (c instanceof Query.GreaterThanEqualsAll) {
-            return criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.all(subquery));
-        } else if (c instanceof Query.GreaterThanEqualsSome) {
-            return criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.some(subquery));
-        } else if (c instanceof Query.LessThanAll) {
-            return criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.all(subquery));
-        } else if (c instanceof Query.LessThanSome) {
-            return criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.some(subquery));
-        } else if (c instanceof Query.LessThanEqualsAll) {
-            return criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.all(subquery));
-        } else if (c instanceof Query.LessThanEqualsSome) {
-            return criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) criteriaBuilder.some(subquery));
-        } else if (c instanceof Query.NotIn) {
-            return criteriaBuilder.not(propertyPath.in(subquery));
-        }
-
-        throw new UnsupportedOperationException("Unsupported subquery criterion: " + c.getClass().getName());
-    }
-
-    private Predicate handleJunction(
-        AbstractQuery<?> criteriaQuery,
-        From<?, ?> root_,
-        JpaQueryContext fromsByProvider,
-        GrailsHibernatePersistentEntity entity,
-        Query.Junction junction) {
-        List<Query.Criterion> criteriaList = junction.getCriteria();
-        Predicate[] predicates = getPredicates(criteriaQuery, root_, criteriaList, fromsByProvider, entity);
-        if (junction instanceof Query.Conjunction) {
-            return criteriaBuilder.and(predicates);
-        } else if (junction instanceof Query.Disjunction) {
-            return criteriaBuilder.or(predicates);
-        } else if (junction instanceof Query.Negation) {
-            return criteriaBuilder.not(criteriaBuilder.or(predicates));
-        }
-        throw new IllegalArgumentException("Unsupported junction: " + junction);
-    }
-
-    private Predicate handleAssociationCriteria(
-        AbstractQuery<?> criteriaQuery,
-        JpaQueryContext fromsByProvider,
-        DetachedAssociationCriteria<?> associationCriteria) {
-        String associationName = associationCriteria.getAssociationPath();
-        From<?, ?> associationRoot = fromsByProvider.resolveAssociation(associationName);
-
-        // Create a nested context for this association
-        JpaQueryContext nestedContext = new QueryAliasRegistrar(associationCriteria, null)
-                .createContext(fromsByProvider, associationRoot, associationName);
-
-        GrailsHibernatePersistentEntity associatedEntity = (GrailsHibernatePersistentEntity) associationCriteria.getAssociation().getAssociatedEntity();
-        List<Query.Criterion> criteriaList = associationCriteria.getCriteria();
-        if (criteriaList.isEmpty()) {
-            return null;
-        }
-        return criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
-    }
-
-    private Predicate handleHibernateAssociationQuery(
-        AbstractQuery<?> criteriaQuery,
-        JpaQueryContext fromsByProvider,
-        HibernateAssociationQuery associationQuery) {
-        String associationName = associationQuery.associationPath;
-        From<?, ?> associationRoot = fromsByProvider.resolveAssociation(associationName);
-
-        // Create a nested context for this association
-        JpaQueryContext nestedContext = JpaQueryContext.forBlock(fromsByProvider, null, associationRoot, associationName);
-
-        GrailsHibernatePersistentEntity associatedEntity = associationQuery.getEntity();
-        List<Query.Criterion> criteriaList = associationQuery.getAssociationCriteria();
-        return criteriaBuilder.and(getPredicates(criteriaQuery, associationRoot, criteriaList, nestedContext, associatedEntity));
-    }
-
-    @SuppressWarnings("unchecked")
-    private Predicate handlePropertyCriterion(
-        AbstractQuery<?> criteriaQuery,
-        From<?, ?> root,
-        JpaQueryContext fromsByProvider,
-        GrailsHibernatePersistentEntity entity,
-        Query.PropertyCriterion pc) {
-        String propertyName = pc.getProperty();
-        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(propertyName);
-        if (propertyPath == null) {
-            throw new ConfigurationException("Cannot use comparison criteria on non-existent property [" + propertyName + "] of class [" + entity.getJavaClass().getName() + "]");
-        }
-
-        if (pc instanceof EqualsIgnoreCase) {
-            return handleEqualsIgnoreCase(criteriaQuery, pc, propertyPath, fromsByProvider, entity);
-        } else if (pc instanceof Query.Equals) {
-            return handleEquals(criteriaQuery, pc, propertyPath, fromsByProvider, entity);
-        } else if (pc instanceof Query.NotEquals) {
-            return handleNotEquals(criteriaQuery, pc, propertyPath, fromsByProvider, entity);
-        } else if (pc instanceof Query.ILike) {
-            return criteriaBuilder.ilike((Expression<String>) propertyPath, (String) convertValue(entity, propertyName, pc.getValue(), propertyPath));
-        } else if (pc instanceof Query.RLike rLike) {
-            return handleRLike((Expression<String>) propertyPath, rLike);
-        } else if (pc instanceof Query.Like) {
-            return criteriaBuilder.like((Expression<String>) propertyPath, (String) convertValue(entity, propertyName, pc.getValue(), propertyPath));
-        } else if (pc instanceof Query.GreaterThan) {
-            Object value = convertComparisonValue(entity, propertyName, pc.getValue(), fromsByProvider, propertyPath);
-            return value instanceof Comparable<?> comparable ?
-                criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
-                criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Expression) asExpression(value, propertyPath, fromsByProvider));
-        } else if (pc instanceof Query.GreaterThanEquals) {
-            Object value = convertComparisonValue(entity, propertyName, pc.getValue(), fromsByProvider, propertyPath);
-            return value instanceof Comparable<?> comparable ?
-                criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
-                criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) asExpression(value, propertyPath, fromsByProvider));
-        } else if (pc instanceof Query.LessThan) {
-            Object value = convertComparisonValue(entity, propertyName, pc.getValue(), fromsByProvider, propertyPath);
-            return value instanceof Comparable<?> comparable ?
-                criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
-                criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Expression) asExpression(value, propertyPath, fromsByProvider));
-        } else if (pc instanceof Query.LessThanEquals) {
-            Object value = convertComparisonValue(entity, propertyName, pc.getValue(), fromsByProvider, propertyPath);
-            return value instanceof Comparable<?> comparable ?
-                criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Comparable) comparable) :
-                criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression) asExpression(value, propertyPath, fromsByProvider));
-        } else if (pc instanceof Query.In) {
-            Object value = pc.getValue();
-            if (value instanceof QueryableCriteria qc) {
-                Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
-
-                // the statement of an update or a delete compares with the instances of a subquery without a projection
-                boolean selectsInstances = comparedAsStatement && qc.getProjections().isEmpty();
-                // If the subquery has no projections, we default to projecting the SAME property name if available on the subquery entity
-                if (qc.getProjections().isEmpty() && propertyPath != null && !selectsInstances) {
-                    PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(propertyName);
-                    if (prop != null) {
-                        ((QueryableCriteria) qc).getProjections().add(Projections.property(propertyName));
-                    }
-                }
-
-                Query.ProjectionList projectionList = new Query.ProjectionList();
-                for (Object p : qc.getProjections()) {
-                    projectionList.add((Query.Projection) p);
-                }
-
-                Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-                var creator = subqueryCreator(projectionList, qc);
-                creator.setParentContext(fromsByProvider);
-
-                creator.populateSubquery((JpaSubQuery) subquery);
-                if (selectsInstances) {
-                    selectInstances(subquery);
-                }
-                return propertyPath.in(subquery);
-            }
-
-            Collection<?> collection = value instanceof Collection ? (Collection<?>) value : Collections.singletonList(value);
-            boolean comparedWithNull = comparedAsStatement && collection.stream().anyMatch(Objects::isNull);
-            if (comparedWithNull) {
-                // the statement of an update or a delete binds a null of the list as it is, which a conversion rejects
-                collection = collection.stream().filter(Objects::nonNull).toList();
-            }
-            List<Object> converted = collection.stream()
-                .map(v -> convertValue(entity, propertyName, v, propertyPath))
-                .collect(Collectors.toCollection(ArrayList::new));
-            if (comparedWithNull && !isCollectionPath(propertyPath)) {
-                // the comparison with the null is unknown, as in the statement, so that it matches no row, also where
-                // the criteria negate the list
-                converted.add(null);
-            }
-
-            if (isCollectionPath(propertyPath)) {
-                // For collection properties, we use "member of" for each value joined with OR
-                if (converted.isEmpty()) {
-                    return criteriaBuilder.disjunction(); // Always false for empty IN on collection
-                }
-                Predicate[] memberOfPredicates = converted.stream()
-                    .map(v -> criteriaBuilder.isMember((Object) v, (Expression) resolveCollectionPath(propertyPath)))
-                    .toArray(Predicate[]::new);
-                return criteriaBuilder.or(memberOfPredicates);
-            }
-
-            return propertyPath.in(converted);
-        } else if (pc instanceof Query.Between between) {
-            return criteriaBuilder.between((Expression<? extends Comparable>) propertyPath, (Comparable) convertValue(entity, propertyName, between.getFrom(), propertyPath), (Comparable) convertValue(entity, propertyName, between.getTo(), propertyPath));
-        } else if (pc instanceof Query.SizeEquals) {
-            return criteriaBuilder.equal(criteriaBuilder.size(resolveCollectionPath(propertyPath)), (Integer) pc.getValue());
-        } else if (pc instanceof Query.SizeNotEquals) {
-            return criteriaBuilder.notEqual(criteriaBuilder.size(resolveCollectionPath(propertyPath)), (Integer) pc.getValue());
-        } else if (pc instanceof Query.SizeGreaterThan) {
-            return criteriaBuilder.greaterThan(criteriaBuilder.size(resolveCollectionPath(propertyPath)), (Integer) pc.getValue());
-        } else if (pc instanceof Query.SizeGreaterThanEquals) {
-            return criteriaBuilder.greaterThanOrEqualTo(criteriaBuilder.size(resolveCollectionPath(propertyPath)), (Integer) pc.getValue());
-        } else if (pc instanceof Query.SizeLessThan) {
-            return criteriaBuilder.lessThan(criteriaBuilder.size(resolveCollectionPath(propertyPath)), (Integer) pc.getValue());
-        } else if (pc instanceof Query.SizeLessThanEquals) {
-            return criteriaBuilder.lessThanOrEqualTo(criteriaBuilder.size(resolveCollectionPath(propertyPath)), (Integer) pc.getValue());
-        }
-
-        throw new UnsupportedOperationException("Unsupported criterion: " + pc.getClass().getName());
     }
 
     /**
@@ -537,240 +282,6 @@ public class PredicateGenerator {
             arguments.add(aliasColumn(root, entity));
         }
         return arguments;
-    }
-
-    private Predicate handleSqlRestriction(From<?, ?> root, JpaQueryContext context, GrailsHibernatePersistentEntity entity, SqlRestriction restriction) {
-        List<Expression<?>> arguments = nativeSqlArguments(criteriaBuilder, restriction.sql(), root, entity);
-        for (Object value : restriction.values()) {
-            ParameterExpression<?> parameter = criteriaBuilder.parameter(value.getClass());
-            context.bindParameter(parameter, value);
-            arguments.add(parameter);
-        }
-        return criteriaBuilder.isTrue(criteriaBuilder.function(
-                GrailsSqlRestrictionFunction.NAME, Boolean.class, arguments.toArray(new Expression<?>[0])));
-    }
-
-    private Predicate handleRLike(Expression<String> propertyPath, Query.RLike c) {
-        String pattern = c.getValue().toString().replaceAll("^/|/$", "");
-        return criteriaBuilder.equal(
-            criteriaBuilder.function(
-                GrailsRLikeFunctionContributor.RLIKE,
-                Boolean.class,
-                propertyPath,
-                criteriaBuilder.literal(pattern)),
-            true);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Predicate handlePropertyComparisonCriterion(JpaQueryContext fromsByProvider, Query.PropertyComparisonCriterion c) {
-        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
-        Expression<?> otherPropertyPath = fromsByProvider.getFullyQualifiedExpression(c.getOtherProperty());
-
-        if (propertyPath == null || otherPropertyPath == null) {
-            return null;
-        }
-
-        if (c instanceof Query.EqualsProperty) {
-            return criteriaBuilder.equal(propertyPath, otherPropertyPath);
-        } else if (c instanceof Query.NotEqualsProperty) {
-            return criteriaBuilder.notEqual(propertyPath, otherPropertyPath);
-        } else if (c instanceof Query.GreaterThanProperty) {
-            return criteriaBuilder.greaterThan((Expression<? extends Comparable>) propertyPath, (Expression<? extends Comparable>) otherPropertyPath);
-        } else if (c instanceof Query.GreaterThanEqualsProperty) {
-            return criteriaBuilder.greaterThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression<? extends Comparable>) otherPropertyPath);
-        } else if (c instanceof Query.LessThanProperty) {
-            return criteriaBuilder.lessThan((Expression<? extends Comparable>) propertyPath, (Expression<? extends Comparable>) otherPropertyPath);
-        } else if (c instanceof Query.LessThanEqualsProperty) {
-            return criteriaBuilder.lessThanOrEqualTo((Expression<? extends Comparable>) propertyPath, (Expression<? extends Comparable>) otherPropertyPath);
-        }
-
-        throw new UnsupportedOperationException("Unsupported property comparison criterion: " + c.getClass().getName());
-    }
-
-    private Predicate handlePropertyNameCriterion(JpaQueryContext fromsByProvider, Query.PropertyNameCriterion c) {
-        Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
-        if (((Object) c) instanceof Query.IsNull) {
-            return criteriaBuilder.isNull(propertyPath);
-        } else if (((Object) c) instanceof Query.IsNotNull) {
-            return criteriaBuilder.isNotNull(propertyPath);
-        } else if (((Object) c) instanceof Query.IsEmpty) {
-            return criteriaBuilder.isEmpty(resolveCollectionPath(propertyPath));
-        } else if (((Object) c) instanceof Query.IsNotEmpty) {
-            return criteriaBuilder.isNotEmpty(resolveCollectionPath(propertyPath));
-        }
-        throw new UnsupportedOperationException("Unsupported property name criterion: " + c.getClass().getName());
-    }
-
-    @SuppressWarnings("unchecked")
-    private Expression<Collection<?>> resolveCollectionPath(Expression<?> expression) {
-        if (expression instanceof Join<?, ?> join && join.getParent() != null && join.getAttribute() != null) {
-            return (Expression<Collection<?>>) (Expression<?>) join.getParent().get(join.getAttribute().getName());
-        }
-        return (Expression<Collection<?>>) expression;
-    }
-
-    @SuppressWarnings("unchecked")
-    private Predicate handleEquals(AbstractQuery<?> criteriaQuery, Query.PropertyCriterion pc, Expression<?> propertyPath, JpaQueryContext fromsByProvider, GrailsHibernatePersistentEntity entity) {
-        if (pc.getValue() instanceof QueryableCriteria qc) {
-            Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
-            Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-            var creator = subqueryCreator(new Query.ProjectionList(), qc);
-            creator.setParentContext(fromsByProvider);
-
-            if (qc.getProjections().isEmpty() && propertyPath != null) {
-                String propertyName = pc.getProperty();
-                if (propertyName.contains(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)) {
-                    propertyName = propertyName.split(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)[1];
-                }
-                PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(propertyName);
-                if (prop != null) {
-                    qc.getProjections().add(Projections.property(propertyName));
-                }
-            }
-
-            creator.populateSubquery((JpaSubQuery) subquery);
-            return criteriaBuilder.equal(propertyPath, subquery);
-        } else {
-            return criteriaBuilder.equal(propertyPath, convertComparisonValue(entity, pc.getProperty(), pc.getValue(), fromsByProvider, propertyPath));
-        }
-    }
-
-    /**
-     * Compares a {@link String} property with the value in lower case, as Hibernate 5's
-     * {@code Restrictions.eq(...).ignoreCase()} did. Any other property is compared with plain equality.
-     */
-    @SuppressWarnings("unchecked")
-    private Predicate handleEqualsIgnoreCase(AbstractQuery<?> criteriaQuery, Query.PropertyCriterion pc, Expression<?> propertyPath, JpaQueryContext fromsByProvider, GrailsHibernatePersistentEntity entity) {
-        Object value = pc.getValue();
-        if (!String.class.equals(propertyPath.getJavaType()) || !(value instanceof CharSequence)) {
-            return handleEquals(criteriaQuery, pc, propertyPath, fromsByProvider, entity);
-        }
-        return criteriaBuilder.equal(
-                criteriaBuilder.lower((Expression<String>) propertyPath),
-                value.toString().toLowerCase(Locale.ROOT));
-    }
-
-    @SuppressWarnings("unchecked")
-    private Predicate handleNotEquals(
-        AbstractQuery<?> criteriaQuery,
-        Query.PropertyCriterion pc,
-        Expression<?> propertyPath,
-        JpaQueryContext fromsByProvider,
-        GrailsHibernatePersistentEntity entity) {
-        Object value = pc.getValue();
-        if (value == null) {
-            // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that it
-            // matches no row, also where the criteria negate it
-            return comparedAsStatement ? criteriaBuilder.notEqual(propertyPath, (Object) null) : criteriaBuilder.isNotNull(propertyPath);
-        }
-        if (value instanceof QueryableCriteria qc) {
-            Class<?> expectedType = propertyPath != null ? propertyPath.getJavaType() : qc.getPersistentEntity().getJavaClass();
-            Subquery<?> subquery = criteriaQuery.subquery(expectedType);
-            var creator = subqueryCreator(new Query.ProjectionList(), qc);
-            creator.setParentContext(fromsByProvider);
-
-            if (qc.getProjections().isEmpty() && propertyPath != null) {
-                String propertyName = pc.getProperty();
-                if (propertyName.contains(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)) {
-                    propertyName = propertyName.split(grails.orm.HibernateCriteriaBuilder.ALIAS_SEPARATOR)[1];
-                }
-                PersistentProperty prop = qc.getPersistentEntity().getPropertyByName(propertyName);
-                if (prop != null) {
-                    qc.getProjections().add(Projections.property(propertyName));
-                }
-            }
-
-            creator.populateSubquery((JpaSubQuery) subquery);
-            return criteriaBuilder.or(criteriaBuilder.notEqual(propertyPath, subquery), criteriaBuilder.isNull(propertyPath));
-        }
-        Predicate notEqual = criteriaBuilder.notEqual(propertyPath, convertComparisonValue(entity, pc.getProperty(), value, fromsByProvider, propertyPath));
-        return comparedAsStatement ? notEqual : criteriaBuilder.or(notEqual, criteriaBuilder.isNull(propertyPath));
-    }
-
-    @SuppressWarnings("unchecked")
-    private Predicate handleExists(
-        AbstractQuery<?> criteriaQuery,
-        JpaQueryContext fromsByProvider,
-        Query.Exists exists) {
-        QueryableCriteria subqueryCriteria = exists.getSubquery();
-        GrailsHibernatePersistentEntity subqueryEntity = (GrailsHibernatePersistentEntity) subqueryCriteria.getPersistentEntity();
-        Subquery<?> subquery = criteriaQuery.subquery(subqueryEntity.getJavaClass());
-        var creator = subqueryCreator(new Query.ProjectionList(), subqueryCriteria);
-        creator.setParentContext(fromsByProvider);
-        creator.populateSubquery((JpaSubQuery) subquery);
-        return criteriaBuilder.exists(subquery);
-    }
-
-    private Object convertValue(GrailsHibernatePersistentEntity entity, String propertyName, Object value, Expression<?> propertyPath) {
-        if (value == null) {
-            if (comparedAsStatement) {
-                // the statement of an update or a delete binds the null, and the comparison with it is unknown, so that
-                // it matches no row, also where the criteria negate it
-                return null;
-            }
-            throw new ConfigurationException("Null value for property [" + propertyName + "] is not allowed in comparison criteria.");
-        }
-
-        Class<?> targetType = propertyPath != null ? propertyPath.getJavaType() : null;
-
-        if (targetType == null && entity != null) {
-            HibernatePersistentProperty prop = (HibernatePersistentProperty) entity.getPropertyByName(propertyName);
-            if (prop != null) {
-                targetType = prop.getType();
-            }
-        }
-
-        if (targetType != null && Collection.class.isAssignableFrom(targetType) && entity != null) {
-            HibernatePersistentProperty prop = (HibernatePersistentProperty) entity.getPropertyByName(propertyName);
-            if (prop instanceof HibernateToManyProperty toMany) {
-                targetType = toMany.getComponentType();
-            }
-        }
-
-        if (targetType != null && conversionService.canConvert(value.getClass(), targetType)) {
-            if (!Collection.class.isAssignableFrom(targetType) || Collection.class.isAssignableFrom(value.getClass())) {
-                return conversionService.convert(value, targetType);
-            }
-        }
-        return value;
-    }
-
-    /**
-     * Returns an arithmetic expression for a {@link PropertyArithmetic}, otherwise the converted value itself.
-     * A plain value is not wrapped in a literal, so the comparison overload that takes it infers its type from
-     * the property path, as HQL does for a parameter. A literal is typed from the value's class instead, which a
-     * property mapped with a custom {@code UserType} cannot be compared with when that class is
-     * {@link java.io.Serializable}.
-     */
-    @SuppressWarnings("unchecked")
-    private Object convertComparisonValue(GrailsHibernatePersistentEntity entity, String propertyName, Object value, JpaQueryContext context, Expression<?> propertyPath) {
-        if (value instanceof PropertyArithmetic pa) {
-            Expression<Number> left = (Expression<Number>) context.getFullyQualifiedExpression(pa.propertyName());
-            Expression<Number> right = (Expression<Number>) criteriaBuilder.literal(pa.operand());
-
-            return switch (pa.operator()) {
-                case MULTIPLY -> criteriaBuilder.prod(left, right);
-                case DIVIDE -> criteriaBuilder.quot(left, right);
-                case ADD -> criteriaBuilder.sum(left, right);
-                case SUBTRACT -> criteriaBuilder.diff(left, right);
-            };
-        }
-        return convertValue(entity, propertyName, value, propertyPath);
-    }
-
-    /**
-     * Returns the value as an expression for a comparison overload that takes an expression, which the JPA ordering
-     * overloads need for a value that is not {@link Comparable}. The value becomes a criteria parameter of the
-     * property's Java type, bound once the query is created, so Hibernate types it from the property it is compared
-     * with, as it does for an HQL parameter.
-     */
-    private Expression<?> asExpression(Object value, Expression<?> propertyPath, JpaQueryContext context) {
-        if (value instanceof Expression<?> expression) {
-            return expression;
-        }
-        ParameterExpression<?> parameter = criteriaBuilder.parameter(propertyPath.getJavaType());
-        context.bindParameter(parameter, value);
-        return parameter;
     }
 
     public Predicate generate(
