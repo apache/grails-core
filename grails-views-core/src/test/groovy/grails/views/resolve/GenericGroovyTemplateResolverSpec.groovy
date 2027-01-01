@@ -147,4 +147,59 @@ class GenericGroovyTemplateResolverSpec extends Specification {
         and: 'a third .. leaves it'
         resolver.resolveTemplate('/book\\chapter/../../../outside.gson') == null
     }
+
+    void 'later plugin in topological order wins for both source and compiled views while the application still wins'() {
+        given: 'two plugins in topological order [first, second] both shipping /book/show.gson, and an application without it'
+        Path appViews = tempDir.resolve('precedence-app/grails-app/views')
+        Files.createDirectories(appViews.resolve('book'))
+        Path firstDir = tempDir.resolve('first-plugin')
+        Path secondDir = tempDir.resolve('second-plugin')
+        Files.createDirectories(firstDir.resolve('grails-app/views/book'))
+        Files.createDirectories(secondDir.resolve('grails-app/views/book'))
+        Path firstShow = Files.writeString(firstDir.resolve('grails-app/views/book/show.gson'), 'json { from "first" }')
+        Path secondShow = Files.writeString(secondDir.resolve('grails-app/views/book/show.gson'), 'json { from "second" }')
+        Path firstOnly = Files.writeString(firstDir.resolve('grails-app/views/book/list.gson'), 'json { from "first-only" }')
+
+        GroovyClassLoader gcl = new GroovyClassLoader(getClass().classLoader)
+        Class<?> firstShowClass = gcl.parseClass('class first_book_show_gson implements groovy.text.Template { Writable make() { null }; Writable make(Map b) { null } }')
+        Class<?> secondShowClass = gcl.parseClass('class second_book_show_gson implements groovy.text.Template { Writable make() { null }; Writable make(Map b) { null } }')
+        Class<?> firstListClass = gcl.parseClass('class first_book_list_gson implements groovy.text.Template { Writable make() { null }; Writable make(Map b) { null } }')
+
+        DefaultGrailsPlugin first = Stub {
+            getFileSystemShortName() >> 'first'
+            getProjectDirectory() >> firstDir.toFile()
+        }
+        DefaultGrailsPlugin second = Stub {
+            getFileSystemShortName() >> 'second'
+            getProjectDirectory() >> secondDir.toFile()
+        }
+        ViewConfiguration configuration = Stub {
+            getTemplatePath() >> appViews.toString()
+            getPackageName() >> ''
+        }
+        PluginAwareTemplateResolver resolver = new PluginAwareTemplateResolver(configuration)
+        resolver.classLoader = gcl
+        resolver.pluginManager = Stub(GrailsPluginManager) {
+            getAllPlugins() >> ([first, second] as grails.plugins.GrailsPlugin[])
+        }
+
+        expect: 'the later plugin wins when both plugins ship the view'
+        resolver.resolveTemplate('/book/show.gson') == secondShow.toUri().toURL()
+        resolver.resolveTemplateClass('/book/show.gson') == secondShowClass
+
+        and: 'the earlier plugin still resolves views the later plugin does not provide'
+        resolver.resolveTemplate('/book/list.gson') == firstOnly.toUri().toURL()
+        resolver.resolveTemplateClass('/book/list.gson') == firstListClass
+
+        when: 'the application supplies its own view'
+        Path appShow = Files.writeString(appViews.resolve('book/show.gson'), 'json { from "app" }')
+        Class<?> appShowClass = gcl.parseClass('class book_show_gson implements groovy.text.Template { Writable make() { null }; Writable make(Map b) { null } }')
+
+        then: 'the application view wins over both plugins'
+        resolver.resolveTemplate('/book/show.gson') == appShow.toUri().toURL()
+        resolver.resolveTemplateClass('/book/show.gson') == appShowClass
+
+        cleanup:
+        gcl.close()
+    }
 }

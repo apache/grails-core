@@ -21,6 +21,7 @@ package grails.views.resolve
 import groovy.text.Template
 import groovy.transform.CompileStatic
 
+import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import grails.plugins.PluginManagerAware
 import grails.views.ViewConfiguration
@@ -56,9 +57,10 @@ class PluginAwareTemplateResolver extends GenericGroovyTemplateResolver implemen
             applicationTemplate = resolveTemplateClass(null, path)
         }
         if (applicationTemplate == null && pluginManager != null) {
-            // search plugins for template
-            for (plugin in pluginManager.allPlugins) {
-                Class<? extends Template> pluginTemplate = resolveTemplateClass(plugin.fileSystemShortName, path)
+            // Search plugins in reverse topological order so a later plugin wins over an earlier one
+            GrailsPlugin[] plugins = pluginManager.allPlugins
+            for (int i = plugins.length - 1; i >= 0; i--) {
+                Class<? extends Template> pluginTemplate = resolveTemplateClass(plugins[i].fileSystemShortName, path)
                 if (pluginTemplate != null) {
                     return pluginTemplate
                 }
@@ -73,7 +75,9 @@ class PluginAwareTemplateResolver extends GenericGroovyTemplateResolver implemen
         // The path within a plugin's views directory, checked as it is used
         String pluginPath = path?.replaceFirst('/', '')
         if (applicationTemplate == null && pluginManager != null && !reachesAboveBaseDir(pluginPath)) {
-            for (plugin in pluginManager.allPlugins) {
+            GrailsPlugin[] plugins = pluginManager.allPlugins
+            for (int i = plugins.length - 1; i >= 0; i--) {
+                GrailsPlugin plugin = plugins[i]
                 if (plugin instanceof DefaultGrailsPlugin) {
                     DefaultGrailsPlugin pluginWithClasses = (DefaultGrailsPlugin) plugin
                     File projectDirectory = pluginWithClasses.getProjectDirectory()
