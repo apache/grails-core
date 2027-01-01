@@ -21,12 +21,15 @@ package grails.gorm.tests
 import grails.gorm.tests.entities.Club
 import grails.gorm.tests.entities.Team
 import grails.gorm.transactions.Rollback
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException
 import org.grails.datastore.gorm.query.transform.ApplyDetachedCriteriaTransform
 import org.grails.orm.hibernate.HibernateDatastore
+import org.springframework.dao.InvalidDataAccessResourceUsageException
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.AutoCleanup
 import spock.lang.Shared
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
  * Created by graemerocher on 01/03/2017.
@@ -169,5 +172,49 @@ class SubqueryAliasSpec extends Specification {
         then:
         teams.size() == 1
         teams[0].name == "Manchester United"
+    }
+
+    @Rollback
+    @Unroll
+    void "#write with a comparison with the root alias #shape writes nothing"() {
+        given:
+        Club c = new Club(name: "Manchester United").save()
+        new Team(name: "First Team", club: c).save(flush:true)
+        def teams = shape == 'under exists' ?
+                Team.where {
+                    def t = Team
+                    exists(Club.where {
+                        id == t.club
+                    }.property('name'))
+                } :
+                Team.where {
+                    def t = Team
+                    name in Team.where {
+                        name == t.name
+                    }.property('name')
+                }
+
+        when:
+        write == 'updateAll' ? teams.updateAll(name: 'x') : teams.deleteAll()
+
+        then:
+        thrown(InvalidDataAccessResourceUsageException)
+        Team.list()*.name == ['First Team']
+
+        where:
+        [write, shape] << [['updateAll', 'deleteAll'], ['under exists', 'under in']].combinations()
+    }
+
+    @Rollback
+    void "a comparison with a property that no query declares is still refused"() {
+        when:
+        Team.where {
+            exists(Club.where {
+                eqProperty('id', 'x.club')
+            }.property('name'))
+        }.list()
+
+        then:
+        thrown(ConfigurationException)
     }
 }

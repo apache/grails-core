@@ -5157,7 +5157,7 @@ When migrating between the Hibernate modules, account for these existing differe
 ==== A Subquery Compared With an Association of the Enclosing Root Alias Restricts the Rows
 
 On Hibernate 7, a subquery in a `where` query that compares a property with an association of the enclosing query's
-root alias, written `id == t.club` inside `Team.where { def t = Team ... }`, dropped that comparison on 8.0.0, so the
+root alias, written `id == t.club` inside `Team.where { def t = Team ... }`, dropped that comparison up to 8.0.2, so the
 enclosing query returned rows it should not have. It now restricts them, as on Grails 7. The form that names the
 identifier of the association, `exists(Club.where { id == t.club.id }.property('name'))`, is a different case: it threw
 on 8.0.0, and it now runs and restricts. The old result of `id == t.club` contradicted the query, so there is nothing to
@@ -5905,8 +5905,6 @@ With Hibernate 7, a comparison of two properties, such as `eqProperty('name', 'n
 * Search the subqueries of `where` queries and detached criteria for property names and association paths, and correct the ones the exception names: fix the spelling, or name the alias or association that holds the property.
 * A criterion that was dropped and is not needed is removed from the query.
 * No setting keeps the earlier result: a criterion that restricted nothing contradicts the call.
-
-One form is still left out, as it was up to 8.0.2: a comparison inside a subquery with a property of the enclosing query through its root alias, as `exists(Club.where { id == t.club }.property('name'))` with `def t = Team`. The condition is not applied, so the subquery is not restricted to the club of the team, and a warning is now logged that names the comparison and the class (issue https://github.com/apache/grails-core/issues/16884[#16884]). Restrict the subquery with a value or query through the association instead.
 
 ==== Where Queries on Hibernate 7: Subqueries, null and Empty Lists
 
