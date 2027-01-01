@@ -125,6 +125,7 @@ import org.grails.datastore.mapping.multitenancy.exceptions.TenantNotFoundExcept
 import org.grails.datastore.mapping.multitenancy.resolvers.FixedTenantResolver;
 import org.grails.datastore.mapping.transactions.TransactionCapableDatastore;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
+import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
 import org.grails.orm.hibernate.cfg.Settings;
 import org.grails.orm.hibernate.connections.HibernateConnectionSource;
@@ -857,6 +858,22 @@ public class HibernateDatastore extends AbstractDatastore
         return metadata;
     }
 
+    /**
+     * Waits for the session factories of this datastore that are built in the background, so that an application
+     * context does not start with a session factory that failed to build, and has its schema managed before the
+     * context is refreshed. Without {@code hibernate.backgroundBootstrap} there is nothing to wait for.
+     *
+     * @throws RuntimeException what the build of a session factory threw
+     * @since 10.0
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        for (ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource :
+                connectionSources.getAllConnectionSources()) {
+            BackgroundSessionFactory.await(connectionSource.getSource());
+        }
+    }
+
     protected void registerAllEntitiesWithEnhancer() {
         for (PersistentEntity persistentEntity : mappingContext.getPersistentEntities()) {
             gormEnhancer.registerEntity(persistentEntity);
@@ -937,6 +954,9 @@ public class HibernateDatastore extends AbstractDatastore
             throw new ConfigurationException("Couldn't clone default Hibernate settings! " + e.getMessage(), e);
         }
         tenantSettings.getHibernate().put(Environment.DEFAULT_SCHEMA, schemaName);
+        // the schemas of the tenants are created and managed on the database of the default session factory, so one
+        // after the other and after it, also when session factories are built in the background
+        BackgroundSessionFactory.await(defaultConnectionSource.getSource());
 
         String dbCreate = tenantSettings.getDataSource().getDbCreate();
 
@@ -964,6 +984,7 @@ public class HibernateDatastore extends AbstractDatastore
             ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> connectionSource =
                     factory.create(schemaName, dataSourceConnectionSource, tenantSettings);
             schemaTenantConnectionSources.add(connectionSource);
+            BackgroundSessionFactory.await(connectionSource.getSource());
             HibernateDatastore childDatastore = getChildDatastore(connectionSource);
             datastoresByConnectionSource.put(connectionSource.getName(), childDatastore);
         } finally {
@@ -979,6 +1000,11 @@ public class HibernateDatastore extends AbstractDatastore
     }
 
     private Metadata getMetadataInternal() {
+        BackgroundSessionFactory background = BackgroundSessionFactory.of(sessionFactory);
+        if (background != null) {
+            // the metadata a session factory still being built is built from, which is what its integrator is given
+            return background.getMetadata();
+        }
         Metadata m = null;
         if (sessionFactory instanceof SessionFactoryImplementor sfi) {
             ServiceRegistry bootstrapServiceRegistry = sfi.getServiceRegistry().getParentServiceRegistry();

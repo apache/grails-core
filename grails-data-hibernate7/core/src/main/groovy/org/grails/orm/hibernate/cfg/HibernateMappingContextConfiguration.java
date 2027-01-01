@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 import javax.sql.DataSource;
 
@@ -123,6 +124,7 @@ public class HibernateMappingContextConfiguration extends Configuration
     private transient NamingStrategyProvider namingStrategyProvider = new NamingStrategyProvider();
     protected GrailsBytecodeProvider bytecodeProvider;
     private transient File queryTailFile;
+    private transient Executor bootstrapExecutor;
 
     public void setBytecodeProvider(GrailsBytecodeProvider bytecodeProvider) {
         this.bytecodeProvider = bytecodeProvider;
@@ -339,6 +341,9 @@ public class HibernateMappingContextConfiguration extends Configuration
 
         QueryTailSessionFactoryObserver queryTail = queryTailFile != null ?
                 new QueryTailSessionFactoryObserver(dataSourceName, queryTailFile) : null;
+        final Executor executor = bootstrapExecutor;
+        final DataSource backgroundDataSource =
+                getProperties().get(JdbcSettings.JAKARTA_NON_JTA_DATASOURCE) instanceof DataSource ds ? ds : null;
         ClassLoaderService classLoaderService = new ClassLoaderServiceImpl(appClassLoader) {
             @Override
             public <S> Collection<S> loadJavaServices(Class<S> serviceContract) {
@@ -356,11 +361,22 @@ public class HibernateMappingContextConfiguration extends Configuration
                     allContributors.addAll(parentContributors);
                     return allContributors;
                 }
-                if (queryTail != null && SessionFactoryBuilderFactory.class.isAssignableFrom(serviceContract)) {
-                    // The capture observes the session factory being built, whatever observer the configuration holds.
+                if ((queryTail != null || executor != null) &&
+                        SessionFactoryBuilderFactory.class.isAssignableFrom(serviceContract)) {
                     List<S> factories = new ArrayList<>(super.loadJavaServices(serviceContract));
-                    factories.add(serviceContract.cast(queryTail.getSessionFactoryBuilderFactory()));
-                    return factories;
+                    if (queryTail != null) {
+                        // The capture observes the session factory being built, whatever observer the configuration holds.
+                        factories.add(serviceContract.cast(queryTail.getSessionFactoryBuilderFactory()));
+                    }
+                    if (executor == null) {
+                        return factories;
+                    }
+                    // Hibernate builds the metadata on this thread and the session factory from it on the executor.
+                    @SuppressWarnings("unchecked")
+                    Collection<SessionFactoryBuilderFactory> discovered =
+                            (Collection<SessionFactoryBuilderFactory>) factories;
+                    return List.of(serviceContract.cast(BackgroundSessionFactory.builderFactory(
+                            discovered, executor, appClassLoader, dataSourceName, backgroundDataSource)));
                 }
                 if (queryTail != null && SessionFactoryServiceContributor.class.isAssignableFrom(serviceContract)) {
                     // The capture records the connections of the session factory, whatever provider hands them out.
@@ -451,6 +467,21 @@ public class HibernateMappingContextConfiguration extends Configuration
      */
     public void setHibernateEventListeners(HibernateEventListeners listeners) {
         hibernateEventListeners = listeners;
+    }
+
+    /**
+     * Sets the executor that builds the session factories of this configuration in the background. With one,
+     * {@link #buildSessionFactory()} builds the mapping metadata on the calling thread, hands the construction of
+     * the session factory from that metadata, including the schema management of {@code hibernate.hbm2ddl.auto},
+     * to the executor, and returns a session factory whose first use waits for the build and throws what the
+     * build threw. Without one, the default, the session factory is built on the calling thread.
+     *
+     * @param bootstrapExecutor the executor, or null to build on the calling thread
+     * @since 10.0
+     * @see BackgroundSessionFactory
+     */
+    public void setBootstrapExecutor(Executor bootstrapExecutor) {
+        this.bootstrapExecutor = bootstrapExecutor;
     }
 
     public ServiceRegistry getServiceRegistry() {

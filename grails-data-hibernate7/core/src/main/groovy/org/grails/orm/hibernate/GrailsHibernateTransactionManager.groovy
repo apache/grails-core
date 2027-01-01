@@ -41,10 +41,13 @@ class GrailsHibernateTransactionManager extends HibernateTransactionManager {
     final FlushMode defaultFlushMode
 
     GrailsHibernateTransactionManager(SessionFactory sessionFactory, DataSource dataSource, FlushMode defaultFlushMode = FlushMode.AUTO) {
-        super(sessionFactory)
+        // given its data source first, the transaction manager does not ask the session factory for one, which
+        // would wait for a session factory that is built in the background
         if (dataSource != null) {
             setDataSource(dataSource)
         }
+        setSessionFactory(sessionFactory)
+        afterPropertiesSet()
         this.defaultFlushMode = defaultFlushMode
     }
 
