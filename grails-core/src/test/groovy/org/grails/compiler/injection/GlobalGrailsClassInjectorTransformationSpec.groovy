@@ -1195,6 +1195,36 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             ]
     }
 
+    void "a subclass non-Closure member shadowing an inherited Closure does not suppress a bean builder migration error (#subDecl)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/ShadowedClosureSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                abstract class BaseClosureSpec extends spock.lang.Specification {
+                    ${baseDecl}
+                }
+                class ShadowedClosureSpec extends BaseClosureSpec implements org.grails.testing.GrailsUnitTest {
+                    ${subDecl}
+                    def beans = {
+                        greeting(String)
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('greeting(...) is a bean builder definition')
+
+        where:
+            baseDecl                                                 | subDecl
+            'Closure greeting = { Class type -> type.name }'         | "String greeting = 'hello'"
+            'protected Closure greeting = { Class type -> type.name }' | "private String greeting = 'hello'"
+            'Closure greeting = { Class type -> type.name }'         | "String getGreeting() { 'hello' }"
+    }
+
     void "an incompatible Groovy extension method does not suppress a bean builder migration error (#callText)"() {
         given:
             def spec = new File(tempDir, 'src/test/groovy/IncompatibleExtensionMethodSpec.groovy')

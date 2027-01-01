@@ -630,22 +630,32 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         if (type == null || !name || !visited.add(type)) {
             return false
         }
+        boolean shadowed = false
         PropertyNode property = type.getProperty(name)
-        if (property != null && isClosureCallable(property.type, property.initialExpression)) {
-            return true
+        if (property != null) {
+            if (isClosureCallable(property.type, property.initialExpression)) {
+                return true
+            }
+            shadowed = true
         }
         FieldNode field = type.getDeclaredField(name)
-        if (field != null && (!field.isPrivate() || type.equals(originClass)) &&
-                isClosureCallable(field.type, field.initialExpression)) {
-            return true
+        if (field != null && (!field.isPrivate() || type.equals(originClass))) {
+            if (isClosureCallable(field.type, field.initialExpression)) {
+                return true
+            }
+            shadowed = true
         }
         String getterName = 'get' + Character.toUpperCase(name.charAt(0)) + name.substring(1)
         for (MethodNode method : type.getDeclaredMethods(getterName)) {
-            if (method.parameters.length == 0 &&
-                    (!method.isPrivate() || type.equals(originClass)) &&
-                    isClosureType(method.returnType)) {
-                return true
+            if (method.parameters.length == 0 && (!method.isPrivate() || type.equals(originClass))) {
+                if (isClosureType(method.returnType)) {
+                    return true
+                }
+                shadowed = true
             }
+        }
+        if (shadowed) {
+            return false
         }
         for (ClassNode iface : type.interfaces) {
             if (hasClosureCallableInHierarchy(iface, originClass, name, visited)) {
