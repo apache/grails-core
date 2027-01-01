@@ -21,6 +21,7 @@ package org.grails.testing
 import org.springframework.core.ResolvableType
 
 import grails.testing.services.ServiceUnitTest
+import spock.lang.Shared
 import spock.lang.Specification
 
 class GreetingHelper {
@@ -123,5 +124,25 @@ class AutowireByNameBeansBlockSpec extends Specification implements GrailsUnitTe
 
         and: 'one declared without it is not'
         applicationContext.getBean('unwiredGreeter', ByNameGreeter).greetingHelper == null
+    }
+}
+
+class UnrelatedClosureCallableBeansSpec extends Specification implements GrailsUnitTest {
+
+    Closure lookup = { Class type -> type.name }
+    @Shared
+    Closure sharedLookup = { Class type -> type.simpleName }
+    private Closure privateLookup = { Class type -> type.packageName }
+
+    def beans = {
+        sharedLookup(String)
+        privateLookup(String)
+        lookup(String)
+    }
+
+    void "an unrelated beans closure calling declared Closure fields and properties keeps its Spock initializer"() {
+        expect:
+        beans.call() == 'java.lang.String'
+        configurationClasses.isEmpty()
     }
 }

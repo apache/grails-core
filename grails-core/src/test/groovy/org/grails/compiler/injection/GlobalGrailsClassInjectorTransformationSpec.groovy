@@ -1115,14 +1115,21 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
             spec.text = """
                 abstract class BaseHelperSpec extends spock.lang.Specification {
                     Object inheritedLookup(Class<?> type) { null }
+                    Closure inheritedClosureLookup = { Class type -> type.name }
                 }
 
                 class UnrelatedCallsSpec extends BaseHelperSpec implements org.grails.testing.GrailsUnitTest {
+                    Closure closureLookup = { Class type -> type.name }
+                    Closure<String> typedClosureLookup = { Class type -> type.name }
+                    @spock.lang.Shared
+                    Closure sharedClosureLookup = { Class type -> type.name }
+                    private Closure privateClosureLookup = { Class type -> type.name }
                     def beans = { ${body} }
                     void register(Object... values) { }
                     void configure(Closure body) { }
                     Object lookup(Class<?> type) { null }
                     Object lookupWithDefault(Class<?> type, String label = 'default') { null }
+                    Closure getGetterClosureLookup() { { Class type -> type.name } }
                 }
             """
 
@@ -1142,11 +1149,44 @@ class GlobalGrailsClassInjectorTransformationSpec extends Specification {
                     "lookup(String)",
                     "lookupWithDefault(String)",
                     "inheritedLookup(String)",
+                    "closureLookup(String)",
+                    "typedClosureLookup(String)",
+                    "sharedClosureLookup(String)",
+                    "privateClosureLookup(String)",
+                    "inheritedClosureLookup(String)",
+                    "getterClosureLookup(String)",
                     "Mock(Runnable)",
                     "use(String) { 'category block' }",
                     "asType(String)",
                     "String.valueOf(3600)",
                     "println 'not the DSL'"
+            ]
+    }
+
+    void "a non-Closure field or property does not suppress a bean builder migration error (#fieldDecl)"() {
+        given:
+            def spec = new File(tempDir, 'src/test/groovy/NonClosureFieldSpec.groovy')
+            spec.parentFile.mkdirs()
+            spec.text = """
+                class NonClosureFieldSpec extends spock.lang.Specification implements org.grails.testing.GrailsUnitTest {
+                    ${fieldDecl}
+                    def beans = {
+                        greeting(String)
+                    }
+                }
+            """
+
+        when:
+            unitTestCompilation(spec).compile(Phases.CANONICALIZATION)
+
+        then:
+            MultipleCompilationErrorsException e = thrown(MultipleCompilationErrorsException)
+            e.message.contains('greeting(...) is a bean builder definition')
+
+        where:
+            fieldDecl << [
+                    "String greeting = 'hello'",
+                    "Object greeting = 'hello'"
             ]
     }
 

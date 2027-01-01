@@ -39,6 +39,7 @@ import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
+import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.ImportNode
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
@@ -583,9 +584,10 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
 
     /**
      * The call a statement makes when it can only be a bean builder definition: an unqualified call,
-     * not one of the DSL's own and not an existing method or Groovy extension method on the
-     * enclosing class hierarchy, whose first positional argument is a class literal -
-     * {@code name(Type, args...)} - or whose closure looks up another bean with {@code ref(...)}.
+     * not one of the DSL's own and not an existing method, declared {@link Closure} callable, or
+     * Groovy extension method on the enclosing class hierarchy, whose first positional argument is
+     * a class literal - {@code name(Type, args...)} - or whose closure looks up another bean with
+     * {@code ref(...)}.
      *
      * @return the call, or {@code null} when the statement is anything else
      */
@@ -617,7 +619,52 @@ class GlobalGrailsClassInjectorTransformation implements ASTTransformation, Comp
         if (hasMethodInHierarchy(classNode, call.methodAsString, expandedArgs.size(), hasSpread, new HashSet<ClassNode>())) {
             return true
         }
+        if (hasClosureCallableInHierarchy(classNode, classNode, call.methodAsString, new HashSet<ClassNode>())) {
+            return true
+        }
         hasExtensionMethod(classNode, call.methodAsString, expandedArgs, hasSpread, source)
+    }
+
+    private static boolean hasClosureCallableInHierarchy(@Nullable ClassNode type, ClassNode originClass,
+            String name, Set<ClassNode> visited) {
+        if (type == null || !name || !visited.add(type)) {
+            return false
+        }
+        PropertyNode property = type.getProperty(name)
+        if (property != null && isClosureCallable(property.type, property.initialExpression)) {
+            return true
+        }
+        FieldNode field = type.getDeclaredField(name)
+        if (field != null && (!field.isPrivate() || type.equals(originClass)) &&
+                isClosureCallable(field.type, field.initialExpression)) {
+            return true
+        }
+        String getterName = 'get' + Character.toUpperCase(name.charAt(0)) + name.substring(1)
+        for (MethodNode method : type.getDeclaredMethods(getterName)) {
+            if (method.parameters.length == 0 &&
+                    (!method.isPrivate() || type.equals(originClass)) &&
+                    isClosureType(method.returnType)) {
+                return true
+            }
+        }
+        for (ClassNode iface : type.interfaces) {
+            if (hasClosureCallableInHierarchy(iface, originClass, name, visited)) {
+                return true
+            }
+        }
+        hasClosureCallableInHierarchy(type.superClass, originClass, name, visited)
+    }
+
+    private static boolean isClosureCallable(@Nullable ClassNode type, @Nullable Expression initialExpression) {
+        isClosureType(type) || initialExpression instanceof ClosureExpression
+    }
+
+    private static boolean isClosureType(@Nullable ClassNode type) {
+        if (type == null) {
+            return false
+        }
+        ClassNode resolved = type.redirect()
+        ClassHelper.CLOSURE_TYPE.equals(resolved) || resolved.isDerivedFrom(ClassHelper.CLOSURE_TYPE)
     }
 
     private static List<Expression> expandKnownSpreads(List<Expression> rawArgs) {
