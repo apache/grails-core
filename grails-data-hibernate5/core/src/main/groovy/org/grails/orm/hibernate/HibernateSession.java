@@ -296,7 +296,8 @@ public class HibernateSession extends AbstractHibernateSession {
     /**
      * Whether the criteria compare the result of a function, outside a subquery.
      *
-     * @throws InvalidDataAccessResourceUsageException when a subquery compares the result of a function
+     * @throws InvalidDataAccessResourceUsageException when a subquery compares the result of a function, or a
+     *     function is compared with a subquery
      */
     private static boolean comparesFunction(List<Query.Criterion> criteria) {
         boolean found = false;
