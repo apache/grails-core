@@ -1138,9 +1138,10 @@ With `SCHEMA` multi-tenancy, a tenant schema whose `SessionFactory` Hibernate ca
 
 ## Spring Security OAuth2: what the other Spring Security plugins register is kept
 
-- When the OAuth2 plugin started after the ACL, CAS, LDAP or REST plugin, the `authenticationManager` lacked that plugin's provider (`runAsAuthenticationProvider` with ACL's `useRunAs`, `casAuthenticationProvider`, `ldapAuthProvider`, `restAuthenticationProvider`) and the filter chain the CAS and REST filters, unless `grails.plugin.springsecurity.providerNames` and `filterChain.filterNames` listed them. In a WAR the default settings of those plugins were lost too. Which plugin starts first follows the order in which Grails finds them. As of 7.0.19 they are kept whichever starts first.
+- When the OAuth2 plugin started after the ACL, CAS, LDAP or REST plugin, the `authenticationManager` lacked that plugin's provider (`runAsAuthenticationProvider` with ACL's `useRunAs`, `casAuthenticationProvider`, `ldapAuthProvider`, `restAuthenticationProvider`) and the filter chain the CAS and REST filters, unless `grails.plugin.springsecurity.providerNames` and `filterChain.filterNames` listed them. Which plugin starts first follows the order in which Grails finds them. As of 7.0.19 they are kept whichever starts first.
 - If the application lists those providers and filters in `providerNames` or `filterChain.filterNames` only to get them back, the settings can stay or go.
-- An application that ran without them gets them now. If it relied on one being left out, list the providers and filters it wants in those two settings.
+- An application that ran without them gets them now, in the filter chain that Spring Security Core builds and in the `filterChain.chainMap` chains that use `JOINED_FILTERS`; a chain that names its filters keeps those. If it relied on one being left out, list the providers it wants in `providerNames`, and leave a filter out of a chain with `JOINED_FILTERS,-<filter name>`, for example `[pattern: '/**', filters: 'JOINED_FILTERS,-restTokenValidationFilter,-restExceptionTranslationFilter']`.
+- Don't leave a filter out by omitting it from `filterChain.filterNames`: Spring Boot then registers it as an ordinary servlet filter, which runs for every request outside the Spring Security filter chain.
 
 ## GORM for Hibernate: the total of a grouped paged criteria counts the groups
 
