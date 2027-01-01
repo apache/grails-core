@@ -21,8 +21,6 @@ package org.grails.orm.hibernate.connections;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
-import java.util.Collections;
-import java.util.Map;
 
 import javax.sql.DataSource;
 
@@ -47,6 +45,7 @@ import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSour
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSourceFactory;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettings;
 import org.grails.datastore.gorm.jdbc.connections.DataSourceSettingsBuilder;
+import org.grails.datastore.gorm.jdbc.connections.internal.DataSourceConnectionConfiguration;
 import org.grails.datastore.gorm.validation.jakarta.JakartaValidatorRegistry;
 import org.grails.datastore.mapping.core.connections.AbstractConnectionSourceFactory;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
@@ -295,14 +294,10 @@ public class HibernateConnectionSourceFactory
     protected <F extends ConnectionSourceSettings> HibernateConnectionSourceSettings buildSettings(
             String name, PropertyResolver configuration, F fallbackSettings, boolean isDefaultDataSource) {
         if (isDefaultDataSource) {
-            String qualified = Settings.SETTING_DATASOURCES + '.' + Settings.SETTING_DATASOURCE;
             HibernateConnectionSourceSettings settings =
                     new HibernateConnectionSourceSettingsBuilder(configuration, "", fallbackSettings).build();
-            var config = configuration.getProperty(qualified, Map.class, Collections.emptyMap());
-            if (!config.isEmpty()) {
-                DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
-                settings.setDataSource(new DataSourceSettingsBuilder(configuration, qualified, dsFallback).build());
-            }
+            DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
+            settings.setDataSource(DataSourceConnectionConfiguration.buildDefaultSettings(configuration, dsFallback));
             return settings;
         }
         return buildSettingsWithPrefix(configuration, fallbackSettings, Settings.SETTING_DATASOURCES + "." + name);
@@ -313,11 +308,12 @@ public class HibernateConnectionSourceFactory
         DataSourceSettings dsFallback = extractDataSourceFallback(fallbackSettings);
         HibernateConnectionSourceSettings settings =
                 new HibernateConnectionSourceSettingsBuilder(configuration, prefix, fallbackSettings).build();
-        if (prefix.isEmpty() ||
-                configuration
-                        .getProperty(prefix + ".dataSource", Map.class, Collections.emptyMap())
-                        .isEmpty()) {
+        if (prefix.isEmpty()) {
             settings.setDataSource(new DataSourceSettingsBuilder(configuration, prefix, dsFallback).build());
+        }
+        else {
+            settings.setDataSource(DataSourceConnectionConfiguration.buildHibernateNamedSettings(
+                    prefix, configuration, dsFallback));
         }
         return settings;
     }

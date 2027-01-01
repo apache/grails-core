@@ -121,6 +121,7 @@ dependencies {
 
     // groovy proxy fixes bytebuddy to be a bit smarter when it comes to groovy metaClass
     testImplementation 'org.apache.tomcat:tomcat-jdbc'
+    testImplementation 'com.zaxxer:HikariCP'
     testImplementation 'org.spockframework:spock-core'
 
     testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
