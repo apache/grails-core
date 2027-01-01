@@ -55,6 +55,9 @@ class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
         if (route == 'a requested join') {
             named = named.join('tags', JoinType.INNER)
         }
+        else if (route == 'a deferred subquery') {
+            named = new DetachedCriteria<>(SelfReferencingNode).buildLazy { eq('name', 'B') }
+        }
         DetachedCriteria<SelfReferencingNode> criteria = new DetachedCriteria<>(SelfReferencingNode).build {
             if (comparison == 'or') {
                 or {
@@ -78,6 +81,9 @@ class SelfReferencingSubquerySpec extends HibernateGormDatastoreSpec {
         'eq'       | 'a requested join' | 'list'      || 'C,D'
         'eq'       | 'a requested join' | 'updateAll' || 'C,D'
         'eq'       | 'a requested join' | 'deleteAll' || 'C,D'
+        'eq'       | 'a deferred subquery' | 'list'      || 'C,D'
+        'eq'       | 'a deferred subquery' | 'updateAll' || 'C,D'
+        'eq'       | 'a deferred subquery' | 'deleteAll' || 'C,D'
         'or'       | 'no join'          | 'list'      || 'C,D'
         'or'       | 'no join'          | 'updateAll' || 'C,D'
         'or'       | 'no join'          | 'deleteAll' || 'C,D'

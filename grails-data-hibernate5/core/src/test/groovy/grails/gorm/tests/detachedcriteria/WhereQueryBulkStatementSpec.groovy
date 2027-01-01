@@ -164,6 +164,13 @@ class WhereQueryBulkStatementSpec extends Specification {
         names
     }
 
+    private static DetachedCriteria<BulkStatementItem> deferredNamesOf(Query.Criterion criterion) {
+        new DetachedCriteria<>(BulkStatementItem).buildLazy {
+            projections { property('name') }
+            add(criterion)
+        }
+    }
+
     private static List functionShapes() {
         [
                 ['==', { fn(new Query.Equals('name', 'a')) }, ['a']],
@@ -192,6 +199,8 @@ class WhereQueryBulkStatementSpec extends Specification {
     private static List subqueryShapes() {
         [
                 ['in, direct', { new Query.In('name', namesOf(upperA())) }, 'refused'],
+                ['in a deferred subquery', { new Query.In('name', deferredNamesOf(upperA())) }, 'refused'],
+                ['in, then in a deferred subquery', { new Query.In('name', namesOf(new Query.In('name', deferredNamesOf(upperA())))) }, 'refused'],
                 ['not in, direct', { new Query.NotIn('name', namesOf(upperA())) }, 'refused'],
                 ['exists, direct', { new Query.Exists(namesOf(upperA())) }, 'refused'],
                 ['not exists, direct', { new Query.NotExists(namesOf(upperA())) }, 'refused'],
