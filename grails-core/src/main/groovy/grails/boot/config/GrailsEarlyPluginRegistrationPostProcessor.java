@@ -200,7 +200,8 @@ public class GrailsEarlyPluginRegistrationPostProcessor
             GrailsConversionServiceConverters.registerOnBeanFactory(applicationContext.getBeanFactory());
             StartupStep registrarsStep = startup.start("grails.plugins.registrars");
             try {
-                applyBeanRegistrars(pluginManager, registry);
+                applyBeanRegistrars(pluginManager, registry, applicationContext.getBeanFactory(),
+                        applicationContext.getEnvironment());
             }
             finally {
                 registrarsStep.end();
@@ -224,14 +225,18 @@ public class GrailsEarlyPluginRegistrationPostProcessor
     }
 
     /**
-     * Applies the {@link BeanRegistrar} exposed by each enabled plugin through
-     * {@link grails.core.GrailsApplicationLifeCycle#beanRegistrar()}, in plugin order, using the
+     * Applies the {@link BeanRegistrar} exposed by each enabled plugin in plugin order, using the
      * same adapter Spring uses for {@code GenericApplicationContext.register(BeanRegistrar...)}.
-     * A plugin applied later replaces a bean of the same name that an earlier plugin registered, and
-     * the post-processors the registrars register are discovered by Spring in this registration
-     * order, so a later plugin's post-processor of the same order also runs later.
+     * A plugin applied later replaces a bean of the same name that an earlier plugin registered —
+     * including when an earlier plugin registers through a highest-precedence
+     * {@link BeanDefinitionRegistryPostProcessor} and a later plugin registers directly — and
+     * post-processors registered by registrars are discovered by Spring in this registration order.
      */
-    private void applyBeanRegistrars(DefaultGrailsPluginManager pluginManager, BeanDefinitionRegistry registry) {
+    public static void applyBeanRegistrars(
+            GrailsPluginManager pluginManager,
+            BeanDefinitionRegistry registry,
+            ConfigurableListableBeanFactory beanFactory,
+            org.springframework.core.env.Environment environment) {
         Map<String, BeanDefinition> previous = new LinkedHashMap<>();
         for (String name : registry.getBeanDefinitionNames()) {
             previous.put(name, registry.getBeanDefinition(name));
@@ -248,8 +253,7 @@ public class GrailsEarlyPluginRegistrationPostProcessor
             if (registrar == null) {
                 continue;
             }
-            new BeanRegistryAdapter(registry, applicationContext.getBeanFactory(),
-                    applicationContext.getEnvironment(), registrar.getClass()).register(registrar);
+            new BeanRegistryAdapter(registry, beanFactory, environment, registrar.getClass()).register(registrar);
             boolean deferred = false;
             for (String name : registry.getBeanDefinitionNames()) {
                 BeanDefinition definition = registry.getBeanDefinition(name);

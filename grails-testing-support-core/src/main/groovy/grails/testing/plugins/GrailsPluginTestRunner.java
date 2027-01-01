@@ -30,13 +30,12 @@ import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 
-import org.springframework.beans.factory.BeanRegistrar;
-import org.springframework.beans.factory.support.BeanRegistryAdapter;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.mock.env.MockEnvironment;
 
+import grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor;
 import grails.core.DefaultGrailsApplication;
 import grails.core.GrailsApplication;
 import grails.plugins.DefaultGrailsPluginManager;
@@ -317,14 +316,8 @@ public final class GrailsPluginTestRunner {
             GrailsPluginManager pluginManager,
             AnnotationConfigApplicationContext context,
             ConfigurableEnvironment environment) {
-        for (GrailsPlugin plugin : pluginManager.getPlugins()) {
-            BeanRegistrar registrar = plugin.getBeanRegistrar();
-            if (registrar != null) {
-                BeanRegistryAdapter adapter = new BeanRegistryAdapter(
-                        context.getDefaultListableBeanFactory(), environment, registrar.getClass());
-                registrar.register(adapter, environment);
-            }
-        }
+        GrailsEarlyPluginRegistrationPostProcessor.applyBeanRegistrars(
+                pluginManager, context, context.getDefaultListableBeanFactory(), environment);
     }
 
     private static void registerAutoConfigurations(

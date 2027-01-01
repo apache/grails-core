@@ -264,4 +264,108 @@ class GrailsPluginTestRunnerSpec extends Specification {
         loader?.close()
         root.deleteDir()
     }
+
+    static class FirstWinnerBean {
+    }
+
+    static class SecondWinnerBean {
+    }
+
+    static class HighestPrecedenceWinnerPostProcessor
+            implements org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor,
+                    org.springframework.core.PriorityOrdered {
+
+        private final Class<?> beanType
+
+        HighestPrecedenceWinnerPostProcessor(Class<?> beanType) {
+            this.beanType = beanType
+        }
+
+        @Override
+        int getOrder() {
+            org.springframework.core.Ordered.HIGHEST_PRECEDENCE
+        }
+
+        @Override
+        void postProcessBeanDefinitionRegistry(org.springframework.beans.factory.support.BeanDefinitionRegistry registry) {
+            registry.registerBeanDefinition('winner',
+                    new org.springframework.beans.factory.support.RootBeanDefinition(beanType))
+        }
+
+        @Override
+        void postProcessBeanFactory(org.springframework.beans.factory.config.ConfigurableListableBeanFactory beanFactory) {
+        }
+    }
+
+    void 'later plugin direct registration wins over earlier plugin PriorityOrdered registry post-processor, matching application startup'() {
+        given: 'first installs a HIGHEST_PRECEDENCE post-processor defining winner, and second (after first) registers winner directly'
+        GroovyClassLoader gcl = new GroovyClassLoader(getClass().classLoader)
+        Class<?> firstPlugin = gcl.parseClass("""
+            import org.springframework.beans.factory.BeanRegistrar
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'first')
+            class FirstDeferredRunnerGrailsPlugin extends grails.plugins.Plugin {
+                @Override
+                BeanRegistrar beanRegistrar() {
+                    return { registry, env ->
+                        registry.registerBean('firstWinnerPostProcessor', ${HighestPrecedenceWinnerPostProcessor.name}) { spec ->
+                            spec.infrastructure().supplier {
+                                new ${HighestPrecedenceWinnerPostProcessor.name}(${FirstWinnerBean.name})
+                            }
+                        }
+                    } as BeanRegistrar
+                }
+            }
+        """)
+        Class<?> secondPlugin = gcl.parseClass("""
+            import org.springframework.beans.factory.BeanRegistrar
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'second', after = ['first'])
+            class SecondDirectRunnerGrailsPlugin extends grails.plugins.Plugin {
+                @Override
+                BeanRegistrar beanRegistrar() {
+                    return { registry, env ->
+                        registry.registerBean('winner', ${SecondWinnerBean.name})
+                    } as BeanRegistrar
+                }
+            }
+        """)
+
+        expect: 'GrailsPluginTestRunner picks SecondWinnerBean regardless of plugin registration order'
+        baseRunner.withPlugins(firstPlugin, secondPlugin).run { ctx ->
+            assert ctx.hasStarted()
+            assert ctx.pluginNames == ['first', 'second']
+            assert ctx.getBean('winner', Object) instanceof SecondWinnerBean
+        }
+        baseRunner.withPlugins(secondPlugin, firstPlugin).run { ctx ->
+            assert ctx.hasStarted()
+            assert ctx.pluginNames == ['first', 'second']
+            assert ctx.getBean('winner', Object) instanceof SecondWinnerBean
+        }
+
+        and: 'a Grails application context initialized through GrailsPluginLifecycleInitializer picks the same winner'
+        def appCtx = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        try {
+            def discovery = new org.apache.grails.core.plugins.DefaultPluginDiscovery(
+                    [firstPlugin, secondPlugin] as Class<?>[])
+            discovery.loadPluginsFromClasspath = false
+            discovery.init(appCtx.environment)
+            appCtx.beanFactory.registerSingleton(org.apache.grails.core.plugins.PluginDiscovery.BEAN_NAME, discovery)
+            appCtx.beanFactory.registerSingleton(
+                    grails.boot.config.GrailsEarlyPluginRegistrationPostProcessor.APPLICATION_SOURCE_CLASSES_BEAN_NAME,
+                    [AppLifecycleMarker] as Class<?>[])
+            new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(appCtx)
+            appCtx.refresh()
+            assert appCtx.getBean('winner') instanceof SecondWinnerBean
+        }
+        finally {
+            appCtx.close()
+            grails.util.Holders.clear()
+            Environment.setInitializing(false)
+        }
+
+        cleanup:
+        gcl.close()
+    }
+
+    static class AppLifecycleMarker extends grails.boot.config.GrailsAutoConfiguration {
+    }
 }
