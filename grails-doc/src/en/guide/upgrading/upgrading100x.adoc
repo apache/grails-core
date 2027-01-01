@@ -397,3 +397,24 @@ spring:
 +
 `setAllowCircularReferences(true)` on the `GrailsApp`, or `allowCircularReferences(true)` on a `GrailsAppBuilder`, does the same in code; the property, when it is set, wins. The property, set in `application.yml`, applies to the application's unit tests as well.
 * An application that already sets `spring.main.allow-circular-references` keeps its setting. One that sets it to `false` can remove the setting.
+
+[[upgradingPluginLifecycleWithoutGrailsApp]]
+==== 18. A Context Assembled by Hand Runs the Plugin Lifecycle Before the Auto-Configurations
+
+The Grails plugin lifecycle -- the plugin manager, the `grailsApplication` bean and the beans of every plugin's `doWithSpring` and `beanRegistrar()` -- runs before Spring Boot reads the auto-configurations in an application context that neither `GrailsApp` nor `SpringApplication` started with the `Application` class among its sources: a context assembled by hand from the `Application` class, for example to set up an embedded web server, or a context that `SpringApplication` starts from a configuration class of the application's own that imports the `Application` class. In Grails 9 the lifecycle ran in such a context only once Spring had read every configuration class, the auto-configurations among them. It now runs while Spring reads the `Application` class, after the application's own configuration classes and before the auto-configurations, as described in xref:conf#starting-without-grailsapp[Starting the Application Without GrailsApp]. An application that `GrailsApp` starts, or that `SpringApplication` starts with the `Application` class among its sources, is unaffected. In such a context:
+
+* The core plugin registers its `classLoader` and `grailsConfigProperties` beans, its `GrailsPlaceholderConfigurer` and, where no plugin registered one, its `grailsResourceLocator`, as it does in an application that `GrailsApp` starts. In Grails 9 the context had none of these beans of the core plugin, and Spring Boot's placeholder configurer, where the context read Spring Boot's auto-configurations, resolved the placeholders instead.
+* An auto-configuration conditional on a loaded plugin with `@ConditionalOnGrailsPlugin` is read, so GORM for Hibernate 7 and the Spring Security UI plugin, which register their beans from such auto-configurations (see <<upgradingHibernateBeansAutoConfiguration,section 6>> and section 11), register them in such a context too.
+* A bean of an auto-configuration guarded by `@ConditionalOnMissingBean` gives way to a bean a plugin registers under its name or of its type, as it does in an application that `GrailsApp` starts. In Grails 9 the auto-configuration registered its bean too, and the plugin's bean replaced it when they had the same name, or the application did not start when it sets `spring.main.allow-bean-definition-overriding` to `false`.
+* A plugin's `doWithSpring` and `beanRegistrar()` run before the auto-configurations are read, so one that looks in the registry for a bean of an auto-configuration no longer finds it, as in an application that `GrailsApp` starts.
+* Artefacts are discovered before the plugins register their beans, and the `Application` class is created a second time for the discovery, as in an application that `GrailsApp` starts.
+* A context assembled by hand beneath a parent context that already holds a Grails application refuses to start as a second Grails application, as a context that `GrailsApp` starts does. In Grails 9 it started a second Grails application, with a plugin manager of its own.
+* A condition on a configuration class of the application itself, such as `@ConditionalOnGrailsPlugin` on the class rather than on one of its `@Bean` methods, is evaluated before the lifecycle has run and does not see the plugins. A condition on an `@Bean` method sees them.
+* The beans of `grails-app/conf/spring/resources.groovy`, of the application's `doWithSpring` and of its `beanRegistrar()` are registered after the configuration classes are read, as before.
+
+===== Required Actions
+
+* An application whose context is assembled by hand registers the plugin discovery as a bean named `grailsPluginDiscovery`, as before.
+* An application that declared one of the core plugin's beans itself, because its context lacked it, removes its declaration.
+* A context assembled by hand beneath a Grails application leaves the `Application` class out of its configuration and reaches the Grails beans through its parent.
+* To run the lifecycle before any configuration class is read, as `GrailsApp` does, name the `Application` class as a source of the `SpringApplication`, or apply `GrailsPluginLifecycleInitializer` to a context assembled by hand before refreshing it.

@@ -125,3 +125,42 @@ class Application extends GrailsAutoConfiguration {
 A Grails application without a web server, whether it stands alone or is part of a hierarchy, reports no `Grails application running at ...` address when it starts, since nothing is listening.
 
 NOTE: `GrailsApp` records each application the builder places in a hierarchy through its `contextHierarchyMember` property. That is what tells a context without the `Application` class to leave the plugin lifecycle to the one that has it. An application that assembles a hierarchy by hand, rather than through the builder, sets the property itself.
+
+[id=starting-without-grailsapp]
+=== Starting the Application Without GrailsApp
+
+`GrailsApp` is not the only way to start the `Application` class. Spring Boot's {springbootapi}org/springframework/boot/SpringApplication.html[SpringApplication] starts it as well, whether the `Application` class is one of its sources or is imported by a configuration class of the application's own, and an application that embeds Grails can assemble its application context by hand, for example to set up an embedded web server itself. The Grails plugin lifecycle runs in each of these, once, before Spring Boot reads the auto-configurations, as it does under `GrailsApp`: an auto-configuration conditional on a loaded plugin with link:{api}grails/plugins/ConditionalOnGrailsPlugin.html[ConditionalOnGrailsPlugin] is read, a `@ConditionalOnMissingBean` of an auto-configuration sees the beans the plugins register from `beanRegistrar()` and `doWithSpring`, and the beans of the core plugin and of GORM are registered.
+
+A context assembled by hand has no Spring Boot bootstrap to discover the plugins, so the application builds the plugin discovery itself and registers it as a bean named `grailsPluginDiscovery`, the name `PluginDiscovery.BEAN_NAME` holds, before it refreshes the context:
+
+[source,groovy]
+----
+import org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext
+import org.springframework.web.context.support.StandardServletEnvironment
+
+import org.apache.grails.core.plugins.DefaultPluginDiscovery
+import org.apache.grails.core.plugins.PluginDiscovery
+
+def environment = new StandardServletEnvironment()
+def discovery = new DefaultPluginDiscovery()
+discovery.init(environment)
+
+def context = new AnnotationConfigServletWebServerApplicationContext()
+context.environment = environment
+context.registerBean(PluginDiscovery.BEAN_NAME, PluginDiscovery, () -> discovery)
+context.register(Application)
+context.refresh()
+----
+
+Under `GrailsApp`, and under `SpringApplication` when the `Application` class is one of its sources, the lifecycle runs before Spring reads any configuration class. In a context assembled by hand, and under `SpringApplication` when only a configuration class of the application's own imports the `Application` class, it runs while Spring reads the `Application` class: after Spring has read the application's configuration classes, and before it reads the auto-configurations. The conditions of the auto-configurations, and those of the `@Bean` methods of every configuration class, see the plugins either way. A condition on a configuration class of the application itself, such as `@ConditionalOnGrailsPlugin` on the class rather than on one of its `@Bean` methods, is evaluated as Spring reads the class, which in such a context is before the lifecycle has run, so it does not see the plugins. To run the lifecycle before any configuration class is read, name the `Application` class as a source of the `SpringApplication`, or, in a context assembled by hand, apply link:{api}grails/boot/config/GrailsPluginLifecycleInitializer.html[GrailsPluginLifecycleInitializer] to the context before refreshing it, as `SpringApplication` does:
+
+[source,groovy]
+----
+import grails.boot.config.GrailsPluginLifecycleInitializer
+
+new GrailsPluginLifecycleInitializer().initialize(context)
+context.register(Application)
+context.refresh()
+----
+
+A context assembled by hand beneath a parent that already holds a Grails application refuses to start as a second one, as under `GrailsApp` (see <<application-context-hierarchies>>).
