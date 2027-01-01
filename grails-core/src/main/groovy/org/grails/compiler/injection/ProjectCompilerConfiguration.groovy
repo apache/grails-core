@@ -48,6 +48,15 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
     }
 
     /**
+     * Returns a copy of this configuration targeting {@code targetDirectory} while keeping the same recorded opt-ins.
+     */
+    ProjectCompilerConfiguration withTargetDirectory(File targetDirectory) {
+        ProjectCompilerConfiguration copy = new ProjectCompilerConfiguration(this, options)
+        copy.setTargetDirectory(targetDirectory)
+        copy
+    }
+
+    /**
      * Whether an opt-in applies to a class compiled with the given configuration: as its project recorded it, else,
      * as when the build compiles it, as the system property of that name says.
      */
@@ -109,13 +118,32 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
         null
     }
 
+    /**
+     * The Groovy classes directory recorded in the given options, or {@code null} when none was recorded.
+     */
+    static File classesDirectory(Properties options) {
+        classesOf(options)
+    }
+
+    /**
+     * The Java classes directory recorded in the given options, or {@code null} when none was recorded.
+     */
+    static File javaClassesDirectory(Properties options) {
+        javaClassesOf(options)
+    }
+
     private static File projectOf(Properties options) {
-        String project = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
+        String project = options?.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT)
         project ? new File(project).canonicalFile : null
     }
 
     private static File classesOf(Properties options) {
-        String classes = options.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+        String classes = options?.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES)
+        classes ? new File(classes).canonicalFile : null
+    }
+
+    private static File javaClassesOf(Properties options) {
+        String classes = options?.getProperty(BuildSettings.COMPILE_STATIC_OPTIONS_JAVA_CLASSES)
         classes ? new File(classes).canonicalFile : null
     }
 
@@ -127,6 +155,7 @@ class ProjectCompilerConfiguration extends CompilerConfiguration {
                 file.withReader('UTF-8') { Reader reader -> options.load(reader) }
                 projectOf(options)
                 classesOf(options)
+                javaClassesOf(options)
             }
             catch (IOException | IllegalArgumentException e) {
                 log.warn('Ignoring the compileStatic options in [{}], which cannot be read: {}', file, e.message)

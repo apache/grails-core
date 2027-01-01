@@ -229,6 +229,16 @@ class BuildSettings {
     public static final String COMPILE_STATIC_OPTIONS_CLASSES = 'classes.directory'
 
     /**
+     * The property of the {@link #COMPILE_STATIC_OPTIONS_FILE} that holds the directory the build of
+     * the project compiles its main Java sources ({@code src/main/java}) to. Development reloading writes changed Java
+     * sources compiled by {@code compileJava} there so they are not shadowed by an existing copy on the runtime
+     * classpath.
+     *
+     * @since 9.0
+     */
+    public static final String COMPILE_STATIC_OPTIONS_JAVA_CLASSES = 'java.classes.directory'
+
+    /**
      * A property name that, when set to {@code true}, compiles every GSP page statically.
      *
      * <p>Unlike the artefact opt-ins above this is not a name of its own: it is the configuration

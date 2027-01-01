@@ -427,6 +427,9 @@ class GrailsGradlePlugin implements Plugin<Project> {
             t.classesDirectory.set(project.providers.provider {
                 mainGroovyClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
             })
+            t.javaClassesDirectory.set(project.providers.provider {
+                mainJavaClassesDir(project).get().asFile.absolutePath.replace(File.separator, '/')
+            })
             t.outputFile.set(project.layout.buildDirectory.file(BuildSettings.COMPILE_STATIC_OPTIONS_FILE))
             t.optInsFile.set(project.layout.buildDirectory.file('tmp/generateCompileStaticOptions/compile-static-optins.properties'))
             t.outputs.upToDateWhen(GrailsCompileStaticOptionsTask.OUTPUT_MATCHES_EFFECTIVE_OPTIONS)
@@ -1192,6 +1195,16 @@ ${importStatements}
     private static Provider<Directory> mainGroovyClassesDir(Project project) {
         project.extensions.getByType(SourceSetContainer).named(SourceSet.MAIN_SOURCE_SET_NAME).flatMap { SourceSet main ->
             main.extensions.getByType(GroovySourceDirectorySet).classesDirectory
+        }
+    }
+
+    /**
+     * The main source set's Java classes directory, which {@code compileJava} writes to and development reloading
+     * updates when a source under {@code src/main/java} changes.
+     */
+    private static Provider<Directory> mainJavaClassesDir(Project project) {
+        project.extensions.getByType(SourceSetContainer).named(SourceSet.MAIN_SOURCE_SET_NAME).flatMap { SourceSet main ->
+            main.java.classesDirectory
         }
     }
 

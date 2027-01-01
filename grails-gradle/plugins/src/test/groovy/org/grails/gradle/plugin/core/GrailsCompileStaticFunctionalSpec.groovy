@@ -76,8 +76,11 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         new File(projectDir, 'plugin/output/classes/groovy/main/demo/ValidPluginInterceptor.class').file
         File pluginOptionsFile = new File(projectDir, 'plugin/output/grails-compile-static.properties')
         pluginOptionsFile.file
-        new File(loadProperties(pluginOptionsFile).getProperty('classes.directory')).canonicalFile ==
+        Properties pluginOptions = loadProperties(pluginOptionsFile)
+        new File(pluginOptions.getProperty('classes.directory')).canonicalFile ==
                 new File(projectDir, 'plugin/output/classes/groovy/main').canonicalFile
+        new File(pluginOptions.getProperty('java.classes.directory')).canonicalFile ==
+                new File(projectDir, 'plugin/output/classes/java/main').canonicalFile
         !new File(projectDir, 'plugin/build').exists()
 
         when: 'an invalid interceptor is added to the moved-directory plugin with interceptors = true'
@@ -197,11 +200,14 @@ class GrailsCompileStaticFunctionalSpec extends GradleSpecification {
         recordedFalse.getProperty('grails.compile.artefacts.services.static') == 'true'
         recordedFalse.getProperty('grails.compile.artefacts.controllers.static') == 'true'
         recordedFalse.getProperty('grails.compile.artefacts.taglibs.static') == 'true'
+        new File(recordedFalse.getProperty('java.classes.directory')).canonicalFile ==
+                new File(projectDir, 'build/classes/java/main').canonicalFile
         Properties relocatableOptIns = loadProperties(
                 new File(projectDir, 'build/tmp/generateCompileStaticOptions/compile-static-optins.properties'))
         relocatableOptIns.getProperty('grails.compile.artefacts.interceptors.static') == 'false'
         relocatableOptIns.getProperty('project.directory') == null
         relocatableOptIns.getProperty('classes.directory') == null
+        relocatableOptIns.getProperty('java.classes.directory') == null
 
         when: 'only the provider value changes to true'
         def failed = runner.withArguments([

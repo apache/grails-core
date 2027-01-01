@@ -95,6 +95,14 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
     @Input
     abstract Property<String> getClassesDirectory()
 
+    /**
+     * The directory the main Java sources ({@code src/main/java}) of the project are compiled to, with forward
+     * slashes. Development reloading writes changed {@code src/main/java} classes there.
+     */
+    @Optional
+    @Input
+    abstract Property<String> getJavaClassesDirectory()
+
     @OutputFile
     abstract RegularFileProperty getOutputFile()
 
@@ -126,6 +134,10 @@ abstract class GrailsCompileStaticOptionsTask extends DefaultTask {
         String classesDir = classesDirectory.getOrNull()
         if (classesDir) {
             lines.add("${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${classesDir}".toString())
+        }
+        String javaClassesDir = javaClassesDirectory.getOrNull()
+        if (javaClassesDir) {
+            lines.add("${BuildSettings.COMPILE_STATIC_OPTIONS_JAVA_CLASSES}=${javaClassesDir}".toString())
         }
         effectiveOptIns.each { String property, Boolean optedIn ->
             lines.add("${property}=${optedIn}".toString())
