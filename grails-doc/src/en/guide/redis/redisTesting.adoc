@@ -35,7 +35,7 @@ NOTE: Docker must be available for Testcontainers to start the container.
 
 ==== Integration Testing
 
-No further setup is needed. One container is started for the integration test run and stopped when the run ends, and the default connection of the plugin, `grails.redis`, is pointed at it:
+No further setup is needed when the tests are run with the `integrationTest` Gradle task. One container is started for the integration test run and stopped when the run ends, and the default connection of the plugin, `grails.redis`, is pointed at it:
 
 [source,groovy]
 ----
@@ -50,8 +50,8 @@ class GreetingSpec extends Specification {
     @Autowired
     RedisService redisService
 
-    void setup() {
-        redisService.flushDB()
+    void cleanup() {
+        redisService.del('greeting')
     }
 
     void 'a greeting is stored in Redis'() {
@@ -69,6 +69,8 @@ The container replaces the `host`, `port` and `sentinels` of the application's c
 The connections under `grails.redis.connections` are not pointed at the container. The container is available as `org.apache.grails.testing.redis.StartRedisGrailsIntegrationExtension.redisContainer`.
 
 If the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration`, or extending one that is, fails with the reason, and the other specifications still run.
+
+The container is only started when the `is.grails.integration.test` system property is `true`, which the Grails Gradle plugin sets for the `integrationTest` task. A specification that an IDE runs directly, without Gradle, uses the Redis server of the application's configuration, unless the run configuration sets the property with `-Dis.grails.integration.test=true`.
 
 ==== Using a Running Redis Server
 
@@ -88,6 +90,8 @@ For a single run, give it on the command line with the `grails.` prefix, which t
 ----
 ./gradlew integrationTest -Dgrails.redisUseRunningServer=true
 ----
+
+WARNING: The tests then read and change the data of that server. Configure a database that is used only for tests, for example with `grails.redis.database` in the `test` environment, and have each test delete the keys it writes. `redisService.flushDB()` deletes every key in the selected database.
 
 ==== Redis Container Version
 
