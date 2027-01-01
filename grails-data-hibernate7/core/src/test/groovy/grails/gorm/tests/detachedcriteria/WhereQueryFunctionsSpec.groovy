@@ -660,6 +660,15 @@ class WhereQueryFunctionsSpec extends HibernateGormDatastoreSpec {
                 def sub = joinedLabels()
                 WhereQueryTaggedEntity.where { !(lower(name) in sub) }
             }],
+            ['a projected subquery', 'the query', ['tagged', 'untagged'], {
+                def sub = openItems().property('name')
+                WhereQueryTaggedEntity.where { lower(name) in sub }
+            }],
+            ['a projected subquery with an inner join', 'a query that selects identifiers', ['tagged'], {
+                def sub = joinedLabels()
+                def joined = joinedOpen().property('id')
+                WhereQueryTaggedEntity.where { lower(name) in sub && id in joined }
+            }],
             ['a projected subquery', 'a query that selects identifiers', ['tagged'], {
                 def sub = openItems().property('name')
                 def joined = joinedOpen().property('id')
