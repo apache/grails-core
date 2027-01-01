@@ -100,38 +100,75 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
             };
     private static final String NULL = "null";
 
-    protected Map<Class, Persister> persisters = new ConcurrentHashMap<>();
+    private record PendingGetterOverrides(boolean inserts, boolean updates, boolean deletes) { }
+
+    private static final ClassValue<PendingGetterOverrides> PENDING_GETTER_OVERRIDES = new ClassValue<>() {
+        @Override
+        protected PendingGetterOverrides computeValue(Class<?> type) {
+            return new PendingGetterOverrides(
+                    overridesPendingGetter(type, "getPendingInserts"),
+                    overridesPendingGetter(type, "getPendingUpdates"),
+                    overridesPendingGetter(type, "getPendingDeletes")
+            );
+        }
+    };
+
+    private static boolean overridesPendingGetter(Class<?> type, String methodName) {
+        try {
+            return type.getMethod(methodName).getDeclaringClass() != AbstractSession.class;
+        } catch (NoSuchMethodException e) {
+            return true;
+        }
+    }
+
+    private record FlushHookOverrides(boolean inserts, boolean updates, boolean deletes) { }
+
+    /**
+     * Which flush hooks a session class overrides. An overridden hook may enqueue the first operation of its kind and
+     * then delegate to the default implementation, so it has to be given the live map rather than an empty placeholder.
+     */
+    private static final ClassValue<FlushHookOverrides> FLUSH_HOOK_OVERRIDES = new ClassValue<>() {
+        @Override
+        protected FlushHookOverrides computeValue(Class<?> type) {
+            return new FlushHookOverrides(
+                    overridesFlushHook(type, "flushPendingInserts"),
+                    overridesFlushHook(type, "flushPendingUpdates"),
+                    overridesFlushHook(type, "flushPendingDeletes")
+            );
+        }
+    };
+
+    private static boolean overridesFlushHook(Class<?> type, String methodName) {
+        // The hooks are protected, so Class.getMethod does not find them.
+        for (Class<?> current = type; current != AbstractSession.class; current = current.getSuperclass()) {
+            try {
+                current.getDeclaredMethod(methodName, Map.class);
+                return true;
+            } catch (NoSuchMethodException e) {
+                // not declared here, look in the superclass
+            }
+        }
+        return false;
+    }
+
+    protected Map<Class, Persister> persisters = new ConcurrentHashMap<>(2);
     protected boolean isSynchronizedWithTransaction = false;
     private MappingContext mappingContext;
     protected ConcurrentLinkedQueue lockedObjects = new ConcurrentLinkedQueue();
     protected Transaction transaction;
     private Datastore datastore;
     private FlushModeType flushMode = FlushModeType.AUTO;
-    protected Map<Class, Map<Serializable, Object>> firstLevelCache = new ConcurrentHashMap<>();
-    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCache = new ConcurrentHashMap<>();
-    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCacheDirtyCheck = new ConcurrentHashMap<>();
+    protected Map<Class, Map<Serializable, Object>> firstLevelCache = new ConcurrentHashMap<>(2);
+    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCache = new ConcurrentHashMap<>(2);
+    protected Map<Class, Map<Serializable, Object>> firstLevelEntryCacheDirtyCheck = new ConcurrentHashMap<>(2);
     protected Map<CollectionKey, Collection> firstLevelCollectionCache = new ConcurrentHashMap<>();
 
     protected TPCacheAdapterRepository cacheAdapterRepository;
 
-    private Collection<Serializable> objectsPendingOperations = new ConcurrentLinkedQueue<>();
-    private Map<PersistentEntity, Collection<PendingInsert>> pendingInserts =
-            Caffeine.newBuilder()
-                    .removalListener(EXCEPTION_THROWING_INSERT_LISTENER)
-                    .executor(Runnable::run)
-                    .maximumSize(5000).build().asMap();
-
-    private Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates =
-            Caffeine.newBuilder()
-                    .removalListener(EXCEPTION_THROWING_UPDATE_LISTENER)
-                    .executor(Runnable::run)
-                    .maximumSize(5000).build().asMap();
-
-    private Map<PersistentEntity, Collection<PendingDelete>> pendingDeletes =
-            Caffeine.newBuilder()
-                    .removalListener(EXCEPTION_THROWING_DELETE_LISTENER)
-                    .executor(Runnable::run)
-                    .maximumSize(5000).build().asMap();
+    private volatile Collection<Serializable> objectsPendingOperations;
+    private volatile Map<PersistentEntity, Collection<PendingInsert>> pendingInserts;
+    private volatile Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdates;
+    private volatile Map<PersistentEntity, Collection<PendingDelete>> pendingDeletes;
 
     protected Collection<Runnable> postFlushOperations = new ConcurrentLinkedQueue<>();
     private boolean exceptionOccurred;
@@ -186,41 +223,43 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
         if (o != null) {
             registerPending(o);
         }
-        Collection<PendingInsert> inserts = pendingInserts.get(insert.getEntity());
-        if (inserts == null) {
-            inserts = new ConcurrentLinkedQueue<>();
-            pendingInserts.put(insert.getEntity(), inserts);
-        }
-
-        inserts.add(insert);
+        writablePendingInserts().computeIfAbsent(insert.getEntity(), entity -> new ConcurrentLinkedQueue<>()).add(insert);
     }
 
     @Override
     public boolean isPendingAlready(Object obj) {
+        Collection<Serializable> pending = objectsPendingOperations;
+        return pending != null && pending.contains(pendingKey(obj));
+    }
+
+    private Serializable pendingKey(Object obj) {
         Serializable id = getPersister(obj).getObjectIdentifier(obj);
-        if (id != null) {
-            return objectsPendingOperations.contains(id);
-        } else {
-            return objectsPendingOperations.contains(System.identityHashCode(obj));
-        }
+        return id != null ? id : System.identityHashCode(obj);
     }
 
     @Override
     public void registerPending(Object obj) {
         if (obj != null) {
-            Serializable id = getPersister(obj).getObjectIdentifier(obj);
-            if (id != null) {
-                if (!objectsPendingOperations.contains(id)) {
-                    objectsPendingOperations.add(id);
-                }
-            } else {
+            Serializable key = pendingKey(obj);
+            Collection<Serializable> pending = writableObjectsPendingOperations();
+            if (!pending.contains(key)) {
+                pending.add(key);
+            }
+        }
+    }
 
-                final int identityHashCode = System.identityHashCode(obj);
-                if (!objectsPendingOperations.contains(identityHashCode)) {
-                    objectsPendingOperations.add(identityHashCode);
+    private Collection<Serializable> writableObjectsPendingOperations() {
+        Collection<Serializable> pending = objectsPendingOperations;
+        if (pending == null) {
+            synchronized (this) {
+                pending = objectsPendingOperations;
+                if (pending == null) {
+                    pending = new ConcurrentLinkedQueue<>();
+                    objectsPendingOperations = pending;
                 }
             }
         }
+        return pending;
     }
 
     public void addPendingUpdate(PendingUpdate update) {
@@ -229,13 +268,7 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
             registerPending(o);
         }
 
-        Collection<PendingUpdate> inserts = pendingUpdates.get(update.getEntity());
-        if (inserts == null) {
-            inserts = new ConcurrentLinkedQueue<>();
-            pendingUpdates.put(update.getEntity(), inserts);
-        }
-
-        inserts.add(update);
+        writablePendingUpdates().computeIfAbsent(update.getEntity(), entity -> new ConcurrentLinkedQueue<>()).add(update);
     }
 
     public void addPendingDelete(PendingDelete delete) {
@@ -244,13 +277,7 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
             registerPending(o);
         }
 
-        Collection<PendingDelete> deletes = pendingDeletes.get(delete.getEntity());
-        if (deletes == null) {
-            deletes = new ConcurrentLinkedQueue<>();
-            pendingDeletes.put(delete.getEntity(), deletes);
-        }
-
-        deletes.add(delete);
+        writablePendingDeletes().computeIfAbsent(delete.getEntity(), entity -> new ConcurrentLinkedQueue<>()).add(delete);
     }
 
     public Object getCachedEntry(PersistentEntity entity, Serializable key) {
@@ -264,7 +291,9 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
             return null;
         }
 
-        return getEntryCache(entity.getJavaClass(), forDirtyCheck).get(key);
+        Map<Class, Map<Serializable, Object>> caches = forDirtyCheck ? firstLevelEntryCacheDirtyCheck : firstLevelEntryCache;
+        Map<Serializable, Object> entries = caches.get(entity.getJavaClass());
+        return entries == null ? null : entries.get(key);
     }
 
     public void cacheEntry(PersistentEntity entity, Serializable key, Object entry) {
@@ -309,15 +338,90 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
     }
 
     public Map<PersistentEntity, Collection<PendingInsert>> getPendingInserts() {
-        return pendingInserts;
+        return writablePendingInserts();
+    }
+
+    private Map<PersistentEntity, Collection<PendingInsert>> writablePendingInserts() {
+        Map<PersistentEntity, Collection<PendingInsert>> inserts = pendingInserts;
+        if (inserts == null) {
+            synchronized (this) {
+                inserts = pendingInserts;
+                if (inserts == null) {
+                    inserts = Caffeine.newBuilder()
+                            .removalListener(EXCEPTION_THROWING_INSERT_LISTENER)
+                            .executor(Runnable::run)
+                            .maximumSize(5000).build().asMap();
+                    pendingInserts = inserts;
+                }
+            }
+        }
+        return inserts;
+    }
+
+    protected Map<PersistentEntity, Collection<PendingInsert>> pendingInsertsForFlush() {
+        if (PENDING_GETTER_OVERRIDES.get(getClass()).inserts()) {
+            return getPendingInserts();
+        }
+        Map<PersistentEntity, Collection<PendingInsert>> inserts = pendingInserts;
+        return inserts == null ? Collections.emptyMap() : inserts;
     }
 
     public Map<PersistentEntity, Collection<PendingUpdate>> getPendingUpdates() {
-        return pendingUpdates;
+        return writablePendingUpdates();
+    }
+
+    private Map<PersistentEntity, Collection<PendingUpdate>> writablePendingUpdates() {
+        Map<PersistentEntity, Collection<PendingUpdate>> updates = pendingUpdates;
+        if (updates == null) {
+            synchronized (this) {
+                updates = pendingUpdates;
+                if (updates == null) {
+                    updates = Caffeine.newBuilder()
+                            .removalListener(EXCEPTION_THROWING_UPDATE_LISTENER)
+                            .executor(Runnable::run)
+                            .maximumSize(5000).build().asMap();
+                    pendingUpdates = updates;
+                }
+            }
+        }
+        return updates;
+    }
+
+    protected Map<PersistentEntity, Collection<PendingUpdate>> pendingUpdatesForFlush() {
+        if (PENDING_GETTER_OVERRIDES.get(getClass()).updates()) {
+            return getPendingUpdates();
+        }
+        Map<PersistentEntity, Collection<PendingUpdate>> updates = pendingUpdates;
+        return updates == null ? Collections.emptyMap() : updates;
     }
 
     public Map<PersistentEntity, Collection<PendingDelete>> getPendingDeletes() {
-        return pendingDeletes;
+        return writablePendingDeletes();
+    }
+
+    private Map<PersistentEntity, Collection<PendingDelete>> writablePendingDeletes() {
+        Map<PersistentEntity, Collection<PendingDelete>> deletes = pendingDeletes;
+        if (deletes == null) {
+            synchronized (this) {
+                deletes = pendingDeletes;
+                if (deletes == null) {
+                    deletes = Caffeine.newBuilder()
+                            .removalListener(EXCEPTION_THROWING_DELETE_LISTENER)
+                            .executor(Runnable::run)
+                            .maximumSize(5000).build().asMap();
+                    pendingDeletes = deletes;
+                }
+            }
+        }
+        return deletes;
+    }
+
+    protected Map<PersistentEntity, Collection<PendingDelete>> pendingDeletesForFlush() {
+        if (PENDING_GETTER_OVERRIDES.get(getClass()).deletes()) {
+            return getPendingDeletes();
+        }
+        Map<PersistentEntity, Collection<PendingDelete>> deletes = pendingDeletes;
+        return deletes == null ? Collections.emptyMap() : deletes;
     }
 
     public FlushModeType getFlushMode() {
@@ -350,9 +454,10 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
 
             hasInserts = hasPendingOperations();
             if (hasInserts) {
-                flushPendingInserts(pendingInserts);
-                flushPendingUpdates(pendingUpdates);
-                flushPendingDeletes(pendingDeletes);
+                FlushHookOverrides overridden = FLUSH_HOOK_OVERRIDES.get(getClass());
+                flushPendingInserts(overridden.inserts() ? getPendingInserts() : pendingInsertsForFlush());
+                flushPendingUpdates(overridden.updates() ? getPendingUpdates() : pendingUpdatesForFlush());
+                flushPendingDeletes(overridden.deletes() ? getPendingDeletes() : pendingDeletesForFlush());
 
                 firstLevelCollectionCache.clear();
 
@@ -453,7 +558,10 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
 
     @Override
     public boolean hasPendingOperations() {
-        return !pendingInserts.isEmpty() || !pendingUpdates.isEmpty() || !pendingDeletes.isEmpty() || !postFlushOperations.isEmpty();
+        return !pendingInsertsForFlush().isEmpty() ||
+                !pendingUpdatesForFlush().isEmpty() ||
+                !pendingDeletesForFlush().isEmpty() ||
+                !postFlushOperations.isEmpty();
     }
 
     protected void postFlush(boolean hasUpdates) {
@@ -483,14 +591,29 @@ public abstract class AbstractSession<N> extends AbstractAttributeStoringSession
     }
 
     protected void clearPendingOperations() {
-        objectsPendingOperations.clear();
-        pendingInserts.clear();
-        pendingUpdates.clear();
-        pendingDeletes.clear();
+        Collection<Serializable> pendingObjects = objectsPendingOperations;
+        if (pendingObjects != null) {
+            pendingObjects.clear();
+        }
+        Map<PersistentEntity, Collection<PendingInsert>> inserts = pendingInserts;
+        if (inserts != null) {
+            inserts.clear();
+        }
+        Map<PersistentEntity, Collection<PendingUpdate>> updates = pendingUpdates;
+        if (updates != null) {
+            updates.clear();
+        }
+        Map<PersistentEntity, Collection<PendingDelete>> deletes = pendingDeletes;
+        if (deletes != null) {
+            deletes.clear();
+        }
         postFlushOperations.clear();
     }
 
     private void clearMaps(Map<Class, Map<Serializable, Object>> mapOfMaps) {
+        if (mapOfMaps.isEmpty()) {
+            return;
+        }
         for (Map<Serializable, Object> cache : mapOfMaps.values()) {
             cache.clear();
         }

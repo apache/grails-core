@@ -18,8 +18,14 @@
  */
 package org.grails.datastore.gorm
 
+import java.lang.reflect.UndeclaredThrowableException
+
 import groovy.transform.CompileDynamic
+import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
+import org.codehaus.groovy.runtime.GroovyCategorySupport
+import org.codehaus.groovy.runtime.InvokerHelper
+import org.codehaus.groovy.runtime.ScriptBytecodeAdapter
 
 import jakarta.persistence.FlushModeType
 import jakarta.persistence.LockModeType
@@ -73,6 +79,82 @@ import org.grails.datastore.mapping.transactions.TransactionCapableDatastore
 class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D> {
 
     private static final TransactionTemplateFactory DEFAULT_TRANSACTION_TEMPLATE_FACTORY = new DefaultTransactionTemplateFactory()
+
+    // Keep dynamic finder and query dispatch in the caller, without Groovy's per-call SAM proxy.
+    @CompileStatic
+    private static final class ClosureSessionCallback<T> implements SessionCallback<T> {
+        private final Closure<T> callable
+
+        ClosureSessionCallback(Closure<T> callable) {
+            this.callable = callable
+        }
+
+        @Override
+        T doInSession(Session session) {
+            try {
+                return callable.call(session)
+            } catch (Throwable t) {
+                Throwable failure = t instanceof GroovyRuntimeException
+                        ? ScriptBytecodeAdapter.unwrap((GroovyRuntimeException) t)
+                        : t
+                if (failure instanceof RuntimeException) {
+                    throw (RuntimeException) failure
+                }
+                if (failure instanceof Error) {
+                    throw (Error) failure
+                }
+                throw new UndeclaredThrowableException(failure)
+            }
+        }
+    }
+
+    /**
+     * Whether an API class overrides {@link GormStaticApi#inConnectionScope}, resolved once per class.
+     */
+    @CompileStatic
+    private static final class ConnectionScopeOverride extends ClassValue<Boolean> {
+
+        static final ConnectionScopeOverride INSTANCE = new ConnectionScopeOverride()
+
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> current = type; current != GormStaticApi; current = current.superclass) {
+                try {
+                    current.getDeclaredMethod('inConnectionScope', Closure)
+                    return true
+                }
+                catch (NoSuchMethodException ignored) {
+                    // not declared here, look in the superclass
+                }
+            }
+            return false
+        }
+    }
+
+    /**
+     * Whether a {@link MetaClass} class should be invoked through the sender-aware six-argument
+     * {@link MetaClass#invokeMethod(Class, Object, String, Object[], boolean, boolean)} overload rather
+     * than the three-argument {@link MetaClass#invokeMethod(Object, String, Object[])} overload,
+     * matching Groovy's own invokedynamic call-site selection.
+     */
+    @CompileStatic
+    private static final class SenderAwareMetaClassDispatch extends ClassValue<Boolean> {
+
+        static final SenderAwareMetaClassDispatch INSTANCE = new SenderAwareMetaClassDispatch()
+
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                Class<?> threeArgDeclarer = type.getMethod('invokeMethod', Object, String, Object[]).declaringClass
+                Class<?> sixArgDeclarer = type.getMethod(
+                        'invokeMethod', Class, Object, String, Object[], boolean, boolean).declaringClass
+                return threeArgDeclarer.isAssignableFrom(sixArgDeclarer)
+            }
+            catch (NoSuchMethodException ignored) {
+                return true
+            }
+        }
+    }
 
     protected final List<FinderMethod> finders
 
@@ -184,7 +266,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     AutoTimestampEventListener getAutoTimestampEventListener() {
         // An instance is saved through execute(), which routes a multi-tenant class to the datastore of a bound tenant,
         // so a session of that routing is asked for its datastore, rather than taking the one this API was made for.
-        autoTimestampEventListenerOf(execute({ Session session -> session.datastore } as SessionCallback<Datastore>))
+        autoTimestampEventListenerOf(execute(new ClosureSessionCallback<Datastore>({ Session session -> session.datastore })))
     }
 
     /**
@@ -221,9 +303,9 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         Object[] argsArray = (args instanceof Object[]) ? (Object[]) args : ([args] as Object[])
         for (FinderMethod fm : finders) {
             if (fm.isMethodMatch(name)) {
-                return execute({ Session session ->
+                return execute(new ClosureSessionCallback<Object>({ Session session ->
                     fm.invoke(persistentClass, name, argsArray)
-                } as SessionCallback)
+                }))
             }
         }
         throw new MissingMethodException(name, persistentClass, argsArray)
@@ -235,9 +317,9 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
             if (fm.isMethodMatch(name)) {
                 return { Object... args ->
                     Object[] finderArgs = args == null ? ([null] as Object[]) : args
-                    execute({ Session session ->
+                    execute(new ClosureSessionCallback<Object>({ Session session ->
                         fm.invoke(persistentClass, name, finderArgs)
-                    } as SessionCallback)
+                    }))
                 }
             }
         }
@@ -368,12 +450,12 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     // GormStaticOperations
     @Override
     D get(Serializable id) {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<D>({ Session session ->
             if (id != null && isRetrievedByQuery(session)) {
                 return retrieveAllByQuery(session, [id], false)[0]
             }
             session.retrieve(persistentClass, id)
-        } as SessionCallback<D>)
+        }))
     }
 
     @Override
@@ -383,12 +465,12 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     D load(Serializable id) {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<D>({ Session session ->
             if (id != null && isRetrievedByQuery(session)) {
                 return proxyByQuery(session, id)
             }
             session.proxy(persistentClass, id)
-        } as SessionCallback<D>)
+        }))
     }
 
     @Override
@@ -398,7 +480,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     List<D> getAll(Serializable... ids) {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<List<D>>({ Session session ->
             if (isRetrievedByQuery(session)) {
                 List<Serializable> keys = (List<Serializable>) ids.flatten()
                 if (keys) {
@@ -406,7 +488,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
                 }
             }
             session.retrieveAll(persistentClass, ids)
-        } as SessionCallback<List<D>>)
+        }))
     }
 
     /**
@@ -641,14 +723,14 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     List<D> list(Map params) {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<List<D>>({ Session session ->
             org.grails.datastore.mapping.query.Query q = session.createQuery(persistentClass)
             org.grails.datastore.gorm.finders.DynamicFinder.populateArgumentsForCriteria(persistentClass, q, params)
             if (params?.containsKey('max')) {
                 return new grails.gorm.PagedResultList(q)
             }
             q.list()
-        } as SessionCallback<List<D>>)
+        }))
     }
 
     @Override
@@ -659,13 +741,13 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         // the persistent class (MissingMethodException: debug).
         def logger = log
         logger.debug('GormStaticApi.count() called for {}', persistentClass.name)
-        Long result = execute({ Session session ->
+        Long result = execute(new ClosureSessionCallback<Long>({ Session session ->
             def query = session.createQuery(persistentClass)
             query.projections().count()
             def res = query.singleResult()
             logger.debug('Query singleResult returned {}', res)
             res instanceof Number ? ((Number)res).longValue() : 0L
-        } as SessionCallback<Long>)
+        }))
         logger.debug('count() result is {}', result)
         return result
     }
@@ -746,9 +828,9 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     BuildableCriteria createCriteria() {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<BuildableCriteria>({ Session session ->
             new CriteriaBuilder(persistentClass, session)
-        } as SessionCallback<BuildableCriteria>)
+        }))
     }
 
     @Override
@@ -763,9 +845,9 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     D lock(Serializable id) {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<D>({ Session session ->
             session.lock(persistentClass, id)
-        } as SessionCallback<D>)
+        }))
     }
 
     @Override
@@ -815,9 +897,9 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     @Override
     List<Serializable> saveAll(Iterable<?> objectsToSave) {
         requireTransactionForWrite(false)
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<List<Serializable>>({ Session session ->
             session.persist(objectsToSave)
-        } as SessionCallback<List<Serializable>>)
+        }))
     }
 
     @Override
@@ -832,23 +914,23 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
 
     @Override
     Number deleteAll(Map params) {
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<Number>({ Session session ->
             Number deleted = session.deleteAll(new DetachedCriteria(persistentClass))
             if (params?.flush) {
                 session.flush()
             }
             return deleted
-        } as SessionCallback<Number>)
+        }))
     }
 
     @Override
     void deleteAll(Iterable objectsToDelete) {
         requireTransactionForWrite(false)
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<Void>({ Session session ->
             for (obj in objectsToDelete) {
                 session.delete(obj)
             }
-        } as SessionCallback<Void>)
+        }))
     }
 
     @Override
@@ -859,14 +941,14 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     @Override
     void deleteAll(Map params, Iterable objectsToDelete) {
         requireTransactionForWrite(params?.flush as boolean)
-        execute({ Session session ->
+        execute(new ClosureSessionCallback<Void>({ Session session ->
             for (obj in objectsToDelete) {
                 session.delete(obj)
             }
             if (params?.flush) {
                 session.flush()
             }
-        } as SessionCallback<Void>)
+        }))
     }
 
     @Override
@@ -1016,23 +1098,79 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     }
 
     @Override
+    @CompileStatic
     def <T1> T1 withSession(Closure<T1> callable) {
-        inConnectionScope {
-            execute({ Session session ->
-                callable.call(session)
-            } as SessionCallback<T1>)
+        String currentQualifier = getQualifier()
+        if ((currentQualifier == null || ConnectionSource.DEFAULT == currentQualifier) &&
+                !GormRegistry.insideConnectionScope() && usesDefaultConnectionScope()) {
+            return execute(new ClosureSessionCallback<T1>(callable))
+        }
+        return withScopedSession(createExecuteClosure(callable))
+    }
+
+    // Dynamically dispatched, as in the other scoped methods, so that inConnectionScope can also be
+    // replaced through the metaclass, a GroovyInterceptable implementation, or a category.
+    private <T1> T1 withScopedSession(Closure<T1> scopedCallable) {
+        inConnectionScope(scopedCallable)
+    }
+
+    @CompileStatic
+    private <T1> Closure<T1> createExecuteClosure(Closure<T1> callable) {
+        return {
+            SessionCallback<T1> callback = new ClosureSessionCallback<T1>(callable)
+            return usesStockDispatch() ? execute(callback) : dispatchExecute(callback)
         }
     }
 
+    /**
+     * @return whether a call to {@link #inConnectionScope} is known to reach the implementation of this class, which
+     * has nothing to do for the default connection outside every scope, so that the call can be left out
+     */
+    @CompileStatic
+    private boolean usesDefaultConnectionScope() {
+        !ConnectionScopeOverride.INSTANCE.get(getClass()) && usesStockDispatch()
+    }
+
+    /**
+     * @return whether dynamic Groovy dispatch on {@code this} cannot redirect method calls through a custom
+     * metaclass, {@link GroovyInterceptable}, or an active category
+     */
+    @CompileStatic
+    private boolean usesStockDispatch() {
+        // InvokerHelper, as a statically compiled getMetaClass() call always answers a HandleMetaClass wrapper
+        InvokerHelper.getMetaClass(this).getClass() == MetaClassImpl &&
+                !(this instanceof GroovyInterceptable) &&
+                !GroovyCategorySupport.hasCategoryInCurrentThread()
+    }
+
     @Override
+    @CompileStatic
     def <T1> T1 withDatastoreSession(Closure<T1> callable) {
         // Always execute the callback with the GORM datastore Session. This must NOT delegate to
         // withSession(): persistence adapters (e.g. Hibernate) override withSession() to expose the
         // native session (a raw org.hibernate.Session), whereas withDatastoreSession() must hand
         // back the GORM Session that callers such as DetachedCriteria rely on.
-        execute({ Session session ->
-            callable.call(session)
-        } as SessionCallback<T1>)
+        SessionCallback<T1> callback = new ClosureSessionCallback<T1>(callable)
+        if (usesStockDispatch()) {
+            return execute(callback)
+        }
+        return dispatchExecute(callback)
+    }
+
+    // Dispatched dynamically so that an execute(SessionCallback) replaced on the metaclass
+    // (including on a GormStaticApi subclass), intercepted by a custom MetaClass (3-arg or 6-arg
+    // invokeMethod) or GroovyInterceptable, or supplied by a category is honored.
+    @CompileStatic
+    private <T1> T1 dispatchExecute(SessionCallback<T1> callback) {
+        Object[] args = [callback] as Object[]
+        if (this instanceof GroovyInterceptable) {
+            return (T1) ((GroovyInterceptable) this).invokeMethod('execute', args)
+        }
+        MetaClass mc = InvokerHelper.getMetaClass(this)
+        if (SenderAwareMetaClassDispatch.INSTANCE.get(mc.getClass())) {
+            return (T1) mc.invokeMethod(getClass(), this, 'execute', args, false, false)
+        }
+        return (T1) mc.invokeMethod(this, 'execute', args)
     }
 
     @Override
@@ -1105,9 +1243,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
     def <T1> T1 withNewSession(Closure<T1> callable) {
         Datastore ds = getDatastore()
         inConnectionScope {
-            DatastoreUtils.executeWithNewSession(ds, { Session session ->
-                callable.call(session)
-            } as SessionCallback<T1>)
+            DatastoreUtils.executeWithNewSession(ds, new ClosureSessionCallback<T1>(callable))
         }
     }
 
@@ -1298,9 +1434,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         }
         // Non-multi-tenant path: resolve the specific datastore for this connection/tenant key
         Datastore tenantDatastore = registry.apiResolver.findDatastore(persistentClass, tenantId.toString())
-        return DatastoreUtils.execute(tenantDatastore, (Session session) -> {
-            return (T1) callable.call(session)
-        } as SessionCallback<T1>)
+        return DatastoreUtils.execute(tenantDatastore, new ClosureSessionCallback<T1>(callable))
     }
 
     def <T1> T1 withoutId(Closure<T1> callable) {
@@ -1330,9 +1464,7 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         }
         Datastore tenantDatastore = resolver.resolve()
         Closure<T1> inNewSession = { Serializable boundTenantId ->
-            DatastoreUtils.executeWithNewSession(tenantDatastore, { Session session ->
-                return (T1) callable.call(session)
-            } as SessionCallback<T1>)
+            DatastoreUtils.executeWithNewSession(tenantDatastore, new ClosureSessionCallback<T1>(callable))
         }
         Datastore defaultDatastore = registry.getDatastore(persistentClass.name, ConnectionSource.DEFAULT)
         if (defaultDatastore instanceof MultiTenantCapableDatastore) {

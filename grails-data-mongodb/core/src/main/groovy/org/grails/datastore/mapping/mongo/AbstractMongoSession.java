@@ -30,6 +30,7 @@ import com.mongodb.client.model.WriteModel;
 import com.mongodb.client.result.DeleteResult;
 import com.mongodb.client.result.UpdateResult;
 import org.bson.Document;
+import org.bson.codecs.configuration.CodecRegistry;
 import org.bson.conversions.Bson;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -66,6 +67,17 @@ public abstract class AbstractMongoSession extends AbstractSession<MongoClient> 
     protected ClientSession clientSession;
     protected Map<PersistentEntity, String> mongoCollections = new ConcurrentHashMap<>();
     protected Map<PersistentEntity, String> mongoDatabases = new ConcurrentHashMap<>();
+
+    private record CachedCollection(
+            MongoClient client,
+            CodecRegistry registry,
+            String database,
+            String collectionName,
+            com.mongodb.client.MongoCollection<Document> collection) { }
+
+    // Keep only the last immutable driver handle. Resolve the namespace again on every
+    // access because the schema tenant and session overrides can change between reads.
+    private volatile CachedCollection cachedCollection;
 
     public AbstractMongoSession(MongoDatastore datastore, MappingContext mappingContext, ApplicationEventPublisher publisher) {
         this(datastore, mappingContext, publisher, false);
@@ -199,17 +211,37 @@ public abstract class AbstractMongoSession extends AbstractSession<MongoClient> 
 
     public com.mongodb.client.MongoCollection<Document> getCollection(PersistentEntity entity) {
         if (entity.isRoot()) {
-            final String database = getDatabase(entity);
-            final String collectionName = getCollectionName(entity);
-            return getNativeInterface()
-                    .getDatabase(database)
-                    .getCollection(collectionName)
-                    .withCodecRegistry(getDatastore().getCodecRegistry());
+            return resolveCollection(entity);
         }
         else {
             final PersistentEntity root = entity.getRootEntity();
             return getCollection(root);
         }
+    }
+
+    /**
+     * Resolves and caches the raw {@link com.mongodb.client.MongoCollection} for the given entity
+     * without dispatching through any subclass override of {@link #getCollection(PersistentEntity)}.
+     */
+    public final com.mongodb.client.MongoCollection<Document> resolveCollection(PersistentEntity entity) {
+        final PersistentEntity target = entity.isRoot() ? entity : entity.getRootEntity();
+        final String database = getDatabase(target);
+        final String collectionName = getCollectionName(target);
+        MongoClient client = getNativeInterface();
+        CodecRegistry registry = getDatastore().getCodecRegistry();
+        CachedCollection last = cachedCollection;
+        if (last == null || client != last.client() || registry != last.registry() ||
+                !database.equals(last.database()) ||
+                !collectionName.equals(last.collectionName())) {
+            last = new CachedCollection(
+                    client,
+                    registry,
+                    database,
+                    collectionName,
+                    client.getDatabase(database).getCollection(collectionName).withCodecRegistry(registry));
+            cachedCollection = last;
+        }
+        return last.collection();
     }
 
     @Override

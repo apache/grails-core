@@ -28,28 +28,25 @@ import org.grails.datastore.mapping.transactions.SessionHolder;
 
 public abstract class AbstractAttributeStoringSession implements Session {
 
-    protected Map<Integer, Map<String, Object>> attributes = new ConcurrentHashMap<>();
-    protected Map<String, Object> sessionPropertyMap = new ConcurrentHashMap<>();
+    // Subclasses may use these before the first write, so they are never null.
+    // An empty ConcurrentHashMap does not allocate its table until that write.
+    protected Map<Integer, Map<String, Object>> attributes = new ConcurrentHashMap<>(2);
+    protected Map<String, Object> sessionPropertyMap = new ConcurrentHashMap<>(2);
     private boolean connected = true;
 
     public void setAttribute(Object entity, String attributeName, Object value) {
-        if (entity == null) {
+        if (entity == null || attributeName == null) {
             return;
         }
-
         int id = System.identityHashCode(entity);
-        Map<String, Object> attrs = attributes.get(id);
-        if (attrs == null) {
-            attrs = new ConcurrentHashMap<>();
-            attributes.put(id, attrs);
+        if (value == null) {
+            Map<String, Object> attrs = attributes.get(id);
+            if (attrs != null) {
+                attrs.remove(attributeName);
+            }
+            return;
         }
-
-        if (attributeName != null && value != null) {
-            attrs.put(attributeName, value);
-        }
-        if (attributeName != null && value == null) {
-            attrs.remove(attributeName);
-        }
+        attributes.computeIfAbsent(id, key -> new ConcurrentHashMap<>(2)).put(attributeName, value);
     }
 
     public Object getAttribute(Object entity, String attributeName) {

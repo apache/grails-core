@@ -51,6 +51,17 @@ import spock.lang.Specification
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.lang.reflect.UndeclaredThrowableException
+
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.annotation.EnableTransactionManagement
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.AbstractPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionStatus
 
 class GormStaticApiSpec extends Specification {
 
@@ -1255,8 +1266,439 @@ class GormStaticApiSpec extends Specification {
         api.withNewSession(ConnectionSource.DEFAULT) { Session session -> session != null } == true
     }
 
+    void "session callback methods wrap checked exceptions in UndeclaredThrowableException and unwrap GroovyRuntimeException"() {
+        given:
+        def registry = new GormRegistry()
+        registry.registerEntityDatastore(GormStaticApiThing.name, ConnectionSource.DEFAULT, datastore)
+        def api = new GormStaticApi(GormStaticApiThing, datastore.mappingContext, [], { datastore } as DatastoreResolver, ConnectionSource.DEFAULT, registry)
+        IOException checked = new IOException('io-failure')
+        IllegalStateException cause = new IllegalStateException('unwrapped-failure')
+        AssertionError error = new AssertionError('error-failure')
+
+        when:
+        api.withSession { throw checked }
+
+        then:
+        UndeclaredThrowableException e1 = thrown()
+        e1.undeclaredThrowable.is(checked)
+
+        when:
+        api.withNewSession { throw checked }
+
+        then:
+        UndeclaredThrowableException e2 = thrown()
+        e2.undeclaredThrowable.is(checked)
+
+        when:
+        api.withDatastoreSession { throw checked }
+
+        then:
+        UndeclaredThrowableException e3 = thrown()
+        e3.undeclaredThrowable.is(checked)
+
+        def plainDs = Stub(Datastore) {
+            getMappingContext() >> datastore.mappingContext
+        }
+        plainDs.connect() >> Stub(Session) {
+            getDatastore() >> plainDs
+        }
+        def plainRegistry = new GormRegistry()
+        plainRegistry.registerEntityDatastore(GormStaticApiThing.name, ConnectionSource.DEFAULT, plainDs)
+        def plainApi = new GormStaticApi(GormStaticApiThing, datastore.mappingContext, [], { plainDs } as DatastoreResolver, ConnectionSource.DEFAULT, plainRegistry)
+
+        when:
+        plainApi.withId(ConnectionSource.DEFAULT) { throw checked }
+
+        then:
+        UndeclaredThrowableException e4 = thrown()
+        e4.undeclaredThrowable.is(checked)
+
+        when:
+        api.withNewSession(ConnectionSource.DEFAULT) { throw checked }
+
+        then:
+        UndeclaredThrowableException e5 = thrown()
+        e5.undeclaredThrowable.is(checked)
+
+        when:
+        api.withSession { throw new GroovyRuntimeException(cause) }
+
+        then:
+        IllegalStateException unwrapped1 = thrown()
+        unwrapped1.is(cause)
+
+        when:
+        api.withNewSession { throw new GroovyRuntimeException(cause) }
+
+        then:
+        IllegalStateException unwrapped2 = thrown()
+        unwrapped2.is(cause)
+
+        when:
+        api.withSession { throw error }
+
+        then:
+        AssertionError thrownError = thrown()
+        thrownError.is(error)
+    }
+
+    void "checked exception thrown in withSession or withNewSession rolls back a Spring @Transactional method"() {
+        given:
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def txManager = new RecordingTransactionManager()
+        def context = new AnnotationConfigApplicationContext()
+        context.registerBean(PlatformTransactionManager, { -> txManager })
+        context.registerBean(GormStaticApi, { -> api })
+        context.register(SpringTransactionalCallbackConfig)
+        context.refresh()
+        def service = context.getBean(SpringTransactionalCallbackService)
+
+        when:
+        service.failInWithSession()
+
+        then:
+        UndeclaredThrowableException e1 = thrown()
+        e1.undeclaredThrowable instanceof IOException
+        txManager.rollbacks == 1
+        txManager.commits == 0
+
+        when:
+        service.failInWithNewSession()
+
+        then:
+        UndeclaredThrowableException e2 = thrown()
+        e2.undeclaredThrowable instanceof IOException
+        txManager.rollbacks == 2
+        txManager.commits == 0
+
+        cleanup:
+        context?.close()
+    }
+
+    void "#method dispatches through an overridden inConnectionScope on a default-qualified api"() {
+        given: "a different book on each connection"
+        def books = new SimpleMapDatastore(['secondary'], GormStaticApiConnectionBook)
+        GormStaticApiConnectionBook.withTransaction {
+            new GormStaticApiConnectionBook(title: 'main').save(flush: true)
+        }
+        GormStaticApiConnectionBook.secondary.withTransaction {
+            new GormStaticApiConnectionBook(title: 'other').secondary.save(flush: true)
+        }
+        def api = apiType.newInstance(GormStaticApiConnectionBook, books)
+
+        expect: "the callback reads the connection that the override routes to"
+        api.qualifier == ConnectionSource.DEFAULT
+        api."$method" { GormStaticApiConnectionBook.list()*.title } == ['other']
+
+        and: "nothing is routed outside the callback"
+        GormStaticApiConnectionBook.list()*.title == ['main']
+
+        cleanup:
+        books?.close()
+        GormRegistry.instance.reset()
+
+        where:
+        [method, apiType] << [
+                ['withSession', 'withNewSession', 'withTransaction', 'withNewTransaction'],
+                [SecondaryScopedGormStaticApi, InheritedSecondaryScopedGormStaticApi]
+        ].combinations()
+    }
+
+    void "withSession dispatches through an inConnectionScope replaced on the metaclass or by a category"() {
+        given: "a different book on each connection"
+        def books = new SimpleMapDatastore(['secondary'], GormStaticApiConnectionBook)
+        GormStaticApiConnectionBook.withTransaction {
+            new GormStaticApiConnectionBook(title: 'main').save(flush: true)
+        }
+        GormStaticApiConnectionBook.secondary.withTransaction {
+            new GormStaticApiConnectionBook(title: 'other').secondary.save(flush: true)
+        }
+        def replaced = new GormStaticApi(GormStaticApiConnectionBook, books, [])
+        replaced.metaClass.inConnectionScope = { Closure callable ->
+            GormRegistry.withConnectionScope(GormStaticApiConnectionBook, 'secondary', callable)
+        }
+        def stock = new GormStaticApi(GormStaticApiConnectionBook, books, [])
+        def titles = { GormStaticApiConnectionBook.list()*.title }
+
+        expect:
+        replaced.withSession(titles) == ['other']
+        stock.withSession(titles) == ['main']
+        use(SecondaryConnectionScopeCategory) { stock.withSession(titles) } == ['other']
+        stock.withSession(titles) == ['main']
+
+        cleanup:
+        books?.close()
+        GormRegistry.instance.reset()
+    }
+
+    void "withSession dispatches through an inConnectionScope intercepted by a GroovyInterceptable api"() {
+        given: "a different book on each connection"
+        def books = new SimpleMapDatastore(['secondary'], GormStaticApiConnectionBook)
+        GormStaticApiConnectionBook.withTransaction {
+            new GormStaticApiConnectionBook(title: 'main').save(flush: true)
+        }
+        GormStaticApiConnectionBook.secondary.withTransaction {
+            new GormStaticApiConnectionBook(title: 'other').secondary.save(flush: true)
+        }
+        def api = new InterceptingGormStaticApi(GormStaticApiConnectionBook, books)
+
+        expect:
+        api.withSession { GormStaticApiConnectionBook.list()*.title } == ['other']
+        GormStaticApiConnectionBook.list()*.title == ['main']
+
+        cleanup:
+        books?.close()
+        GormRegistry.instance.reset()
+    }
+
+    void "withSession on a stock default-qualified api leaves out the connection scope unless one encloses it"() {
+        given: "a callback that reports whether it was called through inConnectionScope"
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def scoped = { new Throwable().stackTrace.any { it.methodName == 'inConnectionScope' } }
+
+        expect:
+        !api.withSession(scoped)
+        GormRegistry.withConnectionScope(GormStaticApiThing, 'secondary') { api.withSession(scoped) }
+    }
+
+    void "withSession and withDatastoreSession honor an execute replacement on the api metaclass"() {
+        given: "an api and a subclass api whose metaclasses replace execute(SessionCallback) with a selected session"
+        Session selected = datastore.connect()
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        api.metaClass.execute = { SessionCallback callback ->
+            callback.doInSession(selected)
+        }
+        def subclassApi = new PlainSubclassGormStaticApi(GormStaticApiThing, datastore)
+        subclassApi.metaClass.execute = { SessionCallback callback ->
+            callback.doInSession(selected)
+        }
+        def stock = new GormStaticApi(GormStaticApiThing, datastore, [])
+
+        expect:
+        api.withSession { it }.is(selected)
+        api.withDatastoreSession { it }.is(selected)
+        subclassApi.withSession { it }.is(selected)
+        subclassApi.withDatastoreSession { it }.is(selected)
+        !stock.withSession { it }.is(selected)
+        !stock.withDatastoreSession { it }.is(selected)
+
+        cleanup:
+        selected?.disconnect()
+    }
+
+    void "withDatastoreSession honors an overridden execute(SessionCallback) without delegating to an overridden withSession"() {
+        given: "a subclass that overrides execute(SessionCallback) and another that also overrides withSession"
+        Session selected = datastore.connect()
+        def executeOnly = new SelectedSessionExecuteGormStaticApi(GormStaticApiThing, datastore, selected)
+        def withNativeSession = new NativeWithSessionAndSelectedExecuteGormStaticApi(GormStaticApiThing, datastore, selected)
+        def metaClassExecuteWithNativeSession = new NativeWithSessionGormStaticApi(GormStaticApiThing, datastore)
+        metaClassExecuteWithNativeSession.metaClass.execute = { SessionCallback callback ->
+            callback.doInSession(selected)
+        }
+
+        expect:
+        executeOnly.withSession { it }.is(selected)
+        executeOnly.withDatastoreSession { it }.is(selected)
+        withNativeSession.withSession { it } == 'NATIVE-SESSION'
+        withNativeSession.withDatastoreSession { it }.is(selected)
+        metaClassExecuteWithNativeSession.withSession { it } == 'NATIVE-SESSION'
+        metaClassExecuteWithNativeSession.withDatastoreSession { it }.is(selected)
+
+        cleanup:
+        selected?.disconnect()
+    }
+
+    void "withSession and withDatastoreSession honor execute intercepted by a DelegatingMetaClass overriding 6-arg invokeMethod"() {
+        given:
+        Session selected = datastore.connect()
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def stock = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def customMetaClass = new DelegatingMetaClass(GormStaticApi) {
+            @Override
+            Object invokeMethod(Class sender, Object object, String methodName, Object[] arguments, boolean isCallToSuper, boolean fromInsideClass) {
+                if (methodName == 'execute' && arguments?.length == 1 && arguments[0] instanceof SessionCallback) {
+                    return ((SessionCallback) arguments[0]).doInSession(selected)
+                }
+                return super.invokeMethod(sender, object, methodName, arguments, isCallToSuper, fromInsideClass)
+            }
+        }
+        customMetaClass.initialize()
+        api.metaClass = customMetaClass
+
+        expect:
+        api.withSession { it }.is(selected)
+        api.withDatastoreSession { it }.is(selected)
+        !stock.withSession { it }.is(selected)
+        !stock.withDatastoreSession { it }.is(selected)
+
+        cleanup:
+        selected?.disconnect()
+    }
+
+    void "withSession and withDatastoreSession honor execute intercepted by a DelegatingMetaClass overriding 3-arg invokeMethod"() {
+        given:
+        Session selected = datastore.connect()
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def stock = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def customMetaClass = new DelegatingMetaClass(GormStaticApi) {
+            @Override
+            Object invokeMethod(Object object, String methodName, Object[] arguments) {
+                if (methodName == 'execute' && arguments?.length == 1 && arguments[0] instanceof SessionCallback) {
+                    return ((SessionCallback) arguments[0]).doInSession(selected)
+                }
+                return super.invokeMethod(object, methodName, arguments)
+            }
+        }
+        customMetaClass.initialize()
+        api.metaClass = customMetaClass
+
+        expect:
+        api.withSession { it }.is(selected)
+        api.withDatastoreSession { it }.is(selected)
+        !stock.withSession { it }.is(selected)
+        !stock.withDatastoreSession { it }.is(selected)
+
+        cleanup:
+        selected?.disconnect()
+    }
+
+    void "withSession and withDatastoreSession honor execute intercepted by a MetaClassImpl subclass overriding 3-arg invokeMethod"() {
+        given:
+        Session selected = datastore.connect()
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def stock = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def customMetaClass = new MetaClassImpl(GormStaticApi) {
+            @Override
+            Object invokeMethod(Object object, String methodName, Object[] arguments) {
+                if (methodName == 'execute' && arguments?.length == 1 && arguments[0] instanceof SessionCallback) {
+                    return ((SessionCallback) arguments[0]).doInSession(selected)
+                }
+                return super.invokeMethod(object, methodName, arguments)
+            }
+        }
+        customMetaClass.initialize()
+        api.metaClass = customMetaClass
+
+        expect:
+        api.withSession { it }.is(selected)
+        api.withDatastoreSession { it }.is(selected)
+        !stock.withSession { it }.is(selected)
+        !stock.withDatastoreSession { it }.is(selected)
+
+        cleanup:
+        selected?.disconnect()
+    }
+
+    void "withSession and withDatastoreSession honor execute intercepted by a GroovyInterceptable api"() {
+        given:
+        Session selected = datastore.connect()
+        def api = new ExecuteInterceptingGormStaticApi(GormStaticApiThing, datastore, selected)
+
+        when:
+        def fromWithSession = api.withSession { it }
+        def fromWithDatastoreSession = api.withDatastoreSession { it }
+
+        then:
+        fromWithSession.is(selected)
+        fromWithDatastoreSession.is(selected)
+        !api.interceptedMethods.contains('dispatchExecute')
+
+        cleanup:
+        selected?.disconnect()
+    }
+
+    void "withSession and withDatastoreSession honor execute supplied by an active Groovy category"() {
+        given:
+        Session selected = datastore.connect()
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def executeOnly = new SelectedSessionExecuteGormStaticApi(GormStaticApiThing, datastore, selected)
+        SelectedSessionExecuteCategory.selectedSession.set(selected)
+
+        expect:
+        use(SelectedSessionExecuteCategory) { api.withSession { it } }.is(selected)
+        use(SelectedSessionExecuteCategory) { api.withDatastoreSession { it } }.is(selected)
+        !api.withSession { it }.is(selected)
+        !api.withDatastoreSession { it }.is(selected)
+
+        and: "an unrelated category still falls through to the api's own execute implementation"
+        use(UnrelatedGormStaticApiCategory) { api.withDatastoreSession { it instanceof Session } }
+        use(UnrelatedGormStaticApiCategory) { executeOnly.withDatastoreSession { it } }.is(selected)
+
+        cleanup:
+        SelectedSessionExecuteCategory.selectedSession.remove()
+        selected?.disconnect()
+    }
+
+    void "withDatastoreSession on a stock api dispatches execute directly without the dynamic fallback"() {
+        given:
+        def api = new GormStaticApi(GormStaticApiThing, datastore, [])
+        def viaDynamicFallback = { new Throwable().stackTrace.any { it.methodName == 'dispatchExecute' } }
+
+        expect:
+        !api.withDatastoreSession(viaDynamicFallback)
+        use(UnrelatedGormStaticApiCategory) { api.withDatastoreSession(viaDynamicFallback) }
+    }
+
     interface MultipleConnectionSourceDatastoreForTest extends Datastore, MultipleConnectionSourceCapableDatastore {}
     interface MultiTenantDatastoreForTest extends Datastore, MultiTenantCapableDatastore {}
+}
+
+@Configuration
+@EnableTransactionManagement
+class SpringTransactionalCallbackConfig {
+
+    @Bean
+    SpringTransactionalCallbackService springTransactionalCallbackService(GormStaticApi<GormStaticApiThing> api) {
+        new SpringTransactionalCallbackService(api)
+    }
+}
+
+class SpringTransactionalCallbackService {
+
+    private final GormStaticApi<GormStaticApiThing> api
+
+    SpringTransactionalCallbackService(GormStaticApi<GormStaticApiThing> api) {
+        this.api = api
+    }
+
+    @Transactional
+    void failInWithSession() {
+        api.withSession {
+            throw new IOException('io')
+        }
+    }
+
+    @Transactional
+    void failInWithNewSession() {
+        api.withNewSession {
+            throw new IOException('io')
+        }
+    }
+}
+
+class RecordingTransactionManager extends AbstractPlatformTransactionManager {
+
+    int commits = 0
+    int rollbacks = 0
+
+    @Override
+    protected Object doGetTransaction() {
+        new Object()
+    }
+
+    @Override
+    protected void doBegin(Object transaction, TransactionDefinition definition) {
+    }
+
+    @Override
+    protected void doCommit(DefaultTransactionStatus status) {
+        commits++
+    }
+
+    @Override
+    protected void doRollback(DefaultTransactionStatus status) {
+        rollbacks++
+    }
 }
 
 @Entity
@@ -1270,6 +1712,145 @@ class GormStaticApiTenantThing implements MultiTenant<GormStaticApiTenantThing> 
 
     String name
     String tenantId
+}
+
+@Entity
+class GormStaticApiConnectionBook {
+
+    String title
+
+    static mapping = {
+        connection ConnectionSource.ALL
+    }
+}
+
+/**
+ * A static api of the default connection that routes the operations made inside its callbacks to another connection.
+ */
+class SecondaryScopedGormStaticApi<D> extends GormStaticApi<D> {
+
+    SecondaryScopedGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore, [])
+    }
+
+    @Override
+    protected <T> T inConnectionScope(Closure<T> callable) {
+        GormRegistry.withConnectionScope(persistentClass, 'secondary', callable)
+    }
+}
+
+class InheritedSecondaryScopedGormStaticApi<D> extends SecondaryScopedGormStaticApi<D> {
+
+    InheritedSecondaryScopedGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore)
+    }
+}
+
+/**
+ * A static api of the default connection that intercepts its own method calls to replace {@code inConnectionScope}.
+ */
+class InterceptingGormStaticApi<D> extends GormStaticApi<D> implements GroovyInterceptable {
+
+    InterceptingGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore, [])
+    }
+
+    @Override
+    Object invokeMethod(String name, Object args) {
+        if (name == 'inConnectionScope') {
+            return GormRegistry.withConnectionScope(GormStaticApiConnectionBook, 'secondary', (Closure) ((Object[]) args)[0])
+        }
+        return metaClass.invokeMethod(this, name, args)
+    }
+}
+
+class SecondaryConnectionScopeCategory {
+
+    static <T> T inConnectionScope(GormStaticApi self, Closure<T> callable) {
+        GormRegistry.withConnectionScope(GormStaticApiConnectionBook, 'secondary', callable)
+    }
+}
+
+class PlainSubclassGormStaticApi<D> extends GormStaticApi<D> {
+
+    PlainSubclassGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore, [])
+    }
+}
+
+class SelectedSessionExecuteGormStaticApi<D> extends GormStaticApi<D> {
+
+    private final Session selectedSession
+
+    SelectedSessionExecuteGormStaticApi(Class<D> persistentClass, Datastore datastore, Session selectedSession) {
+        super(persistentClass, datastore, [])
+        this.selectedSession = selectedSession
+    }
+
+    @Override
+    protected <T1> T1 execute(SessionCallback<T1> callback) {
+        callback.doInSession(selectedSession)
+    }
+}
+
+class NativeWithSessionGormStaticApi<D> extends GormStaticApi<D> {
+
+    NativeWithSessionGormStaticApi(Class<D> persistentClass, Datastore datastore) {
+        super(persistentClass, datastore, [])
+    }
+
+    @Override
+    def <T1> T1 withSession(Closure<T1> callable) {
+        (T1) callable.call('NATIVE-SESSION')
+    }
+}
+
+class NativeWithSessionAndSelectedExecuteGormStaticApi<D> extends SelectedSessionExecuteGormStaticApi<D> {
+
+    NativeWithSessionAndSelectedExecuteGormStaticApi(Class<D> persistentClass, Datastore datastore, Session selectedSession) {
+        super(persistentClass, datastore, selectedSession)
+    }
+
+    @Override
+    def <T1> T1 withSession(Closure<T1> callable) {
+        (T1) callable.call('NATIVE-SESSION')
+    }
+}
+
+class ExecuteInterceptingGormStaticApi<D> extends GormStaticApi<D> implements GroovyInterceptable {
+
+    private final Session selectedSession
+    final List<String> interceptedMethods = []
+
+    ExecuteInterceptingGormStaticApi(Class<D> persistentClass, Datastore datastore, Session selectedSession) {
+        super(persistentClass, datastore, [])
+        this.selectedSession = selectedSession
+    }
+
+    @Override
+    Object invokeMethod(String name, Object args) {
+        interceptedMethods << name
+        if (name == 'execute') {
+            return ((SessionCallback) ((Object[]) args)[0]).doInSession(selectedSession)
+        }
+        return metaClass.invokeMethod(this, name, args)
+    }
+}
+
+class SelectedSessionExecuteCategory {
+
+    static final ThreadLocal<Session> selectedSession = new ThreadLocal<>()
+
+    static <T> T execute(GormStaticApi self, SessionCallback<T> callback) {
+        callback.doInSession(selectedSession.get())
+    }
+}
+
+class UnrelatedGormStaticApiCategory {
+
+    static String unrelatedHelper(GormStaticApi self) {
+        'unrelated'
+    }
 }
 
 /**

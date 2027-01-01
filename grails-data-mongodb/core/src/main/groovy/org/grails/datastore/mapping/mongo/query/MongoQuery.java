@@ -508,15 +508,20 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
 
     private Criterion resolveSubqueries(Criterion criterion, boolean negated) {
         if (criterion instanceof Junction junction) {
-            List<Criterion> resolved = new ArrayList<>(junction.getCriteria().size());
-            boolean changed = false;
+            List<Criterion> original = junction.getCriteria();
+            List<Criterion> resolved = null;
             boolean nestedNegated = junction instanceof Negation ? !negated : negated;
-            for (Criterion nested : junction.getCriteria()) {
+            for (int i = 0; i < original.size(); i++) {
+                Criterion nested = original.get(i);
                 Criterion replacement = resolveSubqueries(nested, nestedNegated);
-                changed |= replacement != nested;
-                resolved.add(replacement);
+                if (replacement != nested) {
+                    if (resolved == null) {
+                        resolved = new ArrayList<>(original);
+                    }
+                    resolved.set(i, replacement);
+                }
             }
-            if (!changed) {
+            if (resolved == null) {
                 return junction;
             }
             if (junction instanceof Disjunction) {
@@ -727,23 +732,14 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
 
         final List<Projection> projectionList = projections().getProjectionList();
         boolean hasOnlyDistinct = projectionList.size() == 1 && (projectionList.get(0) instanceof DistinctProjection);
-        if (uniqueResult && (projectionList.isEmpty() || hasOnlyDistinct)) {
-            if (isCodecPersister) {
-                collection = (com.mongodb.client.MongoCollection<Document>) (com.mongodb.client.MongoCollection) collection
-                        .withDocumentClass(entity.getJavaClass());
-            }
-            final Object dbObject;
-            if (criteria.isEmpty()) {
-                FindIterable<Document> cursor = mongoSession.find(collection, createQueryObject(entity));
-
-                dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1)
-                        .first();
-            } else {
-                FindIterable<Document> cursor = mongoSession.find(collection, getMongoQuery(criteria));
-
-                dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1)
-                        .first();
-            }
+        boolean returnEntities = projectionList.isEmpty() || hasOnlyDistinct;
+        if (returnEntities && isCodecPersister) {
+            collection = ((MongoCodecEntityPersister) mongoEntityPersister).codecCollection(collection);
+        }
+        if (uniqueResult && returnEntities) {
+            Document filter = criteria.isEmpty() ? createQueryObject(entity) : getMongoQuery(criteria);
+            FindIterable<Document> cursor = mongoSession.find(collection, filter);
+            final Object dbObject = ((FindIterable<Document>) setHint(cursor)).limit(1).first();
             if (dbObject == null) {
                 return wrapObjectResultInList(dbObject);
             }
@@ -760,16 +756,9 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
             }
         }
 
-        MongoCursor<Document> cursor;
         Document query = createQueryObject(entity);
-
-        if (projectionList.isEmpty() || hasOnlyDistinct) {
-            if (isCodecPersister) {
-                collection = (com.mongodb.client.MongoCollection<Document>) (com.mongodb.client.MongoCollection) collection
-                        .withDocumentClass(entity.getJavaClass())
-                        .withCodecRegistry(mongoSession.getDatastore().getCodecRegistry());
-            }
-            cursor = executeQuery(entity, criteria, collection, query);
+        if (returnEntities) {
+            MongoCursor<Document> cursor = executeQuery(entity, criteria, collection, query);
             return new MongoResultList(cursor, offset, mongoEntityPersister);
         }
 
@@ -778,33 +767,31 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
         List<Document> aggregationPipeline = aggregatePipeline.getAggregationPipeline();
         boolean singleResult = aggregatePipeline.isSingleResult();
         List<ProjectedProperty> projectedKeys = aggregatePipeline.getProjectedKeys();
-        List projectedResults = new ArrayList();
 
         AggregateIterable<Document> aggregatedResults = mongoSession.aggregate(collection, aggregationPipeline);
         aggregatedResults = (AggregateIterable<Document>) setHint(aggregatedResults);
         final MongoCursor<Document> aggregateCursor = aggregatedResults.iterator();
 
-        if (singleResult && aggregateCursor.hasNext()) {
-            Document dbo = aggregateCursor.next();
-            for (ProjectedProperty projectedProperty : projectedKeys) {
-                Object value = dbo.get(projectedProperty.projectionKey);
-                PersistentProperty property = projectedProperty.property;
-                if (value != null) {
-                    if (property instanceof ToOne) {
-                        projectedResults.add(session.retrieve(property.getType(), (Serializable) value));
-                    } else {
-                        projectedResults.add(value);
-                    }
-                } else {
-                    if (projectedProperty.projection instanceof CountProjection) {
-                        projectedResults.add(0);
-                    }
-                }
-            }
-        } else {
+        if (!singleResult || !aggregateCursor.hasNext()) {
             return new AggregatedResultList((AbstractMongoSession) getSession(), aggregateCursor, projectedKeys);
         }
-
+        List projectedResults = new ArrayList(projectedKeys.size());
+        Document dbo = aggregateCursor.next();
+        for (ProjectedProperty projectedProperty : projectedKeys) {
+            Object value = dbo.get(projectedProperty.projectionKey);
+            PersistentProperty property = projectedProperty.property;
+            if (value != null) {
+                if (property instanceof ToOne) {
+                    projectedResults.add(session.retrieve(property.getType(), (Serializable) value));
+                } else {
+                    projectedResults.add(value);
+                }
+            } else {
+                if (projectedProperty.projection instanceof CountProjection) {
+                    projectedResults.add(0);
+                }
+            }
+        }
         return projectedResults;
 
     }
@@ -930,6 +917,9 @@ public class MongoQuery extends BsonQuery implements QueryArgumentsAware {
     }
 
     public static void populateMongoQuery(final AbstractMongoSession session, Document query, Junction criteria, final PersistentEntity entity) {
+        if (criteria.isEmpty()) {
+            return;
+        }
         EmbeddedQueryEncoder queryEncoder;
         if (session instanceof MongoCodecSession) {
             final MongoDatastore datastore = session.getDatastore();
