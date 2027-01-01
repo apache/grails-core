@@ -1954,19 +1954,7 @@ The default error handling of the Spring Security UI plugin, which logs the prob
 
 ===== Required Actions
 
-An application that changes the error or property handling by overriding these methods in a subclass of `SpringSecurityUiService` moves the overrides to a subclass of `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and registers that class under the name `uiErrorsStrategy` or `uiPropertiesStrategy` in `grails-app/conf/spring/resources.groovy`, as xref:security#ui-strategy-classes[Strategy classes] shows. A call to `super` in a moved method still gets the default handling. A strategy that needs other beans, such as `springSecurityService`, is given them in its definition, as any bean of `resources.groovy` is:
-
-[source,groovy]
-.grails-app/conf/spring/resources.groovy
-----
-import com.example.AppErrorsStrategy
-
-beans = {
-    uiErrorsStrategy(AppErrorsStrategy) {
-        springSecurityService = ref('springSecurityService')
-    }
-}
-----
+An application that changes the error or property handling by overriding these methods in a subclass of `SpringSecurityUiService` moves the overrides to a subclass of `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and registers that class as the `uiErrorsStrategy` or `uiPropertiesStrategy` bean, as xref:security#ui-strategy-classes[Strategy classes] shows. A call to `super` in a moved method still gets the default handling. A strategy that needs other beans, such as `springSecurityService`, is given them in its bean definition.
 
 Code that reads the `springSecurityUiService` property of the plugin's `uiErrorsStrategy` or `uiPropertiesStrategy` bean gets `null`, and uses the `springSecurityUiService` bean instead. A strategy bean of the application's own that reads the property is still given the service in its definition, as in Grails 8.
 
