@@ -1252,6 +1252,12 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
 - With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
+## Statically compiled arithmetic on the id and version that Grails adds to a domain class
+
+- A domain class that declares no `id` or `version` gets them from Grails as `Long` properties. Statically compiled code (`@CompileStatic`, `@GrailsCompileStatic`) did not take these added properties for a `Long`, as it takes a declared `Long id`, and typed the sum, difference or product of one of them and an `int` as an `int`. As of 7.0.19 they are typed as a declared `Long id` and `Long version` are.
+- A `def` variable given `book.id + 1`, `1 + book.id`, `book.id - 1`, `book.id * 2` or the same with `book.version` now holds a `Long` with the whole value, where it held an `Integer`, cut from the value above the range of an `int`. A method overloaded for `Number` and `Long`, called as `pick(book.id + 1)`, now runs the `Long` overload instead of the `Number` one.
+- Search statically compiled code for arithmetic with an `int` on the `id` or `version` of domain classes that declare neither, where the result goes to a `def` variable that is compared with `equals` to an `Integer`, used as a key of a map keyed by `Integer`, or passed to an overloaded method. Dynamically compiled code is not changed, nor is the value of a result given to a `Long` or `long` variable or property, or returned. To keep an earlier result, convert explicitly, as in `(book.id + 1) as Integer`.
+
 # After the Upgrade
 
 ## Verification Checklist

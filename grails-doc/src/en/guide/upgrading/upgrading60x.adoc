@@ -2046,3 +2046,31 @@ Before, such a property was mapped to a column. It was read from that column, so
 Where the application also embeds such a subclass, a new object of the subclass itself still needs a value for the property, or a `nullable: true` constraint, as before.
 
 To keep the earlier result for a property, remove its `formula` from the mapping: it keeps the column and is stored and read as before. There is no setting, because the earlier result contradicted the mapping.
+
+==== Statically compiled arithmetic on the id and version that Grails adds to a domain class
+
+A domain class that declares no `id` or no `version` gets them from Grails, as `java.lang.Long` properties. The compiler did not take these added properties for a `Long`, as it takes a declared `Long id`, because they were not typed with its own type for `Long`. Statically compiled code, under `@CompileStatic` or `@GrailsCompileStatic`, therefore typed the sum, difference or product of such an `id` or `version` and an `int` as an `int`. As of Grails 7.0.19 the added `id` and `version` are typed as a declared `Long id` and `Long version` are, and statically compiled code gets the same results for both.
+
+With an `id` of 5000000000 that Grails added:
+
+[source,groovy]
+----
+@GrailsCompileStatic
+class BookService {
+
+    Object next(Book book) {
+        def next = book.id + 1
+        next
+        // before: 705032705, an Integer cut from the value
+        // as of 7.0.19: 5000000001, a Long
+    }
+}
+----
+
+* A variable declared with `def` that is given `book.id + 1`, `1 + book.id`, `book.id - 1`, `book.id * 2` or the same with `book.version` now holds a `Long` with the whole value. Before, it held an `Integer`: cut from the value above the range of an `int`, and equal to it below. Code that compares such a variable with `equals` to an `Integer`, or looks it up in a map keyed by `Integer`, now gets a `Long`.
+* A method that is overloaded for `Number` and for `Long`, called with such a sum or product, as in `pick(book.id + 1)`, now runs the `Long` overload. Before, it ran the `Number` overload.
+* Dynamically compiled code is not changed. Nor is the value where statically compiled code gives the result to a variable or property typed `Long` or `long`, returns it, or adds a `long`, as in `book.id + 1L`.
+
+This applies to classes annotated with `grails.gorm.annotation.Entity` or `grails.persistence.Entity`, and to the domain classes under `grails-app/domain`. A compilation of many domain classes also needs less memory, because the added properties no longer load the members of `Long` once for each domain class.
+
+To keep an earlier result, convert explicitly, as in `(book.id + 1) as Integer` or `pick((Number) (book.id + 1))`. There is no setting, because the earlier result cut the value of a `Long` property.
