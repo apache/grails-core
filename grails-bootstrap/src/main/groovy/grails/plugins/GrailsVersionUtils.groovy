@@ -49,7 +49,7 @@ class GrailsVersionUtils {
     private static final String VERSION_TOKEN = /\d+(?:\.\d+)*(?:[.-][0-9A-Za-z][0-9A-Za-z._-]*+)?(?:\+[0-9A-Za-z][0-9A-Za-z._-]*+)?/
     private static final String LEGACY_ENDPOINT = '(?:\\*|' + VERSION_TOKEN + ')'
     private static final Pattern VERSION_PATTERN = Pattern.compile('^' + VERSION_TOKEN + '$')
-    private static final Pattern LEGACY_RANGE_PATTERN = Pattern.compile('^(' + LEGACY_ENDPOINT + /)(?:\s+>\s+|>)(/ + LEGACY_ENDPOINT + ')$')
+    private static final Pattern LEGACY_RANGE_PATTERN = Pattern.compile('^(' + LEGACY_ENDPOINT + /)(?:\s+>\s+|>\s*)(/ + LEGACY_ENDPOINT + ')$')
     private static final Set<String> COMPARATOR_OPERATORS = Set.of('>=', '<=', '==', '>', '<', '=', '^', '~')
     private static final Pattern NUMERIC_PART = ~/^(\d+)/
 
