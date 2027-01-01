@@ -240,6 +240,52 @@ class PluginAutoConfigurationOrderSpec extends Specification {
         classLoader?.close()
     }
 
+    void 'plugins without an explicit ordering edge still order generated auto-configurations by plugin name rather than class name'() {
+        given: 'ZedGrailsPlugin named alpha and AardvarkGrailsPlugin named zeta with no explicit edge between them'
+        File zedDir = new File(project, 'tie-zed')
+        compile(zedDir, [], [Zed: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'alpha')
+            class ZedGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('alphaMarker', String) { 'alpha' }
+                    bean('sharedDefault', String).conditionalOnMissingBeanName() { 'from-alpha' }
+                }
+            }
+        '''])
+        File aardvarkDir = new File(project, 'tie-aardvark')
+        compile(aardvarkDir, [], [Aardvark: '''
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'zeta')
+            class AardvarkGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('zetaMarker', String) { 'zeta' }
+                    bean('sharedDefault', String).conditionalOnMissingBeanName() { 'from-zeta' }
+                }
+            }
+        '''])
+
+        when: 'a Spring Boot context starts with GrailsPluginLifecycleInitializer and both jars on the classpath'
+        def classLoader = loader(aardvarkDir, zedDir)
+        def previous = Thread.currentThread().contextClassLoader
+        Thread.currentThread().contextClassLoader = classLoader
+        def context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()
+        context.classLoader = classLoader
+        new grails.boot.config.GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(EnableAutoConfigMarker)
+        context.refresh()
+        List<String> markerOrder = context.beanDefinitionNames.findAll { it in ['alphaMarker', 'zetaMarker'] }
+
+        then: 'alpha runs before zeta (matching plugin-name tie-break) even though AardvarkAutoConfiguration sorts before ZedAutoConfiguration'
+        markerOrder == ['alphaMarker', 'zetaMarker']
+        context.getBean('sharedDefault') == 'from-alpha'
+
+        cleanup:
+        context?.close()
+        Thread.currentThread().contextClassLoader = previous
+        classLoader?.close()
+    }
+
     void 'wrapped AnnotationMetadata exposes synthesized plugin ordering through MergedAnnotations, hasAnnotation, isAnnotated, and getAllAnnotationAttributes'() {
         given:
         File output = new File(project, 'merged-annotations')
