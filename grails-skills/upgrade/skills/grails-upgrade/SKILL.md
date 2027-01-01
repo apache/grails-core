@@ -589,7 +589,7 @@ Groups of related properties were consolidated or renamed:
 
 | Old properties | Property to use |
 |----------------|-----------------|
-| `liquibase.version`, `liquibase.cdi.version`, `liquibase.core.version`, `liquibase5.hibernate.version`, `liquibase.hibernate5.version` | `liquibase-hibernate5.version` |
+| `liquibase.version`, `liquibase.cdi.version`, `liquibase.core.version`, `liquibase5.hibernate.version`, `liquibase.hibernate5.version` | `liquibase-hibernate5.version` (up to 7.0.10; see "Grails 7.0.11") |
 | `bson.version`, `mongodb.driver.core.version`, `mongodb.driver.sync.version`, `bson.record.codec.version` | `mongodb.version` |
 | `spring.boot.starter.sitemesh.version` | `starter-sitemesh.version` |
 | `ant.junit.version` | `ant.version` |
@@ -651,6 +651,15 @@ grails:
 - `grails.urlmapping.cache.maxsize` was generated as `1000`, which is also the framework default.
 - Search `application.yml` for these keys. Keep any that the application sets to a custom value.
 
+## The liquibase-hibernate5.version BOM property is replaced
+
+The BOM property `liquibase-hibernate5.version` no longer exists, and the build does not report an override that still uses it. Search the build files and `gradle.properties` for it, and set both new properties instead:
+
+| Property | Sets the version of |
+|----------|---------------------|
+| `liquibase.version` | `org.liquibase:liquibase`, `org.liquibase:liquibase-core`, `org.liquibase:liquibase-cdi` |
+| `liquibase-hibernate.version` | `org.liquibase.ext:liquibase-hibernate5` |
+
 ## Micronaut needs grails-micronaut-bom as an enforced platform
 
 For an application that uses Micronaut, as set up in step 11 of "Grails 7.0.0":
@@ -693,8 +702,8 @@ Update the dependencies in `build.gradle`. Remove the version; the Grails BOM ma
 | `org.grails.plugins:spring-security-ldap` | `org.apache.grails:grails-spring-security-ldap` |
 | `org.grails.plugins:spring-security-oauth2` | `org.apache.grails:grails-spring-security-oauth2` |
 | `org.grails.plugins:spring-security-rest` | `org.apache.grails:grails-spring-security-rest` |
-| `org.grails.plugins:spring-security-rest-gorm` | `org.apache.grails:grails-spring-security-rest-datamapping` |
-| `org.grails.plugins:spring-security-rest-grailscache` | `org.apache.grails:grails-spring-security-rest-grails-cache` |
+| `org.grails.plugins:spring-security-rest-gorm` | `org.apache.grails:grails-spring-security-rest-gorm` |
+| `org.grails.plugins:spring-security-rest-grailscache` | `org.apache.grails:grails-spring-security-rest-grailscache` |
 | `org.grails.plugins:spring-security-rest-memcached` | `org.apache.grails:grails-spring-security-rest-memcached` |
 | `org.grails.plugins:spring-security-rest-redis` | `org.apache.grails:grails-spring-security-rest-redis` |
 | `org.grails.plugins:spring-security-ui` | `org.apache.grails:grails-spring-security-ui` |
