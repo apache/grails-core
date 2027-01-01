@@ -66,8 +66,7 @@ final class HqlText {
     private final @Nullable String normalizedClause;
     private final @Nullable String normalizedRootAlias;
     private final int targetKind;
-    private volatile @Nullable HqlInClausePlan normalizedInClausePlan;
-    private volatile @Nullable HqlInClausePlan rawInClausePlan;
+    private volatile @Nullable HqlInClausePlan inClausePlan;
 
     private HqlText(String hql) {
         text = hql.trim();
@@ -181,20 +180,12 @@ final class HqlText {
         return parsed;
     }
 
-    /** Returns the cached {@link HqlInClausePlan} for the given HQL form of this reading. */
-    HqlInClausePlan inClausePlan(String targetHql) {
-        if (targetHql.equals(normalized)) {
-            HqlInClausePlan plan = normalizedInClausePlan;
-            if (plan == null) {
-                plan = HqlInClausePlan.analyze(normalized);
-                normalizedInClausePlan = plan;
-            }
-            return plan;
-        }
-        HqlInClausePlan plan = rawInClausePlan;
+    /** Returns the cached {@link HqlInClausePlan} for this reading's normalized HQL. */
+    HqlInClausePlan inClausePlan() {
+        HqlInClausePlan plan = inClausePlan;
         if (plan == null) {
-            plan = HqlInClausePlan.analyze(targetHql);
-            rawInClausePlan = plan;
+            plan = HqlInClausePlan.analyze(normalized);
+            inClausePlan = plan;
         }
         return plan;
     }

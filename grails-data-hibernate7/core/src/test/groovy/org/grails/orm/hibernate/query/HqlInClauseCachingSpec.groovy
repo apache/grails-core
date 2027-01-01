@@ -287,7 +287,7 @@ class HqlInClauseCachingSpec extends Specification {
         gstringResult == subset
     }
 
-    void "executeUpdate supports IN (:ids) expansion cleanly"() {
+    void "executeUpdate with IN (:ids) executes accurately without rewriting"() {
         given:
         List<Long> tempIds = []
         HqlInClauseProduct.withTransaction {
@@ -323,6 +323,111 @@ class HqlInClauseCachingSpec extends Specification {
         then:
         updated == 3
         deleted == 3
+    }
+
+    void "escaped HQL literals in executeQuery and executeUpdate return and delete exact expected rows"() {
+        given:
+        Long javaLiteralId
+        Long doubleQuoteLiteralId
+        Long normalId
+        HqlInClauseProduct.withTransaction {
+            HqlInClauseAuthor author = HqlInClauseAuthor.get(authorIds[0])
+            def p1 = new HqlInClauseProduct(
+                    name: "a' in (:ids) b",
+                    altCode: 'ESC-1',
+                    rankNum: 951,
+                    parentRef: 951L,
+                    status: HqlInClauseStatus.DRAFT,
+                    payload: 'e1'.bytes,
+                    author: author
+            ).save(flush: true, failOnError: true)
+            def p2 = new HqlInClauseProduct(
+                    name: 'a" in (:ids) b',
+                    altCode: 'ESC-2',
+                    rankNum: 952,
+                    parentRef: 952L,
+                    status: HqlInClauseStatus.DRAFT,
+                    payload: 'e2'.bytes,
+                    author: author
+            ).save(flush: true, failOnError: true)
+            def p3 = new HqlInClauseProduct(
+                    name: 'NormalEscRow',
+                    altCode: 'ESC-3',
+                    rankNum: 953,
+                    parentRef: 953L,
+                    status: HqlInClauseStatus.DRAFT,
+                    payload: 'e3'.bytes,
+                    author: author
+            ).save(flush: true, failOnError: true)
+            javaLiteralId = p1.id
+            doubleQuoteLiteralId = p2.id
+            normalId = p3.id
+        }
+        List<Long> pairJava = [javaLiteralId, normalId]
+        List<Long> pairDoubleQuote = [doubleQuoteLiteralId, normalId]
+
+        when:
+        List<Long> javaQueryRows = HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeQuery(
+                    "select p.id from HqlInClauseProduct p where p.id in (:ids) and p.name <> j'a\\' in (:ids) b' order by p.id",
+                    [ids: pairJava]
+            )
+        }
+        List<Long> doubleQuoteQueryRows = HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeQuery(
+                    'select p.id from HqlInClauseProduct p where p.id in (:ids) and p.name <> "a\\" in (:ids) b" order by p.id',
+                    [ids: pairDoubleQuote]
+            )
+        }
+        int deletedCount = HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeUpdate(
+                    "delete from HqlInClauseProduct p where p.id in (:ids) and p.name <> j'a\\' in (:ids) b'",
+                    [ids: pairJava]
+            )
+        }
+        List<Long> remainingIds = HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeQuery(
+                    'select p.id from HqlInClauseProduct p where p.id in (:ids) order by p.id',
+                    [ids: [javaLiteralId, doubleQuoteLiteralId, normalId]]
+            )
+        }
+
+        then:
+        javaQueryRows == [normalId]
+        doubleQuoteQueryRows == [normalId]
+        deletedCount == 1
+        remainingIds == [javaLiteralId, doubleQuoteLiteralId]
+
+        cleanup:
+        HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeUpdate(
+                    'delete from HqlInClauseProduct p where p.id in (:ids)',
+                    [ids: [javaLiteralId, doubleQuoteLiteralId, normalId]]
+            )
+        }
+    }
+
+    void "whitespace or block comments between colon and parameter name execute without error"() {
+        given:
+        List<Long> subset = allProductIds.subList(0, 4)
+
+        when:
+        List<Long> spacedColonRows = HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeQuery(
+                    'select p.id from HqlInClauseProduct p where p.id in (:ids) or p.id in (: ids) order by p.id',
+                    [ids: subset]
+            )
+        }
+        List<Long> commentedColonRows = HqlInClauseProduct.withTransaction {
+            HqlInClauseProduct.executeQuery(
+                    'select p.id from HqlInClauseProduct p where p.id in (:ids) or p.id in (:/*c*/ids) order by p.id',
+                    [ids: subset]
+            )
+        }
+
+        then:
+        spacedColonRows == subset
+        commentedColonRows == subset
     }
 
     void "native SQL findAllWithSql is unaffected by HQL IN expansion"() {

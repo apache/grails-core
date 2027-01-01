@@ -360,6 +360,59 @@ class HqlQueryContextSpec extends Specification {
                 __gorm_in_0_3: 30L
         ]
     }
+
+    void "prepare skips IN expansion for updates, backslash-escaped literals, and spaced or commented parameter colons"() {
+        given:
+        List<Long> ids = [1L, 2L, 3L]
+
+        when:
+        def updateCtx = HqlQueryContext.prepare(bookEntity,
+                "delete from HqlQueryContextSpecBook b where b.id in (:ids)",
+                [ids: ids], null, [:], [:], false, true)
+        def javaEscapedCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> j'a\\' in (:ids) b'",
+                [ids: ids], null, [:], [:], false, false)
+        def doubleQuotedEscapedCtx = HqlQueryContext.prepare(bookEntity,
+                'from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> "a\\" in (:ids) b"',
+                [ids: ids], null, [:], [:], false, false)
+        def spacedColonCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (: ids)",
+                [ids: ids], null, [:], [:], false, false)
+        def commentedColonCtx = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (:/*c*/ids)",
+                [ids: ids], null, [:], [:], false, false)
+        ids.clear()
+
+        then:
+        updateCtx.hql() == "delete from HqlQueryContextSpecBook b where b.id in (:ids)"
+        updateCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        javaEscapedCtx.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> j'a\\' in (:ids) b'"
+        javaEscapedCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        doubleQuotedEscapedCtx.hql() == 'from HqlQueryContextSpecBook b where b.id in (:ids) and b.title <> "a\\" in (:ids) b"'
+        doubleQuotedEscapedCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        spacedColonCtx.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (: ids)"
+        spacedColonCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+        commentedColonCtx.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) or b.id in (:/*c*/ids)"
+        commentedColonCtx.parameters().named() == [ids: [1L, 2L, 3L]]
+    }
+
+    void "repeated prepare calls across more than 2048 distinct queries remain consistent as the internal cache clears"() {
+        given:
+        String repeatedHql = 'select title from HqlQueryContextSpecBook where pages = :pages'
+
+        when:
+        def beforeFlood = HqlQueryContext.prepare(bookEntity, repeatedHql, [pages: 10], null, [:], [:], false, false)
+        for (int i = 0; i < 2100; i++) {
+            def ctx = HqlQueryContext.prepare(bookEntity, "select title from HqlQueryContextSpecBook where pages = ${i}".toString(), [:], null, [:], [:], false, false)
+            assert ctx.targetClass() == Object
+        }
+        def afterFlood = HqlQueryContext.prepare(bookEntity, repeatedHql, [pages: 10], null, [:], [:], false, false)
+
+        then:
+        beforeFlood.hql() == 'select e.title from HqlQueryContextSpecBook e where pages = :pages'
+        afterFlood.hql() == beforeFlood.hql()
+        afterFlood.targetClass() == Object
+    }
 }
 
 @Entity

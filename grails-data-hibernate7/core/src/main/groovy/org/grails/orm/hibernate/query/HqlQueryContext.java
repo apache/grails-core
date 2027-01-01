@@ -116,8 +116,8 @@ public record HqlQueryContext(
         boolean defaulted = candidate == null || isEmptyOrAsciiWhitespace(candidate);
         String hql = defaulted ? "from " + entity.getName() : candidate;
 
-        if (!isNative && !defaulted && parameters.hasMultiValuedNamed()) {
-            HqlInClausePlan.Expansion inExpansion = reading.inClausePlan(hql).expand(parameters);
+        if (!isNative && !isUpdate && !defaulted && parameters.hasMultiValuedNamed()) {
+            HqlInClausePlan.Expansion inExpansion = reading.inClausePlan().expand(parameters);
             if (inExpansion != null) {
                 hql = inExpansion.hql();
                 parameters = inExpansion.parameters();

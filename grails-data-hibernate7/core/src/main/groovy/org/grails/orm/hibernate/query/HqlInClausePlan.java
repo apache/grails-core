@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.RandomAccess;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
@@ -109,7 +110,9 @@ final class HqlInClausePlan {
      * {@code IN (:name)} or {@code IN :name} contexts.
      */
     static HqlInClausePlan analyze(String hql) {
-        if (hql == null || hql.indexOf(':') < 0) {
+        // Conservatively skip expansion when the HQL contains backslashes so Java-style escaped literals
+        // (e.g. j'a\' in (:ids) b' or "a\"...") can never be misclassified by SqlText.
+        if (hql == null || hql.indexOf(':') < 0 || hql.indexOf('\\') >= 0) {
             return EMPTY;
         }
         SqlText scan = SqlText.hql(hql);
@@ -132,7 +135,16 @@ final class HqlInClausePlan {
             }
 
             int nameStart = i + 1;
-            if (nameStart >= len || !scan.isPlain(nameStart) || !isParamStart(hql.charAt(nameStart))) {
+            if (nameStart >= len) {
+                continue;
+            }
+            // Hibernate accepts whitespace or block comments between ':' and the parameter name
+            // (e.g. ': ids', ':/*c*/ids') as well as quoted identifiers. Conservatively skip expansion
+            // so we never miss a parameter occurrence and leave it unbound.
+            if (!scan.isPlain(nameStart) || Character.isWhitespace(hql.charAt(nameStart))) {
+                return EMPTY;
+            }
+            if (!isParamStart(hql.charAt(nameStart))) {
                 continue;
             }
             int nameEnd = nameStart + 1;
@@ -405,7 +417,7 @@ final class HqlInClausePlan {
                 return null;
             }
             Object[] elements = new Object[size];
-            if (coll instanceof List<?> list) {
+            if (coll instanceof List<?> list && coll instanceof RandomAccess) {
                 for (int i = 0; i < size; i++) {
                     Object elem = list.get(i);
                     if (!isEligibleElement(elem)) {

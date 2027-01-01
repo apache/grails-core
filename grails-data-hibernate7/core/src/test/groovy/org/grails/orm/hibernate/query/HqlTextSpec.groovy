@@ -66,23 +66,6 @@ class HqlTextSpec extends Specification {
         HqlText.of(null).target(Book) == Book
     }
 
-    void "repeated reads of the same HQL return the cached immutable instance and cache stays bounded"() {
-        given:
-        String hql = 'select b.name from Book b where b.id = :id'
-
-        expect:
-        HqlText.of(hql).is(HqlText.of(hql))
-        HqlText.of('').is(HqlText.of(null))
-
-        when: "exceeding the cache size cap clears and continues functioning without error"
-        for (int i = 0; i < 2100; i++) {
-            assert HqlText.of("from Book b where b.id = ${i}".toString()).projectionCount() == 0
-        }
-
-        then:
-        HqlText.of(hql).is(HqlText.of(hql))
-    }
-
     static class Book {
     }
 

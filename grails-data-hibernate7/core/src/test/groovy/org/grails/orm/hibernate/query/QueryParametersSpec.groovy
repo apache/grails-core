@@ -195,15 +195,62 @@ class QueryParametersSpec extends Specification {
         thrown(UnsupportedOperationException)
     }
 
-    void "convertValue avoids copying already-converted lists, String arrays, and primitive arrays"() {
+    void "defensively snapshots caller-owned lists, arrays, and primitive arrays"() {
         given:
         List<Long> ids = [1L, 2L, 3L]
+        List<Long> emptyIds = []
         String[] names = ['a', 'b'] as String[]
+        Long[] boxed = [10L, 20L] as Long[]
         byte[] bytes = [1, 2, 3] as byte[]
 
-        expect:
-        QueryParameters.convertValue(ids).is(ids)
-        QueryParameters.convertValue(names).is(names)
-        QueryParameters.convertValue(bytes).is(bytes)
+        when:
+        def params = QueryParameters.of(
+                [ids: ids, emptyIds: emptyIds, names: names, boxed: boxed, bytes: bytes],
+                [ids, names]
+        )
+        ids.clear()
+        emptyIds.add(99L)
+        names[0] = 'mutated'
+        boxed[0] = 999L
+        bytes[0] = 99 as byte
+
+        then:
+        params.named()['ids'] == [1L, 2L, 3L]
+        params.named()['emptyIds'] == []
+        params.named()['names'] == ['a', 'b'] as String[]
+        params.named()['boxed'] == [10L, 20L] as Long[]
+        params.named()['bytes'] == [1, 2, 3] as byte[]
+        params.positional()[0] == [1L, 2L, 3L]
+        params.positional()[1] == ['a', 'b'] as String[]
+    }
+
+    void "convertValue iterates a collection only once even when iteration order varies"() {
+        given:
+        int iteratorCalls = 0
+        List<Object> firstOrder = [1L, new StringBuilder('two'), 3L]
+        List<Object> secondOrder = [3L, 1L, new StringBuilder('two')]
+        Collection<Object> alternating = new AbstractCollection<Object>() {
+            @Override
+            Iterator<Object> iterator() {
+                iteratorCalls++
+                return (iteratorCalls % 2 == 1 ? firstOrder : secondOrder).iterator()
+            }
+
+            @Override
+            int size() {
+                return 3
+            }
+        }
+        LinkedList<Object> linked = new LinkedList<>([1L, new StringBuilder('mid'), 3L])
+
+        when:
+        def alternatingResult = QueryParameters.convertValue(alternating)
+        def linkedResult = QueryParameters.convertValue(linked)
+        linked.clear()
+
+        then:
+        iteratorCalls == 1
+        alternatingResult == [1L, 'two', 3L]
+        linkedResult == [1L, 'mid', 3L]
     }
 }

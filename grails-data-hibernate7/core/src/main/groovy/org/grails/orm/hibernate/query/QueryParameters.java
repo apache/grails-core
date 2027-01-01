@@ -268,68 +268,44 @@ public record QueryParameters(
         }
         if (value instanceof Collection<?> coll) {
             if (coll.isEmpty()) {
-                return coll;
+                return Collections.emptyList();
             }
-            if (coll instanceof List<?> list) {
-                int size = list.size();
-                List<Object> converted = null;
-                for (int i = 0; i < size; i++) {
-                    Object elem = list.get(i);
-                    Object conv = convertValue(elem);
-                    if (converted == null && conv != elem) {
-                        converted = new ArrayList<>(size);
-                        for (int j = 0; j < i; j++) {
-                            converted.add(list.get(j));
-                        }
-                    }
-                    if (converted != null) {
-                        converted.add(conv);
-                    }
-                }
-                return converted != null ? converted : coll;
+            List<Object> converted = new ArrayList<>(coll.size());
+            for (Object item : coll) {
+                converted.add(convertValue(item));
             }
-            List<Object> converted = null;
-            int index = 0;
-            for (Object elem : coll) {
-                Object conv = convertValue(elem);
-                if (converted == null && conv != elem) {
-                    converted = new ArrayList<>(coll.size());
-                    int j = 0;
-                    for (Object prev : coll) {
-                        if (j++ == index) {
-                            break;
-                        }
-                        converted.add(prev);
-                    }
-                }
-                if (converted != null) {
-                    converted.add(conv);
-                }
-                index++;
-            }
-            return converted != null ? converted : coll;
+            return converted;
         }
         if (value.getClass().isArray()) {
             Class<?> componentType = value.getClass().getComponentType();
-            if (componentType.isPrimitive() || componentType == String.class) {
-                return value;
+            if (componentType.isPrimitive()) {
+                return switch (value) {
+                    case byte[] a -> a.length == 0 ? a : a.clone();
+                    case int[] a -> a.length == 0 ? a : a.clone();
+                    case long[] a -> a.length == 0 ? a : a.clone();
+                    case short[] a -> a.length == 0 ? a : a.clone();
+                    case char[] a -> a.length == 0 ? a : a.clone();
+                    case boolean[] a -> a.length == 0 ? a : a.clone();
+                    case float[] a -> a.length == 0 ? a : a.clone();
+                    case double[] a -> a.length == 0 ? a : a.clone();
+                    default -> value;
+                };
+            }
+            if (componentType == String.class) {
+                String[] arr = (String[]) value;
+                return arr.length == 0 ? arr : arr.clone();
             }
             Object[] arr = (Object[]) value;
-            boolean narrowToString = CharSequence.class.isAssignableFrom(componentType);
-            Class<?> targetComponent = narrowToString ? String.class : componentType;
-            Object[] converted = narrowToString ? (Object[]) Array.newInstance(targetComponent, arr.length) : null;
-            for (int i = 0; i < arr.length; i++) {
-                Object elem = arr[i];
-                Object conv = convertValue(elem);
-                if (converted == null && conv != elem) {
-                    converted = (Object[]) Array.newInstance(targetComponent, arr.length);
-                    System.arraycopy(arr, 0, converted, 0, i);
-                }
-                if (converted != null) {
-                    converted[i] = conv;
-                }
+            Class<?> targetComponent = CharSequence.class.isAssignableFrom(componentType) ?
+                    String.class : componentType;
+            if (arr.length == 0 && targetComponent == componentType) {
+                return arr;
             }
-            return converted != null ? converted : value;
+            Object[] converted = (Object[]) Array.newInstance(targetComponent, arr.length);
+            for (int i = 0; i < arr.length; i++) {
+                converted[i] = convertValue(arr[i]);
+            }
+            return converted;
         }
         return value;
     }
