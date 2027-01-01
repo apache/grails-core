@@ -16,25 +16,24 @@
  *  specific language governing permissions and limitations
  *  under the License.
  */
-package functionaltests.contentneg
+package org.apache.grails.benchmarks.gsp
 
-import org.springframework.http.ResponseEntity
+import groovy.transform.CompileStatic
 
-/**
- * Actions whose values Spring MVC writes, and one that answers with the formats Grails resolves for the request, which
- * the Grails rules negotiate without {@code grails.mime.negotiation.spring}.
- */
-class SpringWrittenController {
+import grails.artefact.TagLibrary
+import grails.gsp.Tag
+import grails.gsp.TagLib
 
-    def entity() {
-        ResponseEntity.ok([title: 'Grails'])
+@CompileStatic
+@TagLib
+class BenchmarkTagLib implements TagLibrary {
+
+    Closure closureTag = { Map attrs ->
+        out << attrs.get('value')
     }
 
-    def text() {
-        ResponseEntity.ok('Grails')
-    }
-
-    def formats() {
-        render(contentType: 'text/plain', text: "${response.format}|${request.format}")
+    @Tag
+    void methodTag(String value) {
+        out << value
     }
 }

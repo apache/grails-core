@@ -63,7 +63,56 @@ final class JoinPlanner {
      * @return the join type of every association path of the query
      */
     static JoinPlan plan(DetachedCriteria<?> criteria, HibernateQuery hibernateQuery) {
+        // most queries name no association, so there is nothing to read them for
+        if (namesNoAssociation(criteria, hibernateQuery)) {
+            return new JoinPlan();
+        }
         return new JoinPlanner(criteria, hibernateQuery).plan();
+    }
+
+    /**
+     * Whether the query has no join type, alias, association block, association scope or dotted property, which
+     * are all that a plan records.
+     */
+    private static boolean namesNoAssociation(DetachedCriteria<?> criteria, HibernateQuery hibernateQuery) {
+        if (!criteria.getJoinTypes().isEmpty() || !criteria.getSupersededJoinTypes().isEmpty() ||
+                hibernateQuery != null && !hibernateQuery.getAliases().isEmpty()) {
+            return false;
+        }
+        if (criteria.getCriteria().isEmpty()) {
+            return true;
+        }
+        AssociationNames names = new AssociationNames();
+        CriteriaVisitor.walk(criteria.getCriteria(), names);
+        return !names.found;
+    }
+
+    /**
+     * Records whether any criterion names an association, as {@link #scan} would read it.
+     */
+    private static final class AssociationNames implements CriteriaVisitor {
+
+        private boolean found;
+
+        @Override
+        public void alias(HibernateAlias alias) {
+            found |= alias.explicit();
+        }
+
+        @Override
+        public void block(DetachedAssociationCriteria<?> block) {
+            found = true;
+        }
+
+        @Override
+        public void associationQuery(HibernateAssociationQuery query) {
+            found = true;
+        }
+
+        @Override
+        public void property(String property) {
+            found |= property.indexOf('.') >= 0;
+        }
     }
 
     private JoinPlan plan() {

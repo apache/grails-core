@@ -125,8 +125,7 @@ public class OpenSessionInViewInterceptor implements AsyncWebRequestInterceptor 
         }
         else {
             logger.debug("Opening Hibernate Session in OpenSessionInViewInterceptor");
-            Session session = openSession();
-            SessionHolder sessionHolder = new SessionHolder(session);
+            SessionHolder sessionHolder = createSessionHolder();
             TransactionSynchronizationManager.bindResource(obtainSessionFactory(), sessionHolder);
 
             AsyncRequestInterceptor asyncRequestInterceptor =
@@ -150,8 +149,13 @@ public class OpenSessionInViewInterceptor implements AsyncWebRequestInterceptor 
             SessionHolder sessionHolder =
                     (SessionHolder) TransactionSynchronizationManager.unbindResource(obtainSessionFactory());
             logger.debug("Closing Hibernate Session in OpenSessionInViewInterceptor");
-            SessionFactoryUtils.closeSession(sessionHolder.getSession());
+            SessionFactoryUtils.closeSession(sessionHolder.getSessionForClose());
         }
+    }
+
+    /** Allow a request to defer opening its session until the holder is first used. */
+    protected SessionHolder createSessionHolder() {
+        return new SessionHolder(openSession());
     }
 
     private boolean decrementParticipateCount(WebRequest request) {

@@ -65,9 +65,9 @@ class BenchmarkComparator {
                 return
             }
             boolean ruler = identity.split('\\[', 2)[0].startsWith(RULER_PACKAGE)
-            Double delta = h.allocation != null && b.allocation != null && b.allocation > 0D ? h.allocation - b.allocation : null
-            Double percent = delta != null ? delta / b.allocation : null
-            boolean candidate = delta != null && percent != null && delta > 16D && percent > .05D
+            Double delta = h.allocation != null && b.allocation != null && b.allocation >= 0D ? h.allocation - b.allocation : null
+            Double percent = delta != null && b.allocation > 0D ? delta / b.allocation : null
+            boolean candidate = delta != null && delta > 16D && (b.allocation == 0D || percent > .05D)
             String verdict = ruler ? 'ruler - excluded' : h.confidence == null || b.confidence == null ? 'insufficient data' : value <= regression && disjoint(h, b) ? 'REGRESSED' : value >= 1D + threshold && disjoint(h, b) ? 'IMPROVED' : 'no clear change'
             if (ruler) {
                 rulers.add([identity, value])
