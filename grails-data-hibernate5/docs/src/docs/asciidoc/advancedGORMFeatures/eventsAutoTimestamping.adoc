@@ -470,6 +470,26 @@ beans = {
 
 The provider is in place before the listener looks for the timestamp properties of the domain classes, so the listener sets the properties of the types the provider creates, and no others. Setting the `timestampProvider` of the `autoTimestampEventListener` bean changes the listener of the default data source only.
 
+The same applies to a Spring Boot application that uses GORM without Grails (see <<springBoot,Using GORM in Spring Boot>>): the auto-configuration of the datastore registers its factory bean under the same name, unless the application declares a bean of that name, and gives it to the datastore. Declare the factory with a `@Bean` method of that name:
+
+[source,groovy]
+----
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+
+@Configuration
+class TimestampConfiguration {
+
+    @Bean
+    DefaultAutoTimestampEventListenerFactory hibernateAutoTimestampEventListenerFactory() {
+        new DefaultAutoTimestampEventListenerFactory(timestampProvider: new MyTimestampProvider())
+    }
+}
+----
+
+The auto-configuration registers no listener bean: the `getAutoTimestampEventListener` method of the datastore bean, and the `autoTimestampEventListener` of a domain class, return the listener.
+
 To use a listener of your own, register a factory that creates it. A factory implements `AutoTimestampEventListenerFactory` and creates a new listener each time it is asked, since a listener handles the saves of the datastore it is created for, and no other:
 
 [source,groovy]
@@ -493,5 +513,7 @@ beans = {
     hibernateAutoTimestampEventListenerFactory(AuditingTimestampListenerFactory)
 }
 ----
+
+In a Spring Boot application, return it from a `@Bean` method named `hibernateAutoTimestampEventListenerFactory`.
 
 The factory is asked while the datastore is created, so it cannot depend on the datastore bean.

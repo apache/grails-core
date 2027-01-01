@@ -59,3 +59,23 @@ class Person {
 ----
 
 To configure GORM for Neo4j within Spring Boot create an `application.yml` file and populate your <<configurationOptions,configuration>> options within it.
+
+GORM gives the datastore the `neo4jAutoTimestampEventListenerFactory` bean, which creates the listener that sets the `dateCreated` and `lastUpdated` properties of each connection. It is a `DefaultAutoTimestampEventListenerFactory` (in package _org.grails.datastore.gorm.events_) unless the application declares a bean of that name, for example to have the timestamps created by a `TimestampProvider` of its own:
+
+[source,groovy]
+----
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+
+@Configuration
+class TimestampConfiguration {
+
+    @Bean
+    DefaultAutoTimestampEventListenerFactory neo4jAutoTimestampEventListenerFactory() {
+        new DefaultAutoTimestampEventListenerFactory(timestampProvider: new MyTimestampProvider())
+    }
+}
+----
+
+A factory of your own implements `AutoTimestampEventListenerFactory` and creates a new listener each time it is asked. It is asked while the datastore is created, so it cannot depend on the datastore bean.
