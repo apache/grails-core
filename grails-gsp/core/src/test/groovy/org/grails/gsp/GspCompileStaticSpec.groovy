@@ -208,6 +208,22 @@ class GspCompileStaticSpec extends Specification {
         renderedVar == 'x:12:x'
     }
 
+    def "implicit it shadows a declared model field named it inside iteration tags and tag bodies"() {
+        when:
+        def rendered = renderTemplate(template, model, true)
+
+        then:
+        rendered == expected
+
+        where:
+        template                                                                                                                                      || model            || expected
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                             || [:]              || 'outer:inner:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}"><g:wrap>${it}</g:wrap></g:each>:${it}'                            || [:]              || 'outer:[inner]:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'x\']}"><g:collect in="${[\'a\', \'b\']}" expr="it.toUpperCase()">${it},</g:collect>:${it}</g:each>:${it}' || [:] || 'outer:A,B,:x:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\' hello \']}">${it.substring(1).trim().toUpperCase()}</g:each>:${it}'         || [:]              || 'outer:HELLO:outer'
+        '<%@ page model="String it = \'outer\'" %>${it}:<g:each in="${[\'inner\']}">${it}</g:each>:${it}'                                             || [it: 'override'] || 'override:inner:override'
+    }
+
     def "should support message tag invocation"() {
         given:
         def template = '<%@ compileStatic="true"%>${' + (gDotPrefix ? 'g.' : '') + '''message(code:'World')}'''
