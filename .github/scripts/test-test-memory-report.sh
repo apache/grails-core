@@ -227,15 +227,17 @@ check "a reused Java compiler daemon counts only from the start of the build, an
 check "every test task is a row of kind test" field "$job" '[.tasks[] | select(.kind == "test")] | length' "5"
 
 # Reports are written directly from here on. row <job> <task> <after GC MiB> [<heap limit MiB>] [<workers> <exited>]
-# [<footprint MiB>] [<build>] [<kind>] gives one record; a compile row is named by its compiler, groovyc or javac.
+# [<footprint MiB>] [<build>] [<kind>] [<full GCs>] gives one record; a compile row is named by its compiler, groovyc or
+# javac.
 row() {
-    local job=$1 task=$2 after=$3 limit=${4:-768} workers=${5:-1} exited=${6:-1} footprint=${7:-900} build=${8:-root} kind=${9:-test}
+    local job=$1 task=$2 after=$3 limit=${4:-768} workers=${5:-1} exited=${6:-1} footprint=${7:-900} build=${8:-root} kind=${9:-test} full=${10:-0}
     jq -nc --arg job "$job" --arg task "$task" --arg build "$build" --argjson after "$after" --argjson limit "$limit" \
         --argjson workers "$workers" --argjson exited "$exited" --argjson footprint "$footprint" --arg kind "$kind" \
+        --argjson full "$full" \
         '{job: $job, task: ({kind: $kind, build: $build, task: $task, workers: $workers, exited: $exited, heapMax: ($limit * 1024),
           peakUsed: (if $after < 0 then null else ($after + 100) * 1024 end),
           peakAfterGc: (if $after < 0 then null else $after * 1024 end),
-          metaspaceCommitted: (100 * 1024), footprint: ($footprint * 1024), fullPauses: 0}
+          metaspaceCommitted: (100 * 1024), footprint: ($footprint * 1024), fullPauses: $full}
           + (if $kind == "compile" then {lastAfterGc: (if $after < 0 then null else ($after - 50) * 1024 end), compiles: 12,
                during: [":x:compileTestGroovy"]} else {} end))}'
 }
@@ -325,6 +327,54 @@ check "the summary counts the JVMs that did not exit" has "$md" "⚠️ 3 JVMs e
 check "a task that started no JVM says so" has "$md" "no test JVM started"
 check "a task whose JVMs logged nothing has no data" has "$md" "no data (worker exited)"
 check "the summary counts the tasks near their limit" has "$md" "🔴 1 at ≥ 90 % of the heap limit after GC"
+
+echo "== Rows at their limit"
+# A JVM at its limit keeps the same heap after GC when its tests grow, and needs more full collections instead, so those
+# are compared too. The pairs 13 → 10, 7 → 8, 2 → 3 and 0 → 2 are from the same job of three CI runs of the same code.
+# at <task> <full GCs in the baseline> <full GCs now> [<after GC MiB>] [<limit MiB>] [<kind>]: the two rows of a task.
+at_base=() at_cur=()
+at() {
+    local kind=${6:-test}
+    at_base+=("$(row "Job A" "$1" "${4:-767}" "${5:-768}" 1 1 900 root "$kind" "$2")")
+    at_cur+=("$(row "Job A" "$1" "${4:-767}" "${5:-768}" 1 1 900 root "$kind" "$3")")
+}
+at :limit-grew:test 1 4
+at :limit-from-none:test 0 3 757
+at :limit-doubled:test 10 20
+at :limit-fewer:test 6 1
+at :limit-two-more:test 1 3
+at :limit-not-doubled:test 10 19
+at :limit-same-code-fewer:test 13 10
+at :limit-same-code-more:test 7 8
+at :limit-same-code-pair:test 2 3
+at javac 0 2 2046 2048 compile
+at groovyc 1 4 2047 2048 compile
+run_report "$work/base.json" "${at_base[@]}"
+run_report "$work/cur.json" "${at_cur[@]}"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "a row at its limit with the same heap after GC and 3 more full GCs, four times as many, grew" \
+    has "$md" '| 🔴 📈 | test | Job A | `:limit-grew:test` | 768 MiB | 767 MiB (100 %), 4 full GCs |'
+check "its change gives the full GCs of both runs" has "$md" '| 767 MiB | ±0 MiB (±0 %), 1 → 4 full GCs |'
+check "3 full GCs where the baseline needed none is growth" has "$md" '| 🔴 📈 | test | Job A | `:limit-from-none:test` |'
+check "twice as many full GCs, 10 more, is growth" has "$md" '| 🔴 📈 | test | Job A | `:limit-doubled:test` |'
+check "a compiler at its limit that needed 3 more full GCs, four times as many, grew" \
+    has "$md" '| 🔴 📈 | compile | Job A | Groovy compiler, 1 daemon, 12 compiles'
+check "a sixth of the full GCs, 5 fewer, is a decrease" has "$md" '| 🔴 📉 | test | Job A | `:limit-fewer:test` |'
+check "2 more full GCs, although twice as many, are not notable" has "$md" '| 🔴 | test | Job A | `:limit-two-more:test` |'
+check "9 more full GCs, not twice as many, are not notable" has "$md" '| 🔴 | test | Job A | `:limit-not-doubled:test` |'
+check "13 → 10 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | Job A | `:limit-same-code-fewer:test` |'
+check "7 → 8 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | Job A | `:limit-same-code-more:test` |'
+check "2 → 3 full GCs of two runs of the same code are not notable" has "$md" '| 🔴 | test | Job A | `:limit-same-code-pair:test` |'
+check "0 → 2 full GCs of a compiler in two runs of the same code are not notable" has "$md" '| 🔴 | compile | Job A | Java compiler'
+check "a changed count of full GCs is in the change, also when the change is not notable" has "$md" '| 767 MiB | ±0 MiB (±0 %), 13 → 10 full GCs |'
+check "the summary counts the rows that needed more full GCs as grown" \
+    has "$md" "📈 4 grew by ≥ 10 % and ≥ 32 MiB, or needed twice as many full GCs and ≥ 3 more"
+check "and those that needed fewer as shrunk" has "$md" "📉 1 shrank as much"
+check "the legend says how full GCs are compared, and why" bash -c "'$report' legend | grep -qF 'or of the full collections to at least twice or at most half as many and by ≥ 3' \
+    && '$report' legend | grep -qF 'a JVM at its limit keeps its *After GC* when its tests grow, and needs more full collections instead'"
+run_report "$work/cur.json" "$(row "Job A" :limit-grew:test 767 768 1 1 900 root test 1)"
+"$report" render --baseline "$work/base.json" "$work/cur.json" > "$md"
+check "the same count of full GCs in both runs is not written in the change" has "$md" '| 767 MiB | ±0 MiB (±0 %) |'
 
 echo "== Several jobs"
 run_report "$work/base.json" "$(row "Linux" :a:test 100)" "$(row "Windows" :a:test 100)" "$(row "macOS" :a:test 100)"
