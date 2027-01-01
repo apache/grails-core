@@ -20,14 +20,24 @@ package org.grails.testing
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.MessageSource
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.FilterType
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.context.support.StaticMessageSource
-import org.springframework.stereotype.Component
 import org.springframework.core.env.Environment
+import org.springframework.core.type.AnnotationMetadata
+import org.springframework.stereotype.Component
 
+import grails.config.Settings
 import grails.core.support.proxy.DefaultProxyHandler
+import grails.util.Holders
 import spock.lang.Specification
 import testing.included.IncludedMessageSource
 import testing.included.RegisteredGreeting
@@ -90,9 +100,161 @@ class NestedComponentOverHarnessDefaultSpec extends Specification implements Gra
         }
     }
 
-    void 'a component class nested in the test\'s configuration class does not replace a bean the harness provides, as in Grails 8'() {
+    void "a component class nested in the test's configuration class replaces a harness stand-in, matching Spring Boot"() {
         expect:
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof ComponentsConfiguration.NestedMessageSource
+    }
+}
+
+class NestedComponentScanOverHarnessDefaultSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @ComponentScan(
+            basePackageClasses = ScannedMessageSource,
+            useDefaultFilters = false,
+            includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ScannedMessageSource)
+    )
+    static class ScanningConfiguration {
+    }
+
+    void "a @ComponentScan on a nested configuration replaces a harness stand-in, matching Spring Boot"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof ScannedMessageSource
+    }
+}
+
+@Configuration
+class NestedImportedMessageSourceConfiguration {
+
+    @Bean
+    TestMessageSource messageSource() {
+        new TestMessageSource()
+    }
+}
+
+class NestedImportOverHarnessDefaultSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(NestedImportedMessageSourceConfiguration)
+    static class ImportingConfiguration {
+    }
+
+    void "a configuration imported by a nested configuration replaces a harness stand-in, matching Spring Boot"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof TestMessageSource
+    }
+}
+
+class NestedImportedMessageSourceRegistrar implements ImportBeanDefinitionRegistrar {
+
+    @Override
+    void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
+        registry.registerBeanDefinition('messageSource', new RootBeanDefinition(TestMessageSource))
+    }
+}
+
+class NestedImportRegistrarOverHarnessDefaultSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(NestedImportedMessageSourceRegistrar)
+    static class ImportingRegistrarConfiguration {
+    }
+
+    void "an ImportBeanDefinitionRegistrar imported by a nested configuration replaces a harness stand-in"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof TestMessageSource
+    }
+}
+
+class NestedImportedMessageSourceBeanRegistrar implements BeanRegistrar {
+
+    @Override
+    void register(BeanRegistry registry, Environment environment) {
+        registry.registerBean('messageSource', TestMessageSource)
+    }
+}
+
+class NestedImportBeanRegistrarOverHarnessDefaultSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    @Import(NestedImportedMessageSourceBeanRegistrar)
+    static class ImportingBeanRegistrarConfiguration {
+    }
+
+    void "a BeanRegistrar imported by a nested configuration replaces a harness stand-in"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof TestMessageSource
+    }
+}
+
+class AliasedMessageSourceOverHarnessDefaultSpec extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class AliasedMessageSourceConfiguration {
+
+        @Bean(['customMessages', 'messageSource'])
+        MessageSource customMessages() {
+            new TestMessageSource()
+        }
+    }
+
+    void "a bean aliased to a harness stand-in name keeps the stand-in from overwriting it"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof TestMessageSource
+        applicationContext.getBean('messageSource').is(applicationContext.getBean('customMessages'))
+    }
+}
+
+class EmptySpecForNoOverriding extends Specification implements GrailsUnitTest {
+}
+
+class NestedMessageSourceSpecForNoOverriding extends Specification implements GrailsUnitTest {
+
+    @Configuration
+    static class MessagesConfiguration {
+
+        @Bean
+        MessageSource messageSource() {
+            new TestMessageSource()
+        }
+    }
+}
+
+class NoBeanDefinitionOverridingUnitTestSpec extends Specification {
+
+    void "a unit test context starts with bean definition overriding disabled (#description)"() {
+        given:
+        String previous = System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
+        System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'false')
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: specClass,
+                configurationClasses: configClasses as Set<Class<?>>
+        )
+
+        when:
+        builder.build()
+        ConfigurableApplicationContext context = (ConfigurableApplicationContext) builder.grailsApplication.mainContext
+
+        then:
+        context.active
+        !context.beanFactory.allowBeanDefinitionOverriding
+        expectedMessageSourceClass.isInstance(context.getBean('messageSource'))
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+        if (previous == null) {
+            System.clearProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
+        } else {
+            System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, previous)
+        }
+
+        where:
+        description                  | specClass                              | configClasses                                             | expectedMessageSourceClass
+        'empty spec'                 | EmptySpecForNoOverriding               | []                                                        | StaticMessageSource
+        'nested @Bean messageSource' | NestedMessageSourceSpecForNoOverriding | [NestedMessageSourceSpecForNoOverriding.MessagesConfiguration] | TestMessageSource
     }
 }
 

@@ -70,6 +70,7 @@ import org.springframework.scheduling.config.TaskManagementConfigUtils
 import org.springframework.stereotype.Component
 
 import grails.compiler.beans.GrailsBeans
+import grails.config.Settings
 import grails.core.support.proxy.DefaultProxyHandler
 import grails.testing.services.ServiceUnitTest
 import grails.util.Holders
@@ -646,10 +647,10 @@ class DeferredImportSelectorBehaviorSpec extends Specification implements Grails
         }
     }
 
-    void "a DeferredImportSelector runs last after ordinary configurations and auto-configurations, as in Spring"() {
+    void "a DeferredImportSelector runs last after ordinary configurations and auto-configurations, and its beans replace harness stand-ins"() {
         expect:
         applicationContext.getBean('deferredShared').toString() == 'deferred-imported'
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof DeferredMessageSource
     }
 }
 
@@ -882,9 +883,9 @@ class NestedComponentWithImportSpec extends Specification implements GrailsUnitT
         }
     }
 
-    void "a component class nested in a configuration class still does not replace a harness stand-in when the spec has @Import"() {
+    void "a component class nested in a configuration class replaces a harness stand-in when the spec has @Import"() {
         expect:
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof NestedComponentWithImportSpec.ComponentsConfiguration.NestedMessageSource
     }
 }
 
@@ -900,10 +901,38 @@ class NestedComponentScanWithImportSpec extends Specification implements GrailsU
     static class ScanningNestedConfiguration {
     }
 
-    void "a @ComponentScan on a nested configuration is not marked test-declared or allowed to replace a harness stand-in when the spec has @Import"() {
+    void "a @ComponentScan on a nested configuration replaces a harness stand-in without being marked as an @Import bean"() {
         expect:
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof ScannedMessageSource
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
+    }
+}
+
+@Configuration
+@ComponentScan(
+        basePackageClasses = ScannedMessageSource,
+        useDefaultFilters = false,
+        includeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ScannedMessageSource)
+)
+class ImportedScanningConfiguration {
+}
+
+@Import(ImportedScanningConfiguration)
+class ImportedComponentScanStandInOverrideSpec extends Specification implements GrailsUnitTest {
+
+    void "a @ComponentScan on an imported configuration replaces a harness stand-in, matching Spring Boot"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof ScannedMessageSource
+    }
+}
+
+@Import(ScannedMessageSource)
+class ImportedComponentClassStandInOverrideSpec extends Specification implements GrailsUnitTest {
+
+    void "a plain @Component class imported directly on the test replaces a harness stand-in, matching Spring Boot"() {
+        expect:
+        applicationContext.getBean('messageSource') instanceof ScannedMessageSource
+        GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
 
@@ -1021,10 +1050,10 @@ class LaterRoundConfigurationRegistrar implements ImportBeanDefinitionRegistrar 
 @Import(LaterRoundConfigurationRegistrar)
 class RegistrarRegisteredConfigurationLaterRoundSpec extends Specification implements GrailsUnitTest {
 
-    void "a @Configuration registered dynamically by an imported registrar loads in a later round and does not replace a harness stand-in"() {
+    void "a @Configuration registered dynamically by an imported registrar loads in a later round and replaces a harness stand-in"() {
         expect:
         applicationContext.getBean('laterRoundGreeting').toString() == 'from-later-round'
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof LaterRoundRegistrarMessageSource
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
@@ -1631,9 +1660,9 @@ class NestedImportingSharedMessageSourceControlSpec extends Specification implem
     static class NestedImporter {
     }
 
-    void "a static nested @Configuration importing a custom messageSource keeps the harness StaticMessageSource"() {
+    void "a static nested @Configuration importing a custom messageSource replaces the harness StaticMessageSource without claiming test-import ownership"() {
         expect:
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof SharedNestedCustomMessageSource
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
@@ -1851,11 +1880,11 @@ class DirectImportPrecedenceOverAliasedImportSpec extends Specification implemen
     static class NestedImporter {
     }
 
-    void "a direct @Import shadowing a composed @AliasFor import does not claim a shared configuration loaded only through a nested @Configuration"() {
+    void "a direct @Import shadowing a composed @AliasFor import does not claim ownership of a shared configuration loaded only through a nested @Configuration"() {
         expect:
         applicationContext.getBean('selectedGreeting').toString() == 'selected'
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof SharedNestedCustomMessageSource
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
@@ -1923,11 +1952,11 @@ class ImportedConfigInheritingComposedImportSpec extends Specification implement
     static class NestedImporter {
     }
 
-    void "an imported @Configuration subclass follows Spring's direct bytecode metadata and does not claim a shadowed @Inherited base import loaded via a nested @Configuration"() {
+    void "an imported @Configuration subclass follows Spring's direct bytecode metadata and does not claim ownership of a shadowed @Inherited base import loaded via a nested @Configuration"() {
         expect:
         applicationContext.getBean('selectedGreeting').toString() == 'selected'
         GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'selectedGreeting')
-        applicationContext.getBean('messageSource').getClass() == StaticMessageSource
+        applicationContext.getBean('messageSource') instanceof InheritedComposedFromConfigBaseMessageSource
         !GrailsApplicationBuilder.isDeclaredByTest(applicationContext.beanFactory, 'messageSource')
     }
 }
@@ -2388,5 +2417,48 @@ class DirectRegistrarDoesNotSeeInterfacesScopedImportingSpecSpec extends Specifi
         applicationContext.getBeanNamesForType(SpecCollaborator) == ['fallbackCollaborator'] as String[]
         !applicationContext.beanFactory.containsBeanDefinition('namedInterfacesCollaboratorSpec')
         !applicationContext.beanFactory.containsBeanDefinition(ScopedProxyUtils.getTargetBeanName('namedInterfacesCollaboratorSpec'))
+    }
+}
+
+class ImportingSpecNoBeanDefinitionOverridingSpec extends Specification {
+
+    void "an @Import spec supplying messageSource (#description) starts with bean definition overriding disabled"() {
+        given:
+        String previous = System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
+        System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'false')
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder(
+                testClass: specClass,
+                configurationClasses: [] as Set<Class<?>>
+        )
+
+        when:
+        builder.build()
+        ConfigurableApplicationContext context = (ConfigurableApplicationContext) builder.grailsApplication.mainContext
+
+        then:
+        context.active
+        !context.beanFactory.allowBeanDefinitionOverriding
+        expectedMessageSourceClass.isInstance(context.getBean('messageSource'))
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+        if (previous == null) {
+            System.clearProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING)
+        } else {
+            System.setProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, previous)
+        }
+
+        where:
+        description                      | specClass                                | expectedMessageSourceClass
+        'imported @Bean configuration'   | ImportSelectorStandInOverrideSpec        | SelectorMessageSource
+        'imported @Component class'      | ImportedComponentClassStandInOverrideSpec | ScannedMessageSource
+        'imported @ComponentScan config' | ImportedComponentScanStandInOverrideSpec | ScannedMessageSource
+        'ImportBeanDefinitionRegistrar'  | ImportRegistrarStandInOverrideSpec       | RegistrarMessageSource
+        'BeanRegistrar'                  | ImportBeanRegistrarStandInOverrideSpec   | BeanRegistrarMessageSource
+        'DeferredImportSelector'         | DeferredImportSelectorBehaviorSpec       | DeferredMessageSource
+        'later-round registrar config'   | RegistrarRegisteredConfigurationLaterRoundSpec | LaterRoundRegistrarMessageSource
     }
 }
