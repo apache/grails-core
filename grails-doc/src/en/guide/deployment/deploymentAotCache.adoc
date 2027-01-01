@@ -23,13 +23,13 @@ The JDK can record a run of an application — the classes it loaded and linked,
 
 It requires JDK 25 or later.
 
-Training is POSIX-only. The cache is written as the training JVM exits normally, so the run has to be asked to stop rather than killed — and a child process on Windows can only be killed. `trainAotCache` says so and stops rather than training a run it could not end. Reading a cache has no such restriction; only producing one does.
+Refresh-only training (`paths = []`, the default) passes `-Dspring.context.exit=onRefresh` so the application refreshes its context and exits cleanly on its own, which works on Windows, macOS, and Linux. Training over HTTP `paths` requires Linux or macOS: the cache is written as the training JVM exits normally, so the run has to be asked to stop rather than killed — and a child process on Windows can only be killed. `trainAotCache` says so and stops rather than starting a path-training run on Windows that it could not end. Reading a cache has no such restriction; only producing one with HTTP `paths` does.
 
 
 === Enabling the cache
 
 
-The cache is produced by running the application, so it is off unless asked for. Say which pages matter:
+The cache is produced by running the application, so it is off unless asked for. Enable it, and optionally name the pages that matter:
 
 [source,groovy]
 ----
@@ -41,7 +41,16 @@ grails {
 }
 ----
 
-That adds two tasks. `extractAotCacheApplication` unpacks the executable archive into `build/aot-cache/application`, and `trainAotCache` runs what it unpacked, asks for each path, stops it, and leaves the cache beside the extracted application:
+To combine the AOT cache with Spring's ahead-of-time processing (see <<deploymentAot,Ahead-of-Time Processing>>), also apply the `org.springframework.boot.aot` plugin:
+
+[source,groovy]
+----
+apply plugin: 'org.springframework.boot.aot'
+----
+
+When `org.springframework.boot.aot` is applied, `jvmArguments` defaults to `['-Dspring.aot.enabled=true', '-Dgrails.env=production']`. Without `org.springframework.boot.aot`, `jvmArguments` defaults to `['-Dgrails.env=production']` so the training run does not fail looking for AOT initializers that were not generated.
+
+That adds two tasks. `extractAotCacheApplication` unpacks the executable archive into `build/aot-cache/application`, and `trainAotCache` runs what it unpacked — either exiting after context refresh when `paths` is empty, or asking for each configured path and then stopping it — and leaves the cache beside the extracted application:
 
 [source,bash]
 ----
@@ -78,6 +87,14 @@ build/aot-cache/
 
 [source,bash]
 ----
+java -XX:AOTCache=build/aot-cache/myapp.aot -Dgrails.env=production \
+    -jar build/aot-cache/application/myapp.jar
+----
+
+Pass the exact JVM flags recorded in `training.arguments` in `aot-cache.properties`. For example, when trained with the default `org.springframework.boot.aot` convention (`training.arguments=-Dspring.aot.enabled=true -Dgrails.env=production`):
+
+[source,bash]
+----
 java -XX:AOTCache=build/aot-cache/myapp.aot -Dspring.aot.enabled=true -Dgrails.env=production \
     -jar build/aot-cache/application/myapp.jar
 ----
@@ -102,7 +119,7 @@ A cache makes the next start fast at whatever the training run did. Training a r
 
 Asking for paths adds a little to that and a good deal more to the first request. Each path asked for during training profiles the code that answers it — URL mapping, the controller, GSP rendering, the data access behind it — so the first real request finds that work done rather than doing it itself.
 
-So `paths` is worth setting for the pages that matter on a cold start: the ones a load balancer hits first, and the ones a user sees first. An application whose startup time is all that matters can leave it empty and still get most of the benefit.
+So `paths` is worth setting on Linux or macOS for the pages that matter on a cold start: the ones a load balancer hits first, and the ones a user sees first. An application whose startup time is all that matters — or one being trained on Windows — can leave `paths` empty (`[]`). When `paths` is empty, `trainAotCache` passes `-Dspring.context.exit=onRefresh` as a training-only JVM system property (it is not recorded in `aot-cache.properties` and must not be passed in production) so the application exits cleanly once the context has refreshed.
 
 A path that answers with an error still profiles the code that produced the error, which is code the application runs too, so nothing here fails the build. The run is a recording, not a test.
 
@@ -126,14 +143,14 @@ grails {
     aotCache {
         enabled = true
         paths = ['/']
-        jvmArguments = ['-Dspring.aot.enabled=true', '-Dgrails.env=production']
+        jvmArguments = ['-Dgrails.env=production']
         port = 18080
         startTimeoutSeconds = 120
     }
 }
 ----
 
-`jvmArguments` is given to the training run *and* has to be given to every run that reads the cache. A cache records what it saw; a run configured differently from the training run is a different application as far as the cache is concerned, and its cache will be declined.
+`jvmArguments` defaults to `['-Dgrails.env=production']`, and automatically includes `-Dspring.aot.enabled=true` when the `org.springframework.boot.aot` plugin is applied. Setting `jvmArguments` explicitly overrides the default regardless of plugin order. It is given to the training run *and* has to be given to every run that reads the cache. A cache records what it saw; a run configured differently from the training run is a different application as far as the cache is concerned, and its cache will be declined.
 
 Because those arguments have to be reproduced at deployment time, they are recorded in `aot-cache.properties`, which ships beside the cache. Keep credentials out of them and pass them to the training run another way.
 
@@ -193,3 +210,21 @@ Measured on a Grails application with GORM for Hibernate, security and asset pip
 The shape of that is the point. Spring's AOT processing on its own moves less than might be expected, because deciding what the beans are was never most of the cost — loading and linking the classes was, and that is what the cache removes, cutting startup by more than half. Naming the paths takes a further tenth off startup and a third off the first requests.
 
 An AOT cache and a native image solve the same problem differently and are not combined: a native image has no cache to read because it has already done all of this at build time. The cache is what an application gets when it stays on the JVM — including applications a native image cannot yet build, which is most of those using Hibernate.
+
+
+=== Building an AOT cache with Cloud Native Buildpacks
+
+
+If you package the application as a container image with Spring Boot's `bootBuildImage` task, Cloud Native Buildpacks can perform refresh-only AOT cache training during the image build itself. Enable it by setting `BP_JVM_AOTCACHE_ENABLED=true` (alongside a JDK 25+ buildpack JVM) on `bootBuildImage`:
+
+[source,groovy]
+----
+tasks.named('bootBuildImage') {
+    environment = [
+        'BP_JVM_VERSION'          : '25',
+        'BP_JVM_AOTCACHE_ENABLED' : 'true'
+    ]
+}
+----
+
+The buildpack runs the application once with `-Dspring.context.exit=onRefresh` against the exact JDK and Linux environment inside the image and configures the container entrypoint to load the resulting cache automatically. Use `grails.aotCache` when you want the extracted `build/aot-cache` directory for custom container images or non-container deployments, or when you want to exercise specific HTTP `paths` during training on Linux or macOS.

@@ -18,11 +18,13 @@
  */
 package org.apache.grails.gradle.plugin.aot
 
+import java.security.MessageDigest
 import java.time.Duration
 
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
+import spock.lang.Requires
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -35,13 +37,21 @@ import spock.lang.TempDir
  */
 class TrainAotCacheTaskSpec extends Specification {
 
+    private static final boolean WINDOWS = System.getProperty('os.name', '')
+            .toLowerCase(Locale.ROOT).contains('win')
+
     @TempDir
     File temporaryFolder
 
     Project project = ProjectBuilder.builder().build()
 
-    /** Where the fixture writes the paths it was asked for, so the spec can read them back. */
+    /** Where the serving fixture writes the paths it was asked for, so the spec can read them back. */
     private File requestedFile
+
+    /** Where the refresh fixture writes the arguments, working directory, and environment it received. */
+    private File seenArgsFile
+    private File seenDirFile
+    private File seenEnvFile
 
     List<String> getRequested() {
         requestedFile?.isFile() ? requestedFile.readLines().findAll { it } : []
@@ -54,11 +64,74 @@ class TrainAotCacheTaskSpec extends Specification {
     }
 
     private static String sha256Of(File file) {
-        java.security.MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+        MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+    }
+
+    private static String currentJavaExecutable() {
+        new File(System.getProperty('java.home'), WINDOWS ? 'bin/java.exe' : 'bin/java').absolutePath
     }
 
     /**
-     * A task whose training run really starts, serves and stops.
+     * Writes an argfile for {@code java @argfile} so the full test classpath is passed cleanly
+     * without hitting the Windows {@code cmd.exe} command-line length limit.
+     */
+    private File writeClasspathArgFile(String name) {
+        String escaped = System.getProperty('java.class.path')
+                .replace('\\', '\\\\')
+                .replace('"', '\\"')
+        File argFile = new File(temporaryFolder, "${name}.args")
+        argFile.text = "-cp\n\"${escaped}\"\n"
+        argFile
+    }
+
+    /**
+     * A cross-platform fake JVM wrapper that forwards all arguments to {@link TrainingRunFixture}
+     * in refresh-only mode, working on both Windows ({@code .cmd}) and POSIX ({@code .sh}).
+     */
+    private TrainAotCacheTask refreshTask(String behaviour = 'ok', List<String> jvmArguments = ['-Dgrails.env=production']) {
+        File application = new File(temporaryFolder, "refresh-${behaviour}")
+        application.mkdirs()
+        new File(application, 'served.jar').text = 'stands in for the archive, and is what is digested'
+        seenArgsFile = new File(temporaryFolder, "seen-args-${behaviour}.txt")
+        seenDirFile = new File(temporaryFolder, "seen-dir-${behaviour}.txt")
+        seenEnvFile = new File(temporaryFolder, "seen-env-${behaviour}.txt")
+        File cpArgs = writeClasspathArgFile("refresh-${behaviour}-cp")
+
+        File script
+        if (WINDOWS) {
+            script = new File(temporaryFolder, "fake-refresh-${behaviour}.cmd")
+            script.text = "@echo off\r\n" +
+                    "\"${currentJavaExecutable()}\" @\"${cpArgs.absolutePath}\" " +
+                    "${TrainingRunFixture.name} --refresh-fixture ${behaviour} " +
+                    "\"${seenArgsFile.absolutePath}\" \"${seenDirFile.absolutePath}\" \"${seenEnvFile.absolutePath}\" %*\r\n"
+        }
+        else {
+            script = new File(temporaryFolder, "fake-refresh-${behaviour}.sh")
+            script.text = """#!/bin/sh
+exec '${currentJavaExecutable()}' '@${cpArgs.absolutePath}' \\
+  ${TrainingRunFixture.name} --refresh-fixture ${behaviour} \\
+  '${seenArgsFile.absolutePath}' '${seenDirFile.absolutePath}' '${seenEnvFile.absolutePath}' "\$@"
+"""
+            script.setExecutable(true)
+        }
+
+        TrainAotCacheTask task = project.tasks.create("trainRefresh${behaviour}", TrainAotCacheTask)
+        task.applicationDirectory.set(application)
+        task.archiveFileName.set('served.jar')
+        task.cacheFile.set(new File(temporaryFolder, "demo-${behaviour}.aot"))
+        task.metadataFile.set(new File(temporaryFolder, "aot-cache-${behaviour}.properties"))
+        task.javaExecutable.set(script.absolutePath)
+        task.javaVersion.set('25.0.1+9')
+        task.javaVendor.set('A Vendor')
+        task.jvmArguments.set(jvmArguments)
+        task.paths.set([])
+        task.port.set(18098)
+        task.startTimeoutSeconds.set(60)
+        task
+    }
+
+    /**
+     * A task whose training run really starts, serves and stops (POSIX only).
      *
      * <p>Launched through a script standing in for the JVM: the run is given
      * {@code -XX:AOTCacheOutput}, which a JDK before 25 refuses outright, and a test of this task
@@ -102,7 +175,7 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
         task
     }
 
-    private TrainAotCacheTask task(String archiveName, List<String> arguments) {
+    private TrainAotCacheTask task(String archiveName, List<String> arguments, List<String> paths = []) {
         File application = new File(temporaryFolder, 'application')
         application.mkdirs()
         new File(application, archiveName).text = 'not a real archive'
@@ -111,40 +184,132 @@ exec '${new File(System.getProperty('java.home'), 'bin/java').absolutePath}' \\
         task.archiveFileName.set(archiveName)
         task.cacheFile.set(new File(application, 'demo.aot'))
         task.metadataFile.set(new File(application, 'aot-cache.properties'))
-        task.javaExecutable.set(new File(System.getProperty('java.home'), 'bin/java').absolutePath)
+        task.javaExecutable.set(currentJavaExecutable())
         task.javaVersion.set('25.0.1+9')
         task.javaVendor.set('A Vendor')
         task.jvmArguments.set(arguments)
-        task.paths.set([])
+        task.paths.set(paths)
         task.port.set(18099)
         task.startTimeoutSeconds.set(5)
         task
     }
 
+    void 'refresh-only training passes -Dspring.context.exit=onRefresh before -jar and excludes it from metadata'() {
+        given: 'an application configured for refresh-only training (paths = [])'
+            TrainAotCacheTask task = refreshTask('ok', ['-Dgrails.env=production'])
+
+        when:
+            task.train()
+
+        then: 'the cache is written and described accurately'
+            task.cacheFile.get().asFile.isFile()
+            Properties described = describedBy(task)
+            described.'application.archive' == 'served.jar'
+            described.'application.sha256' == sha256Of(new File(task.applicationDirectory.get().asFile, 'served.jar'))
+            described.'training.paths' == ''
+            described.'training.arguments' == '-Dgrails.env=production'
+            !described.'training.arguments'.contains('spring.context.exit')
+            !described.'training.arguments'.contains('server.port')
+            described.'java.runtime.version' == '25.0.1+9'
+            described.'java.vendor' == 'A Vendor'
+
+        and: 'the exit system property was passed before -jar and the ephemeral-port flag after the archive'
+            List<String> given = seenArgsFile.readLines()
+            int jarIndex = given.indexOf('-jar')
+            jarIndex >= 0
+            given[jarIndex + 1] == new File(task.applicationDirectory.get().asFile, 'served.jar').absolutePath
+            List<String> jvmArgs = given.subList(0, jarIndex)
+            List<String> programArgs = given.subList(jarIndex + 2, given.size())
+            jvmArgs.contains('-Dspring.context.exit=onRefresh')
+            !programArgs.contains('-Dspring.context.exit=onRefresh')
+            !programArgs.contains('--spring.context.exit=onRefresh')
+            programArgs.contains('--server.port=0')
+    }
+
+    void 'refresh-only training succeeds on #osName'() {
+        given: 'any OS with empty paths, which exits cleanly via -Dspring.context.exit=onRefresh'
+            String os = System.getProperty('os.name')
+            System.setProperty('os.name', osName)
+            TrainAotCacheTask task = refreshTask('ok', ['-Dgrails.env=production'])
+
+        when:
+            task.train()
+
+        then:
+            noExceptionThrown()
+            task.cacheFile.get().asFile.isFile()
+            describedBy(task).'training.arguments' == '-Dgrails.env=production'
+
+        cleanup:
+            System.setProperty('os.name', os)
+
+        where:
+            osName << ['Windows 11', 'Linux', 'Mac OS X']
+    }
+
+    void 'refresh-only training does not require the configured port to be free'() {
+        given: 'a server already listening on the configured training port'
+            ServerSocket taken = new ServerSocket(0, 1, InetAddress.getByName('localhost'))
+            TrainAotCacheTask task = refreshTask('ok')
+            task.port.set(taken.localPort)
+
+        when:
+            task.train()
+
+        then: 'refresh-only training uses --server.port=0 and does not conflict with the port'
+            noExceptionThrown()
+            task.cacheFile.get().asFile.isFile()
+
+        cleanup:
+            taken.close()
+    }
+
+    void 'a refresh-only run that writes no cache fails the build'() {
+        given: 'a run that exits cleanly without producing the cache file'
+            TrainAotCacheTask task = refreshTask('noCache')
+
+        when:
+            task.train()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains('wrote no cache')
+    }
+
+    void 'a refresh-only run that does not finish within the timeout fails the build'() {
+        given: 'a run that hangs past the start timeout'
+            TrainAotCacheTask task = refreshTask('hang')
+            task.startTimeoutSeconds.set(2)
+
+        when:
+            task.train()
+
+        then:
+            GradleException e = thrown()
+            e.message.contains('did not finish within 2s')
+    }
+
+    void 'a refresh-only run that could not start is reported with what it said was wrong'() {
+        given: 'a run that prints why it could not start, the way Spring Boot does, and exits non-zero'
+            TrainAotCacheTask task = refreshTask('failSpringBoot')
+
+        when:
+            task.train()
+
+        then: 'the reason is in the failure, rather than only a file to go and read'
+            GradleException e = thrown()
+            e.message.contains('ended with exit code 1')
+            e.message.contains('grails.mongodb.url')
+            e.message.contains('GRAILS_MONGODB_URL')
+
+        and: 'without the box it was printed in'
+            !e.message.contains('****')
+    }
+
+    @Requires({ !os.windows })
     void 'a variable the daemon kept but emptied is not handed to the run'() {
         given: 'a run that writes down the environment it was given, and ends'
-            File application = new File(temporaryFolder, 'environment')
-            application.mkdirs()
-            new File(application, 'reports.jar').text = 'stands in for the archive'
-            File seen = new File(temporaryFolder, 'seen-environment.txt')
-            File script = new File(temporaryFolder, 'reporting-jvm.sh')
-            script.text = """#!/bin/sh
-env > '${seen.absolutePath}'
-exit 1
-"""
-            script.setExecutable(true)
-            TrainAotCacheTask task = project.tasks.create('trainEnvironment', TrainAotCacheTask)
-            task.applicationDirectory.set(application)
-            task.archiveFileName.set('reports.jar')
-            task.cacheFile.set(new File(application, 'demo.aot'))
-            task.metadataFile.set(new File(application, 'aot-cache.properties'))
-            task.javaExecutable.set(script.absolutePath)
-            task.javaVersion.set('25.0.1+9')
-            task.javaVendor.set('A Vendor')
-            task.jvmArguments.set([])
-            task.paths.set([])
-            task.port.set(18096)
-            task.startTimeoutSeconds.set(5)
+            TrainAotCacheTask task = refreshTask('exit1', [])
 
         and: 'which this build gives the test worker, because an environment cannot be written'
             assert System.getenv().containsKey('GRAILS_TRAINING_LEFTOVER')
@@ -158,38 +323,15 @@ exit 1
 
         and: 'Spring Boot binds an environment variable over the application configuration, so an ' +
                 'empty one left behind by a daemon replaces a configured value with nothing'
-            !seen.readLines().any { String line -> line.startsWith('GRAILS_TRAINING_LEFTOVER=') }
+            !seenEnvFile.readLines().any { String line -> line.startsWith('GRAILS_TRAINING_LEFTOVER=') }
 
         and: 'while the environment the build was actually given still arrives'
-            seen.readLines().any { String line -> line.startsWith('PATH=') }
+            seenEnvFile.readLines().any { String line -> line.toUpperCase(Locale.ROOT).startsWith('PATH=') }
     }
 
     void 'the run is given the archive by its full path, and still runs in its directory'() {
         given: 'a run that writes down where it was put and what it was given, and ends'
-            File application = new File(temporaryFolder, 'named')
-            application.mkdirs()
-            new File(application, 'named.jar').text = 'stands in for the archive'
-            File arguments = new File(temporaryFolder, 'seen-arguments.txt')
-            File directory = new File(temporaryFolder, 'seen-directory.txt')
-            File script = new File(temporaryFolder, 'recording-jvm.sh')
-            script.text = """#!/bin/sh
-pwd -P > '${directory.absolutePath}'
-for argument in "\$@"; do echo "\$argument" >> '${arguments.absolutePath}'; done
-exit 1
-"""
-            script.setExecutable(true)
-            TrainAotCacheTask task = project.tasks.create('trainNamed', TrainAotCacheTask)
-            task.applicationDirectory.set(application)
-            task.archiveFileName.set('named.jar')
-            task.cacheFile.set(new File(application, 'demo.aot'))
-            task.metadataFile.set(new File(application, 'aot-cache.properties'))
-            task.javaExecutable.set(script.absolutePath)
-            task.javaVersion.set('25.0.1+9')
-            task.javaVendor.set('A Vendor')
-            task.jvmArguments.set([])
-            task.paths.set([])
-            task.port.set(18095)
-            task.startTimeoutSeconds.set(5)
+            TrainAotCacheTask task = refreshTask('exit1', [])
 
         when:
             task.train()
@@ -200,31 +342,31 @@ exit 1
         and: 'the cache records the classpath it was trained against, and an entry that is a bare ' +
                 'name is resolved against the working directory of whatever starts the application ' +
                 'later -- so a cache trained by name is refused for java -jar /opt/app/app.jar'
-            List<String> given = arguments.readLines()
+            List<String> given = seenArgsFile.readLines()
             int jar = given.indexOf('-jar')
             jar >= 0
-            given[jar + 1] == new File(application, 'named.jar').absolutePath
+            given[jar + 1] == new File(task.applicationDirectory.get().asFile, 'served.jar').absolutePath
 
         and: 'while the run itself is still made in the application directory, which is where the ' +
                 'archive expects to find what sits beside it'
-            directory.text.trim() == application.canonicalPath
+            seenDirFile.text.trim() == task.applicationDirectory.get().asFile.canonicalPath
     }
 
-    void 'a run that never starts serving fails the build'() {
-        given: 'an archive that is not one, so the run ends immediately'
-            TrainAotCacheTask task = task('not-an-archive.jar', [])
+    void 'a refresh-only run that fails immediately fails the build'() {
+        given: 'an archive that is not one, so the run ends immediately with a non-zero exit code'
+            TrainAotCacheTask task = task('not-an-archive.jar', [], [])
 
         when:
             task.train()
 
         then: 'rather than leaving a build to carry on and ship an application with no cache'
             GradleException e = thrown()
-            e.message.contains('ended before it started serving')
+            e.message.contains('ended with exit code')
     }
 
     void 'what the run printed is where the failure says it is'() {
         given:
-            TrainAotCacheTask task = task('not-an-archive.jar', [])
+            TrainAotCacheTask task = task('not-an-archive.jar', [], [])
 
         when:
             task.train()
@@ -234,7 +376,21 @@ exit 1
             new File(e.message.replaceAll(/(?s).*is in /, '').trim()).isFile()
     }
 
-    void 'a run that could not start is reported with what it said was wrong'() {
+    @Requires({ !os.windows })
+    void 'a path-training run that never starts serving fails the build'() {
+        given: 'an archive that is not one, so the run ends immediately'
+            TrainAotCacheTask task = task('not-an-archive.jar', [], ['/'])
+
+        when:
+            task.train()
+
+        then: 'rather than leaving a build to carry on and ship an application with no cache'
+            GradleException e = thrown()
+            e.message.contains('ended before it started serving')
+    }
+
+    @Requires({ !os.windows })
+    void 'a path-training run that could not start is reported with what it said was wrong'() {
         given: 'a run that prints why it could not start, the way Spring Boot does, and ends'
             File application = new File(temporaryFolder, 'failing')
             application.mkdirs()
@@ -260,7 +416,7 @@ exit 1
             task.javaVersion.set('25.0.1+9')
             task.javaVendor.set('A Vendor')
             task.jvmArguments.set([])
-            task.paths.set([])
+            task.paths.set(['/'])
             task.port.set(18097)
             task.startTimeoutSeconds.set(5)
 
@@ -277,6 +433,7 @@ exit 1
             !e.message.contains('****')
     }
 
+    @Requires({ !os.windows })
     void 'a run that starts is exercised and described'() {
         given: 'a run that says it started, serves what it is asked for, and stops when asked'
             TrainAotCacheTask task = servingTask(['/', '/login', '/missing'])
@@ -297,6 +454,7 @@ exit 1
             requested == ['/', '/login', '/missing']
     }
 
+    @Requires({ !os.windows })
     void 'a path that is not a URI is skipped rather than failing the build'() {
         given: 'a leading slash left off, which makes a URI with no valid authority'
             TrainAotCacheTask task = servingTask(['login', '/'])
@@ -311,6 +469,7 @@ exit 1
             requested == ['/']
     }
 
+    @Requires({ !os.windows })
     void 'a path is not asked for while the run still answers that it is not ready'() {
         given: 'the Spring Security plugin answers every request with 503 and Retry-After until the application has started'
             TrainAotCacheTask task = servingTask(['/'], true, 'gated')
@@ -323,6 +482,7 @@ exit 1
             requested == ['/']
     }
 
+    @Requires({ !os.windows })
     void 'a run whose home page answers 503 of its own accord is exercised without waiting'() {
         given: 'a 503 without Retry-After, which does not say it will change'
             TrainAotCacheTask task = servingTask(['/page'], true, 'homePageDown')
@@ -338,6 +498,7 @@ exit 1
             Duration.ofNanos(System.nanoTime() - began) < Duration.ofSeconds(30)
     }
 
+    @Requires({ !os.windows })
     void 'a run whose home page always says to come back is still exercised once the timeout has passed'() {
         given: 'waited for no longer than the timeout'
             TrainAotCacheTask task = servingTask(['/page'], true, 'homePageRetrying')
@@ -351,6 +512,7 @@ exit 1
             requested == ['/page']
     }
 
+    @Requires({ !os.windows })
     void 'a run that says nothing is found by its port'() {
         given: 'an application that has turned off the log line Spring Boot starts with'
             TrainAotCacheTask task = servingTask(['/'], false)
@@ -363,11 +525,11 @@ exit 1
             requested == ['/']
     }
 
-    void 'a run is refused where it could not be asked to stop'() {
-        given: 'Windows, where a child process can only be killed, and a killed run writes no cache'
+    void 'a path-training run is refused where it could not be asked to stop'() {
+        given: 'Windows with HTTP paths, where a child process can only be killed, and a killed run writes no cache'
             String os = System.getProperty('os.name')
             System.setProperty('os.name', 'Windows 11')
-            TrainAotCacheTask task = task('not-an-archive.jar', [])
+            TrainAotCacheTask task = task('not-an-archive.jar', [], ['/'])
 
         when:
             task.train()
@@ -375,6 +537,7 @@ exit 1
         then: 'said before the run rather than after it, as "no cache was written"'
             GradleException e = thrown()
             e.message.contains('can only be killed')
+            e.message.contains('grails.aotCache.paths')
 
         cleanup:
             System.setProperty('os.name', os)
@@ -382,7 +545,7 @@ exit 1
 
     void 'a run is refused on a JDK that has no cache to write'() {
         given: 'the toolchain the training would run on, which is not the one running the build'
-            TrainAotCacheTask task = task('not-an-archive.jar', [])
+            TrainAotCacheTask task = task('not-an-archive.jar', [], [])
             task.javaVersion.set('21.0.12+10')
 
         when:
@@ -396,7 +559,7 @@ exit 1
 
     void 'a JDK that can write one is not refused'() {
         given:
-            TrainAotCacheTask task = task('not-an-archive.jar', [])
+            TrainAotCacheTask task = task('not-an-archive.jar', [], [])
             task.javaVersion.set(version)
 
         when:
@@ -412,7 +575,7 @@ exit 1
 
     void 'a version that cannot be read is left to the run to answer for'() {
         given: 'refusing over an unreadable version would fail a build on a capable JDK'
-            TrainAotCacheTask task = task('not-an-archive.jar', [])
+            TrainAotCacheTask task = task('not-an-archive.jar', [], [])
             task.javaVersion.set('a vendor string nobody parsed')
 
         when:

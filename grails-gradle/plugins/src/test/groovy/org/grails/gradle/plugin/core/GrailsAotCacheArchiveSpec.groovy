@@ -20,10 +20,12 @@ package org.grails.gradle.plugin.core
 
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.plugins.ExtensionAware
 import org.gradle.testfixtures.ProjectBuilder
 import spock.lang.Specification
 import spock.lang.TempDir
 
+import org.apache.grails.gradle.plugin.aot.AotCacheExtension
 import org.apache.grails.gradle.plugin.aot.ExtractApplicationTask
 import org.apache.grails.gradle.plugin.aot.TrainAotCacheTask
 
@@ -37,6 +39,7 @@ import org.apache.grails.gradle.plugin.aot.TrainAotCacheTask
 class GrailsAotCacheArchiveSpec extends Specification {
 
     private static final String GRAILS_WEB_PLUGIN = 'org.apache.grails.gradle.grails-web'
+    private static final String SPRING_BOOT_AOT_PLUGIN = 'org.springframework.boot.aot'
 
     @TempDir
     File projectDir
@@ -86,6 +89,79 @@ class GrailsAotCacheArchiveSpec extends Specification {
         then:
         extractedArchive() == archiveOf('bootJar')
         trainedApplication() == 'library-0.1.jar'
+    }
+
+    void 'jvmArguments omits -Dspring.aot.enabled=true when Spring Boot AOT plugin is not applied'() {
+        when:
+        project.pluginManager.apply(GRAILS_WEB_PLUGIN)
+
+        then:
+        trainedJvmArguments() == ['-Dgrails.env=production']
+    }
+
+    void 'jvmArguments includes -Dspring.aot.enabled=true when Spring Boot AOT plugin is applied #order'() {
+        when:
+        plugins.each { String id -> project.pluginManager.apply(id) }
+
+        then:
+        trainedJvmArguments() == ['-Dspring.aot.enabled=true', '-Dgrails.env=production']
+
+        where:
+        order                     | plugins
+        'before the Grails plugin' | [SPRING_BOOT_AOT_PLUGIN, GRAILS_WEB_PLUGIN]
+        'after the Grails plugin'  | [GRAILS_WEB_PLUGIN, SPRING_BOOT_AOT_PLUGIN]
+    }
+
+    void 'explicit jvmArguments.set(...) is preserved when Spring Boot AOT plugin is applied #order'() {
+        when:
+        if (aotBeforeGrails) {
+            project.pluginManager.apply(SPRING_BOOT_AOT_PLUGIN)
+            project.pluginManager.apply(GRAILS_WEB_PLUGIN)
+            aotCacheExtension().jvmArguments.set(['-Dgrails.env=staging'])
+        }
+        else {
+            project.pluginManager.apply(GRAILS_WEB_PLUGIN)
+            aotCacheExtension().jvmArguments.set(['-Dgrails.env=staging'])
+            project.pluginManager.apply(SPRING_BOOT_AOT_PLUGIN)
+        }
+
+        then:
+        trainedJvmArguments() == ['-Dgrails.env=staging']
+
+        where:
+        order                     | aotBeforeGrails
+        'before the Grails plugin' | true
+        'after the Grails plugin'  | false
+    }
+
+    void 'explicit jvmArguments.add(...) is preserved when Spring Boot AOT plugin is applied #order'() {
+        when:
+        if (aotBeforeGrails) {
+            project.pluginManager.apply(SPRING_BOOT_AOT_PLUGIN)
+            project.pluginManager.apply(GRAILS_WEB_PLUGIN)
+            aotCacheExtension().jvmArguments.add('-Xmx512m')
+        }
+        else {
+            project.pluginManager.apply(GRAILS_WEB_PLUGIN)
+            aotCacheExtension().jvmArguments.add('-Xmx512m')
+            project.pluginManager.apply(SPRING_BOOT_AOT_PLUGIN)
+        }
+
+        then: 'Gradle ListProperty.add() establishes an explicit value that a later convention update does not overwrite'
+        trainedJvmArguments() == ['-Xmx512m']
+
+        where:
+        order                     | aotBeforeGrails
+        'before the Grails plugin' | true
+        'after the Grails plugin'  | false
+    }
+
+    private AotCacheExtension aotCacheExtension() {
+        ((ExtensionAware) project.extensions.getByName('grails')).extensions.getByType(AotCacheExtension)
+    }
+
+    private List<String> trainedJvmArguments() {
+        project.tasks.named('trainAotCache', TrainAotCacheTask).get().jvmArguments.get()
     }
 
     private ExtractApplicationTask extract() {
