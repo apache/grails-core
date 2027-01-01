@@ -43,6 +43,7 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.AutoConfigureBefore;
 import org.springframework.boot.autoconfigure.AutoConfigureOrder;
+import org.springframework.boot.context.annotation.ImportCandidates;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.annotation.MergedAnnotation;
 import org.springframework.core.annotation.MergedAnnotations;
@@ -406,6 +407,15 @@ public final class GrailsPluginAutoConfigurationOrder {
 
             Deque<String> queue = new ArrayDeque<>(siblings);
             Set<String> inspected = new HashSet<>(siblings);
+            ResourceLoader resourceLoader = delegate.getResourceLoader();
+            ClassLoader classLoader = resourceLoader != null ? resourceLoader.getClassLoader() : null;
+            if (classLoader != null) {
+                for (String candidate : ImportCandidates.load(AutoConfiguration.class, classLoader)) {
+                    if (inspected.add(candidate)) {
+                        queue.add(candidate);
+                    }
+                }
+            }
             while (!queue.isEmpty()) {
                 String className = queue.poll();
                 MetadataReader reader;
