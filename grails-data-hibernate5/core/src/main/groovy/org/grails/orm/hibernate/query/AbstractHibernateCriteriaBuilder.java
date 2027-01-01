@@ -80,6 +80,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.core.convert.ConversionService;
 
 import org.grails.datastore.gorm.GormEnhancer;
+import org.grails.datastore.gorm.finders.DynamicFinder;
 import org.grails.datastore.mapping.core.Datastore;
 import org.grails.datastore.mapping.core.connections.ConnectionSource;
 import org.grails.datastore.mapping.model.PersistentEntity;
@@ -159,6 +160,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     protected boolean count;
     protected ProjectionList projectionList = Projections.projectionList();
     protected List<String> aliasStack = new ArrayList<>();
+    // true inside a block over a collection of basic values, where 'elements' names the value and not a property of the owner
+    private boolean basicCollectionBlock;
     protected List<Criteria> aliasInstanceStack = new ArrayList<>();
     protected Map<String, String> aliasMap = new HashMap<>();
     /** The aliases of association blocks that are branches of an "or", which join the association with a left join. */
@@ -497,9 +500,13 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * @param shouldCache True if the query should be cached
      */
     public BuildableCriteria cache(boolean shouldCache) {
+        cacheAsked = true;
         criteria.setCacheable(shouldCache);
         return this;
     }
+
+    /** Whether the closure of the query asked for a cache setting, with {@code cache(boolean)} or {@code setCacheable}. */
+    protected boolean cacheAsked;
 
     /**
      * Whether to check for changes on the objects loaded
@@ -523,6 +530,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
 
         return propertyName;
+    }
+
+    private String subqueryPropertyName(String propertyName) {
+        return basicCollectionBlock ? calculatePropertyName(propertyName) : propertyName;
     }
 
     private String getLastAlias() {
@@ -1031,7 +1042,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria inList(String propertyName, QueryableCriteria<?> subquery) {
-        addToCriteria(Property.forName(propertyName).in(convertToHibernateCriteria(subquery)));
+        addToCriteria(Property.forName(subqueryPropertyName(propertyName)).in(convertToHibernateCriteria(subquery)));
         return this;
     }
 
@@ -1047,7 +1058,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
     @Override
     public org.grails.datastore.mapping.query.api.Criteria notIn(String propertyName, QueryableCriteria<?> subquery) {
-        addToCriteria(Property.forName(propertyName).notIn(convertToHibernateCriteria(subquery)));
+        addToCriteria(Property.forName(subqueryPropertyName(propertyName)).notIn(convertToHibernateCriteria(subquery)));
         return this;
     }
 
@@ -1453,15 +1464,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         // These are stored in a separate join table and cannot use simple Restrictions.in().
         // Instead, create an alias to the collection table and restrict on 'elements'.
         if (isBasicCollectionProperty(originalPropertyName)) {
-            String alias;
-            if (aliasMap.containsKey(propertyName)) {
-                alias = aliasMap.get(propertyName);
-            } else {
-                alias = propertyName + ALIAS;
-                createAlias(propertyName, alias);
-                aliasMap.put(propertyName, alias);
-            }
-            addToCriteria(Restrictions.in(alias + ".elements", values == null ? Collections.EMPTY_LIST : values));
+            addToCriteria(Restrictions.in(basicCollectionAlias(propertyName) + ".elements", values == null ? Collections.EMPTY_LIST : values));
         } else {
             addToCriteria(Restrictions.in(propertyName, values == null ? Collections.EMPTY_LIST : values));
         }
@@ -1515,15 +1518,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
 
         // Handle basic collection types (hasMany to String/Integer/etc.)
         if (isBasicCollectionProperty(originalPropertyName)) {
-            String alias;
-            if (aliasMap.containsKey(propertyName)) {
-                alias = aliasMap.get(propertyName);
-            } else {
-                alias = propertyName + ALIAS;
-                createAlias(propertyName, alias);
-                aliasMap.put(propertyName, alias);
-            }
-            addToCriteria(Restrictions.in(alias + ".elements", values));
+            addToCriteria(Restrictions.in(basicCollectionAlias(propertyName) + ".elements", values));
         } else {
             addToCriteria(Restrictions.in(propertyName, values));
         }
@@ -1889,7 +1884,7 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
             throwRuntimeException(new IllegalArgumentException("Call to [order] with propertyName [" +
                     propertyName + "]not allowed here."));
         }
-        Function<String, Order> orderFactory = direction.equals(ORDER_DESCENDING) ? Order::desc : Order::asc;
+        Function<String, Order> orderFactory = DynamicFinder.ORDER_DESC.equals(DynamicFinder.sortDirection(propertyName, direction)) ? Order::desc : Order::asc;
         requestOrder(propertyName, orderFactory);
         return this;
     }
@@ -2086,6 +2081,10 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
     public Object invokeMethod(String name, Object obj) {
         Object[] args = obj.getClass().isArray() ? (Object[]) obj : new Object[]{obj};
 
+        if ("setCacheable".equals(name)) {
+            cacheAsked = true;
+        }
+
         if (paginationEnabledList && SET_RESULT_TRANSFORMER_CALL.equals(name) && args.length == 1 &&
                 args[0] instanceof ResultTransformer) {
             resultTransformer = (ResultTransformer) args[0];
@@ -2195,9 +2194,8 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                         if (caseArg instanceof Boolean) {
                             ignoreCase = (Boolean) caseArg;
                         }
-                        final String orderParam = (String) argMap.get(HibernateQueryConstants.ARGUMENT_ORDER);
-                        final String order = HibernateQueryConstants.ORDER_DESC.equalsIgnoreCase(orderParam) ?
-                                HibernateQueryConstants.ORDER_DESC : HibernateQueryConstants.ORDER_ASC;
+                        final Object orderParam = argMap.get(HibernateQueryConstants.ARGUMENT_ORDER);
+                        final String order = DynamicFinder.sortDirection(sort, orderParam);
                         int lastPropertyPos = sort.lastIndexOf('.');
                         // the association path of the sort, also when the sort starts with an alias
                         String associationForOrdering = lastPropertyPos >= 0 ? getWholeAssociationPath(sort.substring(0, lastPropertyPos)) : null;
@@ -2374,6 +2372,30 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
                     associationStack.remove(associationStack.size() - 1);
                     targetClass = oldTargetClass;
 
+                    return name;
+                }
+                if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.ELEMENT_COLLECTION) {
+                    // a collection of basic values (for example enums) is joined like an association and
+                    // its values are restricted through Hibernate's 'elements' pseudo property
+                    associationStack.add(name);
+                    final String associationPath = getAssociationPath();
+                    createAliasIfNeccessary(name, associationPath, joinType);
+                    logicalExpressionStack.add(new LogicalExpression(AND));
+                    basicCollectionBlock = true;
+                    try {
+                        invokeClosureNode(callable);
+                    } finally {
+                        basicCollectionBlock = false;
+                    }
+                    aliasStack.remove(aliasStack.size() - 1);
+                    if (!aliasInstanceStack.isEmpty()) {
+                        aliasInstanceStack.remove(aliasInstanceStack.size() - 1);
+                    }
+                    LogicalExpression logicalExpression = logicalExpressionStack.remove(logicalExpressionStack.size() - 1);
+                    if (!logicalExpression.args.isEmpty()) {
+                        addToCriteria(logicalExpression.toCriterion());
+                    }
+                    associationStack.remove(associationStack.size() - 1);
                     return name;
                 }
                 if (attribute.getPersistentAttributeType() == Attribute.PersistentAttributeType.EMBEDDED) {
@@ -2610,6 +2632,9 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
      * a separate join table and require special handling for 'in' queries.
      */
     private boolean isBasicCollectionProperty(String propertyName) {
+        if (basicCollectionBlock) {
+            return false;
+        }
         if (datastore == null) {
             return false;
         }
@@ -2619,6 +2644,22 @@ public abstract class AbstractHibernateCriteriaBuilder extends GroovyObjectSuppo
         }
         PersistentProperty property = entity.getPropertyByName(propertyName);
         return property instanceof Basic;
+    }
+
+    /**
+     * Returns the alias of the join to a collection of basic values. A join that this builder already
+     * recorded for the collection is reused.
+     *
+     * @param propertyName The name of the collection, qualified with the alias of the association block it is in
+     * @return The alias, which has no dot as Hibernate reads the part before a dot as another alias
+     */
+    private String basicCollectionAlias(String propertyName) {
+        String alias = aliasMap.get(getWholeAssociationPath(propertyName));
+        if (alias == null) {
+            alias = propertyName.replace('.', '_') + ALIAS;
+            createAlias(propertyName, alias);
+        }
+        return alias;
     }
 
     /**

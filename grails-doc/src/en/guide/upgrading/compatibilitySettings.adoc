@@ -25,6 +25,14 @@ This page lists every such setting. The upgrade notes of the release that adds a
 |===
 | Setting | What it changes | Added in | Grails 7 default | Grails 8.0 default | Grails 8.1 default (planned) | Removed in
 
+| `grails.mongodb.requireEmbeddedValueForNegation`
+| With `true`, a negated condition on a property of an embedded value, such as `address { ne('city', 'Paris') }`, also requires the embedded value, so an instance without it is not returned. With `false`, MongoDB's own rule applies and the missing value matches. Applies to GORM for MongoDB. Grails 9.0.0 turns it on by default. Explicit `false` logs a startup warning naming Grails 10. See link:upgrading.html#grails-7-0-19[Grails 7.0.19].
+| 7.0.19
+| `false`
+| `false`
+| `false`
+| 10.0.0
+
 | `grails.gorm.leftJoinAssociationInOr`
 | With `true`, an association block to one entity that is a branch of an `or`, and a where query with `\|\|` over such an association, keep the instances whose association is `null` for the other branches. A block on a collection is an inner join with either value. With `false`, the association is joined with an inner join, which leaves those instances out. Applies to GORM for Hibernate 5. Grails 8.2.0 is planned to turn it on by default. Explicit `false` logs a startup warning naming Grails 9. See link:upgrading.html#grails-7-0-19[Grails 7.0.19].
 | 7.0.19

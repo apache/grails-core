@@ -67,6 +67,12 @@
             "defaultValue": true
         },
         {
+            "name": "grails.mongodb.requireEmbeddedValueForNegation",
+            "type": "java.lang.Boolean",
+            "description": "Whether a negated condition on a property of an embedded value also requires the embedded value, so that an instance without it is not returned. When false, the missing value matches.",
+            "defaultValue": false
+        },
+        {
             "name": "grails.mongodb.codecs",
             "type": "java.util.List",
             "description": "List of custom MongoDB Codec classes to register for BSON serialization.",

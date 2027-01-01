@@ -168,7 +168,7 @@ abstract class AbstractS2UiDomainController extends AbstractS2UiController {
         String propertyName = toPropertyName(sort)
         String sortBy = ''
         if (sort) {
-            direction = params.order ?: 'asc'
+            direction = 'desc'.equalsIgnoreCase(params.order as String) ? 'desc' : 'asc'
             sortBy = ' order by "' + propertyName + '" ' + direction
             criterias << {
 
