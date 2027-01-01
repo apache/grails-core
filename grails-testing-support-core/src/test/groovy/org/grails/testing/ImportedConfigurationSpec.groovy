@@ -33,6 +33,7 @@ import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.beans.factory.annotation.AnnotatedGenericBeanDefinition
 import org.springframework.beans.factory.config.BeanDefinition
+import org.springframework.beans.factory.config.BeanDefinitionHolder
 import org.springframework.beans.factory.config.ConfigurableBeanFactory
 import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
@@ -46,6 +47,7 @@ import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.ConfigurationBeanNameGenerator
 import org.springframework.context.annotation.DeferredImportSelector
 import org.springframework.context.annotation.FilterType
 import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGenerator
@@ -2172,6 +2174,15 @@ class DistinctiveCustomBeanNameGenerator extends FullyQualifiedAnnotationBeanNam
     }
 }
 
+class DistinctiveCustomConfigurationBeanNameGenerator extends DistinctiveCustomBeanNameGenerator
+        implements ConfigurationBeanNameGenerator {
+
+    @Override
+    String deriveBeanName(MethodMetadata beanMethod, String beanName) {
+        beanName ?: beanMethod.methodName
+    }
+}
+
 @Configuration(proxyBeanMethods = false)
 class CustomBeanNameGeneratorObservingImportConfiguration {
 
@@ -2182,13 +2193,35 @@ class CustomBeanNameGeneratorObservingImportConfiguration {
     }
 }
 
+@Configuration(proxyBeanMethods = false)
+class CustomConfigurationBeanNameGeneratorObservingImportConfiguration {
+
+    @Bean
+    @ConditionalOnBean(DistinctiveCustomConfigurationBeanNameGenerator)
+    String sawDistinctiveConfigurationGenerator() {
+        'matched'
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(DistinctiveCustomConfigurationBeanNameGenerator)
+    String missingDistinctiveConfigurationGenerator() {
+        'unexpected'
+    }
+}
+
 @Component('greeting')
 @Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
 @Import([CollidingBeanNameImportConfiguration, CustomBeanNameGeneratorObservingImportConfiguration])
 class CustomBeanNameGeneratorCollidingSpec extends Specification implements GrailsUnitTest {
 }
 
-class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
+@Component('greeting')
+@Scope(value = 'singleton', proxyMode = ScopedProxyMode.TARGET_CLASS)
+@Import([CollidingBeanNameImportConfiguration, CustomConfigurationBeanNameGeneratorObservingImportConfiguration])
+class CustomConfigurationBeanNameGeneratorCollidingSpec extends Specification implements GrailsUnitTest {
+}
+
+class PreExistingBeanNameGeneratorPreservedSpec extends Specification {
 
     void "a pre-existing CONFIGURATION_BEAN_NAME_GENERATOR singleton stays registered untouched and is delegated to during test imports"() {
         given:
@@ -2226,9 +2259,46 @@ class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
         Holders.clear()
     }
 
-    void "a ConfigurationClassPostProcessor beanNameGenerator RuntimeBeanReference (by name or by type) is preserved and delegated to"() {
+    void "a pre-existing concrete ConfigurationBeanNameGenerator singleton stays untouched for conditional bean matching"() {
         given:
-        RuntimeBeanReference ref = beanReference
+        DistinctiveCustomConfigurationBeanNameGenerator customGenerator = new DistinctiveCustomConfigurationBeanNameGenerator()
+        GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
+            @Override
+            protected void prepareContext(ConfigurableApplicationContext applicationContext,
+                    ConfigurableBeanFactory beanFactory) {
+                super.prepareContext(applicationContext, beanFactory)
+                beanFactory.registerSingleton(
+                        AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR, customGenerator
+                )
+            }
+        }
+        builder.testClass = CustomConfigurationBeanNameGeneratorCollidingSpec
+        builder.configurationClasses = [] as Set<Class<?>>
+
+        when:
+        builder.build()
+        ConfigurableApplicationContext context = (ConfigurableApplicationContext) builder.grailsApplication.mainContext
+
+        then:
+        context.active
+        context.getBean('greeting') == 'hello'
+        context.getBean('other') == 'present'
+        context.getBean('sawDistinctiveConfigurationGenerator') == 'matched'
+        !context.containsBean('missingDistinctiveConfigurationGenerator')
+        context.beanFactory.containsBeanDefinition('customPrefix.' + CollidingBeanNameImportConfiguration.name)
+        context.getBeanNamesForType(CustomConfigurationBeanNameGeneratorCollidingSpec).length == 0
+        context.beanFactory.getSingleton(AnnotationConfigUtils.CONFIGURATION_BEAN_NAME_GENERATOR).is(customGenerator)
+
+        cleanup:
+        if (builder.grailsApplication?.mainContext instanceof Closeable) {
+            ((Closeable) builder.grailsApplication.mainContext).close()
+        }
+        Holders.clear()
+    }
+
+    void "a ConfigurationClassPostProcessor beanNameGenerator property (#description) is preserved and delegated to"() {
+        given:
+        Object propertyValue = generatorPropertyValue
         GrailsApplicationBuilder builder = new GrailsApplicationBuilder() {
             @Override
             protected void prepareContext(ConfigurableApplicationContext applicationContext,
@@ -2237,7 +2307,7 @@ class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
                 BeanDefinitionRegistry registry = (BeanDefinitionRegistry) beanFactory
                 registry.registerBeanDefinition('arbitraryGeneratorName', new RootBeanDefinition(DistinctiveCustomBeanNameGenerator))
                 registry.getBeanDefinition(AnnotationConfigUtils.CONFIGURATION_ANNOTATION_PROCESSOR_BEAN_NAME)
-                        .propertyValues.add('beanNameGenerator', ref)
+                        .propertyValues.add('beanNameGenerator', propertyValue)
             }
         }
         builder.testClass = ScopedTargetClassCollidingStereotypeNameImportingSpec
@@ -2261,9 +2331,10 @@ class PreExistingBeanNameGeneratorWrappedSpec extends Specification {
         Holders.clear()
 
         where:
-        beanReference << [
-                new RuntimeBeanReference('arbitraryGeneratorName'),
-                new RuntimeBeanReference(DistinctiveCustomBeanNameGenerator)
-        ]
+        description                     | generatorPropertyValue
+        'RuntimeBeanReference by name'  | new RuntimeBeanReference('arbitraryGeneratorName')
+        'RuntimeBeanReference by type'  | new RuntimeBeanReference(DistinctiveCustomBeanNameGenerator)
+        'inline RootBeanDefinition'     | new RootBeanDefinition(DistinctiveCustomBeanNameGenerator)
+        'inline BeanDefinitionHolder'   | new BeanDefinitionHolder(new RootBeanDefinition(DistinctiveCustomBeanNameGenerator), 'inlineGeneratorHolder')
     }
 }
