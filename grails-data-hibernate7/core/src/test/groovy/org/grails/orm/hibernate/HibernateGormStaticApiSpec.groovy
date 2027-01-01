@@ -26,6 +26,7 @@ import grails.gorm.tests.entities.Club
 import org.apache.grails.data.testing.tck.domains.Book
 import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.datastore.mapping.core.connections.ConnectionSources
+import org.grails.datastore.mapping.query.Query as GormQuery
 import org.grails.datastore.mapping.query.event.AbstractQueryEvent
 import org.grails.datastore.mapping.query.event.PostQueryEvent
 import org.grails.datastore.mapping.query.event.PreQueryEvent
@@ -1388,6 +1389,308 @@ class HibernateGormStaticApiSpec extends HibernateGormDatastoreSpec {
         api.getQualifier() == "secondary"
     }
 
+    // -------------------------------------------------------------------------
+    // Query event subclass hook compatibility
+    // -------------------------------------------------------------------------
+
+    void "subclass overriding legacy firePreQueryEvent() and firePostQueryEvent(Object) without @Override receives callbacks for count, read, exists, list, executeQuery and executeUpdate"() {
+        given:
+        ObservingBookApi api = new ObservingBookApi(manager.hibernateDatastore)
+        List<AbstractQueryEvent> published = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                published << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when: 'count runs on an empty table'
+        Long emptyCount = api.count()
+
+        then:
+        emptyCount == 0L
+        api.calls == ['before', 0L]
+        published.isEmpty()
+
+        when: 'a book exists and read, exists, list, executeQuery, and executeUpdate run'
+        Book saved = new Book(title: 'Persuasion', author: 'Jane Austen').save(flush: true, failOnError: true)
+        api.calls.clear()
+        Book loaded = api.read(saved.id)
+        boolean present = api.exists(saved.id)
+        List<Book> listed = api.list()
+        List<String> titles = api.executeQuery('select b.title from Book b')
+        Integer updated = api.executeUpdate("update Book set title = 'Emma'")
+
+        then:
+        loaded.id == saved.id
+        present
+        listed*.id == [saved.id]
+        titles == ['Persuasion']
+        updated == 1
+        api.calls == [
+                'before', loaded,
+                'before', 1L,
+                'before', listed,
+                'before', ['Persuasion'],
+                'before', 1
+        ]
+        published.isEmpty()
+
+        when: 'paged list runs'
+        api.calls.clear()
+        def paged = api.list(max: 1)
+
+        then:
+        paged.size() == 1
+        api.calls == ['before']
+
+        cleanup:
+        listening = false
+    }
+
+    void "subclass overriding legacy hooks and calling super publishes each event once with the executing query"() {
+        given:
+        Book saved = new Book(title: 'Emma', author: 'Jane Austen').save(flush: true, failOnError: true)
+        DelegatingLegacyBookApi api = new DelegatingLegacyBookApi(manager.hibernateDatastore)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when:
+        Long total = api.count()
+
+        then:
+        total == 1L
+        api.calls == ['before', 1L]
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(events[1].query)
+        events[0].query instanceof SelectHqlQuery
+        ((PostQueryEvent) events[1]).results == [1L]
+
+        when:
+        events.clear()
+        api.calls.clear()
+        Book loaded = api.read(saved.id)
+
+        then:
+        loaded.id == saved.id
+        api.calls == ['before', loaded]
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(events[1].query)
+        events[0].query instanceof HibernateQuery
+        ((PostQueryEvent) events[1]).results == [loaded]
+
+        when: 'legacy hooks are invoked directly outside a static API query'
+        events.clear()
+        api.calls.clear()
+        api.triggerLegacyDirectly('direct')
+
+        then:
+        api.calls == ['before', 'direct']
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query instanceof HibernateQuery
+        events[1].query instanceof HibernateQuery
+        ((PostQueryEvent) events[1]).results == ['direct']
+
+        cleanup:
+        listening = false
+    }
+
+    void "subclass overriding only one legacy hook still dispatches the non-overridden hook normally"() {
+        given:
+        new Book(title: 'Sanditon', author: 'Jane Austen').save(flush: true, failOnError: true)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when: 'only firePreQueryEvent() is overridden without calling super'
+        PreOnlyLegacyBookApi preOnlyApi = new PreOnlyLegacyBookApi(manager.hibernateDatastore)
+        Long preCount = preOnlyApi.count()
+
+        then:
+        preCount == 1L
+        preOnlyApi.calls == ['before']
+        events*.class == [PostQueryEvent]
+        events[0].query instanceof SelectHqlQuery
+        ((PostQueryEvent) events[0]).results == [1L]
+
+        when: 'only firePostQueryEvent(Object) is overridden without calling super'
+        events.clear()
+        PostOnlyLegacyBookApi postOnlyApi = new PostOnlyLegacyBookApi(manager.hibernateDatastore)
+        Long postCount = postOnlyApi.count()
+
+        then:
+        postCount == 1L
+        postOnlyApi.calls == [1L]
+        events*.class == [PreQueryEvent]
+        events[0].query instanceof SelectHqlQuery
+
+        cleanup:
+        listening = false
+    }
+
+    void "subclass overriding the Query-taking hooks receives the executing query and does not invoke legacy hooks"() {
+        given:
+        Book saved = new Book(title: 'Sense', author: 'Jane Austen').save(flush: true, failOnError: true)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent && event.query.entity.javaClass == Book) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+
+        when: 'only the new hooks are overridden'
+        QueryHookBookApi newApi = new QueryHookBookApi(manager.hibernateDatastore)
+        Long total = newApi.count()
+
+        then:
+        total == 1L
+        newApi.preQueries.size() == 1
+        newApi.postQueries.size() == 1
+        newApi.preQueries[0].is(newApi.postQueries[0])
+        newApi.preQueries[0] instanceof SelectHqlQuery
+        newApi.postResults == [1L]
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(newApi.preQueries[0])
+        events[1].query.is(newApi.postQueries[0])
+
+        when: 'both new and legacy hooks are overridden and the new hooks delegate to super'
+        events.clear()
+        DualHookBookApi dualApi = new DualHookBookApi(manager.hibernateDatastore)
+        Book loaded = dualApi.read(saved.id)
+
+        then:
+        loaded.id == saved.id
+        dualApi.calls == ['new-pre', 'new-post']
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(events[1].query)
+        events[0].query instanceof HibernateQuery
+
+        when: 'a subclass mixes new pre hook with legacy post hook'
+        events.clear()
+        MixedHookBookApi mixedApi = new MixedHookBookApi(manager.hibernateDatastore)
+        Long mixedCount = mixedApi.count()
+
+        then:
+        mixedCount == 1L
+        mixedApi.calls == ['new-pre', 'legacy-post:1']
+        events*.class == [PreQueryEvent, PostQueryEvent]
+        events[0].query.is(events[1].query)
+        events[0].query instanceof SelectHqlQuery
+
+        cleanup:
+        listening = false
+    }
+
+    void "grandchild subclass inherits legacy hook dispatch from parent subclass"() {
+        given:
+        GrandchildObservingBookApi api = new GrandchildObservingBookApi(manager.hibernateDatastore)
+
+        when:
+        Long total = api.count()
+
+        then:
+        total == 0L
+        api.calls == ['before', 0L]
+    }
+
+    void "subclass hooks still fire for read(id) and count() when applicationEventPublisher is null"() {
+        given:
+        Serializable id = new Book(title: 'Northanger', author: 'Jane Austen').save(flush: true, failOnError: true).id
+        session.clear()
+        HibernateDatastore datastoreWithoutPublisher = new HibernateDatastore(
+                manager.hibernateDatastore.mappingContext,
+                sessionFactory,
+                manager.hibernateDatastore.connectionSources.baseConfiguration
+        ) {
+            @Override
+            ConnectionSources getConnectionSources() {
+                manager.hibernateDatastore.connectionSources
+            }
+        }
+        ObservingBookApi legacyApi = new ObservingBookApi(datastoreWithoutPublisher)
+        DelegatingLegacyBookApi delegatingApi = new DelegatingLegacyBookApi(datastoreWithoutPublisher)
+        QueryHookBookApi queryHookApi = new QueryHookBookApi(datastoreWithoutPublisher)
+
+        expect:
+        datastoreWithoutPublisher.applicationEventPublisher == null
+
+        when: 'legacy subclass runs read and count without a publisher'
+        Book loadedLegacy = legacyApi.read(id)
+        Long countLegacy = legacyApi.count()
+
+        then:
+        loadedLegacy != null
+        loadedLegacy.id == id
+        countLegacy == 1L
+        legacyApi.calls == ['before', loadedLegacy, 'before', 1L]
+
+        when: 'legacy subclass calling super runs read and count without a publisher'
+        Book loadedDelegating = delegatingApi.read(id)
+        Long countDelegating = delegatingApi.count()
+        delegatingApi.triggerLegacyDirectly('direct')
+
+        then:
+        loadedDelegating != null
+        countDelegating == 1L
+        delegatingApi.calls == ['before', loadedDelegating, 'before', 1L, 'before', 'direct']
+
+        when: 'new-hook subclass runs read and count without a publisher'
+        Book loadedNew = queryHookApi.read(id)
+        Long countNew = queryHookApi.count()
+
+        then:
+        loadedNew != null
+        countNew == 1L
+        queryHookApi.preQueries.size() == 2
+        queryHookApi.postQueries.size() == 2
+        queryHookApi.preQueries[0] instanceof HibernateQuery
+        queryHookApi.preQueries[0].is(queryHookApi.postQueries[0])
+        queryHookApi.preQueries[1] instanceof SelectHqlQuery
+        queryHookApi.preQueries[1].is(queryHookApi.postQueries[1])
+        queryHookApi.postResults == [loadedNew, 1L]
+    }
+
+    void "re-entrant query inside legacy firePreQueryEvent preserves each query's active event context"() {
+        given:
+        new Book(title: 'Mansfield', author: 'Jane Austen').save(failOnError: true)
+        new Club(name: 'Arsenal').save(flush: true, failOnError: true)
+        List<AbstractQueryEvent> events = []
+        boolean listening = true
+        manager.hibernateDatastore.applicationEventPublisher.addApplicationListener({ ApplicationEvent event ->
+            if (listening && event instanceof AbstractQueryEvent) {
+                events << event
+            }
+        } as ApplicationListener<ApplicationEvent>)
+        ReentrantLegacyBookApi api = new ReentrantLegacyBookApi(manager.hibernateDatastore)
+
+        when:
+        Long total = api.count()
+
+        then:
+        total == 1L
+        api.nestedClubCount == 1L
+        events*.class == [PreQueryEvent, PostQueryEvent, PreQueryEvent, PostQueryEvent]
+        events[0].query.entity.javaClass == Club
+        events[1].query.entity.javaClass == Club
+        events[0].query.is(events[1].query)
+        events[2].query.entity.javaClass == Book
+        events[3].query.entity.javaClass == Book
+        events[2].query.is(events[3].query)
+
+        cleanup:
+        listening = false
+    }
+
     protected void setupTestData() {
         new Club(name: "Barcelona").save()
         new Club(name: "Arsenal").save()
@@ -1417,4 +1720,162 @@ class HibernateGormStaticApiMappedPropertyEntity {
 @Entity
 class HibernateGormStaticApiMultiTenantEntity implements grails.gorm.MultiTenant<HibernateGormStaticApiMultiTenantEntity> {
     String name
+}
+
+class ObservingBookApi extends HibernateGormStaticApi<Book> {
+    final List<Object> calls = []
+
+    ObservingBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePreQueryEvent() {
+        calls << 'before'
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        calls << result
+    }
+}
+
+class GrandchildObservingBookApi extends ObservingBookApi {
+    GrandchildObservingBookApi(HibernateDatastore datastore) {
+        super(datastore)
+    }
+}
+
+class DelegatingLegacyBookApi extends HibernateGormStaticApi<Book> {
+    final List<Object> calls = []
+
+    DelegatingLegacyBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePreQueryEvent() {
+        calls << 'before'
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        calls << result
+        super.firePostQueryEvent(result)
+    }
+
+    void triggerLegacyDirectly(Object result) {
+        firePreQueryEvent()
+        firePostQueryEvent(result)
+    }
+}
+
+class PreOnlyLegacyBookApi extends HibernateGormStaticApi<Book> {
+    final List<Object> calls = []
+
+    PreOnlyLegacyBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePreQueryEvent() {
+        calls << 'before'
+    }
+}
+
+class PostOnlyLegacyBookApi extends HibernateGormStaticApi<Book> {
+    final List<Object> calls = []
+
+    PostOnlyLegacyBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        calls << result
+    }
+}
+
+class QueryHookBookApi extends HibernateGormStaticApi<Book> {
+    final List<GormQuery> preQueries = []
+    final List<GormQuery> postQueries = []
+    final List<Object> postResults = []
+
+    QueryHookBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    @Override
+    protected void firePreQueryEvent(GormQuery query) {
+        preQueries << query
+        super.firePreQueryEvent(query)
+    }
+
+    @Override
+    protected void firePostQueryEvent(GormQuery query, Object result) {
+        postQueries << query
+        postResults << result
+        super.firePostQueryEvent(query, result)
+    }
+}
+
+class DualHookBookApi extends HibernateGormStaticApi<Book> {
+    final List<String> calls = []
+
+    DualHookBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    @Override
+    protected void firePreQueryEvent(GormQuery query) {
+        calls << 'new-pre'
+        super.firePreQueryEvent(query)
+    }
+
+    @Override
+    protected void firePostQueryEvent(GormQuery query, Object result) {
+        calls << 'new-post'
+        super.firePostQueryEvent(query, result)
+    }
+
+    protected void firePreQueryEvent() {
+        calls << 'legacy-pre'
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        calls << 'legacy-post'
+        super.firePostQueryEvent(result)
+    }
+}
+
+class MixedHookBookApi extends HibernateGormStaticApi<Book> {
+    final List<String> calls = []
+
+    MixedHookBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    @Override
+    protected void firePreQueryEvent(GormQuery query) {
+        calls << 'new-pre'
+        super.firePreQueryEvent(query)
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        calls << "legacy-post:${result}".toString()
+        super.firePostQueryEvent(result)
+    }
+}
+
+class ReentrantLegacyBookApi extends HibernateGormStaticApi<Book> {
+    Long nestedClubCount
+
+    ReentrantLegacyBookApi(HibernateDatastore datastore) {
+        super(Book, datastore, [], Thread.currentThread().contextClassLoader, null)
+    }
+
+    protected void firePreQueryEvent() {
+        nestedClubCount = Club.count()
+        super.firePreQueryEvent()
+    }
+
+    protected void firePostQueryEvent(Object result) {
+        super.firePostQueryEvent(result)
+    }
 }
