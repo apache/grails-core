@@ -23,20 +23,18 @@ import groovy.transform.CompileStatic
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
-import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.core.env.Environment
-import org.springframework.core.env.PropertyResolver
 import org.springframework.transaction.PlatformTransactionManager
 
-import grails.core.GrailsClass
+import grails.config.Config
 import grails.mongodb.bootstrap.MongoDbDataStoreSpringInitializer
 import grails.plugins.GrailsPlugin
 import grails.plugins.Plugin
 import grails.util.Metadata
-import org.grails.core.artefact.DomainClassArtefactHandler
-import org.grails.datastore.gorm.plugin.support.BeanDefinitionsSupport
 import org.grails.datastore.gorm.plugin.support.ConfigSupport
 import org.grails.datastore.mapping.mongo.MongoDatastore
+import org.grails.datastore.mapping.mongo.config.MongoSettings
+import org.grails.plugins.mongodb.MongoDatastoreAutoConfiguration
 
 class MongodbGrailsPlugin extends Plugin {
 
@@ -52,29 +50,35 @@ class MongodbGrailsPlugin extends Plugin {
     def documentation = 'https://grails.apache.org/docs/latest/grails-data/mongodb/manual/'
 
     /**
-     * Registers the beans {@link MongoDbDataStoreSpringInitializer} defines. Their definitions use
-     * factory methods and autowiring, which a {@code BeanRegistry} cannot express, so they are
-     * registered as the bean definitions the initializer describes, under every name the context does
-     * not already have: a bean a plugin or the application provides under one of them is kept, and so
-     * is the bean GORM for Hibernate, which loads first, registered under a name both define.
+     * Prepares the configuration, so that it converts a {@code String} to a {@code Class}, and names the database
+     * after the application when the configuration names none. The beans of GORM for MongoDB are registered by the
+     * auto-configuration this plugin enables, {@link MongoDatastoreAutoConfiguration}, which Spring Boot reads after
+     * the application's own configuration classes and after the auto-configuration of GORM for Hibernate, each only
+     * when the context has no bean of its name.
      */
     @Override
     @CompileStatic
     BeanRegistrar beanRegistrar() {
         return { BeanRegistry registry, Environment environment ->
             ConfigSupport.prepareConfig(config, applicationContext)
-            def initializer = new MongoDbDataStoreSpringInitializer((PropertyResolver) config, grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE).collect() { GrailsClass cls -> cls.clazz })
-
-            def applicationName = Metadata.getCurrent().getApplicationName()
+            String applicationName = Metadata.getCurrent().getApplicationName()
             if (!applicationName.contains('@')) {
-                initializer.databaseName = applicationName
+                applyDatabaseNameFallback(config, applicationName)
             }
-            initializer.setSecondaryDatastore(hasHibernatePlugin())
+        } as BeanRegistrar
+    }
 
-            BeanDefinitionRegistry definitionRegistry = (BeanDefinitionRegistry) applicationContext
-            BeanDefinitionsSupport.registerMissing(definitionRegistry,
-                    initializer.getBeanDefinitions(definitionRegistry), grailsApplication.classLoader)
+    /**
+     * Names the database after the application, as {@code MongoDbDataStoreSpringInitializer} does with the database
+     * name it is given, unless the configuration names one, or the name is blank or the default one.
+     */
+    @CompileStatic
+    protected static void applyDatabaseNameFallback(Config config, String databaseName) {
+        if (!databaseName?.trim() || databaseName == MongoDbDataStoreSpringInitializer.DEFAULT_DATABASE_NAME ||
+                config.containsProperty(MongoSettings.SETTING_DATABASE_NAME)) {
+            return
         }
+        config.put(MongoSettings.SETTING_DATABASE_NAME, databaseName)
     }
 
     @CompileStatic

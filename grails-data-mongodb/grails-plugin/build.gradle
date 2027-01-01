@@ -95,9 +95,11 @@ dependencies {
     runtimeOnly project(':grails-data-mongodb-ext'), {
         // Include MongoDB groovy extensions for applications
     }
-    runtimeOnly project(':grails-datastore-web'), {
-        // MongoDbDataStoreSpringInitializer registers the open-session-in-view
-        // interceptor only when its class, from this module, is on the classpath
+    implementation project(':grails-datastore-web'), {
+        // impl: OpenSessionInViewInterceptor, which MongoDatastoreConfiguration registers in a web application
+    }
+    implementation 'org.springframework.boot:spring-boot-autoconfigure', {
+        // impl: the conditions MongoDatastoreConfiguration declares its beans with
     }
 
     testImplementation project(':grails-core'), {
@@ -106,6 +108,12 @@ dependencies {
     }
     testImplementation 'org.spockframework:spock-core'
     testImplementation 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during tests
+    testImplementation project(':grails-data-mongodb-embedded'), {
+        // test: the in-memory MongoDB server the datastore of the specs connects to
+    }
+    testImplementation 'jakarta.servlet:jakarta.servlet-api', {
+        // test: the web application context of the open-session-in-view specs
+    }
 
     testFixturesApi project(':grails-core'), {
         // api: Config

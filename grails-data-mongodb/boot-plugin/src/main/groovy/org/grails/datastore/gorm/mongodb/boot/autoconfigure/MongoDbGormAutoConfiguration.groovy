@@ -28,6 +28,7 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
+import org.springframework.boot.autoconfigure.AutoConfigureAfter
 import org.springframework.boot.autoconfigure.AutoConfigureBefore
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -61,6 +62,9 @@ import org.grails.datastore.mapping.services.Service
  * started again after the restore. A client the application declares is used as it is, and closing it, or stopping
  * it for a checkpoint, is left to the application.
  *
+ * <p>It backs off when the context already has a {@link MongoDatastore}, such as the one the GORM for MongoDB plugin
+ * registers in a Grails application, whose auto-configuration is read before this one.</p>
+ *
  * <p>The datastore is given the {@code mongoAutoTimestampEventListenerFactory} bean, which creates the auto-timestamp
  * listener of each of its connections: the application's bean of that name, or a
  * {@link DefaultAutoTimestampEventListenerFactory} when it declares none.</p>
@@ -72,6 +76,7 @@ import org.grails.datastore.mapping.services.Service
 @Configuration
 @ConditionalOnMissingBean(MongoDatastore)
 @AutoConfigureBefore(MongoAutoConfiguration)
+@AutoConfigureAfter(name = 'org.grails.plugins.mongodb.MongoDatastoreAutoConfiguration')
 class MongoDbGormAutoConfiguration {
 
     /**
