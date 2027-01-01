@@ -107,10 +107,13 @@ class DatastoreServiceMethodInvokingFactoryBean extends MethodInvokingFactoryBea
             return defaultDatastore
         }
 
-        def domainConnection = ConnectionSourcesSupport.getDefaultConnectionSourceName(entity)
-        if (domainConnection != null
-                && ConnectionSource.DEFAULT != domainConnection
-                && ConnectionSource.ALL != domainConnection) {
+        // GORM methods called without a connection use the default data source when the domain class
+        // is mapped to it, wherever it is in the list, and otherwise the first data source of the list
+        final domainConnections = ConnectionSourcesSupport.getConnectionSourceNames(entity)
+        if (domainConnections
+                && !domainConnections.contains(ConnectionSource.DEFAULT)
+                && !domainConnections.contains(ConnectionSource.ALL)) {
+            final domainConnection = domainConnections.first()
             Datastore resolved = ((MultipleConnectionSourceCapableDatastore) defaultDatastore)
                     .getDatastoreForConnection(domainConnection)
             if (resolved == null) {

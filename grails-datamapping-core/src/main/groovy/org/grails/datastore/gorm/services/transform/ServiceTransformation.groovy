@@ -514,17 +514,38 @@ class ServiceTransformation extends AbstractTraitApplyingGormASTTransformation i
             }
             def call = (MethodCallExpression) stmtExpr
             def methodName = call.methodAsString
-            if ('datasource' == methodName || 'connection' == methodName || 'connections' == methodName) {
+            if (methodName in ['datasource', 'datasources', 'connection', 'connections']) {
                 def args = call.arguments
                 if (args instanceof ArgumentListExpression) {
                     def argExprs = ((ArgumentListExpression) args).expressions
                     if (!argExprs.isEmpty() && argExprs[0] instanceof ConstantExpression) {
                         return ((ConstantExpression) argExprs[0]).value?.toString()
                     }
+                    if (!argExprs.isEmpty() && argExprs[0] instanceof ListExpression) {
+                        return extractDatasourceFromList((ListExpression) argExprs[0])
+                    }
                 }
             }
         }
         return null
+    }
+
+    /**
+     * Finds the data source that GORM methods called without a connection use for a domain class
+     * that lists its data sources: the default one when it is in the list, otherwise the first one.
+     *
+     * @param list The data sources of the domain class
+     * @return The data source, or {@code null} when the list is empty or not all names are constants
+     */
+    private static String extractDatasourceFromList(ListExpression list) {
+        if (!list.expressions || !list.expressions.every { it instanceof ConstantExpression }) {
+            return null
+        }
+        final names = list.expressions.collect { ((ConstantExpression) it).value?.toString() }
+        if (ConnectionSource.DEFAULT in names || ConnectionSource.ALL in names) {
+            return ConnectionSource.DEFAULT
+        }
+        return names.first()
     }
 
     private static boolean hasExplicitConnectionAnnotation(ClassNode classNode) {

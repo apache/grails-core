@@ -352,7 +352,7 @@ abstract class BookService implements BookDataService {
 
 The `@Transactional(connection = 'books')` annotation on the abstract class ensures that all auto-implemented methods (`get`, `save`, `delete`, `findBy*`, `countBy*`, etc.) route to the `books` datasource. Without this annotation, queries route to the datasource inherited from the domain class's mapping block, or the default datasource if none is declared.
 
-NOTE: The `@Service(Book)` annotation identifies the domain class but does not determine which datasource to use. If `Book` declares `datasource 'books'` in its mapping block, the service inherits that datasource automatically. Use `@Transactional(connection = 'books')` on the abstract class to explicitly override the datasource routing.
+NOTE: The `@Service(Book)` annotation identifies the domain class but does not determine which datasource to use. If `Book` declares `datasource 'books'` in its mapping block, the service inherits that datasource automatically. If it lists several datasources, as in `datasources(['books', 'archive'])`, the service uses the first one, or the default datasource if `'DEFAULT'` is in the list. Use `@Transactional(connection = 'books')` on the abstract class to explicitly override the datasource routing.
 
 
 ===== How Connection Routing Works

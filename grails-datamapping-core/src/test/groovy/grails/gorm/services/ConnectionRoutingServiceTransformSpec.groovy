@@ -24,6 +24,7 @@ import org.grails.datastore.gorm.services.implementers.DeleteImplementer
 import org.grails.datastore.gorm.services.implementers.FindAndDeleteImplementer
 import org.grails.datastore.gorm.services.implementers.FindOneImplementer
 import org.grails.datastore.gorm.services.implementers.SaveImplementer
+import org.grails.datastore.mapping.core.connections.ConnectionSource
 import spock.lang.Specification
 
 /**
@@ -593,4 +594,44 @@ class TxItem {
         impl.getAnnotation(Transactional).connection() == 'secondary'
     }
 
+    void 'test a service gets connection #connection from a domain mapped with #mapping'() {
+        when: 'a service names no connection and its domain lists its data sources'
+        final service = new GroovyClassLoader().parseClass("""
+import grails.gorm.annotation.Entity
+import grails.gorm.services.Service
+
+@Service(ListItem)
+abstract class ListItemService {
+
+    abstract ListItem save(ListItem item)
+}
+
+@Entity
+class ListItem {
+
+    String name
+
+    static mapping = {
+        $mapping
+    }
+}
+""")
+
+        and: 'the generated implementation is loaded'
+        final impl = service.classLoader.loadClass('$ListItemServiceImplementation')
+
+        then: 'it has the connection that GORM methods of the domain use without a connection'
+        (impl.getAnnotation(Transactional)?.connection() ?: null) == connection
+
+        where:
+        mapping                                                     || connection
+        "datasources(['secondary'])"                                || 'secondary'
+        "datasources(['secondary', 'other'])"                       || 'secondary'
+        "connections(['secondary'])"                                || 'secondary'
+        "datasources(['secondary', '${ConnectionSource.DEFAULT}'])" || null
+        "datasources(['${ConnectionSource.DEFAULT}', 'secondary'])" || null
+        "datasources(['ALL'])"                                      || null
+        'datasources([])'                                           || null
+        "datasources(['second' + 'ary'])"                           || null
+    }
 }
