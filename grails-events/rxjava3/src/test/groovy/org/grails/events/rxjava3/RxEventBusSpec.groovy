@@ -929,7 +929,8 @@ class RxEventBusSpec extends Specification {
 
     /**
      * Every bus with everything that can follow a delivery. A bus that is closed is a row of its own kind, since
-     * the default bus cannot be closed.
+     * the default bus cannot be closed. The Groovy bus has the same rows in its own spec: the event bus builder
+     * refuses a classpath with two buses on it, so that module cannot be a dependency of these tests.
      */
     private static List<List> deliveredEvents() {
         Map<String, Closure<EventBus>> buses = [

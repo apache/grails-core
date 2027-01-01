@@ -18,6 +18,7 @@
  */
 package org.grails.events.groovy
 
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit
 
 import grails.events.bus.EventBus
 import grails.events.bus.EventBusBuilder
+import grails.events.subscriber.Subscription
 import spock.lang.Specification
 import spock.util.concurrent.PollingConditions
 
@@ -211,5 +213,101 @@ class ActorEventBusSpec extends Specification {
 
         then:
         thrown(IllegalStateException)
+    }
+
+    void 'the #type holds nothing of an event it has delivered, #state'() {
+        given: 'a bus with a subscriber to an event and one that replies to a request'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        ActorEventBus eventBus = busOn(executor)
+        def delivered = new LinkedBlockingQueue<String>()
+        List<Subscription> subscriptions = [
+                eventBus.on('event') { delivered.add('event') },
+                eventBus.on('request') { delivered.add('request'); 'reply' }
+        ]
+
+        when: 'both are delivered, and nothing but the bus can still reach what they carried'
+        Map<String, WeakReference<Object>> carried = publishUnreferenced(eventBus)
+        Set<String> received = [delivered.poll(30, TimeUnit.SECONDS), delivered.poll(30, TimeUnit.SECONDS)] as Set
+        afterwards.call(eventBus, subscriptions, delivered)
+
+        then: 'the bus holds neither the data of either nor the reply'
+        received == ['event', 'request'] as Set
+        stillReachable(carried) == []
+
+        cleanup:
+        eventBus.close()
+        executor.shutdownNow()
+
+        where:
+        [type, busOn, state, afterwards] << deliveredEvents()
+    }
+
+    /**
+     * The bus, on its own executor and on a supplied one, with everything that can follow a delivery. The RxJava 3
+     * and Reactor buses have the same rows in their specs.
+     */
+    private static List<List> deliveredEvents() {
+        Map<String, Closure<ActorEventBus>> buses = [
+                'actor bus'                       : { ExecutorService pool -> new ActorEventBus() },
+                'actor bus on a supplied executor': { ExecutorService pool -> new ActorEventBus(pool) }
+        ]
+        Map<String, Closure> states = [
+                'while the subscribers stay subscribed'     : { EventBus bus, List<Subscription> subscriptions, LinkedBlockingQueue<String> delivered -> },
+                'once the subscribers are cancelled'        : { EventBus bus, List<Subscription> subscriptions, LinkedBlockingQueue<String> delivered ->
+                    subscriptions*.cancel()
+                },
+                'once the ids have no subscriber'           : { EventBus bus, List<Subscription> subscriptions, LinkedBlockingQueue<String> delivered ->
+                    bus.unsubscribeAll('event')
+                    bus.unsubscribeAll('request')
+                },
+                'once each id has delivered another event'  : { EventBus bus, List<Subscription> subscriptions, LinkedBlockingQueue<String> delivered ->
+                    bus.notify('event', 'next')
+                    bus.notify('request', 'next')
+                    assert delivered.poll(30, TimeUnit.SECONDS) && delivered.poll(30, TimeUnit.SECONDS)
+                },
+                'once another id has delivered an event'    : { EventBus bus, List<Subscription> subscriptions, LinkedBlockingQueue<String> delivered ->
+                    bus.on('other') { delivered.add('other') }
+                    bus.notify('other', 'next')
+                    assert delivered.poll(30, TimeUnit.SECONDS) == 'other'
+                },
+                'once it is closed'                         : { EventBus bus, List<Subscription> subscriptions, LinkedBlockingQueue<String> delivered ->
+                    ((Closeable) bus).close()
+                }
+        ]
+        List<List> rows = []
+        buses.each { String type, Closure<ActorEventBus> busOn ->
+            states.each { String state, Closure afterwards ->
+                rows << [type, busOn, state, afterwards]
+            }
+        }
+        return rows
+    }
+
+    /**
+     * Publishes an event and a request whose data and whose reply nothing but the bus can reach once this returns.
+     */
+    private static Map<String, WeakReference<Object>> publishUnreferenced(EventBus bus) {
+        Object data = new Object()
+        Object question = new Object()
+        Closure reply = { Object answer -> }
+        bus.notify('event', data)
+        bus.sendAndReceive('request', question, reply)
+        return [
+                'the data of the event'   : new WeakReference<Object>(data),
+                'the data of the request' : new WeakReference<Object>(question),
+                'the reply of the request': new WeakReference<Object>(reply)
+        ]
+    }
+
+    /**
+     * @return the names of the references that a garbage collection still finds, after up to 30 seconds of them
+     */
+    private static List<String> stillReachable(Map<String, WeakReference<Object>> references) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (references.values().any { WeakReference<Object> reference -> reference.get() != null } && System.nanoTime() < deadline) {
+            System.gc()
+            Thread.sleep(50)
+        }
+        return references.findAll { String name, WeakReference<Object> reference -> reference.get() != null }.keySet().toList()
     }
 }
