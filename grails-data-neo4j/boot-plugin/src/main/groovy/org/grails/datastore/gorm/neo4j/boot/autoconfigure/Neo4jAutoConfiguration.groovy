@@ -19,13 +19,17 @@
 package org.grails.datastore.gorm.neo4j.boot.autoconfigure
 
 import groovy.transform.CompileStatic
+import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPublisher
+import org.grails.datastore.gorm.events.DefaultAutoTimestampEventListenerFactory
 import org.grails.datastore.gorm.neo4j.Neo4jDatastore
 import org.grails.datastore.gorm.neo4j.Neo4jDatastoreTransactionManager
+import org.grails.datastore.gorm.utils.ClasspathEntityScanner
 import org.grails.datastore.mapping.services.Service
 import org.springframework.beans.BeansException
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.BeanFactoryAware
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.AutoConfigurationPackages
 import org.springframework.boot.autoconfigure.AutoConfigureBefore
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -41,7 +45,11 @@ import org.springframework.core.io.ResourceLoader
 import java.beans.Introspector
 
 /**
- * Auto configuration for GORM for Hibernate
+ * Auto configuration for GORM for Neo4j
+ *
+ * <p>The datastore is given the {@code neo4jAutoTimestampEventListenerFactory} bean, which creates the auto-timestamp
+ * listener of each of its connections: the application's bean of that name, or a
+ * {@link DefaultAutoTimestampEventListenerFactory} when it declares none.</p>
  *
  * @author Graeme Rocher
  * @since 1.0
@@ -58,8 +66,21 @@ class Neo4jAutoConfiguration implements BeanFactoryAware, ResourceLoaderAware, A
 
     ConfigurableApplicationContext applicationContext
 
+    /**
+     * The factory of the auto-timestamp listeners of the datastore, unless the application declares a bean of this
+     * name.
+     *
+     * @since 10.0
+     */
     @Bean
-    Neo4jDatastore neo4jDatastore() {
+    @ConditionalOnMissingBean(name = 'neo4jAutoTimestampEventListenerFactory')
+    DefaultAutoTimestampEventListenerFactory neo4jAutoTimestampEventListenerFactory() {
+        new DefaultAutoTimestampEventListenerFactory()
+    }
+
+    @Bean
+    Neo4jDatastore neo4jDatastore(
+            @Qualifier('neo4jAutoTimestampEventListenerFactory') AutoTimestampEventListenerFactory autoTimestampEventListenerFactory) {
         List<String> packageNames = AutoConfigurationPackages.get(beanFactory)
         List<Package> packages = []
         for (name in packageNames) {
@@ -73,7 +94,8 @@ class Neo4jAutoConfiguration implements BeanFactoryAware, ResourceLoaderAware, A
         Neo4jDatastore datastore = new Neo4jDatastore(
                 context.getEnvironment(),
                 new ConfigurableApplicationContextEventPublisher(context),
-                packages as Package[]
+                autoTimestampEventListenerFactory,
+                new ClasspathEntityScanner().scan(packages as Package[])
         )
 
         for (Service service in datastore.getServices()) {
@@ -94,8 +116,8 @@ class Neo4jAutoConfiguration implements BeanFactoryAware, ResourceLoaderAware, A
     }
 
     @Bean
-    Neo4jDatastoreTransactionManager neo4jDatastoreTransactionManager() {
-        return neo4jDatastore().getTransactionManager()
+    Neo4jDatastoreTransactionManager neo4jDatastoreTransactionManager(@Qualifier('neo4jDatastore') Neo4jDatastore neo4jDatastore) {
+        return neo4jDatastore.getTransactionManager()
     }
 
     @Override
