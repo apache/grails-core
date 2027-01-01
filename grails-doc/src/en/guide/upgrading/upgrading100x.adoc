@@ -144,3 +144,39 @@ Starting a transaction can open a session even if the transaction executes no SQ
 With lazy opening, session setup and any errors it raises occur on first access.
 Keep `hibernate.osiv.lazy` at its default of `false` if the application relies on setup running before the action.
 The setting has no effect when `hibernate.osiv.enabled` is `false`.
+
+[[upgradingAutoTimestampListenerFactory]]
+==== 5. Each Datastore Is Given the Factory of Its Timestamp Listeners
+
+The datastores of GORM for Hibernate, MongoDB and Neo4j are given a factory bean that creates the `AutoTimestampEventListener` of each of their data sources and of each tenant with a database or a schema of its own, rather than creating the listeners themselves (see the Events and Auto Timestamping section of the GORM for link:{hibernate7Guide}index.html#eventsAutoTimestamping[Hibernate 7] guide):
+
+[options="header",cols="1,2,2"]
+|===
+| Datastore
+| The factory the datastore is given
+| The listener of the default data source
+
+| Hibernate
+| `hibernateAutoTimestampEventListenerFactory`
+| `hibernateAutoTimestampEventListener`, which `autoTimestampEventListener` names as well
+
+| MongoDB
+| `mongoAutoTimestampEventListenerFactory`
+| `mongoAutoTimestampEventListener`
+
+| Neo4j
+| `neo4jAutoTimestampEventListenerFactory`
+| `neo4jAutoTimestampEventListener`
+|===
+
+An application that registers a factory of its own under one of these names has every listener of that datastore created by it, and a `DefaultAutoTimestampEventListenerFactory` with a `timestampProvider` has that provider create the timestamps of every data source. A datastore created without Spring uses a `DefaultAutoTimestampEventListenerFactory`, so code that creates one needs no change.
+
+GORM for Hibernate publishes the `DatastoreInitializedEvent` of its datastore, and of the datastore of each other data source, once every singleton of the application context exists, where it published them while the datastore bean was being created. An application listener bean that needs the datastore bean, and the listener beans above, therefore no longer need the datastore before it exists, and the datastores start in an application that sets `spring.main.allow-circular-references` to `false` (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default.
+
+===== Required Actions
+
+For most applications **no changes are required**: `autoTimestampEventListener` still names the listener of the default data source of GORM for Hibernate. Check an application that:
+
+* sets a property of the listener through the `beans` block of its configuration, such as `beans.autoTimestampEventListener.timestampProvider`. Such a setting names a bean and not the names that refer to one, so it names `hibernateAutoTimestampEventListener` now, or better sets the `timestampProvider` of the `hibernateAutoTimestampEventListenerFactory` bean, which gives it to the listener of every data source.
+* registers a bean of its own named `autoTimestampEventListener`. The name is its bean, as before, and the listener of the datastore stays registered, as before, under `hibernateAutoTimestampEventListener`. To have the datastore use a listener of the application's own, register a factory that creates it instead.
+* listens for `DatastoreInitializedEvent`. The event comes once every singleton of the context exists, so a listener of it finds the other beans created, and a method annotated `@EventListener` now hears it as well. A datastore that is not a bean of the context, but is given the context by the code that creates it, publishes no `DatastoreInitializedEvent`.
