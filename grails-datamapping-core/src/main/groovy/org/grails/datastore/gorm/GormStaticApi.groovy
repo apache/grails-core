@@ -131,6 +131,34 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         }
     }
 
+    /**
+     * Whether a {@link MetaClass} class should be invoked through the sender-aware six-argument
+     * {@link MetaClass#invokeMethod(Class, Object, String, Object[], boolean, boolean)} overload rather
+     * than the three-argument {@link MetaClass#invokeMethod(Object, String, Object[])} overload,
+     * matching Groovy's own invokedynamic call-site selection.
+     */
+    @CompileStatic
+    private static final class SenderAwareMetaClassDispatch extends ClassValue<Boolean> {
+
+        static final SenderAwareMetaClassDispatch INSTANCE = new SenderAwareMetaClassDispatch()
+
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            if (MetaClassImpl.isAssignableFrom(type)) {
+                return true
+            }
+            try {
+                Class<?> threeArgDeclarer = type.getMethod('invokeMethod', Object, String, Object[]).declaringClass
+                Class<?> sixArgDeclarer = type.getMethod(
+                        'invokeMethod', Class, Object, String, Object[], boolean, boolean).declaringClass
+                return threeArgDeclarer.isAssignableFrom(sixArgDeclarer)
+            }
+            catch (NoSuchMethodException ignored) {
+                return true
+            }
+        }
+    }
+
     protected final List<FinderMethod> finders
 
     /**
@@ -1080,14 +1108,20 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
                 !GormRegistry.insideConnectionScope() && usesDefaultConnectionScope()) {
             return execute(new ClosureSessionCallback<T1>(callable))
         }
-        return withScopedSession(callable)
+        return withScopedSession(createExecuteClosure(callable))
     }
 
-    // Dynamically dispatched, as in the other scoped methods, so that inConnectionScope and execute can also be
+    // Dynamically dispatched, as in the other scoped methods, so that inConnectionScope can also be
     // replaced through the metaclass, a GroovyInterceptable implementation, or a category.
-    private <T1> T1 withScopedSession(Closure<T1> callable) {
-        inConnectionScope {
-            execute(new ClosureSessionCallback<T1>(callable))
+    private <T1> T1 withScopedSession(Closure<T1> scopedCallable) {
+        inConnectionScope(scopedCallable)
+    }
+
+    @CompileStatic
+    private <T1> Closure<T1> createExecuteClosure(Closure<T1> callable) {
+        return {
+            SessionCallback<T1> callback = new ClosureSessionCallback<T1>(callable)
+            return usesStockDispatch() ? execute(callback) : dispatchExecute(callback)
         }
     }
 
@@ -1126,12 +1160,20 @@ class GormStaticApi<D> extends AbstractGormApi<D> implements GormAllOperations<D
         return dispatchExecute(callback)
     }
 
-    // Dispatched dynamically via InvokerHelper rather than an implicit-this call so that an
-    // execute(SessionCallback) replaced on the metaclass (including on a GormStaticApi subclass),
-    // intercepted by GroovyInterceptable, or supplied by a category is honored.
+    // Dispatched dynamically so that an execute(SessionCallback) replaced on the metaclass
+    // (including on a GormStaticApi subclass), intercepted by a custom MetaClass (3-arg or 6-arg
+    // invokeMethod) or GroovyInterceptable, or supplied by a category is honored.
     @CompileStatic
     private <T1> T1 dispatchExecute(SessionCallback<T1> callback) {
-        (T1) InvokerHelper.invokeMethod(this, 'execute', [callback] as Object[])
+        Object[] args = [callback] as Object[]
+        if (this instanceof GroovyInterceptable) {
+            return (T1) ((GroovyInterceptable) this).invokeMethod('execute', args)
+        }
+        MetaClass mc = InvokerHelper.getMetaClass(this)
+        if (SenderAwareMetaClassDispatch.INSTANCE.get(mc.getClass())) {
+            return (T1) mc.invokeMethod(getClass(), this, 'execute', args, false, false)
+        }
+        return (T1) mc.invokeMethod(this, 'execute', args)
     }
 
     @Override
