@@ -152,7 +152,9 @@ class ReactorEventBus extends AbstractEventBus implements Closeable {
                     }
                 }
         channel.delivery = channel.sink.asFlux().onBackpressureBuffer().concatMap { Notification signal ->
-            Mono.just(signal).publishOn(scheduler).retryWhen(retry)
+            // Detached once it ends: the operator keeps the delivery it made last, and with it the event, its data
+            // and its reply, until the next event of the id
+            Mono.just(signal).publishOn(scheduler).retryWhen(retry).onTerminateDetach()
         }.subscribe({ Notification signal ->
             deliver(signal)
         } as Consumer<Notification>, { Throwable error ->

@@ -141,7 +141,11 @@ class RxEventBus extends AbstractEventBus implements Closeable {
     private Channel channelOf(String key) {
         Channel channel = new Channel()
         channel.delivery = channel.sink.concatMapCompletable { Notification signal ->
-            deliverOnScheduler(signal).retryWhen { Flowable<Throwable> failures -> retries(key, failures) }
+            // Detached once it ends: the operator keeps the delivery it made last, and with it the event, its data
+            // and its reply, until the next event of the id
+            deliverOnScheduler(signal)
+                    .retryWhen { Flowable<Throwable> failures -> retries(key, failures) }
+                    .onTerminateDetach()
         }.subscribe({ } as Action, { Throwable error ->
             log.error("Delivery stopped for event [$key]", error)
         } as Consumer<Throwable>)
