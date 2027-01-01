@@ -54,6 +54,16 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * itself the construction, so this form takes no body; an interface with neither an implementation
  * nor a body is an error.</dd>
  *
+ * <dt>{@code bean(["name"]) { ... new Type(...) }}</dt>
+ * <dd>A bean whose type is left to the construction its body ends in:
+ * {@code bean("topicService") { new GormService<Topic>(Topic, false) }} declares a
+ * {@code GormService<Topic>}, type arguments included, exactly as
+ * {@code bean("topicService", GormService) { ... }} would. With no name either, the name is derived
+ * from the constructed type, as for {@code bean(Type)}. An anonymous class declares the type it
+ * extends or implements. A body ending in anything else - a factory method call, a variable - or in
+ * a diamond construction, whose type arguments would have to come from the type being inferred, is
+ * a compile error asking for the type to be named.</dd>
+ *
  * <dt>{@code group("name").<conditions> { ... }}</dt>
  * <dd>A nested static {@code @Configuration(proxyBeanMethods = false)} class holding the
  * declarations in its body, with the chained conditions on the class rather than on each bean -
@@ -183,18 +193,21 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * class, and rejected at compile time when such a bean is declared without it.</dd>
  *
  * <dt>{@code .autowireByName()}</dt>
- * <dd>Gives the bean, once its method has created it, the beans named after its properties, as a bean
- * builder definition with {@code bean.autowire = 'byName'} is given them: each property with a setter
- * whose type is not a simple one (a primitive, a {@code String}, a number, a date, a class, an enum)
- * gets the bean of its name when there is one and keeps its value otherwise, with no dependency check.
- * A property the construction names, as {@code new Strategy(errors: errors)} names {@code errors}, keeps
- * the value it was given, as a property a bean builder definition sets does; a property the body sets
- * any other way, or a constructor or a field initializer sets, is given the bean of its name. A setter
- * an {@code Aware} interface declares is left alone. The bean factory becomes a parameter of the
- * generated method, after the closure's parameters, which the bean still takes. The properties are set
- * while the method runs, before Spring holds the bean, so when a bean that a property brings into being
- * needs the bean being created, it cannot be given it, even where circular references are allowed; a
- * bean builder definition is populated after Spring holds an early reference to it.</dd>
+ * <dd>Fills the bean's writable, unsatisfied, non-simple properties by name once it is constructed,
+ * as a Grails application fills a service's: a property {@code bookService}, typed or {@code def},
+ * receives the bean named {@code bookService}, while simple properties ({@code String}, primitives,
+ * enums, {@code Class}, {@code URI}, etc., as defined by Spring's
+ * {@code BeanUtils.isSimpleProperty}) and properties no bean is named after are left as they were.
+ * Spring's {@code @Bean} has had no attribute for this since Spring Framework 7, so the bean
+ * definition is given the mode when the class is processed. Spring resolves a factory method's
+ * parameters only when autowiring by constructor, so such a bean's closure takes no parameters - a
+ * compile error. For native images, automatic AST inspection records setter reflection hints for
+ * concrete subtypes statically visible in the body (such as constructions, direct or chained
+ * factory calls with concrete declared or statically inferred generic return types, typed
+ * locals/fields/properties, or casts); for opaque factories whose declared return type is only the
+ * interface or supertype, or for dynamic or complex receiver expressions whose concrete subtype
+ * cannot be inferred statically, declare the concrete bean type or supply a Spring reflection hint
+ * (such as {@code @RegisterReflectionForBinding} or a {@code RuntimeHintsRegistrar}).</dd>
  *
  * <dt>{@code .typeArguments(Type, ...)}</dt>
  * <dd>Type arguments for the declared type, where the construction does not already settle them.

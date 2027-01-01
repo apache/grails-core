@@ -121,6 +121,8 @@ class BookController {
 
 This controller will automatically locate and use the corresponding `BookService` for all data operations.
 
+Outside development mode the service found for a domain class is cached for the application's main context. Replacing the main context with a different instance, as each unit test specification does, causes a fresh lookup. If a refresh recreates services within the same context instance, call `DomainServiceLocator.clear()` before the next lookup.
+
 ===== Extending Custom Classes
 
 You can specify a custom class to extend for your scaffolded controllers or services:

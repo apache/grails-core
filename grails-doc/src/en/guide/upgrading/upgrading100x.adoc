@@ -233,13 +233,9 @@ For most applications **no changes are required**: `autoTimestampEventListener` 
 * listens for `DatastoreInitializedEvent`. The event comes once every singleton of the context exists, so a listener of it finds the other beans created, and a method annotated `@EventListener` now hears it as well. A datastore that is not a bean of the context, but is given the context by the code that creates it, publishes no `DatastoreInitializedEvent`.
 
 [[upgradingUnitTestStandIns]]
-==== 8. The Stand-in Beans of a Unit Test Give Way to a Bean Registered Before Them
+==== 8. The Beans of the Unit Test Traits Give Way to a Bean the Test Registers
 
-The context of a unit test registers stand-ins for framework beans an application has: `proxyHandler`, `messageSource`, `conversionService`, `transactionManagerAwarePostProcessor`, `grailsPlaceholderConfigurer` and `mapBasedSmartPropertyOverrideConfigurer`. Each is now registered only under a name nothing has registered yet, and Spring's annotation processors only where the context does not have them, so the context no longer defines these beans twice, and a unit test that defines no bean twice itself starts with `spring.main.allow-bean-definition-overriding` set to `false`.
-
-The bean of an included plugin or of a `@Bean` method of the test's configuration is the one the test gets under such a name, as before. So is any other bean the test's configuration registers under it, such as a component class nested in a configuration class, which Grails 9 replaced with the stand-in. The test's `doWithSpring` and `beanRegistrar()` still replace a stand-in.
-
-The web and domain class test traits register their beans the same way (see <<unitTestingCommonFunctionality,Beans the testing traits register>>): the URL mappings holder, link generator, URL converter, locale resolver, GSP and view resolver beans, multipart resolver, constraints evaluator and the other beans of `ControllerUnitTest`, `TagLibUnitTest`, `InterceptorUnitTest`, `UrlMappingsUnitTest` and `JsonViewUnitTest`, and the datastore, `grailsDomainClassMappingContext`, constraints evaluator, `constraintRegistry` and `transactionManager` of `DataTest` and `DomainUnitTest`. A bean the test registers under one of these names is now the one it gets, however the test registers it: in its `beans` block, a `@Bean` method, a component class nested in a configuration class or found by its `@ComponentScan`, a class a configuration class imports, an `ImportBeanDefinitionRegistrar` or `BeanRegistrar` it imports, `doWithSpring` or `beanRegistrar()`. Grails 9 replaced it with the trait's, except a locale resolver, and a URL mappings holder or link generator the test declared in `doWithSpring`, `beanRegistrar()` or a `@Bean` method, which it already kept.
+Grails 9 registers the stand-ins of a unit test's context, such as `messageSource`, only under a name nothing has registered, so that a unit test can start with `spring.main.allow-bean-definition-overriding` set to `false` (see <<upgradingWebUnitTests,Web Unit Tests Set Up More of the Web Layer>>). The web and domain class test traits now register their beans the same way (see <<unitTestingCommonFunctionality,Beans the testing traits register>>): the URL mappings holder, link generator, URL converter, locale resolver, GSP and view resolver beans, multipart resolver, constraints evaluator and the other beans of `ControllerUnitTest`, `TagLibUnitTest`, `InterceptorUnitTest`, `UrlMappingsUnitTest` and `JsonViewUnitTest`, and the datastore, `grailsDomainClassMappingContext`, constraints evaluator, `constraintRegistry` and `transactionManager` of `DataTest` and `DomainUnitTest`. A bean the test registers under one of these names is now the one it gets, however the test registers it: in its `beans` block, a `@Bean` method, a component class nested in a configuration class or found by its `@ComponentScan`, a class a configuration class imports, an `ImportBeanDefinitionRegistrar` or `BeanRegistrar` a configuration class imports, a class the test imports with `@Import`, `doWithSpring` or `beanRegistrar()`. Grails 9 replaced it with the trait's, except a locale resolver, and a URL mappings holder or link generator the test declared in `doWithSpring`, `beanRegistrar()`, a `@Bean` method or a class the test imports, which it already kept.
 
 The traits still replace the URL mappings holder and link generator of the URL mappings plugin, where a test includes the `controllers` or `urlMappings` plugin, the framework's GSP beans, and the domain class plugin's `grailsDomainClassMappingContext` and constraints evaluator with their own, as a trait needs its own there. They now remove the plugin's or the framework's bean before they register their own, rather than registering theirs over it, so these tests also start with `spring.main.allow-bean-definition-overriding` set to `false`. Any other bean of the framework or of an included plugin under one of these names is kept: the URL converter and composite view resolver of the controllers and URL mappings plugins, which are the traits' own classes, configured the same way, are no longer replaced.
 
@@ -260,9 +256,9 @@ calls `mockDomain` in `setup()` does, has its beans registered in place of the e
 
 Each request still gets a new controller, each feature still gets a new URL mappings holder, service, interceptor and
 domain class validator, and a URL mappings holder the test registers is still replaced with one of the URL mappings it
-tests. So these tests now start with `spring.main.allow-bean-definition-overriding` set to `false`, as other unit tests
-whose own beans define no name twice do (see <<unitTestingCommonFunctionality,Beans the testing traits register>>),
-where they failed with a `BeanDefinitionOverrideException` on Grails 9.
+tests. So these tests now start with `spring.main.allow-bean-definition-overriding` set to `false`, where they failed
+with a `BeanDefinitionOverrideException` on Grails 9, on which only a unit test without these traits whose own beans
+define no name twice starts that way (see <<unitTestingCommonFunctionality,Beans the testing traits register>>).
 
 ===== Required Actions
 
@@ -384,7 +380,7 @@ Services and controllers are created when they are first needed, so a cycle betw
 Error creating bean with name 'orderService': Error creating bean with name 'invoiceService': Error creating bean with name 'orderService': Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?
 ----
 
-The context of a unit test disallows circular references by default as well, so beans that a test registers, for example in `doWithSpring`, and that need one another fail the same way.
+The context of a unit test disallows circular references by default as well, where Grails 9 allows them, so beans that a test registers, for example in `doWithSpring`, and that need one another fail the same way. So do two beans of a `beans` block declared with `.autowireByName()` that refer to each other, whether the block is the application's, a plugin's or a test's: they are given each other after they are created, which needs circular references allowed.
 
 ===== Required Actions
 
@@ -449,7 +445,7 @@ The context of a unit test, such as one that implements `GrailsUnitTest` or `Dat
 
 * An auto-configuration conditional on a loaded plugin with `@ConditionalOnGrailsPlugin` on its class, such as those of GORM for Hibernate, GORM for MongoDB and GORM for Neo4j (see <<upgradingHibernateBeansAutoConfiguration,section 6>>), is read in a test that includes the plugin with `getIncludePlugins()`. Before, the plugin manager did not exist yet when its condition was evaluated, and it was never read.
 * An auto-configuration that declares that it is read before or after another is, as in an application, whatever order the class path lists them in.
-* The test's own configuration classes are read before the auto-configurations, as before.
+* The test's own configuration classes, and the classes it imports with `@Import` other than those a `DeferredImportSelector` returns, are read before the auto-configurations, as before.
 
 ===== Required Actions
 
