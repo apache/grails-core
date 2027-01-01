@@ -493,8 +493,18 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
 
         if (!hasVersion) {
             ClassNode parent = AstUtils.getFurthestUnresolvedDomainParent(classNode)
-            parent.addProperty(GormProperties.VERSION, Modifier.PUBLIC, new ClassNode(Long), null, null, null)
+            parent.addProperty(GormProperties.VERSION, Modifier.PUBLIC, injectedPropertyType(Long), null, null, null)
         }
+    }
+
+    /**
+     * The type of an injected id or version property: a reference to the node the compiler has for the class, as a
+     * declared property gets. A node of its own would load the members of the class once more for every entity, and
+     * statically compiled code would not take a Long property for a number, so it would type the sum or product of
+     * it and an int as an int.
+     */
+    private static ClassNode injectedPropertyType(Class<?> type) {
+        ClassHelper.make(type).getPlainNodeReference()
     }
 
     protected void injectIdProperty(ClassNode classNode, SourceUnit sourceUnit, GormEntityTraitProvider traitProvider) {
@@ -504,7 +514,7 @@ class GormEntityTransformation extends AbstractASTTransformation implements Comp
             ClassNode parent = AstUtils.getFurthestUnresolvedDomainParent(classNode)
 
             Class<?> identityType = resolveIdentityType(classNode, sourceUnit, traitProvider)
-            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, new ClassNode(identityType), null, null, null)
+            parent.addProperty(GormProperties.IDENTITY, Modifier.PUBLIC, injectedPropertyType(identityType), null, null, null)
         }
     }
 
