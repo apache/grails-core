@@ -47,8 +47,10 @@ import org.springframework.transaction.PlatformTransactionManager
 
 import grails.gorm.annotation.Entity
 import org.grails.datastore.gorm.services.DefaultTransactionService
+import org.grails.datastore.mapping.core.connections.ConnectionSource
 import org.grails.orm.hibernate.HibernateDatastore
 import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
+import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
 import org.grails.plugin.hibernate.HibernateDatastoreConfiguration
 import org.grails.plugin.hibernate.HibernateDatastoreSetup
 
@@ -59,9 +61,10 @@ import spock.lang.Specification
 /**
  * Generates the bean definitions of {@link HibernateDatastoreConfiguration} ahead of time, as an application's
  * {@code processAot} does, compiles what was generated, and starts a context from it: the {@code @Bean} methods, whose
- * parameters are qualified and some of them providers, the factory beans of the data sources, the session factory and
- * the transaction manager of an additional data source, which hold an expression, the factory method bean of the
- * additional data source, and the factory bean of a data service.
+ * parameters are qualified and some of them providers, the factory beans of the default data source, which the
+ * post-processor the plugin registers adds, and of the session factory and the transaction manager of an additional
+ * data source, which hold an expression, the factory method bean of the additional data source, and the factory bean
+ * of a data service.
  */
 @Requires({ ToolProvider.systemJavaCompiler != null })
 class HibernateDatastoreConfigurationAotSpec extends Specification {
@@ -86,13 +89,16 @@ class HibernateDatastoreConfigurationAotSpec extends Specification {
     }
 
     void 'the configuration is generated ahead of time and starts from what was generated'() {
-        given: 'a context with the configuration and a setup the generated code can build'
+        given: 'a context with the configuration, a setup the generated code can build, and the post-processor of the default data source'
         built.environment.propertySources.addFirst(new MapPropertySource('aot', PROPERTIES))
         new AnnotatedBeanDefinitionReader(built).register(HibernateDatastoreConfiguration)
         RootBeanDefinition setup = new RootBeanDefinition(AotSetup)
         setup.factoryMethodName = 'setup'
         setup.autowireMode = AutowireCapableBeanFactory.AUTOWIRE_CONSTRUCTOR
         built.registerBeanDefinition(HibernateDatastoreSetup.BEAN_NAME, setup)
+        RootBeanDefinition connectionSourcesRegistrar = new RootBeanDefinition(HibernateDatastoreConnectionSourcesRegistrar)
+        connectionSourcesRegistrar.constructorArgumentValues.addIndexedArgumentValue(0, [ConnectionSource.DEFAULT])
+        built.registerBeanDefinition(HibernateGrailsPlugin.CONNECTION_SOURCES_REGISTRAR_BEAN_NAME, connectionSourcesRegistrar)
         InMemoryGeneratedFiles generatedFiles = new InMemoryGeneratedFiles()
         DefaultGenerationContext generationContext = new DefaultGenerationContext(
                 new NameGenerator(ClassName.get('generated.hibernate', 'Application')), generatedFiles)

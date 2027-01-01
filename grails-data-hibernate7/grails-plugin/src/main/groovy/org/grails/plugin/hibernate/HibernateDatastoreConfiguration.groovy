@@ -26,7 +26,6 @@ import org.hibernate.SessionFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.condition.SearchStrategy
-import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
@@ -41,7 +40,6 @@ import org.grails.datastore.gorm.events.ConfigurableApplicationContextEventPubli
 import org.grails.datastore.gorm.events.ConfigurableApplicationEventPublisher
 import org.grails.datastore.gorm.jdbc.connections.CachedDataSourceConnectionSourceFactory
 import org.grails.datastore.gorm.jdbc.connections.DataSourceConnectionSourceFactory
-import org.grails.datastore.gorm.plugin.support.ConfigSupport
 import org.grails.datastore.gorm.proxy.ProxyHandlerAdapter
 import org.grails.datastore.mapping.engine.types.CustomTypeMarshaller
 import org.grails.datastore.mapping.multitenancy.TenantResolver
@@ -64,6 +62,11 @@ import org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor
  *
  * <p>The datastore is built from a {@link HibernateDatastoreSetup}: the singleton a context that is not a Grails
  * application registers, or in a Grails application the one built from the {@code grailsApplication}.</p>
+ *
+ * <p>A Grails application reads it through {@link HibernateDatastoreAutoConfiguration}, while the Hibernate plugin is
+ * loaded. The {@code dataSource} bean of the default data source is not one of its beans: the plugin registers a
+ * {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor, which registers it after the configuration
+ * classes are read.</p>
  */
 @CompileStatic
 @GrailsBeans
@@ -137,11 +140,11 @@ class HibernateDatastoreConfiguration {
             hibernateDatastore.mappingContext
         }
 
-        // the beans that take part in a Grails application, which need Grails
+        // the beans that take part in a Grails application, which need Grails. The plugin's beanRegistrar() has
+        // prepared the configuration of the application before the configuration classes are read.
         group('grails').conditionalOnClass('grails.core.DefaultGrailsApplication') {
             bean(HibernateDatastoreSetup.BEAN_NAME, HibernateDatastoreSetup).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
-                @Qualifier('grailsApplication') GrailsApplication grailsApplication, ConfigurableApplicationContext applicationContext ->
-                ConfigSupport.prepareConfig(grailsApplication.config, applicationContext)
+                @Qualifier('grailsApplication') GrailsApplication grailsApplication ->
                 List<Class> domainClasses = []
                 for (GrailsClass domainClass : grailsApplication.getArtefacts(DomainClassArtefactHandler.TYPE)) {
                     domainClasses.add(domainClass.clazz)
@@ -161,9 +164,11 @@ class HibernateDatastoreConfiguration {
         // the interceptor that opens a session for each request of a web application, which needs Grails and the Servlet API
         group('openSessionInView').conditionalOnClass('grails.core.DefaultGrailsApplication', 'org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor').annotate(Conditional, value: HibernateOpenSessionInViewCondition) {
             bean('openSessionInViewInterceptor', GrailsOpenSessionInViewInterceptor).conditionalOnMissingBeanName(search: SearchStrategy.CURRENT) {
+                @Qualifier(HibernateDatastoreSetup.BEAN_NAME) HibernateDatastoreSetup setup,
                 @Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore ->
                 GrailsOpenSessionInViewInterceptor interceptor = new GrailsOpenSessionInViewInterceptor()
                 interceptor.hibernateDatastore = hibernateDatastore
+                interceptor.lazy = setup.configuration != null && setup.configuration.getProperty(HibernateOpenSessionInViewCondition.LAZY_PROPERTY, Boolean, false)
                 interceptor
             }
         }

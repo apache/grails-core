@@ -59,13 +59,18 @@ import spock.lang.Unroll
  * Grails application does unless told otherwise, and not allowing it, as {@code spring.main.allow-bean-definition-overriding}
  * set to {@code false} does.
  *
- * <p>The names are of each kind the plugin registers: fixed names it registers from its {@code beanRegistrar()}
+ * <p>The names are of each kind the plugin registers: fixed names its auto-configuration declares
  * ({@code transactionManager}, {@code hibernateProxyHandler}), the name of a data service
- * ({@code defaultTransactionService}), and names the post-processor it registers computes from the configured data
- * sources ({@code dataSource}, {@code sessionFactory_books}).</p>
+ * ({@code defaultTransactionService}) and the name of a bean of an additional data source ({@code sessionFactory_books}),
+ * which the registrar the auto-configuration imports computes, and the {@code dataSource} of the default data source,
+ * which the post-processor the plugin's {@code beanRegistrar()} registers computes after the configuration classes are
+ * read.</p>
  *
- * <p>The application's {@code doWithSpring} is where {@code grails-app/conf/spring/resources.groovy} is read, so its
- * rows are those of {@code resources.groovy} as well.</p>
+ * <p>The auto-configuration is read after every plugin's {@code doWithSpring} and {@code beanRegistrar()} and after the
+ * application's own configuration classes, and registers each bean only when the context has none of its name, so
+ * every route but one keeps its bean whether or not overriding is allowed. The application's {@code doWithSpring},
+ * where {@code grails-app/conf/spring/resources.groovy} is read, so its rows are those of {@code resources.groovy} as
+ * well, registers its beans afterwards and replaces the plugin's, which needs overriding.</p>
  */
 class HibernateBeanOverrideRoutesSpec extends Specification {
 
@@ -117,48 +122,48 @@ class HibernateBeanOverrideRoutesSpec extends Specification {
         outcome(route, name, false) == disabled
 
         where:
-        route                        | name                        || allowed   | disabled
-        PLUGIN_DO_WITH_SPRING_BEFORE | 'transactionManager'        || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_BEFORE | 'hibernateProxyHandler'     || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_BEFORE | 'defaultTransactionService' || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_BEFORE | 'dataSource'                || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_BEFORE | 'sessionFactory_books'      || ROUTE     | ROUTE
+        route                        | name                        || allowed | disabled
+        PLUGIN_DO_WITH_SPRING_BEFORE | 'transactionManager'        || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_BEFORE | 'hibernateProxyHandler'     || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_BEFORE | 'defaultTransactionService' || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_BEFORE | 'dataSource'                || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_BEFORE | 'sessionFactory_books'      || ROUTE   | ROUTE
 
-        PLUGIN_DO_WITH_SPRING_AFTER  | 'transactionManager'        || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_AFTER  | 'hibernateProxyHandler'     || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_AFTER  | 'defaultTransactionService' || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_AFTER  | 'dataSource'                || ROUTE     | ROUTE
-        PLUGIN_DO_WITH_SPRING_AFTER  | 'sessionFactory_books'      || ROUTE     | ROUTE
+        PLUGIN_DO_WITH_SPRING_AFTER  | 'transactionManager'        || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_AFTER  | 'hibernateProxyHandler'     || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_AFTER  | 'defaultTransactionService' || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_AFTER  | 'dataSource'                || ROUTE   | ROUTE
+        PLUGIN_DO_WITH_SPRING_AFTER  | 'sessionFactory_books'      || ROUTE   | ROUTE
 
-        PLUGIN_REGISTRAR_BEFORE      | 'transactionManager'        || ROUTE     | ROUTE
-        PLUGIN_REGISTRAR_BEFORE      | 'hibernateProxyHandler'     || ROUTE     | ROUTE
-        PLUGIN_REGISTRAR_BEFORE      | 'defaultTransactionService' || ROUTE     | ROUTE
-        PLUGIN_REGISTRAR_BEFORE      | 'dataSource'                || ROUTE     | ROUTE
-        PLUGIN_REGISTRAR_BEFORE      | 'sessionFactory_books'      || ROUTE     | ROUTE
+        PLUGIN_REGISTRAR_BEFORE      | 'transactionManager'        || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_BEFORE      | 'hibernateProxyHandler'     || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_BEFORE      | 'defaultTransactionService' || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_BEFORE      | 'dataSource'                || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_BEFORE      | 'sessionFactory_books'      || ROUTE   | ROUTE
 
-        PLUGIN_REGISTRAR_AFTER       | 'transactionManager'        || ROUTE     | FAILS
-        PLUGIN_REGISTRAR_AFTER       | 'hibernateProxyHandler'     || ROUTE     | FAILS
-        PLUGIN_REGISTRAR_AFTER       | 'defaultTransactionService' || ROUTE     | FAILS
-        PLUGIN_REGISTRAR_AFTER       | 'dataSource'                || ROUTE     | ROUTE
-        PLUGIN_REGISTRAR_AFTER       | 'sessionFactory_books'      || ROUTE     | ROUTE
+        PLUGIN_REGISTRAR_AFTER       | 'transactionManager'        || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_AFTER       | 'hibernateProxyHandler'     || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_AFTER       | 'defaultTransactionService' || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_AFTER       | 'dataSource'                || ROUTE   | ROUTE
+        PLUGIN_REGISTRAR_AFTER       | 'sessionFactory_books'      || ROUTE   | ROUTE
 
-        APPLICATION_BEAN_METHOD      | 'transactionManager'        || HIBERNATE | FAILS
-        APPLICATION_BEAN_METHOD      | 'hibernateProxyHandler'     || HIBERNATE | FAILS
-        APPLICATION_BEAN_METHOD      | 'defaultTransactionService' || HIBERNATE | FAILS
-        APPLICATION_BEAN_METHOD      | 'dataSource'                || ROUTE     | ROUTE
-        APPLICATION_BEAN_METHOD      | 'sessionFactory_books'      || ROUTE     | ROUTE
+        APPLICATION_BEAN_METHOD      | 'transactionManager'        || ROUTE   | ROUTE
+        APPLICATION_BEAN_METHOD      | 'hibernateProxyHandler'     || ROUTE   | ROUTE
+        APPLICATION_BEAN_METHOD      | 'defaultTransactionService' || ROUTE   | ROUTE
+        APPLICATION_BEAN_METHOD      | 'dataSource'                || ROUTE   | ROUTE
+        APPLICATION_BEAN_METHOD      | 'sessionFactory_books'      || ROUTE   | ROUTE
 
-        APPLICATION_BEANS_BLOCK      | 'transactionManager'        || HIBERNATE | FAILS
-        APPLICATION_BEANS_BLOCK      | 'hibernateProxyHandler'     || HIBERNATE | FAILS
-        APPLICATION_BEANS_BLOCK      | 'defaultTransactionService' || HIBERNATE | FAILS
-        APPLICATION_BEANS_BLOCK      | 'dataSource'                || ROUTE     | ROUTE
-        APPLICATION_BEANS_BLOCK      | 'sessionFactory_books'      || ROUTE     | ROUTE
+        APPLICATION_BEANS_BLOCK      | 'transactionManager'        || ROUTE   | ROUTE
+        APPLICATION_BEANS_BLOCK      | 'hibernateProxyHandler'     || ROUTE   | ROUTE
+        APPLICATION_BEANS_BLOCK      | 'defaultTransactionService' || ROUTE   | ROUTE
+        APPLICATION_BEANS_BLOCK      | 'dataSource'                || ROUTE   | ROUTE
+        APPLICATION_BEANS_BLOCK      | 'sessionFactory_books'      || ROUTE   | ROUTE
 
-        APPLICATION_DO_WITH_SPRING   | 'transactionManager'        || ROUTE     | FAILS
-        APPLICATION_DO_WITH_SPRING   | 'hibernateProxyHandler'     || ROUTE     | FAILS
-        APPLICATION_DO_WITH_SPRING   | 'defaultTransactionService' || ROUTE     | FAILS
-        APPLICATION_DO_WITH_SPRING   | 'dataSource'                || ROUTE     | FAILS
-        APPLICATION_DO_WITH_SPRING   | 'sessionFactory_books'      || ROUTE     | FAILS
+        APPLICATION_DO_WITH_SPRING   | 'transactionManager'        || ROUTE   | FAILS
+        APPLICATION_DO_WITH_SPRING   | 'hibernateProxyHandler'     || ROUTE   | FAILS
+        APPLICATION_DO_WITH_SPRING   | 'defaultTransactionService' || ROUTE   | FAILS
+        APPLICATION_DO_WITH_SPRING   | 'dataSource'                || ROUTE   | FAILS
+        APPLICATION_DO_WITH_SPRING   | 'sessionFactory_books'      || ROUTE   | FAILS
     }
 
     void 'the plugins that register the other bean load where their names say'() {

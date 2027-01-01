@@ -20,8 +20,6 @@ package org.grails.plugin.hibernate
 
 import java.beans.Introspector
 
-import javax.sql.DataSource
-
 import groovy.transform.CompileStatic
 
 import org.apache.commons.logging.Log
@@ -56,13 +54,18 @@ import org.grails.datastore.mapping.services.ServiceDefinition
 import org.grails.datastore.mapping.services.SoftServiceLoader
 
 /**
- * Registers the beans of {@link HibernateDatastoreConfiguration} whose names are computed: the data source beans,
- * the session factory and transaction manager of each additional data source, and one bean per data service.
+ * Registers the beans of {@link HibernateDatastoreConfiguration} whose names are computed: the data source bean of
+ * each additional data source, its session factory and its transaction manager, and one bean per data service.
  *
  * <p>Each is registered only when the registry has no bean definition, singleton or alias under its name, the same
  * test a {@code @ConditionalOnMissingBean(name = ...)} of the local bean factory makes, so a bean another plugin or
  * the application registered under the name by any route that runs before the configuration is read is the one the
  * context keeps.</p>
+ *
+ * <p>The {@code dataSource} bean of the default data source is not registered here: the
+ * {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor registers it after the configuration classes
+ * are read, so Spring Boot's JDBC auto-configurations do not see it while they decide on a data source of their
+ * own.</p>
  *
  * <p>The names of the data sources are read from the {@link HibernateDatastoreSetup} singleton, when one is
  * registered; otherwise from the configuration of the {@code grailsApplication} singleton; otherwise from the
@@ -75,8 +78,6 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
 
     static final String HIBERNATE_DATASTORE = 'hibernateDatastore'
 
-    /** Marks a Grails application, whose default data source GORM creates and registers as the dataSource bean. */
-    private static final String BUILD_SETTINGS_CLASS_NAME = 'grails.util.BuildSettings'
     private static final String GRAILS_APPLICATION_CLASS_NAME = 'grails.core.GrailsApplication'
     private static final String GRAILS_APPLICATION_BEAN_NAME = 'grailsApplication'
 
@@ -95,22 +96,13 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
 
     @Override
     void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
-        Collection<String> dataSourceNames = dataSourceNames(registry)
-        for (String dataSourceName in dataSourceNames) {
-            if (dataSourceName != ConnectionSource.DEFAULT) {
-                registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), dataSourceOf(dataSourceName))
-            }
+        Collection<String> dataSourceNames = dataSourceNames(registry).findAll { String dataSourceName ->
+            dataSourceName != ConnectionSource.DEFAULT && dataSourceName != Settings.SETTING_DATASOURCE
         }
-        boolean grailsCreatesDataSources = ClassUtils.isPresent(BUILD_SETTINGS_CLASS_NAME, classLoader)
         for (String dataSourceName in dataSourceNames) {
-            boolean isDefault = dataSourceName == ConnectionSource.DEFAULT || dataSourceName == Settings.SETTING_DATASOURCE
-            if (isDefault) {
-                if (grailsCreatesDataSources) {
-                    registerIfMissing(registry, Settings.SETTING_DATASOURCE, instanceOf(DataSource,
-                            "#{dataSourceConnectionSourceFactory.create('${dataSourceName}', environment).source}".toString()))
-                }
-                continue
-            }
+            registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), dataSourceOf(dataSourceName))
+        }
+        for (String dataSourceName in dataSourceNames) {
             registerIfMissing(registry, "sessionFactory_${dataSourceName}".toString(), instanceOf(SessionFactory,
                     "#{${HIBERNATE_DATASTORE}.getDatastoreForConnection('${dataSourceName}').sessionFactory}".toString()))
             registerIfMissing(registry, "transactionManager_${dataSourceName}".toString(), instanceOf(PlatformTransactionManager,

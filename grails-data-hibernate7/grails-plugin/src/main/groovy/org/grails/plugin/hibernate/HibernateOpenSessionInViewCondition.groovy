@@ -41,6 +41,9 @@ class HibernateOpenSessionInViewCondition implements Condition {
 
     static final String ENABLED_PROPERTY = 'hibernate.osiv.enabled'
 
+    /** Whether the interceptor opens the session of a data source only when the request first uses it. */
+    static final String LAZY_PROPERTY = 'hibernate.osiv.lazy'
+
     private static final String WEB_APPLICATION_CONTEXT_CLASS_NAME = 'org.springframework.web.context.WebApplicationContext'
     private static final List<String> WEB_BEAN_NAMES = ['dispatcherServlet', 'grailsControllerHelper'].asImmutable()
 

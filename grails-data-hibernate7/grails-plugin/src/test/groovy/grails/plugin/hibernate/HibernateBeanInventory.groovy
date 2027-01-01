@@ -43,16 +43,21 @@ import org.grails.orm.hibernate.connections.HibernateConnectionSourceFactory
 import org.grails.orm.hibernate.proxy.GrailsBytecodeProvider
 import org.grails.orm.hibernate.proxy.HibernateProxyHandler
 import org.grails.orm.hibernate.support.HibernateDatastoreConnectionSourcesRegistrar
+import org.grails.plugin.hibernate.HibernateDatastoreAutoConfiguration
+import org.grails.plugin.hibernate.HibernateDatastoreConfiguration
+import org.grails.plugin.hibernate.HibernateDatastoreSetup
 import org.grails.plugin.hibernate.support.AggregatePersistenceContextInterceptor
 import org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor
 
 /**
- * The beans the Hibernate 7 path registers, as the plugin's {@code beanRegistrar()} and the post-processor it
- * registers register them: each name with the type the context resolves it to, whether it is primary and lazy, which
- * method the context calls on it when it closes, and the object it is.
+ * The beans the Hibernate 7 path registers, as the plugin's auto-configuration, the registrar it imports, the plugin's
+ * {@code beanRegistrar()} and the post-processor that registers register them: each name with the type the context
+ * resolves it to, whether it is primary and lazy, which method the context calls on it when it closes, and the object
+ * it is.
  *
  * <p>This is the oracle a change to how the beans are registered is judged against. {@link #expected} says what
- * the current path registers; {@link #describe} and {@link #identities} read the same from a started context.</p>
+ * the current path registers, and {@link #configurationClassNames} which configuration classes it adds as beans;
+ * {@link #describe} and {@link #identities} read the same from a started context.</p>
  */
 class HibernateBeanInventory {
 
@@ -64,6 +69,8 @@ class HibernateBeanInventory {
     /**
      * What the Hibernate path registers, by name: the type the context resolves the bean to once it is started,
      * whether its definition is primary and lazy, and what the context calls on the bean when it closes.
+     * {@code grailsDomainClassMappingContext} is lazy, as the domain class plugin declares its own, and
+     * {@code hibernateDatastoreSetup} holds what the datastore is built from.
      *
      * @param withBooks whether an additional {@code books} data source is configured
      * @param openSessionInView whether the open-session-in-view interceptor is registered: a web application, or a
@@ -81,7 +88,8 @@ class HibernateBeanInventory {
                 transactionManager                          : bean(GrailsHibernateTransactionManager, true),
                 autoTimestampEventListener                  : bean(AutoTimestampEventListener),
                 hibernateDatastoreConnectionSourcesRegistrar: bean(HibernateDatastoreConnectionSourcesRegistrar),
-                grailsDomainClassMappingContext             : bean(HibernateMappingContext),
+                grailsDomainClassMappingContext             : bean(HibernateMappingContext, false, true),
+                hibernateDatastoreSetup                     : bean(HibernateDatastoreSetup),
                 dataSource                                  : bean(TransactionAwareDataSourceProxy),
                 defaultTransactionService                   : bean(DefaultTransactionService),
                 defaultTenantService                        : bean(DefaultTenantService),
@@ -97,6 +105,21 @@ class HibernateBeanInventory {
             beans.openSessionInViewInterceptor = bean(GrailsOpenSessionInViewInterceptor)
         }
         beans
+    }
+
+    /**
+     * The configuration classes the Hibernate path adds as beans: the plugin's auto-configuration, the configuration
+     * it imports and the configurations of its groups, that of the open-session-in-view interceptor only where the
+     * interceptor is registered.
+     */
+    static Set<String> configurationClassNames(boolean openSessionInView) {
+        String configuration = HibernateDatastoreConfiguration.name
+        Set<String> names = [HibernateDatastoreAutoConfiguration.name, configuration,
+                             "${configuration}\$GrailsConfiguration".toString()] as Set<String>
+        if (openSessionInView) {
+            names << "${configuration}\$OpenSessionInViewConfiguration".toString()
+        }
+        names
     }
 
     static Map<String, Object> bean(Class type, boolean primary = false, boolean lazy = false, String destroy = NOT_DESTROYED) {

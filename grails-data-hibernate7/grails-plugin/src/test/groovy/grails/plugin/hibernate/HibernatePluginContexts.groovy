@@ -21,6 +21,7 @@ package grails.plugin.hibernate
 import org.hibernate.dialect.H2Dialect
 
 import org.springframework.beans.BeansException
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.support.GenericApplicationContext
@@ -34,13 +35,15 @@ import grails.util.Environment as GrailsEnvironment
 import grails.util.Holders
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
+import org.grails.plugin.hibernate.HibernateDatastoreAutoConfiguration
 
 /**
  * Starts an application context the way a Grails application starts: plugin discovery promoted, the application
- * class stashed as {@code GrailsApp} stashes it, the plugin lifecycle initializer applied and the application class
- * registered as a configuration class. The plugins' {@code doWithSpring} and {@code beanRegistrar()} therefore run
- * before the configuration classes are read, and the application's {@code doWithSpring} after, as they do in an
- * application.
+ * class stashed as {@code GrailsApp} stashes it, the plugin lifecycle initializer applied, the application class
+ * registered as a configuration class, and the auto-configuration of the Hibernate plugin imported as Spring Boot
+ * imports it. The plugins' {@code doWithSpring} and {@code beanRegistrar()} therefore run before the configuration
+ * classes are read, the auto-configurations are read after the application's own configuration classes, and the
+ * application's {@code doWithSpring} runs after them, as they do in an application.
  */
 class HibernatePluginContexts {
 
@@ -78,7 +81,7 @@ class HibernatePluginContexts {
         // Spring Boot registers one in every application, and the Hibernate beans resolve @Value placeholders
         // before the context would fall back to its own resolver when a listener of theirs is created early
         context.registerBean('propertySourcesPlaceholderConfigurer', PropertySourcesPlaceholderConfigurer)
-        new AnnotatedBeanDefinitionReader(context).register(application)
+        new AnnotatedBeanDefinitionReader(context).register(application, HibernatePluginAutoConfigurations)
         try {
             context.refresh()
         }
@@ -106,4 +109,12 @@ class HibernatePluginContexts {
         }
         cause
     }
+}
+
+/**
+ * Imports the auto-configuration of the Hibernate plugin deferred, with the auto-configurations an application class
+ * imports, sorted with them as Spring Boot sorts the auto-configurations of an application.
+ */
+@ImportAutoConfiguration(HibernateDatastoreAutoConfiguration)
+class HibernatePluginAutoConfigurations {
 }
