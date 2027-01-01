@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import groovy.transform.Internal;
+
 import org.springframework.core.convert.ConversionService;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 
@@ -36,9 +38,8 @@ import org.grails.datastore.mapping.query.api.QueryableCriteria;
  *
  * <p>Internal to GORM: it is public only because the Hibernate modules and the query builder, which are in other
  * packages and modules, build their queries from it. It may change in a minor release.</p>
- *
- * @since 8.0.3
  */
+@Internal
 public final class FunctionComparison {
 
     /**

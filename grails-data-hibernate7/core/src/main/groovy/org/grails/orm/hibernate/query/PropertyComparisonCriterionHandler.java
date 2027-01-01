@@ -23,6 +23,7 @@ import jakarta.persistence.criteria.Predicate;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
+import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.query.Query;
 
 /**
@@ -38,8 +39,13 @@ class PropertyComparisonCriterionHandler implements InternalCriterionHandler<Que
         Expression<?> propertyPath = fromsByProvider.getFullyQualifiedExpression(c.getProperty());
         Expression<?> otherPropertyPath = fromsByProvider.getFullyQualifiedExpression(c.getOtherProperty());
 
-        if (propertyPath == null || otherPropertyPath == null) {
-            return null;
+        if (propertyPath == null) {
+            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getProperty() + "] of class [" +
+                    context.getEntity().getJavaClass().getName() + "]");
+        }
+        if (otherPropertyPath == null) {
+            throw new ConfigurationException("Cannot use property comparison criteria on non-existent property [" + c.getOtherProperty() + "] of class [" +
+                    context.getEntity().getJavaClass().getName() + "]");
         }
 
         if (c instanceof Query.EqualsProperty) {

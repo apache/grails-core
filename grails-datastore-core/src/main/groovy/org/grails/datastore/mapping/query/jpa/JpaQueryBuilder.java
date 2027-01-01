@@ -686,11 +686,15 @@ public class JpaQueryBuilder {
                 final String name = inQuery.getProperty();
                 PersistentProperty prop = validateProperty(entity, name, Query.In.class);
                 Class propType = prop.getType();
+                QueryableCriteria subquery = inQuery.getSubquery();
+                if (subquery == null && inQuery.getValues().isEmpty()) {
+                    whereClause.append(NO_ROWS);
+                    return position;
+                }
                 whereClause.append(logicalName)
                            .append(DOT)
                            .append(name)
                            .append(" IN (");
-                QueryableCriteria subquery = inQuery.getSubquery();
                 if (subquery != null) {
                     buildSubQuery(q, whereClause, position, parameters, conversionService, allowJoins, hibernateCompatible, subquery);
                     // the parameters of the subquery take the positions that the criteria after this one continue from

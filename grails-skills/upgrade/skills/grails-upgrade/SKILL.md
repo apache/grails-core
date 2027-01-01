@@ -2133,14 +2133,15 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
-# After the Upgrade
-
-## Where-query functions on Hibernate 7 and in bulk writes
+## Where-query functions on Hibernate 7 and in bulk writes, and unresolved property comparisons
 
 From 8.0.3 Hibernate 7 reads where queries that call a function on a property (`upper(name) == 'A'`, `year(created) > 2000`), and `updateAll`/`deleteAll` run them on Hibernate 5 and 7; up to 8.0.2 they threw (`Unsupported property name criterion`, `Queries of type FunctionCallingCriterion are not supported`). The functions are `lower`, `upper`, `trim`, `length`, `second`, `hour`, `minute`, `day`, `month` and `year`.
 
 - A function over `rlike` is rejected in `updateAll` and `deleteAll`.
 - A `like`, `ilike` or `rlike` on a numeric function is rejected on Hibernate 7 and in bulk writes: compare with a number.
+- A comparison of two properties (`eqProperty`, `neProperty`, `gtProperty`, `name == nickname`) that names a property the query cannot resolve, a misspelling or a path through an association the entity does not have, was dropped from the query, in a subquery and at the top level, so it restricted nothing. It now throws a `ConfigurationException` that names the property and the class (`Cannot use property comparison criteria on non-existent property [nickname] of class [com.example.Item]`): correct the name or the path, or remove the criterion. A comparison with a property of the enclosing query inside a subquery (`id == t.club` with `def t = Team`) is dropped up to 8.0.2 too and throws now, until #16884 supports it.
+
+# After the Upgrade
 
 ## Verification Checklist
 

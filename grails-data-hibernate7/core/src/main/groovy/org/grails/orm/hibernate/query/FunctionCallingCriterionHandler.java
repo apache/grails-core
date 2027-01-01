@@ -20,16 +20,11 @@ package org.grails.orm.hibernate.query;
 
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Subquery;
 
 import org.hibernate.query.criteria.HibernateCriteriaBuilder;
-import org.hibernate.query.criteria.JpaSubQuery;
 
 import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
-import org.grails.datastore.mapping.model.PersistentProperty;
-import org.grails.datastore.mapping.query.Projections;
 import org.grails.datastore.mapping.query.Query;
-import org.grails.datastore.mapping.query.api.QueryableCriteria;
 import org.grails.datastore.mapping.query.criteria.FunctionCallingCriterion;
 import org.grails.datastore.mapping.query.criteria.FunctionComparison;
 
@@ -64,7 +59,7 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
             case IS_NOT_NULL:
                 return cb.isNotNull(left);
             case IN_SUBQUERY:
-                return left.in(subquery(context, left, comparison.getSubquery(), comparison.getProperty()));
+                return left.in(PropertyCriterionHandler.buildValueSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
             case IN_VALUES:
                 if (comparison.getValues().isEmpty()) {
                     // no value is a member of an empty list, so its negation holds for every row, a null function result included,
@@ -86,7 +81,7 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
                         (Query.RLike) criterion.getPropertyCriterion());
             case COMPARE_SUBQUERY:
                 return compare(cb, comparison.getOperator(), left, (Expression<? extends Comparable>)
-                        subquery(context, left, comparison.getSubquery(), comparison.getProperty()));
+                        PropertyCriterionHandler.buildValueSubquery(context, left, comparison.getSubquery(), comparison.getProperty()));
             default:
                 Object value = comparison.getOperand();
                 if (FunctionComparison.needsLiteral(value)) {
@@ -99,54 +94,6 @@ class FunctionCallingCriterionHandler implements InternalCriterionHandler<Functi
                 }
                 return compareValue(cb, comparison.getOperator(), left, (Comparable) value);
         }
-    }
-
-    /**
-     * Creates the subquery that a function is compared with. Without a projection it selects the compared property,
-     * also in the statement of an update or a delete: the result of a function is a value, which is never compared
-     * with instances.
-     */
-    @SuppressWarnings("unchecked")
-    private static Subquery<?> subquery(CriterionContext context, Expression<?> left, QueryableCriteria<?> criteria,
-                                        String propertyName) {
-        Query.ProjectionList projections = new Query.ProjectionList();
-        for (Query.Projection projection : criteria.getProjections()) {
-            projections.add(projection);
-        }
-        if (projections.isEmpty() && criteria.getPersistentEntity().getPropertyByName(propertyName) != null) {
-            projections.add(Projections.property(propertyName));
-        }
-        Subquery<?> subquery = context.getCriteriaQuery().subquery(selectedType(left, criteria, projections));
-        var creator = context.subqueryCreator(projections, criteria);
-        creator.setParentContext(context.getQueryContext());
-        creator.populateSubquery((JpaSubQuery) subquery);
-        return subquery;
-    }
-
-    /**
-     * The type that a subquery selects, which is not the type of the function when its projection counts, averages
-     * or names a property of another type.
-     */
-    private static Class<?> selectedType(Expression<?> left, QueryableCriteria<?> criteria, Query.ProjectionList projections) {
-        if (!projections.isEmpty()) {
-            Query.Projection first = projections.getProjectionList().get(0);
-            if (first instanceof Query.CountProjection || first instanceof Query.CountDistinctProjection) {
-                return Long.class;
-            }
-            if (first instanceof Query.AvgProjection) {
-                return Double.class;
-            }
-            if (first instanceof Query.IdProjection && criteria.getPersistentEntity().getIdentity() != null) {
-                return criteria.getPersistentEntity().getIdentity().getType();
-            }
-            if (first instanceof Query.PropertyProjection propertyProjection) {
-                PersistentProperty<?> property = criteria.getPersistentEntity().getPropertyByName(propertyProjection.getPropertyName());
-                if (property != null) {
-                    return property.getType();
-                }
-            }
-        }
-        return left.getJavaType();
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
