@@ -378,6 +378,55 @@ class GrailsAppRecompileSpec extends Specification {
         !Files.exists(reusedPidFile)
     }
 
+    void 'a Java source under src/main/java writes to the recorded Java output directory while src/main/groovy stays in Groovy output'() {
+        given:
+        Path application = project('app')
+        Path groovyClasses = Files.createDirectories(application.resolve(BuildSettings.BUILD_CLASSES_PATH))
+        Path customJavaClasses = Files.createDirectories(application.resolve('build/custom-java/main'))
+        Files.write(application.resolve('build').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), [
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${application.toString().replace(File.separator, '/')}",
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${groovyClasses.toString().replace(File.separator, '/')}",
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_JAVA_CLASSES}=${customJavaClasses.toString().replace(File.separator, '/')}"
+        ]*.toString())
+        GrailsApp app = watching(application)
+
+        when:
+        Path javaMainSource = Files.createDirectories(application.resolve('src/main/java/demo')).resolve('JavaMainClass.java')
+        Files.writeString(javaMainSource, 'package demo;\npublic class JavaMainClass { public int value() { return 1; } }\n')
+        app.recompile(javaMainSource.toFile(), new CompilerConfiguration(), application.toString())
+
+        Path groovyJointJavaSource = Files.createDirectories(application.resolve('src/main/groovy/demo')).resolve('JointJavaClass.java')
+        Files.writeString(groovyJointJavaSource, 'package demo;\npublic class JointJavaClass { public int value() { return 2; } }\n')
+        app.recompile(groovyJointJavaSource.toFile(), new CompilerConfiguration(), application.toString())
+
+        then:
+        Files.isRegularFile(customJavaClasses.resolve('demo/JavaMainClass.class'))
+        !Files.exists(groovyClasses.resolve('demo/JavaMainClass.class'))
+        Files.isRegularFile(groovyClasses.resolve('demo/JointJavaClass.class'))
+        !Files.exists(customJavaClasses.resolve('demo/JointJavaClass.class'))
+    }
+
+    void 'a refused plugin artefact does not register its missing class in META-INF/grails-plugin.xml'() {
+        given:
+        Path application = project('app')
+        Path pluginProject = project('plugins/reports')
+        Path pluginClasses = Files.createDirectories(pluginProject.resolve(BuildSettings.BUILD_CLASSES_PATH))
+        record(pluginProject, 'build', BuildSettings.BUILD_CLASSES_PATH, 'true')
+        BinaryGrailsPlugin plugin = plugin('Reports', pluginClasses)
+        Path pluginXml = Files.createDirectories(pluginClasses.resolve('META-INF')).resolve('grails-plugin.xml')
+        String originalXml = "<plugin name='reports' version='1.0'><type>demo.ReportsGrailsPlugin</type><resources><resource>demo.ExistingService</resource></resources></plugin>"
+        Files.writeString(pluginXml, originalXml)
+        GrailsApp app = watching(application, plugin)
+
+        when:
+        boolean refused = reloadRefuses(app, application, pluginProject)
+
+        then:
+        refused
+        !Files.exists(pluginClasses.resolve('demo/BrokenService.class'))
+        Files.readString(pluginXml) == originalXml
+    }
+
     void 'an options file that cannot be read does not stop reloading'() {
         given:
         Path application = project('app')
@@ -388,7 +437,13 @@ class GrailsAppRecompileSpec extends Specification {
         reload(watching(application), application, application) == application.resolve(BuildSettings.BUILD_CLASSES_PATH)
 
         where:
-        content << ['project.directory=\\uZZZZ\n', 'project.directory=bad\\u0000path\n', 'classes.directory=bad\\u0000path\n', '']
+        content << [
+                'project.directory=\\uZZZZ\n',
+                'project.directory=bad\\u0000path\n',
+                'classes.directory=bad\\u0000path\n',
+                'java.classes.directory=bad\\u0000path\n',
+                ''
+        ]
     }
 
     private Path project(String path) {

@@ -22,6 +22,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.regex.Pattern
 
 import javax.tools.StandardJavaFileManager
@@ -40,6 +42,7 @@ import org.springframework.boot.WebApplicationType
 import org.springframework.boot.bootstrap.BootstrapRegistry
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.web.context.request.RequestContextHolder
 import spock.lang.Shared
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -47,9 +50,12 @@ import spock.util.concurrent.PollingConditions
 
 import grails.boot.GrailsApp
 import grails.boot.config.GrailsAutoConfiguration
+import grails.plugins.GrailsPlugin
+import grails.plugins.GrailsPluginManager
 import grails.plugins.Plugin
 import grails.util.BuildSettings
 import grails.util.Environment
+import grails.util.GrailsWebMockUtil
 import org.apache.grails.core.plugins.DefaultPluginDiscovery
 import org.apache.grails.core.plugins.PluginDiscovery
 import org.apache.grails.core.plugins.PluginMetadata
@@ -518,6 +524,334 @@ class DevelopmentReloadSpec extends Specification {
         eventuallyIn(appLog) { assert appLog.text.contains('RELOADED PluginJavaCaller') }
         runFrom([appClasses, pluginClasses], appLog, 'PluginJavaCaller') == 'from-plugin'
 
+        when: 'an application consumer and the external-build plugin producer change together with opposite static settings'
+        String beforeJointAppPlugin = appLog.text
+        writeIn(appDir, interceptor('AppPluginConsumer'), 'boolean before() { new ReportsService().count() > 0 }\n    def run() { new ReportsService().count() }\n    def dynamicHelper() { Integer n = 1; n.dynamicCall() }')
+        writeIn(pluginDir, service('Reports'), 'String one() { "one" }\n    String two() { "from-plugin" }\n    long count() { 42L }')
+
+        then: 'each class writes to its own output directory, respects its own static setting, and binds to the updated plugin signature'
+        eventuallyIn(appLog) {
+            String afterJoint = appLog.text.substring(beforeJointAppPlugin.length())
+            assert afterJoint.contains('RELOADED AppPluginConsumerInterceptor')
+            assert afterJoint.contains('RELOADED ReportsService')
+        }
+        Files.isRegularFile(appClasses.resolve('demo/AppPluginConsumerInterceptor.class'))
+        !Files.exists(pluginClasses.resolve('demo/AppPluginConsumerInterceptor.class'))
+        Files.isRegularFile(pluginClasses.resolve('demo/ReportsService.class'))
+        !Files.exists(appClasses.resolve('demo/ReportsService.class'))
+        !Files.exists(pluginDir.resolve('build'))
+        runFrom([appClasses, pluginClasses], appLog, 'AppPluginConsumerInterceptor') == '42'
+
+        cleanup:
+        stopProcess(restartProcess)
+    }
+
+    void 'a Java producer in classes/java/main ahead of classes/groovy/main updates in place and validates against runtime classpath order'() {
+        given: 'an application whose runtime classpath puts build/classes/java/main ahead of build/classes/groovy/main'
+        Path isolatedRoot = Files.createTempDirectory(tempDir.toRealPath(), 'java-main-order')
+        Path appDir = Files.createDirectories(isolatedRoot.resolve('app'))
+        Path javaClasses = Files.createDirectories(appDir.resolve('build/classes/java/main'))
+        Path groovyClasses = Files.createDirectories(appDir.resolve('build/classes/groovy/main'))
+        File appLog = isolatedRoot.resolve('application.log').toFile()
+
+        writeOptionsFile(appDir.resolve('build'), appDir, groovyClasses, [
+                (BuildSettings.COMPILE_STATIC_OPTIONS_JAVA_CLASSES): javaClasses.toString().replace(File.separator, '/'),
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS)        : 'true',
+                (BuildSettings.COMPILE_STATIC_SERVICES)            : 'true'
+        ])
+
+        File javaCounter = writeIn(appDir, 'src/main/java/demo/JavaCounter.java', 'public int count() { return 1; }', 'public ')
+        File shadowedCounter = writeIn(appDir, 'src/main/java/demo/ShadowedCounter.java', 'public int count() { return 10; }', 'public ')
+        compileJava(javaClasses, javaCounter, shadowedCounter)
+
+        // Place a stale shadowed copy of ShadowedCounter in classes/groovy/main (behind classes/java/main at runtime)
+        Path staleShadowSource = Files.createDirectories(isolatedRoot.resolve('stale/demo')).resolve('ShadowedCounter.java')
+        Files.writeString(staleShadowSource, 'package demo;\npublic class ShadowedCounter {\n    public long count() { return 99L; }\n    public String onlyInShadow() { return "shadow"; }\n}\n')
+        compileJava(groovyClasses, staleShadowSource.toFile())
+
+        List<File> initialGroovy = [
+                writeIn(appDir, service('JavaMainTrigger'), 'String one() { "one" }')
+        ]
+        compileGroovy(groovyClasses, initialGroovy, [javaClasses])
+        Files.createDirectories(appDir.resolve('src/main/groovy/demo'))
+
+        Process appProcess = startRestartableApp(appDir, appLog, [javaClasses, groovyClasses], 'JavaMainTriggerService', [])
+        eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+
+        when: 'src/main/java/demo/JavaCounter.java widens int to long and a new src/main/java caller is saved in the same batch'
+        writeIn(appDir, 'src/main/java/demo/JavaCounter.java', 'public long count() { return 2L; }', 'public ')
+        writeIn(appDir, 'src/main/java/demo/JavaMainReader.java', 'public long run() { return new JavaCounter().count(); }', 'public ')
+
+        then: 'both classes publish into classes/java/main (not shadowed in classes/groovy/main) and invoke cleanly through runtime classpath order'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('RELOADED JavaCounter')
+            assert appLog.text.contains('RELOADED JavaMainReader')
+        }
+        Files.isRegularFile(javaClasses.resolve('demo/JavaCounter.class'))
+        Files.isRegularFile(javaClasses.resolve('demo/JavaMainReader.class'))
+        !Files.exists(groovyClasses.resolve('demo/JavaCounter.class'))
+        !Files.exists(groovyClasses.resolve('demo/JavaMainReader.class'))
+        runFrom([javaClasses, groovyClasses], appLog, 'JavaMainReader') == '2'
+
+        when: 'src/main/java/demo/JavaCounter.java changes alongside callers in src/main/groovy and grails-app/services'
+        String beforeCrossOutput = appLog.text
+        writeIn(appDir, 'src/main/java/demo/JavaCounter.java', 'public long count() { return 3L; }', 'public ')
+        writeIn(appDir, 'src/main/groovy/demo/JointJavaReader.java', 'public long run() { return new JavaCounter().count(); }', 'public ')
+        writeIn(appDir, service('GroovyJavaReader'), 'long run() { new JavaCounter().count() }')
+
+        then: 'each output publishes to its owning directory and both callers bind to the updated JavaCounter bytecode'
+        eventuallyIn(appLog) {
+            String afterCrossOutput = appLog.text.substring(beforeCrossOutput.length())
+            assert afterCrossOutput.contains('RELOADED JavaCounter')
+            assert afterCrossOutput.contains('RELOADED JointJavaReader')
+            assert afterCrossOutput.contains('RELOADED GroovyJavaReaderService')
+        }
+        Files.isRegularFile(javaClasses.resolve('demo/JavaCounter.class'))
+        !Files.exists(groovyClasses.resolve('demo/JavaCounter.class'))
+        Files.isRegularFile(groovyClasses.resolve('demo/JointJavaReader.class'))
+        Files.isRegularFile(groovyClasses.resolve('demo/GroovyJavaReaderService.class'))
+        runFrom([javaClasses, groovyClasses], appLog, 'JointJavaReader') == '3'
+        runFrom([javaClasses, groovyClasses], appLog, 'GroovyJavaReaderService') == '3'
+
+        when: 'new callers reference ShadowedCounter which exists in classes/java/main ahead of a different copy in classes/groovy/main'
+        writeIn(appDir, service('ShadowValid'), 'long run() { new ShadowedCounter().count() }')
+        writeIn(appDir, service('ShadowInvalid'), 'String run() { new ShadowedCounter().onlyInShadow() }')
+
+        then: 'reload validates against classes/java/main ahead of classes/groovy/main, refusing the shadow-only call and binding the valid caller to count()I'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('RELOADED ShadowValidService')
+            assert appLog.text.contains('Cannot find matching method demo.ShadowedCounter#onlyInShadow()')
+        }
+        !appLog.text.contains('RELOADED ShadowInvalidService')
+        runFrom([javaClasses, groovyClasses], appLog, 'ShadowValidService') == '10'
+
+        cleanup:
+        stopProcess(appProcess)
+    }
+
+    void 'dependent exploded plugins revalidate callers against final producer bytecode in either save order: #order'() {
+        given: 'two exploded plugins where reports depends on counters, with reports listed before counters'
+        Path isolatedRoot = Files.createTempDirectory(tempDir.toRealPath(), "cross-plugin-${order}")
+        Path appDir = Files.createDirectories(isolatedRoot.resolve('app'))
+        Path appClasses = Files.createDirectories(appDir.resolve('build/classes/groovy/main'))
+        Path countersDir = Files.createDirectories(appDir.resolve('plugins/counters'))
+        Path countersClasses = Files.createDirectories(countersDir.resolve('build/classes/groovy/main'))
+        Path reportsDir = Files.createDirectories(appDir.resolve('plugins/reports'))
+        Path reportsClasses = Files.createDirectories(reportsDir.resolve('build/classes/groovy/main'))
+        File appLog = isolatedRoot.resolve('application.log').toFile()
+
+        writeOptionsFile(appDir.resolve('build'), appDir, appClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'false',
+                (BuildSettings.COMPILE_STATIC_SERVICES)    : 'false'
+        ])
+        writeOptionsFile(countersDir.resolve('build'), countersDir, countersClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'false',
+                (BuildSettings.COMPILE_STATIC_SERVICES)    : 'false'
+        ])
+        writeOptionsFile(reportsDir.resolve('build'), reportsDir, reportsClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'true',
+                (BuildSettings.COMPILE_STATIC_SERVICES)    : 'true'
+        ])
+
+        List<File> counterSources = [
+                writeIn(countersDir, 'src/main/groovy/demo/CountersGrailsPlugin.groovy', 'def version = "1.0"'),
+                writeIn(countersDir, 'src/main/groovy/demo/PluginCounter.groovy', 'int count() { 1 }')
+        ]
+        Files.createDirectories(countersDir.resolve('grails-app/services/demo'))
+        compileGroovy(countersClasses, counterSources)
+
+        List<File> reportSources = [
+                writeIn(reportsDir, 'src/main/groovy/demo/ReportsGrailsPlugin.groovy', 'def version = "1.0"'),
+                writeIn(reportsDir, interceptor('ReportCount'), 'boolean before() { true }\n    def run() { 0 }')
+        ]
+        compileGroovy(reportsClasses, reportSources, [countersClasses])
+
+        List<File> appSources = [
+                writeIn(appDir, service('CrossPluginTrigger'), 'String one() { "one" }')
+        ]
+        compileGroovy(appClasses, appSources, [reportsClasses, countersClasses])
+
+        Process pluginProcess = startRestartableApp(appDir, appLog,
+                [appClasses, reportsClasses, countersClasses], 'CrossPluginTriggerService', ['reports', 'counters'])
+        eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+
+        when: 'a statically compiled interceptor in reports and a widened return type in counters are saved in one batch'
+        if (order == 'dependent-first') {
+            writeIn(reportsDir, interceptor('ReportCount'), 'boolean before() { new PluginCounter().count() > 0 }\n    def run() { new PluginCounter().count() }')
+            writeIn(countersDir, 'src/main/groovy/demo/PluginCounter.groovy', 'long count() { 2L }')
+        } else {
+            writeIn(countersDir, 'src/main/groovy/demo/PluginCounter.groovy', 'long count() { 2L }')
+            writeIn(reportsDir, interceptor('ReportCount'), 'boolean before() { new PluginCounter().count() > 0 }\n    def run() { new PluginCounter().count() }')
+        }
+
+        then: 'both plugins compile into their own directories and ReportCountInterceptor binds to PluginCounter.count()J'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('RELOADED ReportCountInterceptor')
+            assert appLog.text.contains('RELOADED PluginCounter')
+        }
+        runFrom([appClasses, reportsClasses, countersClasses], appLog, 'ReportCountInterceptor') == '2'
+
+        when: 'a broken static interceptor is saved in reports alongside a dynamic service in counters'
+        writeIn(reportsDir, interceptor('ReportsBroken'), 'boolean before() { Integer n = 5; n.missingOnReports(); true }')
+        writeIn(countersDir, service('CountersDynamic'), 'def run() { Integer n = 5; n.dynamicAllowed(); "ok" }')
+
+        then: 'each plugin keeps its own compileStatic configuration'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('Cannot find matching method java.lang.Integer#missingOnReports()')
+            assert appLog.text.contains('RELOADED CountersDynamicService')
+        }
+        !appLog.text.contains('RELOADED ReportsBrokenInterceptor')
+
+        cleanup:
+        stopProcess(pluginProcess)
+
+        where:
+        order << ['dependent-first', 'producer-first']
+    }
+
+    void 'exploded plugin metadata publication isolates refused artefacts and preserves untouched resources across restarts'() {
+        given: 'an exploded plugin with an existing controller, service, descriptor, and Java helper'
+        Path isolatedRoot = Files.createTempDirectory(tempDir.toRealPath(), 'plugin-metadata-isolation')
+        Path appDir = Files.createDirectories(isolatedRoot.resolve('app'))
+        Path appClasses = Files.createDirectories(appDir.resolve('build/classes/groovy/main'))
+        Path pluginDir = Files.createDirectories(appDir.resolve('plugins/meta'))
+        Path pluginClasses = Files.createDirectories(pluginDir.resolve('build/classes/groovy/main'))
+        File appLog = isolatedRoot.resolve('application.log').toFile()
+
+        writeOptionsFile(appDir.resolve('build'), appDir, appClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'false',
+                (BuildSettings.COMPILE_STATIC_SERVICES)    : 'false'
+        ])
+        writeOptionsFile(pluginDir.resolve('build'), pluginDir, pluginClasses, [
+                (BuildSettings.COMPILE_STATIC_INTERCEPTORS): 'true',
+                (BuildSettings.COMPILE_STATIC_SERVICES)    : 'true',
+                (BuildSettings.COMPILE_STATIC_CONTROLLERS) : 'true'
+        ])
+
+        List<File> initialPluginGroovy = [
+                writeIn(pluginDir, 'src/main/groovy/demo/MetaGrailsPlugin.groovy', 'def version = "1.0"\n    def title = "Initial"'),
+                writeIn(pluginDir, 'grails-app/controllers/demo/ExistingController.groovy', 'def index() { "existing-ok" }'),
+                writeIn(pluginDir, service('Meta'), 'String one() { "one" }')
+        ]
+        compileGroovy(pluginClasses, initialPluginGroovy)
+        File metaJavaHelper = writeIn(pluginDir, 'src/main/groovy/demo/MetaJavaHelper.java', 'public String label() { return "v1"; }', 'public ')
+        compileJava(pluginClasses, metaJavaHelper)
+
+        Path pluginXml = pluginClasses.resolve('META-INF/grails-plugin.xml')
+        assert Files.isRegularFile(pluginXml)
+        assert Files.readString(pluginXml).contains('<resource>demo.ExistingController</resource>')
+        assert Files.readString(pluginXml).contains('<resource>demo.MetaService</resource>')
+
+        List<File> initialAppGroovy = [
+                writeIn(appDir, service('MetaRestartTrigger'), 'String one() { "v0" }')
+        ]
+        compileGroovy(appClasses, initialAppGroovy, [pluginClasses])
+
+        Process restartProcess = startRestartableApp(appDir, appLog,
+                [appClasses, pluginClasses], 'MetaRestartTriggerService', ['meta'])
+        eventuallyIn(appLog) { assert appLog.text.contains('WATCHING') }
+
+        when: 'a new invalid static interceptor is created in the plugin and an unrelated valid edit triggers a restart'
+        writeIn(pluginDir, interceptor('PendingMeta'), calling('Meta', 'two'))
+        writeIn(appDir, service('MetaRestartTrigger'), 'String one() { "v1" }')
+
+        then: 'startup succeeds on restart, the refused class is absent, and grails-plugin.xml omits it'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('Cannot find matching method demo.MetaService#two()')
+            assert appLog.text.contains('RELOADED MetaRestartTriggerService')
+            assert appLog.text.contains('RESTARTED #1')
+            assert appLog.text.contains('PLUGIN_CONTROLLER_DISPATCHED #1 existing-ok')
+        }
+        !appLog.text.contains('RELOADED PendingMetaInterceptor')
+        !Files.exists(pluginClasses.resolve('demo/PendingMetaInterceptor.class'))
+        !Files.readString(pluginXml).contains('demo.PendingMetaInterceptor')
+        Files.readString(pluginXml).contains('<resource>demo.ExistingController</resource>')
+
+        when: 'the missing collaborator method is added without touching PendingMetaInterceptor again'
+        String beforeRetryFix = appLog.text
+        writeIn(pluginDir, service('Meta'), 'String one() { "one" }\n    String two() { "two" }')
+
+        then: 'the retried interceptor is published and registered exactly once in grails-plugin.xml'
+        eventuallyIn(appLog) {
+            String afterRetryFix = appLog.text.substring(beforeRetryFix.length())
+            assert afterRetryFix.contains('RELOADED MetaService')
+            assert afterRetryFix.contains('RELOADED PendingMetaInterceptor')
+        }
+        Files.isRegularFile(pluginClasses.resolve('demo/PendingMetaInterceptor.class'))
+        Files.readString(pluginXml).count('<resource>demo.PendingMetaInterceptor</resource>') == 1
+        runFrom(pluginClasses, appLog, 'PendingMetaInterceptor') == 'two'
+
+        when: 'the plugin descriptor and a Java helper are saved together while ExistingController is untouched, followed by a restart'
+        String beforeDescriptorMixed = appLog.text
+        writeIn(pluginDir, 'src/main/groovy/demo/MetaGrailsPlugin.groovy', 'def version = "1.0"\n    def title = "Updated"')
+        writeIn(pluginDir, 'src/main/groovy/demo/MetaJavaHelper.java', 'public String label() { return "v2"; }', 'public ')
+
+        then: 'descriptor updates without losing ExistingController or earlier resources'
+        eventuallyIn(appLog) {
+            String afterDescriptorMixed = appLog.text.substring(beforeDescriptorMixed.length())
+            assert afterDescriptorMixed.contains('RELOADED MetaGrailsPlugin')
+            assert afterDescriptorMixed.contains('RELOADED MetaJavaHelper')
+        }
+        Files.readString(pluginXml).contains('<title>Updated</title>')
+        Files.readString(pluginXml).contains('<resource>demo.ExistingController</resource>')
+        Files.readString(pluginXml).contains('<resource>demo.MetaService</resource>')
+        Files.readString(pluginXml).contains('<resource>demo.PendingMetaInterceptor</resource>')
+
+        when: 'a restart runs after saving the descriptor and Java helper together'
+        writeIn(appDir, service('MetaRestartTrigger'), 'String one() { "v2" }')
+
+        then: 'the restarted plugin still loads and dispatches ExistingController'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('RESTARTED #2')
+            assert appLog.text.contains('PLUGIN_CONTROLLER_DISPATCHED #2 existing-ok')
+        }
+
+        when: 'a new valid plugin artefact is added alongside a Java change'
+        String beforeAddedMixed = appLog.text
+        writeIn(pluginDir, interceptor('AddedMeta'), 'boolean before() { true }\n    String run() { new MetaJavaHelper().label() }')
+        writeIn(pluginDir, 'src/main/groovy/demo/MetaJavaHelper.java', 'public String label() { return "v3"; }', 'public ')
+
+        then: 'the descriptor gains AddedMetaInterceptor without losing earlier resources'
+        eventuallyIn(appLog) {
+            String afterAddedMixed = appLog.text.substring(beforeAddedMixed.length())
+            assert afterAddedMixed.contains('RELOADED AddedMetaInterceptor')
+            assert afterAddedMixed.contains('RELOADED MetaJavaHelper')
+        }
+        runFrom(pluginClasses, appLog, 'AddedMetaInterceptor') == 'v3'
+        Files.readString(pluginXml).count('<resource>demo.AddedMetaInterceptor</resource>') == 1
+        Files.readString(pluginXml).contains('<resource>demo.ExistingController</resource>')
+        Files.readString(pluginXml).contains('<resource>demo.PendingMetaInterceptor</resource>')
+
+        when: 'a mixed batch contains a failing plugin interceptor, a valid plugin interceptor, and a Java update'
+        String beforeSubsetMixed = appLog.text
+        writeIn(pluginDir, interceptor('RejectedMixed'), calling('Meta', 'neverExists'))
+        writeIn(pluginDir, interceptor('AcceptedMixed'), 'boolean before() { true }\n    String run() { new MetaJavaHelper().label() }')
+        writeIn(pluginDir, 'src/main/groovy/demo/MetaJavaHelper.java', 'public String label() { return "v4"; }', 'public ')
+
+        then: 'the valid subset publishes and registers while no rejected metadata survives'
+        eventuallyIn(appLog) {
+            String afterSubsetMixed = appLog.text.substring(beforeSubsetMixed.length())
+            assert afterSubsetMixed.contains('Cannot find matching method demo.MetaService#neverExists()')
+            assert afterSubsetMixed.contains('RELOADED AcceptedMixedInterceptor')
+            assert afterSubsetMixed.contains('RELOADED MetaJavaHelper')
+        }
+        !appLog.text.contains('RELOADED RejectedMixedInterceptor')
+        !Files.exists(pluginClasses.resolve('demo/RejectedMixedInterceptor.class'))
+        !Files.readString(pluginXml).contains('demo.RejectedMixedInterceptor')
+        Files.readString(pluginXml).count('<resource>demo.AcceptedMixedInterceptor</resource>') == 1
+        Files.readString(pluginXml).contains('<resource>demo.ExistingController</resource>')
+        Files.readString(pluginXml).contains('<resource>demo.AddedMetaInterceptor</resource>')
+        runFrom(pluginClasses, appLog, 'AcceptedMixedInterceptor') == 'v4'
+
+        when: 'another restart runs after the failed mixed attempt and subset publication'
+        writeIn(appDir, service('MetaRestartTrigger'), 'String one() { "v3" }')
+
+        then: 'the restarted context boots cleanly and still dispatches ExistingController'
+        eventuallyIn(appLog) {
+            assert appLog.text.contains('RESTARTED #3')
+            assert appLog.text.contains('PLUGIN_CONTROLLER_DISPATCHED #3 existing-ok')
+        }
+
         cleanup:
         stopProcess(restartProcess)
     }
@@ -563,9 +897,12 @@ class DevelopmentReloadSpec extends Specification {
         Files.write(buildDir.resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), lines)
     }
 
-    private static void compileGroovy(Path classesDir, List<File> sources) {
+    private static void compileGroovy(Path classesDir, List<File> sources, List<Path> extraClasspath = []) {
         CompilerConfiguration configuration = new CompilerConfiguration()
         configuration.targetDirectory = classesDir.toFile()
+        if (extraClasspath) {
+            configuration.classpathList = extraClasspath.collect { Path dir -> dir.toString() }
+        }
         CompilationUnit unit = new CompilationUnit(configuration)
         unit.addSources(sources as File[])
         unit.compile()
@@ -685,8 +1022,10 @@ class ReloadObserverGrailsPlugin extends Plugin {
             'file:./grails-app/services/**/*Service.groovy',
             'file:./grails-app/services/demo/*.java',
             'file:./grails-app/controllers/**/*Interceptor.groovy',
+            'file:./grails-app/controllers/**/*Controller.groovy',
             'file:./src/main/groovy/demo/*.groovy',
-            'file:./src/main/groovy/demo/*.java'
+            'file:./src/main/groovy/demo/*.java',
+            'file:./src/main/java/demo/*.java'
     ]
 
     @Override
@@ -696,7 +1035,6 @@ class ReloadObserverGrailsPlugin extends Plugin {
         println "RELOADED ${name}"
         if (name && name == restartTriggerClassName && onRestartTrigger != null) {
             Runnable trigger = onRestartTrigger
-            onRestartTrigger = null
             Thread.start('devtools-simulated-restart', trigger)
         }
     }
@@ -712,23 +1050,60 @@ class RestartingReloadedApplication extends GrailsAutoConfiguration {
         List<String> extraPluginNames = args.length > 2 && args[2] ? args[2].split(',').toList() : []
 
         ClassLoader baseLoader = RestartingReloadedApplication.classLoader
-        URLClassLoader firstLoader = new URLClassLoader(urls, baseLoader)
-        ConfigurableApplicationContext firstContext = startContext(firstLoader, extraPluginNames)
+        AtomicReference<URLClassLoader> activeLoader = new AtomicReference<>(new URLClassLoader(urls, baseLoader))
+        AtomicReference<ConfigurableApplicationContext> activeContext = new AtomicReference<>(
+                startContext(activeLoader.get(), extraPluginNames))
+        AtomicInteger restartCounter = new AtomicInteger(0)
+        Object restartLock = new Object()
+
         ReloadObserverGrailsPlugin.restartTriggerClassName = triggerClassName
         ReloadObserverGrailsPlugin.onRestartTrigger = {
-            try {
-                firstContext.close()
-                firstLoader.close()
-                URLClassLoader secondLoader = new URLClassLoader(urls, baseLoader)
-                startContext(secondLoader, extraPluginNames)
-                println 'RESTARTED'
-            }
-            catch (Throwable t) {
-                t.printStackTrace()
+            synchronized (restartLock) {
+                try {
+                    ConfigurableApplicationContext previousContext = activeContext.get()
+                    URLClassLoader previousLoader = activeLoader.get()
+                    previousContext?.close()
+                    previousLoader?.close()
+                    URLClassLoader nextLoader = new URLClassLoader(urls, baseLoader)
+                    ConfigurableApplicationContext nextContext = startContext(nextLoader, extraPluginNames)
+                    activeLoader.set(nextLoader)
+                    activeContext.set(nextContext)
+                    int count = restartCounter.incrementAndGet()
+                    verifyProvidedControllers(nextContext, extraPluginNames, count)
+                    println "RESTARTED #${count}"
+                }
+                catch (Throwable t) {
+                    t.printStackTrace()
+                }
             }
         }
         println 'WATCHING'
         Thread.currentThread().join()
+    }
+
+    private static void verifyProvidedControllers(ConfigurableApplicationContext context, List<String> extraPluginNames, int restartCount) {
+        if (!extraPluginNames) {
+            return
+        }
+        GrailsPluginManager pluginManager = context.getBean(GrailsPluginManager)
+        for (String pluginName : extraPluginNames) {
+            GrailsPlugin plugin = pluginManager.getGrailsPlugin(pluginName)
+            if (plugin == null) {
+                continue
+            }
+            for (Class<?> artefact : plugin.providedArtefacts) {
+                if (artefact.simpleName == 'ExistingController') {
+                    GrailsWebMockUtil.bindMockWebRequest()
+                    try {
+                        Object result = artefact.getDeclaredConstructor().newInstance().invokeMethod('index', null)
+                        println "PLUGIN_CONTROLLER_DISPATCHED #${restartCount} ${result}"
+                    }
+                    finally {
+                        RequestContextHolder.resetRequestAttributes()
+                    }
+                }
+            }
+        }
     }
 
     private static ConfigurableApplicationContext startContext(ClassLoader classLoader, List<String> extraPluginNames) {

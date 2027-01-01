@@ -19,6 +19,7 @@
 package org.grails.boot.internal
 
 import java.nio.charset.StandardCharsets
+import java.util.regex.Pattern
 
 import javax.tools.Diagnostic
 import javax.tools.DiagnosticCollector
@@ -39,6 +40,9 @@ import org.springframework.util.ClassUtils
  */
 @CompileStatic
 class JavaCompiler {
+
+    private static final String DEVTOOLS_RESTART_CLASSLOADER =
+            'org.springframework.boot.devtools.restart.classloader.RestartClassLoader'
 
     static boolean isAvailable() {
         ClassUtils.isPresent('javax.tools.JavaCompiler', JavaCompiler.classLoader) &&
@@ -88,6 +92,35 @@ class JavaCompiler {
         }
     }
 
+    /**
+     * Returns the runtime classpath entries visible to the supplied class loaders in runtime
+     * resolution order: child-first class loaders (such as Spring Boot DevTools'
+     * {@code RestartClassLoader}) first, followed by {@code java.class.path} and parent-to-child
+     * {@link URLClassLoader} entries.
+     */
+    static List<File> runtimeClasspathEntries(ClassLoader... loaders) {
+        Set<File> entries = new LinkedHashSet<>()
+        List<ClassLoader> chain = []
+        for (ClassLoader loader : loaders) {
+            if (loader != null) {
+                collectClassLoaderChain(loader, chain)
+            }
+        }
+        for (ClassLoader loader : chain) {
+            if (isChildFirstClassLoader(loader)) {
+                addUrlClassLoaderEntries(loader, entries)
+            }
+        }
+        addSystemClasspathEntries(entries)
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            ClassLoader loader = chain.get(i)
+            if (!isChildFirstClassLoader(loader)) {
+                addUrlClassLoaderEntries(loader, entries)
+            }
+        }
+        new ArrayList<>(entries)
+    }
+
     private static List<String> buildOptions(CompilerConfiguration config) {
         List<String> options = []
         if (config.targetDirectory != null) {
@@ -96,15 +129,17 @@ class JavaCompiler {
         }
         Set<String> classpathEntries = new LinkedHashSet<>()
         if (config.targetDirectory != null) {
-            classpathEntries.add(config.targetDirectory.absolutePath)
+            classpathEntries.add(normalizeFile(config.targetDirectory).absolutePath)
         }
         if (config.classpath) {
-            classpathEntries.addAll(config.classpath)
+            for (String entry : config.classpath) {
+                if (entry) {
+                    classpathEntries.add(normalizeFile(new File(entry)).absolutePath)
+                }
+            }
         }
-        addClassLoaderEntries(Thread.currentThread().contextClassLoader, classpathEntries)
-        String systemClasspath = System.getProperty('java.class.path')
-        if (systemClasspath) {
-            classpathEntries.add(systemClasspath)
+        for (File entry : runtimeClasspathEntries(Thread.currentThread().contextClassLoader)) {
+            classpathEntries.add(entry.absolutePath)
         }
         if (classpathEntries) {
             options.add('-classpath')
@@ -113,19 +148,58 @@ class JavaCompiler {
         options
     }
 
-    private static void addClassLoaderEntries(ClassLoader loader, Set<String> classpathEntries) {
+    private static void collectClassLoaderChain(ClassLoader loader, List<ClassLoader> chain) {
         for (ClassLoader current = loader; current != null; current = current.parent) {
-            if (current instanceof URLClassLoader) {
-                for (URL url : ((URLClassLoader) current).URLs) {
-                    if (url != null && url.protocol == 'file') {
-                        try {
-                            classpathEntries.add(new File(url.toURI()).absolutePath)
-                        }
-                        catch (URISyntaxException | IllegalArgumentException ignored) {
-                        }
-                    }
+            boolean present = false
+            for (ClassLoader existing : chain) {
+                if (existing.is(current)) {
+                    present = true
+                    break
                 }
             }
+            if (!present) {
+                chain.add(current)
+            }
+        }
+    }
+
+    private static boolean isChildFirstClassLoader(ClassLoader loader) {
+        loader.class.name == DEVTOOLS_RESTART_CLASSLOADER
+    }
+
+    private static void addUrlClassLoaderEntries(ClassLoader loader, Set<File> entries) {
+        if (!(loader instanceof URLClassLoader)) {
+            return
+        }
+        for (URL url : ((URLClassLoader) loader).URLs) {
+            if (url != null && url.protocol == 'file') {
+                try {
+                    entries.add(normalizeFile(new File(url.toURI())))
+                }
+                catch (URISyntaxException | IllegalArgumentException ignored) {
+                }
+            }
+        }
+    }
+
+    private static void addSystemClasspathEntries(Set<File> entries) {
+        String systemClasspath = System.getProperty('java.class.path')
+        if (!systemClasspath) {
+            return
+        }
+        for (String rawEntry : systemClasspath.split(Pattern.quote(File.pathSeparator))) {
+            if (rawEntry) {
+                entries.add(normalizeFile(new File(rawEntry)))
+            }
+        }
+    }
+
+    private static File normalizeFile(File file) {
+        try {
+            return file.canonicalFile
+        }
+        catch (IOException ignored) {
+            return file.absoluteFile
         }
     }
 

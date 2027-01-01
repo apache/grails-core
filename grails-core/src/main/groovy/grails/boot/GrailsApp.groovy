@@ -94,6 +94,15 @@ class GrailsApp extends SpringApplication {
      */
     private static final String CLI_PID_FILE_PROPERTY = 'grails.cli.pid.file'
     private static final List<String> SOURCE_DIRECTORIES = ['grails-app', 'src/main/groovy', 'src/main/java'].asImmutable()
+    private static final String PLUGIN_DESCRIPTOR_PATH = 'META-INF/grails-plugin.xml'
+    private static final String GRAILS_FACTORIES_PATH = 'META-INF/grails.factories'
+    private static final String AUTO_CONFIGURATION_IMPORTS_PATH =
+            'META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports'
+    private static final Set<String> MANAGED_METADATA_PATHS = [
+            PLUGIN_DESCRIPTOR_PATH,
+            GRAILS_FACTORIES_PATH,
+            AUTO_CONFIGURATION_IMPORTS_PATH
+    ].toSet().asImmutable()
 
     private static boolean developmentModeActive = false
     private static DirectoryWatcher directoryWatcher
@@ -105,6 +114,7 @@ class GrailsApp extends SpringApplication {
      * classes were loaded from.
      */
     private final Map<File, File> watchedPlugins = [:]
+    private volatile ClassLoader watchedClassLoader
 
     boolean enableBeanCreationProfiler = false
     ConfigurableEnvironment configuredEnvironment
@@ -376,7 +386,9 @@ class GrailsApp extends SpringApplication {
             }
 
             // an agent that redefines classes in place does so after the plugins are told of a recompiled class
-            def redefinedClasses = new RedefinedClassWatch(applicationContext.getBean(GrailsApplication).classLoader)
+            ClassLoader applicationClassLoader = applicationContext.getBean(GrailsApplication).classLoader
+            watchedClassLoader = applicationClassLoader
+            def redefinedClasses = new RedefinedClassWatch(applicationClassLoader)
             developmentModeActive = true
             Thread.start {
                 CompilerConfiguration compilerConfig = new CompilerConfiguration()
@@ -394,10 +406,7 @@ class GrailsApp extends SpringApplication {
 
                         // Workaround for some IDE / OS combos - 2 events (new + update) for the same file
                         Set<File> uniqueChangedFiles = new LinkedHashSet<>()
-                        File polled
-                        while ((polled = changedFiles.poll()) != null) {
-                            uniqueChangedFiles.add(polled)
-                        }
+                        drainChangedFiles(changedFiles, uniqueChangedFiles, watcherActive)
 
                         if (uniqueChangedFiles && watcherActive.get()) {
                             // Groovy files within the 'conf' directory are not compiled
@@ -410,7 +419,7 @@ class GrailsApp extends SpringApplication {
                                     // what was refused may compile now that another class has changed
                                     retried = pendingRecompilations.pendingExcluding(changed)
                                     try {
-                                        refused = recompile(changed, retried, compilerConfig, location)
+                                        refused = recompile(changed, retried, compilerConfig, location, applicationClassLoader)
                                     }
                                     catch (IOException | RuntimeException | LinkageError e) {
                                         log.error('Development recompilation failed unexpectedly: {}', e.message, e)
@@ -445,6 +454,36 @@ class GrailsApp extends SpringApplication {
 
             }
             currentWatcher.start()
+        }
+    }
+
+    private static void drainChangedFiles(Queue<File> changedFiles, Set<File> target, AtomicBoolean watcherActive) {
+        File polled
+        while ((polled = changedFiles.poll()) != null) {
+            target.add(polled)
+        }
+        if (!target || !watcherActive.get()) {
+            return
+        }
+        // Allow a brief settle window so multi-file saves delivered across a single WatchService burst
+        // coalesce into one compilation batch rather than splitting mid-save.
+        long deadline = System.nanoTime() + 150_000_000L
+        while (watcherActive.get() && System.nanoTime() < deadline) {
+            try {
+                Thread.sleep(30L)
+            }
+            catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            boolean receivedMore = false
+            while ((polled = changedFiles.poll()) != null) {
+                target.add(polled)
+                receivedMore = true
+            }
+            if (!receivedMore) {
+                break
+            }
         }
     }
 
@@ -497,31 +536,29 @@ class GrailsApp extends SpringApplication {
     }
 
     /**
-     * Compiles files that changed, whichever order they were saved in. The Groovy files of one project are compiled
-     * together, and the plugins before the application that uses them. Files that do not compile are left out, so that
-     * they do not hold back the others, and are tried again as long as others that they may need did compile.
+     * Compiles files that changed, whichever order they were saved in. Every compilation unit across
+     * projects and languages is staged in isolation against the runtime classpath order and revalidated
+     * until accepted outputs converge, so callers bind to the exact collaborator bytecode the runtime
+     * will load and rejected sources never publish classes or plugin metadata.
      *
      * @param changedFiles the files that changed
      * @param refusedBefore files that did not compile when they changed, which was logged then
      * @return the files that do not compile
      */
-    private List<File> recompile(List<File> changedFiles, List<File> refusedBefore, CompilerConfiguration compilerConfig, String location) {
+    private List<File> recompile(List<File> changedFiles, List<File> refusedBefore, CompilerConfiguration compilerConfig,
+            String location, ClassLoader applicationClassLoader = null) {
         File application = new File(location).canonicalFile
         changedFiles.each { File changedFile -> println("File $changedFile changed, recompiling...") }
-        List<File> pending = changedFiles + refusedBefore
-        while (pending) {
-            Map<File, Object> refused = new LinkedHashMap<>()
-            Map<File, List<File>> projects = pending.groupBy { File file -> findProject(file, application) }
-            projects.sort { Map.Entry<File, List<File>> project -> project.key == application ? 1 : 0 }.each { File project, List<File> files ->
-                refused.putAll(recompile(files, compilerConfig, project, application))
-            }
-            if (refused.size() == pending.size()) {
-                logCompilationFailures(refused.subMap(changedFiles.intersect(pending)).values())
-                return pending
-            }
-            pending = refused.keySet().toList()
+        List<File> pending = new ArrayList<>(new LinkedHashSet<>(changedFiles + refusedBefore))
+                .findAll { File file -> file.exists() }
+        if (!pending) {
+            return []
         }
-        pending
+        Map<File, Object> refused = compileBatch(pending, compilerConfig, application, applicationClassLoader)
+        if (refused) {
+            logCompilationFailures(refused.subMap(changedFiles.intersect(refused.keySet())).values())
+        }
+        new ArrayList<>(refused.keySet())
     }
 
     private static void logCompilationFailures(Collection<Object> failures) {
@@ -539,7 +576,8 @@ class GrailsApp extends SpringApplication {
         File canonical = changedFile.canonicalFile
         File application = new File(location).canonicalFile
         println("File $canonical changed, recompiling...")
-        Map<File, Object> refused = recompile([canonical], compilerConfig, findProject(canonical, application), application)
+        Map<File, Object> refused = compileBatch([canonical], compilerConfig, application,
+                watchedClassLoader ?: Thread.currentThread().contextClassLoader)
         if (refused) {
             Object failure = refused[canonical]
             if (failure instanceof CompilationFailedException) {
@@ -555,155 +593,521 @@ class GrailsApp extends SpringApplication {
         // the classes path is that of the application: a plugin built elsewhere is written to where its build put it
         boolean compiledThere = loadedFrom != null && ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) == project
         if (compiledThere) {
-            return loadedFrom
+            return loadedFrom.canonicalFile
         }
         if (project == application) {
             return resolveClassesDirectory(project)
         }
         File configured = new File(BuildSettings.BUILD_CLASSES_PATH)
-        configured.absolute ? new File(project, 'build/classes/groovy/main') : new File(project, BuildSettings.BUILD_CLASSES_PATH)
+        (configured.absolute ? new File(project, 'build/classes/groovy/main') : new File(project, BuildSettings.BUILD_CLASSES_PATH)).canonicalFile
     }
 
-    private Map<File, Object> recompile(List<File> changedFiles, CompilerConfiguration compilerConfig, File project, File application) {
-        File loadedFrom = watchedPlugins[project]
-        Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
-        File targetDirectory = resolveTargetDirectory(project, application, loadedFrom)
-        compilerConfig.setTargetDirectory(targetDirectory)
+    private static File resolveJavaTargetDirectory(File groovyTargetDirectory, Properties options, Set<File> runtimeClasspathSet) {
+        File canonicalGroovy = groovyTargetDirectory.canonicalFile
+        File recordedGroovy = ProjectCompilerConfiguration.classesDirectory(options)
+        File recordedJava = ProjectCompilerConfiguration.javaClassesDirectory(options)
+        boolean groovyOnRuntimeClasspath = canonicalGroovy in runtimeClasspathSet
 
-        Map<Boolean, List<File>> byLanguage = changedFiles.groupBy { File changedFile -> changedFile.name.endsWith('.java') }
-        List<File> javaFiles = byLanguage[true] ?: []
-        List<File> groovyFiles = byLanguage[false] ?: []
-        Map<File, Object> refused = new LinkedHashMap<>()
-
-        if (javaFiles && !JavaCompiler.isAvailable()) {
-            String message = "Cannot recompile ${javaFiles*.name}, the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs)."
-            javaFiles.each { File javaFile -> refused[javaFile] = message }
-            javaFiles = []
+        if (recordedJava != null && recordedGroovy == canonicalGroovy) {
+            if (recordedJava in runtimeClasspathSet || recordedJava.directory || !groovyOnRuntimeClasspath) {
+                return recordedJava
+            }
         }
 
-        List<File> extraClasspathDirs = watchedPlugins.values().findAll { File dir -> dir != null && dir != targetDirectory }.toList()
-        CompilerConfiguration javaBaseConfig = javaConfig(compilerConfig, targetDirectory, extraClasspathDirs)
-
-        if (!groovyFiles) {
-            refused.putAll(compileJavaTogether(javaFiles, javaBaseConfig))
-            return refused
+        File siblingJava = siblingJavaClassesDirectory(canonicalGroovy)
+        if (siblingJava != null && (siblingJava in runtimeClasspathSet || siblingJava.directory)) {
+            return siblingJava
         }
 
-        if (!javaFiles) {
-            refused.putAll(compileTogether(groovyFiles, new ProjectCompilerConfiguration(compilerConfig, options), [targetDirectory]))
-            return refused
+        canonicalGroovy
+    }
+
+    private static File siblingJavaClassesDirectory(File groovyTargetDirectory) {
+        File languageDir = groovyTargetDirectory?.parentFile
+        File classesDir = languageDir?.parentFile
+        if (languageDir?.name == 'groovy' && classesDir?.name == 'classes') {
+            return new File(new File(classesDir, 'java'), groovyTargetDirectory.name).canonicalFile
+        }
+        null
+    }
+
+    private static boolean isJavaMainSource(File file, File project) {
+        file.name.endsWith('.java') && file.canonicalFile.toPath().startsWith(project.canonicalFile.toPath().resolve('src/main/java'))
+    }
+
+    private Map<File, Object> compileBatch(List<File> pendingFiles, CompilerConfiguration compilerConfig,
+            File application, ClassLoader applicationClassLoader) {
+        ClassLoader parentLoader = applicationClassLoader ?: watchedClassLoader ?: Thread.currentThread().contextClassLoader
+        List<File> runtimeEntries = JavaCompiler.runtimeClasspathEntries(parentLoader, Thread.currentThread().contextClassLoader)
+        Set<File> runtimeClasspathSet = new LinkedHashSet<>(runtimeEntries)
+
+        Map<File, List<File>> byProject = pendingFiles.groupBy { File file -> findProject(file, application) }
+        List<File> pluginOrder = new ArrayList<>(watchedPlugins.keySet())
+        List<Map.Entry<File, List<File>>> orderedProjects = new ArrayList<>(byProject.entrySet())
+        orderedProjects.sort { Map.Entry<File, List<File>> a, Map.Entry<File, List<File>> b ->
+            int rankA = a.key == application ? 1 : 0
+            int rankB = b.key == application ? 1 : 0
+            if (rankA != rankB) {
+                return rankA <=> rankB
+            }
+            int idxA = pluginOrder.indexOf(a.key)
+            int idxB = pluginOrder.indexOf(b.key)
+            if (idxA >= 0 && idxB >= 0) {
+                return idxA <=> idxB
+            }
+            if (idxA >= 0) {
+                return -1
+            }
+            if (idxB >= 0) {
+                return 1
+            }
+            a.key.canonicalPath <=> b.key.canonicalPath
         }
 
-        // Stage both languages into temporary directories and revalidate until accepted sets converge,
-        // so only mutually compatible bytecode is published to the live target directory.
-        Path stagingRoot = Files.createTempDirectory('grails-recompile')
-        try {
-            int pass = 0
-            File stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
-            File stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
+        Map<File, Object> preRefused = new LinkedHashMap<>()
+        List<CompilationSlot> slots = []
+        Set<File> extraLiveDirs = new LinkedHashSet<>()
 
-            Map<File, Object> observedFailures = new LinkedHashMap<>()
-            Map<File, String> previousJavaRefused = compileJavaTogether(
-                    javaFiles, javaConfig(compilerConfig, stagedJava, [targetDirectory] + extraClasspathDirs))
-            observedFailures.putAll(previousJavaRefused)
+        // Register all watched plugin directories (Groovy and Java) as fallback live dirs when not on runtimeEntries
+        for (Map.Entry<File, File> watched : watchedPlugins.entrySet()) {
+            File pluginDir = watched.key
+            File loadedFrom = watched.value
+            if (loadedFrom != null) {
+                File canonicalLoaded = loadedFrom.canonicalFile
+                Properties pluginOptions = ProjectCompilerConfiguration.recordedOptions(pluginDir, canonicalLoaded)
+                File pluginJavaDir = resolveJavaTargetDirectory(canonicalLoaded, pluginOptions, runtimeClasspathSet)
+                if (pluginJavaDir != canonicalLoaded) {
+                    extraLiveDirs.add(pluginJavaDir)
+                }
+                extraLiveDirs.add(canonicalLoaded)
+            }
+        }
 
-            Map<File, CompilationFailedException> groovyRefused = compileTogether(
-                    groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJava, targetDirectory])
-            observedFailures.putAll(groovyRefused)
+        boolean javaAvailable = JavaCompiler.isAvailable()
+        for (Map.Entry<File, List<File>> entry : orderedProjects) {
+            File project = entry.key
+            List<File> files = entry.value
+            File loadedFrom = watchedPlugins[project]
+            Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
+            File groovyTargetDir = resolveTargetDirectory(project, application, loadedFrom)
+            File javaTargetDir = resolveJavaTargetDirectory(groovyTargetDir, options, runtimeClasspathSet)
+            if (javaTargetDir != groovyTargetDir) {
+                extraLiveDirs.add(javaTargetDir)
+            }
+            extraLiveDirs.add(groovyTargetDir)
+            compilerConfig.setTargetDirectory(groovyTargetDir)
 
-            stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
-            Map<File, String> javaRefused = compileJavaTogether(
-                    javaFiles, javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs))
-            observedFailures.putAll(javaRefused)
-
-            if (javaRefused.keySet() != previousJavaRefused.keySet()) {
-                List<Set<File>> currentState = [
-                        new LinkedHashSet<>(groovyRefused.keySet()),
-                        new LinkedHashSet<>(javaRefused.keySet())
-                ]
-                Set<List<Set<File>>> seenStates = new LinkedHashSet<>()
-                seenStates.add(currentState)
-
-                while (true) {
-                    stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
-                    groovyRefused = compileTogether(
-                            groovyFiles, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJava, targetDirectory])
-                    observedFailures.putAll(groovyRefused)
-
-                    stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
-                    javaRefused = compileJavaTogether(
-                            javaFiles, javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs))
-                    observedFailures.putAll(javaRefused)
-
-                    List<Set<File>> nextState = [
-                            new LinkedHashSet<>(groovyRefused.keySet()),
-                            new LinkedHashSet<>(javaRefused.keySet())
-                    ]
-                    if (nextState == currentState) {
-                        break
+            List<File> javaMainFiles = []
+            List<File> groovyJointJavaFiles = []
+            List<File> groovyFiles = []
+            for (File file : files) {
+                if (file.name.endsWith('.java')) {
+                    if (javaTargetDir != groovyTargetDir && isJavaMainSource(file, project)) {
+                        javaMainFiles.add(file)
+                    } else {
+                        groovyJointJavaFiles.add(file)
                     }
-                    if (!seenStates.add(nextState)) {
-                        // Oscillating mutual dependency cycle: drop every file that failed during validation
-                        // and recompile only the stable subset until it converges.
-                        List<File> stableGroovy = groovyFiles.findAll { File f -> !observedFailures.containsKey(f) }
-                        List<File> stableJava = javaFiles.findAll { File f -> !observedFailures.containsKey(f) }
-                        stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
-                        stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
-                        groovyRefused = new LinkedHashMap<>()
-                        javaRefused = new LinkedHashMap<>()
-                        groovyFiles.findAll { File f -> observedFailures.containsKey(f) }.each { File f ->
-                            groovyRefused[f] = (CompilationFailedException) observedFailures[f]
-                        }
-                        javaFiles.findAll { File f -> observedFailures.containsKey(f) }.each { File f ->
-                            javaRefused[f] = observedFailures[f].toString()
-                        }
-                        if (stableGroovy || stableJava) {
-                            Map<File, String> stableJavaPass1 = compileJavaTogether(
-                                    stableJava, javaConfig(compilerConfig, stagedJava, [targetDirectory] + extraClasspathDirs))
-                            Map<File, CompilationFailedException> stableGroovyRefused = compileTogether(
-                                    stableGroovy, groovyConfig(compilerConfig, options, stagedGroovy), [stagedJava, targetDirectory])
-                            stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
-                            Map<File, String> stableJavaFinal = compileJavaTogether(
-                                    stableJava, javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs))
-                            if (stableJavaPass1.keySet() != stableJavaFinal.keySet() || stableGroovyRefused || stableJavaFinal) {
-                                // Conservative fallback: do not publish partially incompatible classes from a cyclic batch
-                                stagedGroovy = Files.createDirectories(stagingRoot.resolve("groovy-${pass++}")).toFile()
-                                stagedJava = Files.createDirectories(stagingRoot.resolve("java-${pass++}")).toFile()
-                                groovyRefused.putAll(stableGroovyRefused)
-                                javaRefused.putAll(stableJavaFinal)
-                                stableGroovy.findAll { File f -> !groovyRefused.containsKey(f) }.each { File f ->
-                                    groovyRefused.putAll(compileTogether([f], groovyConfig(compilerConfig, options, stagedGroovy), [targetDirectory]))
-                                }
-                                stableJava.findAll { File f -> !javaRefused.containsKey(f) }.each { File f ->
-                                    javaRefused.putAll(compileJavaTogether([f], javaConfig(compilerConfig, stagedJava, [stagedGroovy, targetDirectory] + extraClasspathDirs)))
-                                }
-                            }
-                        }
-                        break
-                    }
-                    currentState = nextState
+                } else {
+                    groovyFiles.add(file)
                 }
             }
 
-            copyDirectory(stagedGroovy.toPath(), targetDirectory.toPath())
-            copyDirectory(stagedJava.toPath(), targetDirectory.toPath())
+            if ((javaMainFiles || groovyJointJavaFiles) && !javaAvailable) {
+                List<File> allJava = javaMainFiles + groovyJointJavaFiles
+                String message = "Cannot recompile ${allJava*.name}, the current JVM is not a JDK (recompilation will not work on a JRE missing the compiler APIs)."
+                allJava.each { File javaFile -> preRefused[javaFile] = message }
+                javaMainFiles = []
+                groovyJointJavaFiles = []
+            }
 
-            refused.putAll(groovyRefused)
-            refused.putAll(javaRefused)
+            if (javaMainFiles) {
+                slots.add(new CompilationSlot(project, SlotKind.JAVA_MAIN, javaTargetDir, options, javaMainFiles))
+            }
+            if (groovyJointJavaFiles) {
+                slots.add(new CompilationSlot(project, SlotKind.GROOVY_JOINT_JAVA, groovyTargetDir, options, groovyJointJavaFiles))
+            }
+            if (groovyFiles) {
+                slots.add(new CompilationSlot(project, SlotKind.GROOVY, groovyTargetDir, options, groovyFiles))
+            }
+        }
+
+        if (slots.isEmpty()) {
+            return preRefused
+        }
+
+        Path stagingRoot = Files.createTempDirectory('grails-recompile')
+        try {
+            convergeSlots(slots, runtimeEntries, extraLiveDirs, compilerConfig, parentLoader, stagingRoot)
+            publishSlots(slots)
+
+            Map<File, Object> finalRefused = new LinkedHashMap<>(preRefused)
+            for (CompilationSlot slot : slots) {
+                finalRefused.putAll(slot.refused)
+            }
+            return finalRefused
         }
         finally {
             deleteRecursively(stagingRoot)
         }
-        refused
     }
 
-    private static CompilerConfiguration javaConfig(CompilerConfiguration base, File targetDirectory, List<File> extraClasspath) {
+    private void convergeSlots(List<CompilationSlot> slots, List<File> runtimeEntries, Set<File> extraLiveDirs,
+            CompilerConfiguration baseConfig, ClassLoader parentLoader, Path stagingRoot) {
+        int[] passCounter = [0] as int[]
+        if (slots.size() == 1) {
+            runSlot(slots[0], slots, 0, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+            return
+        }
+
+        Map<File, Object> observedFailures = new LinkedHashMap<>()
+        Set<List<Object>> seenStates = new LinkedHashSet<>()
+        List<Set<File>> previousRefusedSets = null
+        int stableRefusedRounds = 0
+        int maxStableRefusedRounds = slots.size() + 1
+
+        while (true) {
+            boolean anyRan = false
+            for (int i = 0; i < slots.size(); i++) {
+                CompilationSlot slot = slots[i]
+                Map<Integer, String> otherDigests = otherSlotDigests(slots, i)
+                if (slot.lastSeenOtherDigests != null && slot.lastSeenOtherDigests == otherDigests) {
+                    continue
+                }
+                anyRan = true
+                runSlot(slot, slots, i, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+                slot.lastSeenOtherDigests = otherDigests
+                observedFailures.putAll(slot.refused)
+            }
+
+            if (!anyRan || allSlotsUpToDate(slots)) {
+                return
+            }
+
+            List<Set<File>> currentRefusedSets = slots.collect { CompilationSlot s ->
+                (Set<File>) new LinkedHashSet<File>(s.refused.keySet())
+            }
+            List<String> currentDigests = slots.collect { CompilationSlot s -> s.outputDigest }
+            List<Object> stateKey = [currentRefusedSets, currentDigests] as List<Object>
+
+            if (currentRefusedSets == previousRefusedSets) {
+                stableRefusedRounds++
+                if (stableRefusedRounds >= maxStableRefusedRounds) {
+                    return
+                }
+            } else {
+                previousRefusedSets = currentRefusedSets
+                stableRefusedRounds = 0
+            }
+
+            if (!seenStates.add(stateKey)) {
+                breakCycle(slots, observedFailures, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+                return
+            }
+        }
+    }
+
+    private void breakCycle(List<CompilationSlot> slots, Map<File, Object> observedFailures,
+            List<File> runtimeEntries, Set<File> extraLiveDirs, CompilerConfiguration baseConfig,
+            ClassLoader parentLoader, Path stagingRoot, int[] passCounter) {
+        Map<CompilationSlot, Map<File, Object>> droppedBySlot = new LinkedHashMap<>()
+        for (CompilationSlot slot : slots) {
+            Map<File, Object> dropped = new LinkedHashMap<>()
+            List<File> stable = []
+            for (File file : slot.activeFiles) {
+                if (observedFailures.containsKey(file)) {
+                    dropped[file] = observedFailures[file]
+                } else {
+                    stable.add(file)
+                }
+            }
+            droppedBySlot[slot] = dropped
+            slot.activeFiles = stable
+            slot.stagedDir = null
+            slot.outputDigest = ''
+            slot.deletedFactories = false
+            slot.refused = new LinkedHashMap<>(dropped)
+            slot.lastSeenOtherDigests = null
+        }
+
+        List<CompilationSlot> activeSlots = slots.findAll { CompilationSlot s -> !s.activeFiles.isEmpty() }
+        if (activeSlots.isEmpty()) {
+            return
+        }
+
+        boolean converged = convergeStableSubset(activeSlots, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+        if (!converged) {
+            for (CompilationSlot slot : activeSlots) {
+                slot.stagedDir = null
+                slot.outputDigest = ''
+                slot.deletedFactories = false
+                for (File file : slot.activeFiles) {
+                    if (!slot.refused.containsKey(file)) {
+                        slot.refused[file] = 'Compilation failed due to cyclic dependency between changed files'
+                    }
+                }
+            }
+        }
+
+        for (CompilationSlot slot : slots) {
+            Map<File, Object> merged = new LinkedHashMap<>(droppedBySlot[slot])
+            merged.putAll(slot.refused)
+            slot.refused = merged
+        }
+    }
+
+    private boolean convergeStableSubset(List<CompilationSlot> activeSlots, List<File> runtimeEntries,
+            Set<File> extraLiveDirs, CompilerConfiguration baseConfig, ClassLoader parentLoader,
+            Path stagingRoot, int[] passCounter) {
+        if (activeSlots.size() == 1) {
+            runSlot(activeSlots[0], activeSlots, 0, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+            return true
+        }
+        Set<List<Object>> seenStates = new LinkedHashSet<>()
+        int maxRounds = activeSlots.size() * 2 + 2
+        for (int round = 0; round < maxRounds; round++) {
+            boolean anyRan = false
+            for (int i = 0; i < activeSlots.size(); i++) {
+                CompilationSlot slot = activeSlots[i]
+                Map<Integer, String> otherDigests = otherSlotDigests(activeSlots, i)
+                if (slot.lastSeenOtherDigests != null && slot.lastSeenOtherDigests == otherDigests) {
+                    continue
+                }
+                anyRan = true
+                runSlot(slot, activeSlots, i, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+                slot.lastSeenOtherDigests = otherDigests
+            }
+            if (!anyRan || allSlotsUpToDate(activeSlots)) {
+                return true
+            }
+            List<Set<File>> currentRefusedSets = activeSlots.collect { CompilationSlot s ->
+                (Set<File>) new LinkedHashSet<File>(s.refused.keySet())
+            }
+            List<String> currentDigests = activeSlots.collect { CompilationSlot s -> s.outputDigest }
+            if (!seenStates.add([currentRefusedSets, currentDigests] as List<Object>)) {
+                return false
+            }
+        }
+        false
+    }
+
+    private void runSlot(CompilationSlot slot, List<CompilationSlot> allSlots, int slotIndex,
+            List<File> runtimeEntries, Set<File> extraLiveDirs, CompilerConfiguration baseConfig,
+            ClassLoader parentLoader, Path stagingRoot, int[] passCounter) {
+        File stageDir = Files.createDirectories(stagingRoot.resolve("slot-${slotIndex}-pass-${passCounter[0]++}")).toFile()
+        List<File> effectiveClasspath = buildEffectiveClasspath(runtimeEntries, allSlots, slotIndex, extraLiveDirs)
+        slot.stagedDir = stageDir
+        slot.deletedFactories = false
+
+        if (slot.kind == SlotKind.GROOVY) {
+            List<File> effectiveClassDirs = effectiveClasspath.findAll { File entry -> entry != null && entry.directory }
+            boolean[] deletedFactoriesOut = [false] as boolean[]
+            Map<File, CompilationFailedException> groovyRefused = compileGroovySlot(
+                    slot.activeFiles, stageDir, slot.liveTargetDir, baseConfig, slot.options,
+                    effectiveClassDirs, parentLoader, deletedFactoriesOut)
+            slot.refused = new LinkedHashMap<File, Object>(groovyRefused)
+            slot.deletedFactories = deletedFactoriesOut[0]
+        } else {
+            Map<File, String> javaRefused = compileJavaSlot(
+                    slot.activeFiles, stageDir, slot.liveTargetDir, baseConfig, effectiveClasspath)
+            slot.refused = new LinkedHashMap<File, Object>(javaRefused)
+        }
+        slot.outputDigest = computeClassOutputDigest(stageDir)
+    }
+
+    private static Map<Integer, String> otherSlotDigests(List<CompilationSlot> slots, int currentIndex) {
+        Map<Integer, String> digests = new LinkedHashMap<>()
+        for (int j = 0; j < slots.size(); j++) {
+            if (j != currentIndex) {
+                digests[j] = slots[j].outputDigest
+            }
+        }
+        digests
+    }
+
+    private static boolean allSlotsUpToDate(List<CompilationSlot> slots) {
+        for (int i = 0; i < slots.size(); i++) {
+            CompilationSlot slot = slots[i]
+            if (slot.lastSeenOtherDigests == null || slot.lastSeenOtherDigests != otherSlotDigests(slots, i)) {
+                return false
+            }
+        }
+        true
+    }
+
+    private static List<File> buildEffectiveClasspath(List<File> runtimeEntries, List<CompilationSlot> slots,
+            int currentSlotIndex, Set<File> extraLiveDirs) {
+        Map<File, List<File>> overlaysByLiveDir = new LinkedHashMap<>()
+        for (int j = 0; j < slots.size(); j++) {
+            if (j == currentSlotIndex) {
+                continue
+            }
+            CompilationSlot other = slots[j]
+            if (other.stagedDir != null) {
+                overlaysByLiveDir.computeIfAbsent(other.liveTargetDir) { [] }.add(other.stagedDir)
+            }
+        }
+
+        List<File> result = []
+        Set<File> added = new LinkedHashSet<>()
+        for (File runtimeEntry : runtimeEntries) {
+            List<File> overlays = overlaysByLiveDir.get(runtimeEntry)
+            if (overlays) {
+                for (File overlay : overlays) {
+                    if (added.add(overlay)) {
+                        result.add(overlay)
+                    }
+                }
+            }
+            if (added.add(runtimeEntry)) {
+                result.add(runtimeEntry)
+            }
+        }
+        for (File extraLive : extraLiveDirs) {
+            if (extraLive == null) {
+                continue
+            }
+            File canonicalExtra = extraLive.canonicalFile
+            List<File> overlays = overlaysByLiveDir.get(canonicalExtra)
+            if (overlays) {
+                for (File overlay : overlays) {
+                    if (added.add(overlay)) {
+                        result.add(overlay)
+                    }
+                }
+            }
+            if (added.add(canonicalExtra)) {
+                result.add(canonicalExtra)
+            }
+        }
+        result
+    }
+
+    private static List<File> insertOverlayBeforeLiveDir(List<File> classpath, File overlayDir, File liveTargetDir) {
+        List<File> result = []
+        boolean inserted = false
+        for (File entry : classpath) {
+            if (!inserted && entry == liveTargetDir) {
+                result.add(overlayDir)
+                inserted = true
+            }
+            result.add(entry)
+        }
+        if (!inserted) {
+            result.add(overlayDir)
+        }
+        result
+    }
+
+    private static void publishSlots(List<CompilationSlot> slots) {
+        // First publish all non-metadata outputs (.class files) so descriptors never reference missing classes.
+        for (CompilationSlot slot : slots) {
+            if (slot.stagedDir != null && slot.stagedDir.directory) {
+                copyDirectoryExcluding(slot.stagedDir.toPath(), slot.liveTargetDir.toPath(), MANAGED_METADATA_PATHS)
+            }
+        }
+        // Then publish updated metadata atomically.
+        for (CompilationSlot slot : slots) {
+            if (slot.kind == SlotKind.GROOVY && slot.stagedDir != null && slot.stagedDir.directory) {
+                publishGroovyMetadata(slot.stagedDir.toPath(), slot.liveTargetDir.toPath(), slot.deletedFactories)
+            }
+        }
+    }
+
+    private static void publishGroovyMetadata(Path stagedDir, Path liveTargetDir, boolean deletedFactories) {
+        publishMetadataFileIfChanged(stagedDir.resolve(PLUGIN_DESCRIPTOR_PATH), liveTargetDir.resolve(PLUGIN_DESCRIPTOR_PATH))
+
+        Path stagedFactories = stagedDir.resolve(GRAILS_FACTORIES_PATH)
+        Path liveFactories = liveTargetDir.resolve(GRAILS_FACTORIES_PATH)
+        if (Files.isRegularFile(stagedFactories)) {
+            publishMetadataFileIfChanged(stagedFactories, liveFactories)
+        } else if (deletedFactories && Files.isRegularFile(liveFactories)) {
+            Files.deleteIfExists(liveFactories)
+        }
+
+        Path stagedImports = stagedDir.resolve(AUTO_CONFIGURATION_IMPORTS_PATH)
+        if (Files.isRegularFile(stagedImports)) {
+            publishAutoConfigurationImports(stagedImports, liveTargetDir)
+        }
+    }
+
+    private static void publishMetadataFileIfChanged(Path stagedFile, Path liveFile) {
+        if (!Files.isRegularFile(stagedFile)) {
+            return
+        }
+        byte[] stagedBytes = Files.readAllBytes(stagedFile)
+        if (Files.isRegularFile(liveFile) && Arrays.equals(stagedBytes, Files.readAllBytes(liveFile))) {
+            return
+        }
+        writeAtomically(liveFile, stagedBytes)
+    }
+
+    private static void publishAutoConfigurationImports(Path stagedImports, Path liveTargetDir) {
+        Set<String> merged = new TreeSet<>()
+        Path liveImports = liveTargetDir.resolve(AUTO_CONFIGURATION_IMPORTS_PATH)
+        if (Files.isRegularFile(liveImports)) {
+            for (String line : Files.readAllLines(liveImports, StandardCharsets.UTF_8)) {
+                String trimmed = line.trim()
+                if (trimmed && !trimmed.startsWith('#')) {
+                    Path classFile = liveTargetDir.resolve(trimmed.replace('.', File.separator) + '.class')
+                    if (Files.isRegularFile(classFile)) {
+                        merged.add(trimmed)
+                    }
+                }
+            }
+        }
+        for (String line : Files.readAllLines(stagedImports, StandardCharsets.UTF_8)) {
+            String trimmed = line.trim()
+            if (trimmed && !trimmed.startsWith('#')) {
+                merged.add(trimmed)
+            }
+        }
+        if (merged) {
+            byte[] content = (merged.join('\n') + '\n').getBytes(StandardCharsets.UTF_8)
+            if (!Files.isRegularFile(liveImports) || !Arrays.equals(content, Files.readAllBytes(liveImports))) {
+                writeAtomically(liveImports, content)
+            }
+        }
+    }
+
+    private static void writeAtomically(Path target, byte[] bytes) {
+        Files.createDirectories(target.parent)
+        Path tempFile = Files.createTempFile(target.parent, ".${target.fileName}-", '.tmp')
+        try {
+            Files.write(tempFile, bytes)
+            try {
+                Files.move(tempFile, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            }
+            catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+            tempFile = null
+        }
+        finally {
+            if (tempFile != null) {
+                Files.deleteIfExists(tempFile)
+            }
+        }
+    }
+
+    private static void seedGroovyMetadata(File liveGroovyTargetDir, Path attemptDir) {
+        if (liveGroovyTargetDir == null || !liveGroovyTargetDir.directory) {
+            return
+        }
+        Path liveRoot = liveGroovyTargetDir.toPath()
+        for (String relativePath : [PLUGIN_DESCRIPTOR_PATH, GRAILS_FACTORIES_PATH]) {
+            Path source = liveRoot.resolve(relativePath)
+            if (Files.isRegularFile(source)) {
+                Path destination = attemptDir.resolve(relativePath)
+                Files.createDirectories(destination.parent)
+                Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
+    private static CompilerConfiguration javaConfig(CompilerConfiguration base, File targetDirectory, List<File> effectiveClasspath) {
         CompilerConfiguration copy = new CompilerConfiguration(base)
         copy.setTargetDirectory(targetDirectory)
-        List<String> classpath = extraClasspath.findAll { File dir -> dir != null }.collect { File dir -> dir.absolutePath }
-        if (base.classpath) {
-            classpath.addAll(base.classpath)
-        }
+        List<String> classpath = effectiveClasspath.findAll { File dir -> dir != null }.collect { File dir -> dir.absolutePath }
         copy.setClasspathList(classpath)
         copy
     }
@@ -715,45 +1119,72 @@ class GrailsApp extends SpringApplication {
     }
 
     private static void copyDirectory(Path source, Path target) {
+        copyDirectoryExcluding(source, target, Collections.<String>emptySet())
+    }
+
+    private static void copyDirectoryExcluding(Path source, Path target, Set<String> excludedRelativePaths) {
         if (source == null || !Files.exists(source)) {
             return
         }
         Files.walk(source).withCloseable { Stream<Path> paths ->
             paths.filter { Path path -> Files.isRegularFile(path) }.forEach { Path file ->
-                Path destination = target.resolve(source.relativize(file))
+                Path relative = source.relativize(file)
+                String normalized = relative.toString().replace(File.separator, '/')
+                if (normalized in excludedRelativePaths) {
+                    return
+                }
+                Path destination = target.resolve(relative)
                 Files.createDirectories(destination.parent)
                 Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING)
             }
         }
     }
 
+    private static String computeClassOutputDigest(File directory) {
+        if (directory == null || !directory.directory) {
+            return ''
+        }
+        Path root = directory.toPath()
+        List<Path> classFiles = []
+        Files.walk(root).withCloseable { Stream<Path> paths ->
+            paths.filter { Path p -> Files.isRegularFile(p) && p.fileName.toString().endsWith('.class') }
+                    .sorted()
+                    .forEach { Path p -> classFiles.add(p) }
+        }
+        if (classFiles.isEmpty()) {
+            return ''
+        }
+        MessageDigest digest = MessageDigest.getInstance('SHA-256')
+        for (Path classFile : classFiles) {
+            String relative = root.relativize(classFile).toString().replace(File.separator, '/')
+            digest.update(relative.getBytes(StandardCharsets.UTF_8))
+            digest.update((byte) 0)
+            digest.update(Files.readAllBytes(classFile))
+            digest.update((byte) 0)
+        }
+        byte[] bytes = digest.digest()
+        StringBuilder hex = new StringBuilder(bytes.length * 2)
+        for (byte b : bytes) {
+            hex.append(String.format(Locale.ROOT, '%02x', b & 0xff))
+        }
+        hex.toString()
+    }
+
     /**
-     * Compiles Java files together, isolating any that have errors so they do not hold back valid ones.
-     * Each compilation attempt writes to an isolated temporary directory and only successful outputs are
-     * copied into {@code compilerConfig.targetDirectory}, preventing failed attempts from leaking partial
-     * class files.
+     * Compiles Java files together into an isolated stage directory, isolating any that have errors
+     * so they do not hold back valid ones or leak partial class files.
      *
      * @return the Java files that did not compile, with their formatted diagnostics
      */
-    private Map<File, String> compileJavaTogether(List<File> files, CompilerConfiguration compilerConfig) {
+    private Map<File, String> compileJavaSlot(List<File> files, File stageDir, File liveTargetDir,
+            CompilerConfiguration baseConfig, List<File> effectiveClasspath) {
         Map<File, String> refused = new LinkedHashMap<>()
         if (!files) {
             return refused
         }
-        JavaCompiler.CompilationResult result
-        Path attemptDir = Files.createTempDirectory('grails-java-attempt')
-        try {
-            CompilerConfiguration attemptConfig = javaConfig(compilerConfig, attemptDir.toFile(), [compilerConfig.targetDirectory])
-            result = JavaCompiler.compile(attemptConfig, files as File[])
-            if (result.success) {
-                if (compilerConfig.targetDirectory != null) {
-                    copyDirectory(attemptDir, compilerConfig.targetDirectory.toPath())
-                }
-                return refused
-            }
-        }
-        finally {
-            deleteRecursively(attemptDir)
+        JavaCompiler.CompilationResult result = compileJavaAttempt(files, stageDir, baseConfig, effectiveClasspath)
+        if (result.success) {
+            return refused
         }
         String fallbackMessage = formatJavaErrors(result.diagnostics)
         if (files.size() == 1) {
@@ -771,12 +1202,79 @@ class GrailsApp extends SpringApplication {
             refused[file] = formatJavaErrors(errorsByFile[file.canonicalFile])
         }
         if (!refused) {
-            files.each { File file -> refused.putAll(compileJavaTogether([file], compilerConfig)) }
+            return probeJavaUnlocated(files, stageDir, liveTargetDir, baseConfig, effectiveClasspath, fallbackMessage)
         }
-        if (refused) {
-            refused.putAll(compileJavaTogether(files - refused.keySet(), compilerConfig))
-        }
+        refused.putAll(compileJavaSlot(files - refused.keySet(), stageDir, liveTargetDir, baseConfig, effectiveClasspath))
         refused
+    }
+
+    private Map<File, String> probeJavaUnlocated(List<File> files, File stageDir, File liveTargetDir,
+            CompilerConfiguration baseConfig, List<File> effectiveClasspath, String fallbackMessage) {
+        List<File> accepted = []
+        Map<File, String> refused = new LinkedHashMap<>()
+        for (File file : files) {
+            JavaCompiler.CompilationResult single = compileJavaAttempt([file], null, baseConfig, effectiveClasspath)
+            if (single.success) {
+                accepted.add(file)
+            } else {
+                refused[file] = formatJavaErrors(single.diagnostics)
+            }
+        }
+        if (accepted.isEmpty()) {
+            return refused
+        }
+        if (refused.isEmpty()) {
+            files.each { File file -> refused[file] = fallbackMessage }
+            return refused
+        }
+        Path probeOverlay = Files.createTempDirectory('grails-java-probe')
+        try {
+            boolean grew = true
+            while (grew && refused) {
+                grew = false
+                Path passOverlay = Files.createTempDirectory(probeOverlay, 'ok-')
+                JavaCompiler.CompilationResult okResult = compileJavaAttempt(accepted, passOverlay.toFile(), baseConfig, effectiveClasspath)
+                if (!okResult.success) {
+                    break
+                }
+                List<File> probeClasspath = insertOverlayBeforeLiveDir(effectiveClasspath, passOverlay.toFile(), liveTargetDir)
+                List<File> promoted = []
+                for (File candidate : new ArrayList<File>(refused.keySet())) {
+                    JavaCompiler.CompilationResult retry = compileJavaAttempt([candidate], null, baseConfig, probeClasspath)
+                    if (retry.success) {
+                        promoted.add(candidate)
+                    }
+                }
+                if (promoted) {
+                    promoted.each { File file ->
+                        refused.remove(file)
+                        accepted.add(file)
+                    }
+                    grew = true
+                }
+            }
+        }
+        finally {
+            deleteRecursively(probeOverlay)
+        }
+        refused.putAll(compileJavaSlot(accepted, stageDir, liveTargetDir, baseConfig, effectiveClasspath))
+        refused
+    }
+
+    private JavaCompiler.CompilationResult compileJavaAttempt(List<File> files, File destinationDir,
+            CompilerConfiguration baseConfig, List<File> effectiveClasspath) {
+        Path attemptDir = Files.createTempDirectory('grails-java-attempt')
+        try {
+            CompilerConfiguration attemptConfig = javaConfig(baseConfig, attemptDir.toFile(), effectiveClasspath)
+            JavaCompiler.CompilationResult result = JavaCompiler.compile(attemptConfig, files as File[])
+            if (result.success && destinationDir != null) {
+                copyDirectory(attemptDir, destinationDir.toPath())
+            }
+            return result
+        }
+        finally {
+            deleteRecursively(attemptDir)
+        }
     }
 
     private static String formatJavaErrors(List<Diagnostic<? extends JavaFileObject>> diagnostics) {
@@ -803,38 +1301,125 @@ class GrailsApp extends SpringApplication {
             }
         }
         catch (IOException e) {
-            log.debug('Could not delete temporary Java compilation directory [{}]: {}', directory, e.message)
+            log.debug('Could not delete temporary compilation directory [{}]: {}', directory, e.message)
         }
     }
 
     /**
-     * Compiles Groovy files together, without those that have errors.
+     * Compiles Groovy files together into an isolated stage directory, seeded with existing live
+     * plugin metadata so failed attempts never register refused classes and accepted subsets preserve
+     * untouched registrations.
      *
      * @return the files that do not compile, with the reason
      */
-    private Map<File, CompilationFailedException> compileTogether(List<File> files, CompilerConfiguration compilerConfig,
-            List<File> classDirectories = []) {
-        Map<File, CompilationFailedException> refused = [:]
+    private Map<File, CompilationFailedException> compileGroovySlot(List<File> files, File stageDir,
+            File liveGroovyTargetDir, CompilerConfiguration baseConfig, Properties options,
+            List<File> classDirectories, ClassLoader parentLoader, boolean[] deletedFactoriesOut) {
+        Map<File, CompilationFailedException> refused = new LinkedHashMap<>()
         if (!files) {
             return refused
         }
         try {
-            compileGroovyFiles(compilerConfig, classDirectories, files as File[])
-        } catch (CompilationFailedException e) {
+            compileGroovyAttempt(files, stageDir, liveGroovyTargetDir, baseConfig, options, classDirectories, parentLoader, deletedFactoriesOut)
+        }
+        catch (CompilationFailedException e) {
             if (files.size() == 1) {
                 refused[files[0]] = e
                 return refused
             }
             files.findAll { File file -> hasError(e, file) }.each { File file -> refused[file] = e }
             if (!refused) {
-                // not every error says which file it is in
-                files.each { File file -> refused.putAll(compileTogether([file], compilerConfig, classDirectories)) }
+                return probeGroovyUnlocated(files, stageDir, liveGroovyTargetDir, baseConfig, options,
+                        classDirectories, parentLoader, deletedFactoriesOut, e)
             }
-            if (refused) {
-                refused.putAll(compileTogether(files - refused.keySet(), compilerConfig, classDirectories))
-            }
+            refused.putAll(compileGroovySlot(files - refused.keySet(), stageDir, liveGroovyTargetDir, baseConfig,
+                    options, classDirectories, parentLoader, deletedFactoriesOut))
         }
         refused
+    }
+
+    private Map<File, CompilationFailedException> probeGroovyUnlocated(List<File> files, File stageDir,
+            File liveGroovyTargetDir, CompilerConfiguration baseConfig, Properties options,
+            List<File> classDirectories, ClassLoader parentLoader, boolean[] deletedFactoriesOut,
+            CompilationFailedException batchFailure) {
+        List<File> accepted = []
+        Map<File, CompilationFailedException> refused = new LinkedHashMap<>()
+        for (File file : files) {
+            try {
+                compileGroovyAttempt([file], null, liveGroovyTargetDir, baseConfig, options, classDirectories, parentLoader, null)
+                accepted.add(file)
+            }
+            catch (CompilationFailedException e) {
+                refused[file] = e
+            }
+        }
+        if (accepted.isEmpty()) {
+            return refused
+        }
+        if (refused.isEmpty()) {
+            files.each { File file -> refused[file] = batchFailure }
+            return refused
+        }
+        Path probeOverlay = Files.createTempDirectory('grails-groovy-probe')
+        try {
+            boolean grew = true
+            while (grew && refused) {
+                grew = false
+                Path passOverlay = Files.createTempDirectory(probeOverlay, 'ok-')
+                try {
+                    compileGroovyAttempt(accepted, passOverlay.toFile(), liveGroovyTargetDir, baseConfig, options,
+                            classDirectories, parentLoader, null)
+                }
+                catch (CompilationFailedException ignored) {
+                    break
+                }
+                List<File> probeClassDirs = insertOverlayBeforeLiveDir(classDirectories, passOverlay.toFile(), liveGroovyTargetDir)
+                List<File> promoted = []
+                for (File candidate : new ArrayList<File>(refused.keySet())) {
+                    try {
+                        compileGroovyAttempt([candidate], null, liveGroovyTargetDir, baseConfig, options,
+                                probeClassDirs, parentLoader, null)
+                        promoted.add(candidate)
+                    }
+                    catch (CompilationFailedException ignored) {
+                    }
+                }
+                if (promoted) {
+                    promoted.each { File file ->
+                        refused.remove(file)
+                        accepted.add(file)
+                    }
+                    grew = true
+                }
+            }
+        }
+        finally {
+            deleteRecursively(probeOverlay)
+        }
+        refused.putAll(compileGroovySlot(accepted, stageDir, liveGroovyTargetDir, baseConfig, options,
+                classDirectories, parentLoader, deletedFactoriesOut))
+        refused
+    }
+
+    private void compileGroovyAttempt(List<File> files, File destinationDir, File liveGroovyTargetDir,
+            CompilerConfiguration baseConfig, Properties options, List<File> classDirectories,
+            ClassLoader parentLoader, boolean[] deletedFactoriesOut) {
+        Path attemptDir = Files.createTempDirectory('grails-groovy-attempt')
+        try {
+            seedGroovyMetadata(liveGroovyTargetDir, attemptDir)
+            boolean hadFactories = Files.isRegularFile(attemptDir.resolve(GRAILS_FACTORIES_PATH))
+            CompilerConfiguration attemptConfig = groovyConfig(baseConfig, options, attemptDir.toFile())
+            compileGroovyFiles(attemptConfig, classDirectories, parentLoader, files as File[])
+            if (destinationDir != null) {
+                copyDirectory(attemptDir, destinationDir.toPath())
+                if (deletedFactoriesOut != null && hadFactories && !Files.isRegularFile(attemptDir.resolve(GRAILS_FACTORIES_PATH))) {
+                    deletedFactoriesOut[0] = true
+                }
+            }
+        }
+        finally {
+            deleteRecursively(attemptDir)
+        }
     }
 
     private static boolean hasError(CompilationFailedException failure, File file) {
@@ -859,7 +1444,7 @@ class GrailsApp extends SpringApplication {
         if (known != null) {
             return known
         }
-        for (String directory in ['grails-app', 'src/main/groovy']) {
+        for (String directory in SOURCE_DIRECTORIES) {
             String segment = "/${directory}/".replace('/', File.separator)
             int index = changed.toString().indexOf(segment)
             if (index > 0) {
@@ -870,18 +1455,53 @@ class GrailsApp extends SpringApplication {
     }
 
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
-        List<File> classDirectories = compilerConfig.targetDirectory != null ? [compilerConfig.targetDirectory] : []
-        compileGroovyFiles(compilerConfig, classDirectories, changedFile)
+        File liveTargetDir = compilerConfig.targetDirectory
+        ClassLoader parentLoader = watchedClassLoader ?: Thread.currentThread().contextClassLoader
+        List<File> runtimeDirs = JavaCompiler.runtimeClasspathEntries(parentLoader, Thread.currentThread().contextClassLoader)
+                .findAll { File entry -> entry.directory }
+        List<File> classDirectories = new ArrayList<>(runtimeDirs)
+        if (liveTargetDir != null) {
+            File canonicalTarget = liveTargetDir.canonicalFile
+            if (!(canonicalTarget in classDirectories)) {
+                classDirectories.add(canonicalTarget)
+            }
+            Path stageDir = Files.createTempDirectory('grails-groovy-single')
+            try {
+                boolean deletedFactories = false
+                Path attemptDir = Files.createTempDirectory(stageDir, 'attempt-')
+                seedGroovyMetadata(canonicalTarget, attemptDir)
+                boolean hadFactories = Files.isRegularFile(attemptDir.resolve(GRAILS_FACTORIES_PATH))
+                CompilerConfiguration attemptConfig
+                if (compilerConfig instanceof ProjectCompilerConfiguration) {
+                    attemptConfig = ((ProjectCompilerConfiguration) compilerConfig).withTargetDirectory(attemptDir.toFile())
+                } else {
+                    attemptConfig = new CompilerConfiguration(compilerConfig)
+                    attemptConfig.setTargetDirectory(attemptDir.toFile())
+                }
+                compileGroovyFiles(attemptConfig, classDirectories, parentLoader, changedFile)
+                copyDirectoryExcluding(attemptDir, canonicalTarget.toPath(), MANAGED_METADATA_PATHS)
+                if (hadFactories && !Files.isRegularFile(attemptDir.resolve(GRAILS_FACTORIES_PATH))) {
+                    deletedFactories = true
+                }
+                publishGroovyMetadata(attemptDir, canonicalTarget.toPath(), deletedFactories)
+            }
+            finally {
+                deleteRecursively(stageDir)
+            }
+            return
+        }
+        compileGroovyFiles(compilerConfig, classDirectories, parentLoader, changedFile)
     }
 
-    private void compileGroovyFiles(CompilerConfiguration compilerConfig, List<File> classDirectories, File... changedFiles) {
+    private void compileGroovyFiles(CompilerConfiguration compilerConfig, List<File> classDirectories,
+            ClassLoader parentLoader, File... changedFiles) {
         ClassInjector[] classInjectors = GrailsAwareInjectionOperation.getClassInjectors()
         for (ClassInjector classInjector in classInjectors) {
             if (classInjector instanceof AbstractGrailsArtefactTransformer) {
                 ((AbstractGrailsArtefactTransformer) classInjector).clearCachedState()
             }
         }
-        def classLoader = new ReloadingGroovyClassLoader(Thread.currentThread().contextClassLoader, compilerConfig, classDirectories)
+        def classLoader = new ReloadingGroovyClassLoader(parentLoader ?: Thread.currentThread().contextClassLoader, compilerConfig, classDirectories)
         def unit = new CompilationUnit(compilerConfig, null, classLoader)
         unit.addSources(changedFiles)
         unit.compile()
@@ -1199,6 +1819,36 @@ class GrailsApp extends SpringApplication {
             }
             // a fragment makes it another URL, of the same file
             new URL(file.toURI().toURL(), "#${crc.value}-${file.length()}")
+        }
+    }
+
+    @CompileStatic
+    private enum SlotKind {
+        JAVA_MAIN,
+        GROOVY_JOINT_JAVA,
+        GROOVY
+    }
+
+    @CompileStatic
+    private static final class CompilationSlot {
+
+        final File project
+        final SlotKind kind
+        final File liveTargetDir
+        final Properties options
+        List<File> activeFiles
+        File stagedDir
+        Map<File, Object> refused = new LinkedHashMap<>()
+        String outputDigest = ''
+        Map<Integer, String> lastSeenOtherDigests
+        boolean deletedFactories
+
+        CompilationSlot(File project, SlotKind kind, File liveTargetDir, Properties options, List<File> activeFiles) {
+            this.project = project
+            this.kind = kind
+            this.liveTargetDir = liveTargetDir
+            this.options = options
+            this.activeFiles = new ArrayList<>(activeFiles)
         }
     }
 }
