@@ -56,7 +56,6 @@ import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.AnnotationConfigUtils
 import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
 import org.springframework.context.annotation.ImportSelector
@@ -72,7 +71,6 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.io.ResourceLoader
 import org.springframework.core.type.AnnotationMetadata
 import org.springframework.util.ClassUtils
-import org.springframework.util.ReflectionUtils
 import org.springframework.web.context.ConfigurableWebApplicationContext
 
 import grails.boot.config.GrailsApplicationPostProcessor
@@ -309,14 +307,25 @@ class GrailsApplicationBuilder {
     }
 
     private static void assertHasNoBeanMethods(Class<?> testClass) {
-        ReflectionUtils.doWithMethods(testClass, { Method method ->
+        assertHasNoBeanMethods(testClass, new HashSet<Class<?>>())
+    }
+
+    private static void assertHasNoBeanMethods(Class<?> type, Set<Class<?>> visited) {
+        if (type == null || type.name.startsWith('java.') || !visited.add(type)) {
+            return
+        }
+        for (Method method : type.declaredMethods) {
             if (MergedAnnotations.from(method, MergedAnnotations.SearchStrategy.TYPE_HIERARCHY).isPresent(Bean)) {
                 throw new IllegalStateException(
                         "A test that has @Import cannot declare @Bean methods, but ${method} is one: " +
                                 'declare it in a nested configuration class or the beans block'
                 )
             }
-        } as ReflectionUtils.MethodCallback)
+        }
+        for (Class<?> iface : type.interfaces) {
+            assertHasNoBeanMethods(iface, visited)
+        }
+        assertHasNoBeanMethods(type.superclass, visited)
     }
 
     private static void registerTestImports(
@@ -711,12 +720,13 @@ class GrailsApplicationBuilder {
     }
 
     /**
-     * Configuration class registered ahead of the test's own configuration classes so Spring reads
+     * Explicitly registered ahead of the test's own configuration classes so Spring reads
      * {@code @Import} annotations on the test class, its superclasses and its traits using Spring's
-     * own configuration-class rules.
+     * own configuration-class rules. Intentionally carries {@code @Import} without
+     * {@code @Configuration} so component scanning {@code org.grails.testing} never discovers it
+     * outside the test harness.
      */
     @Order(Ordered.HIGHEST_PRECEDENCE)
-    @Configuration(proxyBeanMethods = false)
     @Import([TestImportsSelector, TestImportsRegistrar])
     static class TestImports {
     }
@@ -731,6 +741,9 @@ class GrailsApplicationBuilder {
 
         @Override
         String[] selectImports(AnnotationMetadata importingClassMetadata) {
+            if (!beanFactory.containsBeanDefinition(TEST_IMPORTS_BEAN_NAME)) {
+                return new String[0]
+            }
             BeanDefinition definition = beanFactory.getBeanDefinition(TEST_IMPORTS_BEAN_NAME)
             String testClassName = (String) definition.getAttribute(TEST_CLASS_NAME_ATTRIBUTE)
             testClassName ? [BeforeTestImports.name, testClassName] as String[] : new String[0]
@@ -741,8 +754,9 @@ class GrailsApplicationBuilder {
      * Imported ahead of the test class so the pre-import bean snapshot is captured at definition-loading
      * time, after configuration-parsing {@code @ComponentScan} passes have completed across all
      * configurations, and before the test's imported configurations and registrars load their beans.
+     * Intentionally carries {@code @Import} without {@code @Configuration} so component scanning
+     * {@code org.grails.testing} never discovers it outside the test harness.
      */
-    @Configuration(proxyBeanMethods = false)
     @Import(BeforeTestImportsRegistrar)
     static class BeforeTestImports {
     }

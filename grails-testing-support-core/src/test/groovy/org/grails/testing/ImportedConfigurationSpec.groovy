@@ -1265,6 +1265,17 @@ interface AbstractBeanMethodInterface {
     String abstractInterfaceBean()
 }
 
+interface StaticBeanMethodInterface {
+
+    @Bean
+    static String staticInterfaceBean() {
+        'from-static-interface'
+    }
+}
+
+interface InheritedStaticBeanMethodInterface extends StaticBeanMethodInterface {
+}
+
 trait BeanMethodTrait {
 
     @Bean
@@ -1330,6 +1341,14 @@ class ImportingTestWithAbstractBeanInterface implements GrailsUnitTest, Abstract
 }
 
 @Import(SelectedConfiguration)
+class ImportingTestWithStaticBeanInterface implements GrailsUnitTest, StaticBeanMethodInterface {
+}
+
+@Import(SelectedConfiguration)
+class ImportingTestWithInheritedStaticBeanInterface implements GrailsUnitTest, InheritedStaticBeanMethodInterface {
+}
+
+@Import(SelectedConfiguration)
 class ImportingTestWithBeanTrait implements GrailsUnitTest, BeanMethodTrait {
 }
 
@@ -1363,7 +1382,39 @@ class ImportingTestWithBeanMethodRefusedSpec extends Specification {
         'inherited method on a base test'           | ImportingSubclassInheritingBeanMethod
         'default method on an interface'            | ImportingTestWithDefaultBeanInterface
         'overridden abstract method on an interface'| ImportingTestWithAbstractBeanInterface
+        'static method on an interface'             | ImportingTestWithStaticBeanInterface
+        'static method on a super-interface'        | ImportingTestWithInheritedStaticBeanInterface
         'method on an implemented trait'            | ImportingTestWithBeanTrait
+    }
+}
+
+@Configuration
+@ComponentScan(
+        basePackageClasses = GrailsApplicationBuilder,
+        excludeFilters = @ComponentScan.Filter(
+                type = FilterType.REGEX,
+                pattern = 'org\\.grails\\.testing\\.(?!GrailsApplicationBuilder).*'
+        )
+)
+class ScanningGrailsApplicationBuilderPackageConfiguration {
+}
+
+class TestImportsNotDiscoveredByComponentScanSpec extends Specification {
+
+    void "component scanning org.grails.testing outside the harness does not pick up TestImports or BeforeTestImports"() {
+        given:
+        AnnotationConfigApplicationContext context =
+                new AnnotationConfigApplicationContext(ScanningGrailsApplicationBuilderPackageConfiguration)
+
+        expect:
+        context.active
+        !context.containsBeanDefinition(GrailsApplicationBuilder.TestImports.name)
+        !context.containsBeanDefinition(GrailsApplicationBuilder.BeforeTestImports.name)
+        context.getBeanNamesForType(GrailsApplicationBuilder.TestImports).length == 0
+        context.getBeanNamesForType(GrailsApplicationBuilder.BeforeTestImports).length == 0
+
+        cleanup:
+        context.close()
     }
 }
 
