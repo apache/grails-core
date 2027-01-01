@@ -108,6 +108,7 @@ def publishedProjects = [
         'grails-testing-support-http-client',
         'grails-testing-support-latency',
         'grails-testing-support-mongodb',
+        'grails-testing-support-redis',
         'grails-testing-support-views-gson',
         'grails-testing-support-web',
         'grails-undertow',

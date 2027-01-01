@@ -30,8 +30,8 @@ spring:
 ---
 grails:
   redis:
-    port: '${REDIS_PORT:6379}'
-    host: '${REDIS_HOST:localhost}'
+    port: 6379
+    host: localhost
     poolConfig:
       maxIdle: 1
       maxTotal: 10

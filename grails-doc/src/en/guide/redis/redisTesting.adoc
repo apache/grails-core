@@ -1,0 +1,102 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+The `grails-testing-support-redis` library runs the integration tests of an application that uses the Redis plugin against a Redis server in a container, started with https://java.testcontainers.org[Testcontainers].
+
+==== Installation
+
+Add the library to the `dependencies` block of your `build.gradle`. The version is managed by the Grails BOM:
+
+[source,groovy]
+.build.gradle
+----
+dependencies {
+    integrationTestImplementation 'org.apache.grails.testing:grails-testing-support-redis'
+}
+----
+
+NOTE: Docker must be available for Testcontainers to start the container.
+
+==== Integration Testing
+
+No further setup is needed. One container is started for the integration test run and stopped when the run ends, and the default connection of the plugin, `grails.redis`, is pointed at it:
+
+[source,groovy]
+----
+import grails.plugins.redis.RedisService
+import grails.testing.mixin.integration.Integration
+import org.springframework.beans.factory.annotation.Autowired
+import spock.lang.Specification
+
+@Integration
+class GreetingSpec extends Specification {
+
+    @Autowired
+    RedisService redisService
+
+    void setup() {
+        redisService.flushDB()
+    }
+
+    void 'a greeting is stored in Redis'() {
+        when:
+        redisService.greeting = 'Hello'
+
+        then:
+        redisService.greeting == 'Hello'
+    }
+}
+----
+
+The container replaces the `host`, `port` and `sentinels` of the application's configuration. It has no password and does not use TLS, so `password` and `useSSL` are not used either. Other settings, such as `database`, `timeout` and `poolConfig`, are kept.
+
+The connections under `grails.redis.connections` are not pointed at the container. The container is available as `org.apache.grails.testing.redis.StartRedisGrailsIntegrationExtension.redisContainer`.
+
+If the container cannot be started, for example because Docker is not available, every specification annotated with `@Integration`, or extending one that is, fails with the reason, and the other specifications still run.
+
+==== Using a Running Redis Server
+
+A container is started even when a Redis server listens on `localhost:6379`, as that server can hold data that the tests must not change. To run the integration tests against the server that the application's configuration names instead, set the `redisUseRunningServer` system property:
+
+[source,groovy]
+.build.gradle
+----
+tasks.named('integrationTest') {
+    systemProperty('redisUseRunningServer', 'true')
+}
+----
+
+For a single run, give it on the command line with the `grails.` prefix, which the Grails Gradle plugin removes as it forwards the property to the test JVMs:
+
+[source,shell]
+----
+./gradlew integrationTest -Dgrails.redisUseRunningServer=true
+----
+
+==== Redis Container Version
+
+The container runs the `redis:7.4` image. Set another version with the `redisContainerVersion` system property:
+
+[source,groovy]
+.build.gradle
+----
+tasks.named('integrationTest') {
+    systemProperty('redisContainerVersion', '8.0')
+}
+----

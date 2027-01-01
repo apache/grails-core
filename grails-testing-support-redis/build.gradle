@@ -17,9 +17,6 @@
  *  under the License.
  */
 
-// NOTE: This module is intentionally NOT added to the publishedProjects list in
-// gradle/publish-root-config.gradle - as a new feature, publishing is deferred until 8.x.
-
 plugins {
     id 'groovy'
     id 'java-library'
@@ -27,13 +24,19 @@ plugins {
     id 'org.apache.grails.buildsrc.properties'
     id 'org.apache.grails.buildsrc.dependency-validator'
     id 'org.apache.grails.buildsrc.compile'
+    id 'org.apache.grails.buildsrc.publish'
     id 'org.apache.grails.buildsrc.sbom'
     id 'org.apache.grails.buildsrc.vulnerability-scan'
     id 'org.apache.grails.gradle.grails-code-style'
+    id 'org.apache.grails.gradle.grails-jacoco'
 }
 
 version = projectVersion
 group = 'org.apache.grails.testing'
+
+ext {
+    pomDescription = 'Starts Redis in a container for the integration tests of applications that use the Grails Redis plugin'
+}
 
 dependencies {
     implementation platform(project(':grails-bom'))
@@ -42,6 +45,33 @@ dependencies {
     implementation 'org.spockframework:spock-core'
 
     api 'com.redis:testcontainers-redis'
+
+    compileOnly 'org.springframework:spring-context', {
+        // comp: ApplicationContextInitializer, ConfigurableApplicationContext. Only Spring Boot loads the initializer,
+        // from the application that runs the integration tests, so this module carries no Spring of its own.
+    }
+    compileOnly 'org.springframework:spring-core', {
+        // comp: Ordered, MapPropertySource
+    }
+
+    testImplementation project(':grails-core'), {
+        // test: PropertySourcesConfig, which the Redis plugin reads its configuration from
+    }
+    testImplementation 'org.junit.platform:junit-platform-engine', {
+        // test: TestExecutionResult
+    }
+    testImplementation 'org.junit.platform:junit-platform-testkit', {
+        // test: EngineTestKit, which EmbeddedSpecRunner runs the specifications with
+    }
+    testImplementation 'org.springframework:spring-context', {
+        // test: GenericApplicationContext
+    }
+    testImplementation 'org.springframework:spring-core', {
+        // test: MapPropertySource
+    }
+    testRuntimeOnly project(':grails-testing-support-core'), {
+        // test: Integration, on the specifications that EmbeddedSpecRunner compiles
+    }
 }
 
 apply {

@@ -31,8 +31,8 @@ spring:
 ---
 grails:
   redis:
-    port: '${REDIS_PORT:6379}'
-    host: "${REDIS_HOST:localhost}"
+    port: 6379
+    host: localhost
     connections:
       one:
         port: 6380
@@ -111,6 +111,11 @@ environments:
           dbCreate: create-drop
           url: jdbc:h2:mem:devDb;LOCK_TIMEOUT=10000;DB_CLOSE_ON_EXIT=FALSE
     test:
+        grails:
+            redis:
+                # the container of the integration tests has no password, so this one must not reach it
+                password: not-for-the-container
+                database: 5
         dataSource:
             dbCreate: update
             url: jdbc:h2:mem:testDb;LOCK_TIMEOUT=10000;DB_CLOSE_ON_EXIT=FALSE

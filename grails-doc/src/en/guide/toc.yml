@@ -386,6 +386,7 @@ redis:
   redisMemoization: Memoization
   redisMemoizationAnnotations: Memoization Annotations
   redisMultipleServers: Multiple Redis Servers
+  redisTesting: Testing with Redis
   redisUsefulLinks: Useful Links
 usingAi:
   title: Using AI in Your Application
