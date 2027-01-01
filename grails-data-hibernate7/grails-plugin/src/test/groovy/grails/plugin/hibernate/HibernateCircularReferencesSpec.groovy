@@ -18,114 +18,121 @@
  */
 package grails.plugin.hibernate
 
-import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.annotation.Qualifier
-import org.springframework.beans.factory.config.RuntimeBeanReference
-import org.springframework.beans.factory.support.BeanRegistryAdapter
-import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.DeferredImportSelector
-import org.springframework.context.annotation.Import
-import org.springframework.context.support.GenericApplicationContext
-import org.springframework.core.type.AnnotationMetadata
 
 import grails.boot.config.GrailsAutoConfiguration
-import grails.core.DefaultGrailsApplication
 import grails.gorm.annotation.Entity
-import grails.plugins.GrailsPlugin
-import org.grails.config.PropertySourcesConfig
+import grails.plugins.Plugin
+import grails.util.Holders
 import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.events.AutoTimestampEventListenerFactory
 import org.grails.datastore.mapping.core.Datastore
 import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent
 import org.grails.orm.hibernate.HibernateDatastore
-import org.grails.plugin.hibernate.HibernateDatastoreConfiguration
-import org.grails.plugins.DefaultGrailsPlugin
 
 import spock.lang.Specification
+import spock.lang.Unroll
 
 /**
- * The beans of GORM for Hibernate start in a context that does not allow circular references, by either route they
- * are registered by: the plugin's {@code beanRegistrar()} and {@link HibernateDatastoreConfiguration}. The datastore
- * is given the {@code hibernateAutoTimestampEventListenerFactory} bean, which creates the listener of each data
- * source, and {@code hibernateAutoTimestampEventListener}, which {@code autoTimestampEventListener} names too, is the
- * listener of the default one.
+ * The beans of GORM for Hibernate start, through the plugin lifecycle of a Grails application, in a context that does
+ * not allow circular references, beside a bean of the application that needs the datastore, whichever route registers
+ * that bean: the {@code doWithSpring} of a plugin loaded before the Hibernate plugin, whose beans are registered before
+ * the plugin's auto-configuration is read, an {@code @Bean} method of the application, which is read before it, or the
+ * application's {@code doWithSpring}, where {@code grails-app/conf/spring/resources.groovy} is read, which registers its
+ * beans after it and replaces the plugin's, so it needs bean definition overriding. The datastore is given the
+ * {@code hibernateAutoTimestampEventListenerFactory} bean, which creates the listener of each data source, and
+ * {@code hibernateAutoTimestampEventListener}, which {@code autoTimestampEventListener} names too where the application
+ * has no bean of that name, is the listener of the default one.
  */
 class HibernateCircularReferencesSpec extends Specification {
 
     static final String BOOKS = HibernatePluginContexts.BOOKS
 
-    GenericApplicationContext applicationContext
+    static final String PLUGIN_DO_WITH_SPRING = 'the doWithSpring of a plugin loaded before'
+    static final String APPLICATION_BEAN_METHOD = 'an @Bean method of the application'
+    static final String APPLICATION_DO_WITH_SPRING = 'the doWithSpring of the application'
+
     ConfigurableApplicationContext context
 
     void cleanup() {
-        applicationContext?.close()
         HibernatePluginContexts.close(context)
     }
 
-    void 'the beans the plugin registers, and a listener bean that needs the datastore, start without circular references'() {
-        given:
-        applicationContext = pluginContext()
-        applicationContext.registerBean('initializedEventRecorder', CircularReferencesEventRecorder)
-
+    @Unroll
+    void 'the beans the plugin registers, and a listener bean that needs the datastore registered by #route, start without circular references'() {
         when:
-        register()
-        applicationContext.refresh()
-
-        then:
-        listenersOfEachDataSource(applicationContext)
-        heardEachDataSourceInitialized(applicationContext)
-    }
-
-    void 'a factory registered before the plugin, as a doWithSpring bean is, creates the listener of each data source'() {
-        given:
-        applicationContext = pluginContext()
-        applicationContext.registerBeanDefinition('hibernateAutoTimestampEventListenerFactory',
-                new RootBeanDefinition(RecordingAutoTimestampEventListenerFactory))
-
-        when:
-        register()
-        applicationContext.refresh()
-
-        then:
-        createdByTheApplicationFactory(applicationContext)
-    }
-
-    void 'an autoTimestampEventListener bean registered before the plugin is kept, and the datastore keeps its own listener'() {
-        given:
-        applicationContext = pluginContext()
-        def definition = new RootBeanDefinition(AutoTimestampEventListener)
-        definition.constructorArgumentValues.addGenericArgumentValue(new RuntimeBeanReference('hibernateDatastore'))
-        applicationContext.registerBeanDefinition('autoTimestampEventListener', definition)
-
-        when:
-        register()
-        applicationContext.refresh()
-        HibernateDatastore datastore = applicationContext.getBean(HibernateDatastore)
-
-        then:
-        !applicationContext.isAlias('autoTimestampEventListener')
-        !applicationContext.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener)
-        applicationContext.getBean('hibernateAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
-    }
-
-    void 'the beans the configuration declares, and a listener bean that needs the datastore, start without circular references'() {
-        when:
-        context = startConfiguration(CircularReferencesApplication, 'circularReferencesConfiguration')
+        context = start(route, CircularReferencesBeans.RECORDER, CircularReferencesRecorderApplication, false)
 
         then:
         listenersOfEachDataSource(context)
         heardEachDataSourceInitialized(context)
+
+        where:
+        route << [PLUGIN_DO_WITH_SPRING, APPLICATION_BEAN_METHOD]
     }
 
-    void 'a factory an @Bean method of the application declares creates the listener of each data source'() {
+    @Unroll
+    void 'a factory registered by #route creates the listener of each data source'() {
         when:
-        context = startConfiguration(CircularReferencesFactoryApplication, 'circularReferencesConfigurationFactory')
+        context = start(route, CircularReferencesBeans.FACTORY, CircularReferencesFactoryApplication, allowBeanDefinitionOverriding)
 
         then:
         createdByTheApplicationFactory(context)
+
+        where:
+        route                      | allowBeanDefinitionOverriding
+        PLUGIN_DO_WITH_SPRING      | false
+        APPLICATION_BEAN_METHOD    | false
+        APPLICATION_DO_WITH_SPRING | true
+    }
+
+    @Unroll
+    void 'an autoTimestampEventListener bean that needs the datastore registered by #route is kept, and the datastore keeps its own listener'() {
+        when:
+        context = start(route, CircularReferencesBeans.LISTENER, CircularReferencesListenerApplication, allowBeanDefinitionOverriding)
+        HibernateDatastore datastore = context.getBean(HibernateDatastore)
+        AutoTimestampEventListener applicationListener = context.getBean('autoTimestampEventListener', AutoTimestampEventListener)
+
+        then: 'the name is the application\'s bean, not an alias of the datastore\'s listener'
+        !context.isAlias('autoTimestampEventListener')
+        applicationListener instanceof CircularReferencesApplicationListener
+        applicationListener.hibernateDatastore.is(datastore)
+
+        and: 'the datastore keeps the listener its factory created, still registered under its own name'
+        !(datastore.autoTimestampEventListener instanceof CircularReferencesApplicationListener)
+        context.getBean('hibernateAutoTimestampEventListener').is(datastore.autoTimestampEventListener)
+        CircularReferencesBook.autoTimestampEventListener.is(datastore.autoTimestampEventListener)
+
+        where:
+        route                      | allowBeanDefinitionOverriding
+        PLUGIN_DO_WITH_SPRING      | false
+        APPLICATION_BEAN_METHOD    | false
+        APPLICATION_DO_WITH_SPRING | true
+    }
+
+    /**
+     * Starts the Hibernate plugin, and the application of the route, in a context that does not allow circular
+     * references, with the route registering the given bean: through the plugin loaded before the Hibernate plugin,
+     * an {@code @Bean} method of the given application, or the application's {@code doWithSpring}.
+     */
+    private static ConfigurableApplicationContext start(String route, String bean, Class beanMethodApplication,
+                                                        boolean allowBeanDefinitionOverriding) {
+        List<Class> plugins = route == PLUGIN_DO_WITH_SPRING
+                ? [CircularReferencesGrailsPlugin, HibernateGrailsPlugin]
+                : [HibernateGrailsPlugin]
+        Map<String, Class> applications = [
+                (PLUGIN_DO_WITH_SPRING)     : CircularReferencesApplication,
+                (APPLICATION_BEAN_METHOD)   : beanMethodApplication,
+                (APPLICATION_DO_WITH_SPRING): CircularReferencesDoWithSpringApplication
+        ]
+        Class application = applications[route]
+        Map<String, Object> properties = HibernatePluginContexts.dataSourceSettings(
+                "circularReferences${Math.abs((route + bean).hashCode())}", true)
+        properties.put(CircularReferencesBeans.BEAN_PROPERTY, bean)
+        HibernatePluginContexts.start(plugins, application, properties, allowBeanDefinitionOverriding, false, false)
     }
 
     private static boolean listenersOfEachDataSource(ConfigurableApplicationContext context) {
@@ -159,38 +166,58 @@ class HibernateCircularReferencesSpec extends Specification {
         assert context.getBean('autoTimestampEventListener').is(datastore.autoTimestampEventListener)
         true
     }
+}
 
-    private static GenericApplicationContext pluginContext() {
-        GenericApplicationContext context = new GenericApplicationContext()
-        context.allowCircularReferences = false
-        context.allowBeanDefinitionOverriding = false
-        context
-    }
+/**
+ * The beans a route registers, the configuration saying which: a listener of {@link DatastoreInitializedEvent} that
+ * needs the datastore, a factory of the auto-timestamp listeners, or an {@code autoTimestampEventListener} of the
+ * application's own that needs the datastore.
+ */
+class CircularReferencesBeans {
 
-    private void register() {
-        String database = "circularReferences${System.identityHashCode(applicationContext)}"
-        def application = new DefaultGrailsApplication([CircularReferencesBook] as Class[], getClass().classLoader)
-        application.initialise()
-        application.config = new PropertySourcesConfig(HibernatePluginContexts.dataSourceSettings(database, true))
-        GrailsPlugin plugin = new DefaultGrailsPlugin(HibernateGrailsPlugin, application)
-        plugin.applicationContext = applicationContext
-        BeanRegistrar registrar = plugin.beanRegistrar
-        new BeanRegistryAdapter(applicationContext, applicationContext.beanFactory, applicationContext.environment, registrar.getClass())
-                .register(registrar)
-    }
+    static final String BEAN_PROPERTY = 'circularReferences.bean'
+    static final String RECORDER = 'recorder'
+    static final String FACTORY = 'factory'
+    static final String LISTENER = 'listener'
 
-    private static ConfigurableApplicationContext startConfiguration(Class application, String database) {
-        HibernatePluginContexts.start([], application, HibernatePluginContexts.dataSourceSettings(database, true), false, false, false)
+    static Closure doWithSpring(String bean) {
+        return { ->
+            switch (bean) {
+                case RECORDER:
+                    initializedEventRecorder(CircularReferencesEventRecorder, ref('hibernateDatastore'))
+                    break
+                case FACTORY:
+                    hibernateAutoTimestampEventListenerFactory(RecordingAutoTimestampEventListenerFactory)
+                    break
+                case LISTENER:
+                    autoTimestampEventListener(CircularReferencesApplicationListener, ref('hibernateDatastore'))
+                    break
+            }
+        }
     }
 }
 
-@Import(CircularReferencesDeferredConfiguration)
+/** Registers, from its doWithSpring, the bean the configuration names, before the Hibernate plugin registers its own. */
+class CircularReferencesGrailsPlugin extends Plugin {
+
+    def version = '1.0'
+    def loadBefore = ['hibernate']
+
+    @Override
+    Closure doWithSpring() {
+        CircularReferencesBeans.doWithSpring(config.getProperty(CircularReferencesBeans.BEAN_PROPERTY))
+    }
+}
+
 class CircularReferencesApplication extends GrailsAutoConfiguration {
 
     @Override
     Collection<Class> classes() {
         [CircularReferencesBook]
     }
+}
+
+class CircularReferencesRecorderApplication extends CircularReferencesApplication {
 
     @Bean
     CircularReferencesEventRecorder initializedEventRecorder(@Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore) {
@@ -198,13 +225,7 @@ class CircularReferencesApplication extends GrailsAutoConfiguration {
     }
 }
 
-@Import(CircularReferencesDeferredConfiguration)
-class CircularReferencesFactoryApplication extends GrailsAutoConfiguration {
-
-    @Override
-    Collection<Class> classes() {
-        [CircularReferencesBook]
-    }
+class CircularReferencesFactoryApplication extends CircularReferencesApplication {
 
     @Bean
     AutoTimestampEventListenerFactory hibernateAutoTimestampEventListenerFactory() {
@@ -212,12 +233,20 @@ class CircularReferencesFactoryApplication extends GrailsAutoConfiguration {
     }
 }
 
-/** Imports the configuration after the application's own configuration classes, as Spring Boot imports an auto-configuration. */
-class CircularReferencesDeferredConfiguration implements DeferredImportSelector {
+class CircularReferencesListenerApplication extends CircularReferencesApplication {
+
+    @Bean
+    AutoTimestampEventListener autoTimestampEventListener(@Qualifier('hibernateDatastore') HibernateDatastore hibernateDatastore) {
+        new CircularReferencesApplicationListener(hibernateDatastore)
+    }
+}
+
+/** Registers, from its doWithSpring, as {@code grails-app/conf/spring/resources.groovy} does, the bean the configuration names. */
+class CircularReferencesDoWithSpringApplication extends CircularReferencesApplication {
 
     @Override
-    String[] selectImports(AnnotationMetadata metadata) {
-        [HibernateDatastoreConfiguration.name] as String[]
+    Closure doWithSpring() {
+        CircularReferencesBeans.doWithSpring(Holders.grailsApplication.config.getProperty(CircularReferencesBeans.BEAN_PROPERTY))
     }
 }
 
@@ -234,6 +263,17 @@ class CircularReferencesEventRecorder implements ApplicationListener<DatastoreIn
     @Override
     void onApplicationEvent(DatastoreInitializedEvent event) {
         sources << event.source
+    }
+}
+
+/** An auto-timestamp listener of the application's own, which needs the Hibernate datastore to be created. */
+class CircularReferencesApplicationListener extends AutoTimestampEventListener {
+
+    final HibernateDatastore hibernateDatastore
+
+    CircularReferencesApplicationListener(HibernateDatastore hibernateDatastore) {
+        super(hibernateDatastore)
+        this.hibernateDatastore = hibernateDatastore
     }
 }
 

@@ -26,6 +26,7 @@ import groovy.transform.CompileStatic
 import org.hibernate.SessionFactory
 
 import org.springframework.beans.BeansException
+import org.springframework.beans.factory.FactoryBean
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.ConstructorArgumentValues
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
@@ -68,6 +69,9 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
             if (!registry.isBeanNameInUse(dataSourceBeanName) && shouldConfigureDataSourceBean) {
                 def dataSourceBean = new RootBeanDefinition()
                 dataSourceBean.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, DataSource))
+                // Stated, so that a lookup by type does not create the factory bean to ask it, which would evaluate the
+                // expression: one made while the connection source factory is being created would need it before it exists
+                dataSourceBean.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, DataSource)
                 dataSourceBean.setBeanClass(InstanceFactoryBean)
                 def args = new ConstructorArgumentValues()
                 String spel = "#{dataSourceConnectionSourceFactory.create('$dataSourceName', environment).source}".toString()
@@ -85,6 +89,7 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
 
                 def sessionFactoryBean = new RootBeanDefinition()
                 sessionFactoryBean.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, SessionFactory))
+                sessionFactoryBean.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, SessionFactory)
                 sessionFactoryBean.setBeanClass(InstanceFactoryBean)
                 def args = new ConstructorArgumentValues()
                 args.addGenericArgumentValue("#{hibernateDatastore.getDatastoreForConnection('$dataSourceName').sessionFactory}".toString())
@@ -99,6 +104,7 @@ class HibernateDatastoreConnectionSourcesRegistrar implements BeanDefinitionRegi
 
                 def transactionManagerBean = new RootBeanDefinition()
                 transactionManagerBean.setTargetType(ResolvableType.forClassWithGenerics(InstanceFactoryBean, PlatformTransactionManager))
+                transactionManagerBean.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, PlatformTransactionManager)
                 transactionManagerBean.setBeanClass(InstanceFactoryBean)
                 def txMgrArgs = new ConstructorArgumentValues()
                 txMgrArgs.addGenericArgumentValue("#{hibernateDatastore.getDatastoreForConnection('$dataSourceName').transactionManager}".toString())

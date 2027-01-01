@@ -55,12 +55,15 @@ import org.grails.datastore.mapping.services.SoftServiceLoader
 
 /**
  * Registers the beans of {@link HibernateDatastoreConfiguration} whose names are computed: the data source bean of
- * each additional data source, its session factory and its transaction manager, and one bean per data service.
+ * each additional data source, its session factory and its transaction manager, and one bean per data service. It
+ * also has {@code autoTimestampEventListener}, the name the listener of the default data source had before, name the
+ * {@code hibernateAutoTimestampEventListener} bean.
  *
  * <p>Each is registered only when the registry has no bean definition, singleton or alias under its name, the same
  * test a {@code @ConditionalOnMissingBean(name = ...)} of the local bean factory makes, so a bean another plugin or
  * the application registered under the name by any route that runs before the configuration is read is the one the
- * context keeps.</p>
+ * context keeps. The alias is registered under the same rule, once the configuration has registered the bean it
+ * names; a bean method cannot give its bean an alias only where the name is free.</p>
  *
  * <p>The {@code dataSource} bean of the default data source is not registered here: the
  * {@code HibernateDatastoreConnectionSourcesRegistrar} post-processor registers it after the configuration classes
@@ -77,6 +80,12 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
     private static final Log LOG = LogFactory.getLog(HibernateDatastoreBeanDefinitionRegistrar)
 
     static final String HIBERNATE_DATASTORE = 'hibernateDatastore'
+
+    /** The listener of the default data source, which the configuration registers. */
+    static final String AUTO_TIMESTAMP_EVENT_LISTENER = 'hibernateAutoTimestampEventListener'
+
+    /** The name the listener of the default data source had before, an alias of {@link #AUTO_TIMESTAMP_EVENT_LISTENER}. */
+    static final String AUTO_TIMESTAMP_EVENT_LISTENER_ALIAS = 'autoTimestampEventListener'
 
     private static final String GRAILS_APPLICATION_CLASS_NAME = 'grails.core.GrailsApplication'
     private static final String GRAILS_APPLICATION_BEAN_NAME = 'grailsApplication'
@@ -114,6 +123,7 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
         dataServices().each { String serviceName, Class<?> serviceClass ->
             registerIfMissing(registry, serviceName, dataServiceOf(serviceClass))
         }
+        registerAliasIfMissing(registry, AUTO_TIMESTAMP_EVENT_LISTENER, AUTO_TIMESTAMP_EVENT_LISTENER_ALIAS)
     }
 
     /**
@@ -132,6 +142,19 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
         }
         else if (LOG.isDebugEnabled()) {
             LOG.debug("Keeping the bean [${name}] the context already has")
+        }
+    }
+
+    /**
+     * Has the alias name the bean, when the registry has the bean and nothing under the alias, so that a bean another
+     * plugin or the application registered under the alias is kept, and the bean stays registered under its own name.
+     */
+    private static void registerAliasIfMissing(BeanDefinitionRegistry registry, String name, String alias) {
+        if (isMissing(registry, alias) && !isMissing(registry, name)) {
+            registry.registerAlias(name, alias)
+        }
+        else if (LOG.isDebugEnabled()) {
+            LOG.debug("Keeping the bean [${alias}] the context already has, rather than having it name [${name}]")
         }
     }
 
