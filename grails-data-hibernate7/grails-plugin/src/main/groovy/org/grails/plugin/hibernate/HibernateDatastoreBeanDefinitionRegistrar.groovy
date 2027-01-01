@@ -18,24 +18,16 @@
  */
 package org.grails.plugin.hibernate
 
-import java.beans.Introspector
-
 import groovy.transform.CompileStatic
 
-import org.apache.commons.logging.Log
-import org.apache.commons.logging.LogFactory
 import org.hibernate.SessionFactory
 
 import org.springframework.beans.factory.BeanClassLoaderAware
-import org.springframework.beans.factory.FactoryBean
-import org.springframework.beans.factory.config.ConstructorArgumentValues
-import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.beans.factory.config.SingletonBeanRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.EnvironmentAware
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar
-import org.springframework.core.ResolvableType
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.Environment
@@ -45,13 +37,9 @@ import org.springframework.core.type.AnnotationMetadata
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.util.ClassUtils
 
-import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
-import org.grails.datastore.mapping.config.DatastoreServiceMethodInvokingFactoryBean
+import org.grails.datastore.gorm.plugin.support.DatastoreBeanDefinitions
 import org.grails.datastore.mapping.config.Settings
 import org.grails.datastore.mapping.core.connections.ConnectionSource
-import org.grails.datastore.mapping.services.Service
-import org.grails.datastore.mapping.services.ServiceDefinition
-import org.grails.datastore.mapping.services.SoftServiceLoader
 
 /**
  * Registers the beans of {@link HibernateDatastoreConfiguration} whose names are computed: the data source bean of
@@ -76,8 +64,6 @@ import org.grails.datastore.mapping.services.SoftServiceLoader
  */
 @CompileStatic
 class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionRegistrar, EnvironmentAware, BeanClassLoaderAware {
-
-    private static final Log LOG = LogFactory.getLog(HibernateDatastoreBeanDefinitionRegistrar)
 
     static final String HIBERNATE_DATASTORE = 'hibernateDatastore'
 
@@ -108,54 +94,22 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
         Collection<String> dataSourceNames = dataSourceNames(registry)
         for (String dataSourceName in dataSourceNames) {
             if (dataSourceName != ConnectionSource.DEFAULT) {
-                registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), dataSourceOf(dataSourceName))
+                DatastoreBeanDefinitions.registerIfMissing(registry, "${Settings.SETTING_DATASOURCE}_${dataSourceName}".toString(), dataSourceOf(dataSourceName))
             }
         }
         for (String dataSourceName in dataSourceNames) {
             if (dataSourceName == ConnectionSource.DEFAULT || dataSourceName == Settings.SETTING_DATASOURCE) {
                 continue
             }
-            registerIfMissing(registry, "sessionFactory_${dataSourceName}".toString(), instanceOf(SessionFactory,
+            DatastoreBeanDefinitions.registerIfMissing(registry, "sessionFactory_${dataSourceName}".toString(), DatastoreBeanDefinitions.instanceOf(SessionFactory,
                     "#{${HIBERNATE_DATASTORE}.getDatastoreForConnection('${dataSourceName}').sessionFactory}".toString()))
-            registerIfMissing(registry, "transactionManager_${dataSourceName}".toString(), instanceOf(PlatformTransactionManager,
+            DatastoreBeanDefinitions.registerIfMissing(registry, "transactionManager_${dataSourceName}".toString(), DatastoreBeanDefinitions.instanceOf(PlatformTransactionManager,
                     "#{${HIBERNATE_DATASTORE}.getDatastoreForConnection('${dataSourceName}').transactionManager}".toString()))
         }
-        dataServices().each { String serviceName, Class<?> serviceClass ->
-            registerIfMissing(registry, serviceName, dataServiceOf(serviceClass))
+        DatastoreBeanDefinitions.dataServices(classLoader, null).each { String serviceName, Class<?> serviceClass ->
+            DatastoreBeanDefinitions.registerIfMissing(registry, serviceName, DatastoreBeanDefinitions.dataService(HIBERNATE_DATASTORE, serviceClass))
         }
-        registerAliasIfMissing(registry, AUTO_TIMESTAMP_EVENT_LISTENER, AUTO_TIMESTAMP_EVENT_LISTENER_ALIAS)
-    }
-
-    /**
-     * Whether the registry has nothing under the name: no bean definition, no singleton and no alias, as a
-     * {@code @ConditionalOnMissingBean(name = ..., search = SearchStrategy.CURRENT)} tests it.
-     */
-    static boolean isMissing(BeanDefinitionRegistry registry, String name) {
-        !(registry.containsBeanDefinition(name) ||
-                (registry instanceof SingletonBeanRegistry && ((SingletonBeanRegistry) registry).containsSingleton(name)) ||
-                registry.isAlias(name))
-    }
-
-    private static void registerIfMissing(BeanDefinitionRegistry registry, String name, RootBeanDefinition definition) {
-        if (isMissing(registry, name)) {
-            registry.registerBeanDefinition(name, definition)
-        }
-        else if (LOG.isDebugEnabled()) {
-            LOG.debug("Keeping the bean [${name}] the context already has")
-        }
-    }
-
-    /**
-     * Has the alias name the bean, when the registry has the bean and nothing under the alias, so that a bean another
-     * plugin or the application registered under the alias is kept, and the bean stays registered under its own name.
-     */
-    private static void registerAliasIfMissing(BeanDefinitionRegistry registry, String name, String alias) {
-        if (isMissing(registry, alias) && !isMissing(registry, name)) {
-            registry.registerAlias(name, alias)
-        }
-        else if (LOG.isDebugEnabled()) {
-            LOG.debug("Keeping the bean [${alias}] the context already has, rather than having it name [${name}]")
-        }
+        DatastoreBeanDefinitions.registerAliasIfMissing(registry, AUTO_TIMESTAMP_EVENT_LISTENER, AUTO_TIMESTAMP_EVENT_LISTENER_ALIAS)
     }
 
     /**
@@ -209,71 +163,11 @@ class HibernateDatastoreBeanDefinitionRegistrar implements ImportBeanDefinitionR
         registry instanceof SingletonBeanRegistry ? ((SingletonBeanRegistry) registry).getSingleton(name) : null
     }
 
-    /**
-     * The data services the class path declares, by bean name: the name the service gives itself, or its class name
-     * decapitalized.
-     */
-    protected Map<String, Class<?>> dataServices() {
-        Map<String, Class<?>> services = [:]
-        for (ServiceDefinition<Service> serviceDefinition : SoftServiceLoader.load(Service, classLoader)) {
-            if (!serviceDefinition.isPresent()) {
-                continue
-            }
-            Class<Service> type = serviceDefinition.type
-            Class<?> serviceClass = serviceClassOf(type)
-            if (serviceClass == null || serviceClass == Object) {
-                continue
-            }
-            grails.gorm.services.Service annotation = type.getAnnotation(grails.gorm.services.Service)
-            String serviceName = annotation?.name()
-            if (!serviceName) {
-                serviceName = Introspector.decapitalize(serviceClass.simpleName)
-            }
-            services.put(serviceName, serviceClass)
-        }
-        services
-    }
-
-    /** The class a generated {@code $FooImplementation} implements, or the service class itself. */
-    private Class<?> serviceClassOf(Class<Service> type) {
-        String simpleName = type.simpleName
-        if (simpleName.startsWith('$') && simpleName.endsWith('Implementation')) {
-            return classLoader.loadClass("${type.package.name}.${simpleName.substring(1, simpleName.length() - 'Implementation'.length())}".toString())
-        }
-        type
-    }
-
-    /**
-     * A factory bean of the object the expression evaluates to. The type of the object is stated as an attribute as
-     * well as by the target type, so that a lookup by type does not create the factory bean to ask it, which would
-     * evaluate the expression: one that reaches the datastore while a collaborator of the datastore is being looked up
-     * by type would ask for the datastore while it is being created.
-     */
-    private static RootBeanDefinition instanceOf(Class type, String expression) {
-        RootBeanDefinition definition = new RootBeanDefinition()
-        definition.targetType = ResolvableType.forClassWithGenerics(InstanceFactoryBean, type)
-        definition.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, type)
-        definition.beanClass = InstanceFactoryBean
-        ConstructorArgumentValues arguments = new ConstructorArgumentValues()
-        arguments.addGenericArgumentValue(expression)
-        definition.constructorArgumentValues = arguments
-        definition
-    }
-
     private static RootBeanDefinition dataSourceOf(String dataSourceName) {
         RootBeanDefinition definition = new RootBeanDefinition()
         definition.factoryBeanName = HIBERNATE_DATASTORE
         definition.factoryMethodName = 'getDataSource'
         definition.constructorArgumentValues.addIndexedArgumentValue(0, dataSourceName)
-        definition
-    }
-
-    private static RootBeanDefinition dataServiceOf(Class<?> serviceClass) {
-        RootBeanDefinition definition = new RootBeanDefinition(DatastoreServiceMethodInvokingFactoryBean)
-        definition.constructorArgumentValues.addIndexedArgumentValue(0, serviceClass)
-        definition.propertyValues.add('targetObject', new RuntimeBeanReference(HIBERNATE_DATASTORE))
-        definition.propertyValues.add('targetMethod', 'getService')
-        definition.propertyValues.add('arguments', [serviceClass])
         definition
     }
 
