@@ -52,6 +52,7 @@ import org.grails.datastore.mapping.core.exceptions.ConfigurationException;
 import org.grails.datastore.mapping.reflect.ClassUtils;
 import org.grails.datastore.mapping.validation.ValidatorRegistry;
 import org.grails.orm.hibernate.HibernateEventListeners;
+import org.grails.orm.hibernate.cfg.BackgroundMappingContext;
 import org.grails.orm.hibernate.cfg.BackgroundSessionFactory;
 import org.grails.orm.hibernate.cfg.GrailsDomainBinder;
 import org.grails.orm.hibernate.cfg.HibernateMappingContext;
@@ -79,6 +80,7 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
     protected Interceptor interceptor;
     protected MetadataContributor metadataContributor;
     protected MessageSource messageSource = new StaticMessageSource();
+    private BackgroundMappingContext backgroundMappingContext;
 
     private static final String BOOTSTRAP_EXECUTOR_BEAN_NAME = "bootstrapExecutor";
 
@@ -109,6 +111,18 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
         return mappingContext;
     }
 
+    /**
+     * Hands this factory a mapping context that is being built on another thread. The factory takes it in place of
+     * building its mapping context when it is built from the inputs the factory builds its own from, and otherwise
+     * builds its own once that thread has ended.
+     *
+     * @param backgroundMappingContext the mapping context being built, or {@code null} for none
+     * @since 10.0
+     */
+    public void setBackgroundMappingContext(BackgroundMappingContext backgroundMappingContext) {
+        this.backgroundMappingContext = backgroundMappingContext;
+    }
+
     @Override
     public ConnectionSource<SessionFactory, HibernateConnectionSourceSettings> create(String name, ConnectionSource<DataSource, DataSourceSettings> dataSourceConnectionSource, HibernateConnectionSourceSettings settings) {
         HibernateMappingContextConfiguration configuration = buildConfiguration(name, dataSourceConnectionSource, settings);
@@ -120,7 +134,7 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
         boolean isDefault = ConnectionSource.DEFAULT.equals(name);
 
         if (mappingContext == null) {
-            mappingContext = new HibernateMappingContext(settings, applicationContext, persistentClasses);
+            mappingContext = createMappingContext(settings);
         }
 
         HibernateConnectionSourceSettings.HibernateSettings hibernateSettings = settings.getHibernate();
@@ -278,6 +292,22 @@ public class HibernateConnectionSourceFactory extends AbstractHibernateConnectio
             configuration.setBootstrapExecutor(resolveBootstrapExecutor(name));
         }
         return configuration;
+    }
+
+    /**
+     * The mapping context of the persistent classes: the one being built in the background, when it is built from the
+     * same inputs, otherwise one built here.
+     */
+    private HibernateMappingContext createMappingContext(HibernateConnectionSourceSettings settings) {
+        BackgroundMappingContext background = backgroundMappingContext;
+        backgroundMappingContext = null;
+        if (background != null) {
+            HibernateMappingContext taken = background.take(settings, applicationContext, persistentClasses);
+            if (taken != null) {
+                return taken;
+            }
+        }
+        return new HibernateMappingContext(settings, applicationContext, persistentClasses);
     }
 
     /**

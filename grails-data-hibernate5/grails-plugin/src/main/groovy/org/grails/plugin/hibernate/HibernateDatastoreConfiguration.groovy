@@ -65,7 +65,10 @@ import org.grails.plugin.hibernate.support.GrailsOpenSessionInViewInterceptor
  * datastore stays registered under its own name.</p>
  *
  * <p>The datastore is built from a {@link HibernateDatastoreSetup}: the singleton a context that is not a Grails
- * application registers, or in a Grails application the one built from the {@code grailsApplication}.</p>
+ * application registers, or in a Grails application the one built from the {@code grailsApplication}. With
+ * {@code grails.gorm.hibernate.asyncBootstrap}, the connection source factory is handed the mapping context that the
+ * {@link HibernateMappingContextPreinitializer} a Grails application registers started building in the background,
+ * and takes it when it is built from the same inputs.</p>
  *
  * <p>A Grails application reads it through {@link HibernateDatastoreAutoConfiguration}, while the Hibernate plugin is
  * loaded; any other context through {@link HibernateDatastoreConfigurationPostProcessor}, which
@@ -95,8 +98,13 @@ class HibernateDatastoreConfiguration {
             @Qualifier('customTypes') ObjectProvider<List<CustomTypeMarshaller>> customTypes,
             @Qualifier('hibernateEventListeners') ObjectProvider<HibernateEventListeners> hibernateEventListeners,
             @Qualifier('interceptor') ObjectProvider<Interceptor> interceptor,
-            @Qualifier('metadataContributor') ObjectProvider<MetadataContributor> metadataContributor ->
+            @Qualifier('metadataContributor') ObjectProvider<MetadataContributor> metadataContributor,
+            @Qualifier(HibernateMappingContextPreinitializer.BEAN_NAME) ObjectProvider<HibernateMappingContextPreinitializer> mappingContextPreinitializer ->
             HibernateConnectionSourceFactory factory = new HibernateConnectionSourceFactory(setup.persistentClasses)
+            HibernateMappingContextPreinitializer preinitializer = mappingContextPreinitializer.getIfAvailable()
+            if (preinitializer != null) {
+                factory.backgroundMappingContext = preinitializer.backgroundMappingContext
+            }
             factory.dataSourceConnectionSourceFactory = dataSourceConnectionSourceFactory
             TenantResolver resolver = tenantResolver.getIfAvailable()
             if (resolver != null) {
