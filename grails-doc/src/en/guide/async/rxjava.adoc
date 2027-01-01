@@ -21,13 +21,15 @@ Grails integrates https://github.com/ReactiveX/RxJava[RxJava] 3 at three points.
 
 ==== Promises on RxJava
 
-`grails-async-rxjava3` provides a `grails.async.PromiseFactory` backed by RxJava 3, so every `Promise` the application creates is an RxJava subscription:
+`grails-async-rxjava3` provides a `grails.async.PromiseFactory` that runs each task using an RxJava 3 `Single`:
 
 [source,groovy]
 .build.gradle
 ----
 runtimeOnly 'org.apache.grails.async:grails-async-rxjava3'
 ----
+
+A task starts when its promise is created and runs once, however many callbacks are chained to it. Tasks run on `Schedulers.io()`, the scheduler RxJava provides for work that may block. The factory follows the failure contract of the default factory, which <<asyncPromises,Promises>> describes: `get()` throws an `ExecutionException` whose cause is the failure of the task, the `onError` of a promise recovers with the result of its callback, and the `onError` of a list of promises observes the failure and leaves the returned promise failed. A promise created without a task has no value until `accept` gives it one.
 
 See <<asyncPromises,Promises>>.
 
@@ -40,6 +42,8 @@ See <<asyncPromises,Promises>>.
 ----
 runtimeOnly 'org.apache.grails.events:grails-events-rxjava3'
 ----
+
+Subscribers are called on `Schedulers.io()`, off the publishing thread. The events of an id are delivered one at a time, in the order they were published, and the subscribers of an event are called one after another, in the order they subscribed, as the default event bus calls them. A subscriber that throws stays subscribed, and the subscribers after it still receive the event. As with the default event bus, only a closure subscriber replies to `sendAndReceive`.
 
 See <<events,Events>>.
 

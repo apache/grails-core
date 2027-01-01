@@ -1,6 +1,6 @@
 ---
 name: grails-upgrade
-description: "Upgrades a Grails application to Grails 9.0 (releases 9.0.0-M1 and 9.0.0). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the removed RxJava 1 and 2 modules, the new Project Reactor modules, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
+description: "Upgrades a Grails application to Grails 9.0 (releases 9.0.0-M1 and 9.0.0). Base version: Grails 8; use it for an application on Grails 8 or on an earlier Grails 9.0 release. An application on Grails 7 or earlier first upgrades to the last Grails 8 release. Covers Groovy 6, Spring Boot 4.2 and Spring Framework 7.1, graphql-java 26, the GPars deprecation in favour of groovy.concurrent, invokedynamic compilation, the separate grails-xml module, the opt-in settings for Spring JSON rendering, Jackson request binding, Spring MVC exception handlers and response bodies, the Jackson-backed JSON converter and domain class rendering, RFC 9457 validation problems, format resolution, web unit tests, generated GORM id and version properties, RxGORM on RxJava 3, the removed RxJava 1 and 2 modules, the new Project Reactor modules, the changed RxJava 3 promise and event contract, the character encoding filter, configuration keys below a value that is not a map, JLine 4, and the command lines of application commands"
 license: Apache-2.0
 ---
 
@@ -34,6 +34,7 @@ Activate this skill when:
 - Replacing `JSON.createNamedConfig(...)`, `JSON.use(...)` or marshallers that customize `respond` with Jackson serializers and the `NamedJsonConfigurationRegistry`.
 - Fixing web unit tests (`ControllerUnitTest`, `TagLibUnitTest`, `UrlMappingsUnitTest`, `JsonViewUnitTest`) that fail after the upgrade.
 - Porting code that uses RxGORM to RxJava 3, and replacing the removed `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2` modules with their RxJava 3 or Project Reactor counterparts.
+- Fixing promise or event code on `grails-async-rxjava3` or `grails-events-rxjava3` that behaves differently after the upgrade: a `catch` that no longer matches what `get()` throws, an `onError` that now recovers, or subscribers that no longer run at the same time.
 - Replacing GPars (`grails-async-gpars`, `grails-events-gpars`, or direct `GParsPool` use) with Groovy's `groovy.concurrent` toolkit.
 - Fixing form input or request bodies decoded in the wrong charset, or moving `grails.filter.encoding` and `grails.filter.forceEncoding` to `spring.servlet.encoding`.
 - Finding upload limits left under `grails.controllers.upload`, which Grails 9 ignores, and moving them to `spring.servlet.multipart`.
@@ -667,13 +668,27 @@ Grails 8 failed at startup when the configuration defined a property under `grai
 
 - Search the build files for `grails-async-rxjava`, `grails-events-rxjava`, `io.reactivex:rxjava` and `io.reactivex.rxjava2:rxjava`.
 - Replace `org.apache.grails.async:grails-async-rxjava` or `grails-async-rxjava2` with `grails-async-rxjava3`, or with `grails-async-reactor` to run promises on Project Reactor.
-- Replace `org.apache.grails.events:grails-events-rxjava` or `grails-events-rxjava2` with `grails-events-rxjava3`, or with `grails-events-reactor` to deliver events through Project Reactor. The Reactor bus calls the subscribers of an event one after another, in the order they subscribed, as the default bus does, where the RxJava buses call each subscriber independently of the others.
+- Replace `org.apache.grails.events:grails-events-rxjava` or `grails-events-rxjava2` with `grails-events-rxjava3`, or with `grails-events-reactor` to deliver events through Project Reactor. Both follow the contract of the default promise factory and event bus, which the removed modules did not; see [RxJava 3 Promises and Events Follow the Default Contract](#rxjava-3-promises-and-events-follow-the-default-contract).
 - Add only one promise factory module and only one event bus module: the first `PromiseFactory` found is used, and the application does not start with two `EventBus` implementations.
-- The `Promise` and `EventBus` APIs are the same for every implementation, so an application that only uses the Grails APIs needs no code change. The RxJava 3 and Reactor promise factories carry a `null` value as the RxJava 1 one did: `createPromise()` resolves to `null`, a task that returns `null` resolves to `null`, and a `null` keeps its place in the list `onComplete` and `waitAll` deliver. The RxJava 2 factory did not: it failed with a `NullPointerException` or resolved to the `java.lang.Void` class instead.
+- The `Promise` and `EventBus` APIs are the same for every implementation. The RxJava 3 and Reactor promise factories carry a `null` value as the RxJava 1 one did: a task that returns `null` resolves to `null`, and a `null` keeps its place in the list `onComplete` and `waitAll` deliver. The RxJava 2 factory did not: it failed with a `NullPointerException` or resolved to the `java.lang.Void` class instead.
 - Code that names the removed classes moves to `org.grails.async.factory.rxjava3.RxPromiseFactory` and `org.grails.events.rxjava3.RxEventBus`, or to `org.grails.async.factory.reactor.ReactorPromiseFactory` and `org.grails.events.reactor.ReactorEventBus`.
 - Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types in the import table of [RxGORM on RxJava 3](#rxgorm-on-rxjava-3). `ReactorEventBus` and `ReactorPromiseFactory` take a `reactor.core.scheduler.Scheduler`.
 - Configure RxJava 3 scheduling through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`. The Reactor modules run on `Schedulers.boundedElastic()`, sized with the `reactor.schedulers.defaultBoundedElasticSize` system property.
 - An application that uses RxJava 1 or RxJava 2 in its own code declares the version of `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` itself, since the Grails BOM no longer manages one.
+
+## RxJava 3 Promises and Events Follow the Default Contract
+
+`grails-async-rxjava3` and `grails-events-rxjava3` now behave as the default promise factory and event bus do, and as the Groovy and Reactor modules do. No setting restores the previous behaviour. An application that uses neither module is not affected.
+
+- `get()` and `waitAll` throw an `ExecutionException` whose cause is the failure of the task; they threw the failure itself. Search for `catch` clauses around `get()` and `waitAll` that name the exception of a task, and catch `ExecutionException` and read its cause.
+- The `onError` of a promise gives the promise it returns the result of its callback; that promise stayed failed. Search for `onError` calls whose result is used, as in `.onError { ... }.get()` or `.onError { ... }.then { ... }`, and return the value to continue with or throw the failure again. The `onError` of a list of promises still leaves the returned promise failed.
+- A promise from `Promises.createPromise()` or `Promises.createPromise(Class)` has no value until `accept` gives it one, and `get()` waits for it; it held `null` at once and `accept` returned another promise. Search for both calls and give the promise its value with `accept` before anything waits for it.
+- A cancelled promise is done and `get()` on it throws `CancellationException`, `cancel(false)` lets a running task finish, and `isDone()` is `true` for a failed promise.
+- The timeout given to `waitAll`, or to `get` on a promise list or map, applies to the whole list, not to each promise.
+- A task from `Promises.task` runs with the decorators the lookup strategies find, such as the web request of `WebPromises`; only a task created with explicit decorators did.
+- The subscribers of an event are called one after another, in the order they subscribed; they were called independently, so two could run at once. Where two subscribers of one event must not wait for each other, move the slow work out of the subscriber, for example into a task.
+- A subscriber that throws stays subscribed, and `sendAndReceive` also reaches subscribers that are not closures; both ended the subscription before.
+- An interpolated id names the same event as the plain string, and `RxEventBus` is `Closeable` and closed with the application context. A class that extends `RxEventBus` can no longer read its `subjects` map.
 
 ## Subqueries in MongoDB where queries
 
@@ -743,6 +758,7 @@ With `grails-testing-support-mongodb`, the integration tests run against a conta
 - [ ] No RxGORM test calls `toBlocking()`
 - [ ] Independent integrations that still need `io.reactivex:rxjava` or `io.reactivex.rxjava2:rxjava` declare an explicit version
 - [ ] No build file declares `grails-async-rxjava`, `grails-async-rxjava2`, `grails-events-rxjava` or `grails-events-rxjava2`
+- [ ] With `grails-async-rxjava3`, no `catch` around `get()` or `waitAll` names the exception of a task, no code relies on `onError` leaving the returned promise failed, and every promise from `createPromise()` is given its value with `accept`
 - [ ] Every RxJava 3 `Observer` implementation has `onSubscribe(Disposable)` and `onComplete()`
 - [ ] Every RxJava 3 `switchMap` and `flatMap` function returns an `ObservableSource`, never `null`
 - [ ] No build file declares `grails-async-gpars` or `grails-events-gpars`, and no source file imports `groovyx.gpars`

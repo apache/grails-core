@@ -253,8 +253,9 @@ runtimeOnly 'org.apache.grails.async:grails-async-rxjava3'
 runtimeOnly 'org.apache.grails.events:grails-events-rxjava3'
 ----
 
-The `Promise` and `EventBus` APIs an application uses are the same, so an application that only uses the
-Grails APIs needs no code change. See <<asyncPromises,Promises>> and <<events,Events>>.
+The `Promise` and `EventBus` APIs an application uses are the same. The RxJava 3 modules now follow the contract
+of the default promise factory and event bus, as the Groovy and Reactor modules do; the
+xref:upgrading#upgrading90x[upgrade guide] lists what that changes. See <<asyncPromises,Promises>> and <<events,Events>>.
 
 ==== Promises and Events on Project Reactor
 

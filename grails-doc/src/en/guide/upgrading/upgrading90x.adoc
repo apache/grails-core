@@ -1740,12 +1740,12 @@ Grails 9.0.0-M1 still published the four modules, deprecated, and they logged a 
 A build that still declares one of them fails to resolve it.
 
 The replacements are the RxJava 3 modules, `grails-async-rxjava3` and `grails-events-rxjava3`, or the new Project Reactor modules, `grails-async-reactor` and `grails-events-reactor`.
-The `Promise` and `EventBus` APIs an application uses are the same with each, so an application that only uses the Grails APIs needs no code change.
-The Reactor event bus calls the subscribers of an event one after another, in the order they subscribed, as the default event bus does, where the RxJava event buses call each subscriber independently of the others.
+The `Promise` and `EventBus` APIs an application uses are the same with each.
+Both replacements follow the contract of the default promise factory and event bus, which the removed modules did not: the next section lists what that changes.
 See <<asyncPromises,Promises>>, <<events,Events>> and <<reactor,Reactor Support>>.
 
-`grails-async-rxjava3` and `grails-async-reactor` carry a `null` value as the RxJava 1 factory and every other promise factory do: `createPromise()` and `createPromise(Class)` give a promise whose `get()` returns `null`, a task that returns `null` resolves to `null`, and a `null` value keeps its place in the list that `onComplete`, `onError` and `waitAll` deliver.
-`grails-async-rxjava2` did not: there `createPromise()` and `onComplete` over a list holding a bound promise of `null` failed with a `NullPointerException`, and a task that returns `null` resolved to the `java.lang.Void` class.
+`grails-async-rxjava3` and `grails-async-reactor` carry a `null` value as the RxJava 1 factory and every other promise factory do: a task that returns `null` resolves to `null`, and a `null` value keeps its place in the list that `onComplete`, `onError` and `waitAll` deliver.
+`grails-async-rxjava2` did not: there `onComplete` over a list holding a bound promise of `null` failed with a `NullPointerException`, and a task that returns `null` resolved to the `java.lang.Void` class.
 
 ===== Required Actions
 
@@ -1754,6 +1754,39 @@ See <<asyncPromises,Promises>>, <<events,Events>> and <<reactor,Reactor Support>
 * Code that hands RxJava types to the Grails ones, such as the `rx.Scheduler` given to the `RxEventBus` constructor, moves to the RxJava 3 types in the table of the section on RxGORM under Grails 9.0.0-M1. The Reactor classes take a `reactor.core.scheduler.Scheduler`.
 * RxJava 3 scheduling is configured through `io.reactivex.rxjava3.plugins.RxJavaPlugins` instead of RxJava 1 `RxJavaHooks` or RxJava 2 `RxJavaPlugins`.
 * An application that uses RxJava 1 or RxJava 2 in its own code, apart from the Grails modules, declares the version of that dependency itself.
+
+==== The RxJava 3 Promise Factory and Event Bus Follow the Contract of the Default Ones
+
+`grails-async-rxjava3` and `grails-events-rxjava3` now behave as the default promise factory and event bus do, which is also how the Groovy and Reactor modules behave.
+They were the last modules with a contract of their own, so the same application code gave a different result with them.
+`Promise` extends `java.util.concurrent.Future`, whose `get()` reports a failure as an `ExecutionException`, and <<asyncPromises,Promises>> describes that, together with an `onError` that recovers, as the contract of the default factory.
+
+Promises of `grails-async-rxjava3`:
+
+* `get()` and `waitAll` throw an `ExecutionException` whose cause is the failure of the task. They threw the failure itself, and a checked exception wrapped in a `RuntimeException`.
+* The `onError` of a promise gives the promise it returns the result of its callback, so the callback recovers from the failure. The returned promise stayed failed. The `onError` of a list of promises still observes the failure and leaves the returned promise failed.
+* A promise created without a task, with `Promises.createPromise()` or `Promises.createPromise(Class)`, has no value until `accept` gives it one, and `get()` waits for it. It held `null` at once, and `accept` returned another promise and left it as it was.
+* A cancelled promise is done, and `get()` on it throws a `java.util.concurrent.CancellationException`, where `get()` never returned. `cancel(false)` lets a running task finish, `cancel` returns `false` for a promise that has finished, and `isDone()` is `true` for a promise that failed.
+* The timeout given to `waitAll`, or to `get` on a promise list or a promise map, applies to the whole list. It applied to each promise in turn.
+* A task created with `Promises.task` or `Promises.createPromise` runs with the decorators the lookup strategies of the factory find, such as the one that gives a `WebPromises` task its web request. Only a task created with a list of decorators did.
+* The list forms of `onComplete` and `onError` take the promises of another factory. They failed with a `GroovyCastException`.
+
+Events of `grails-events-rxjava3`:
+
+* The subscribers of an event are called one after another, in the order they subscribed, and the events of an id are delivered in the order they were published, also when several threads publish at once. Each subscriber was called independently of the others, so two subscribers of one event could run at the same time.
+* A subscriber that throws stays subscribed, and the subscribers after it still receive the event. Its subscription ended.
+* A request sent with `sendAndReceive` also reaches the subscribers that are not closures, which do not reply, as on the default event bus. It did not reach them and ended their subscriptions.
+* An id given as an interpolated string names the same event as the plain string. A subscriber registered with one did not receive what was published with the other.
+* `RxEventBus` is `Closeable`, and Spring closes it with the application context: its subscriptions are cancelled, and it takes no more subscribers.
+
+===== Required Actions
+
+* Search for `catch` clauses around `get()` and `waitAll` that name the exception of a task, and catch `ExecutionException` and read its cause instead.
+* Search for `onError` calls whose result is used, as in `promise.onError { ... }.get()` or `promise.onError { ... }.then { ... }`. The returned promise now holds what the closure returns: return the value to continue with, or throw the failure again to keep the promise failed.
+* Search for `createPromise()` and `createPromise(` with a class, and give such a promise its value with `accept` before anything waits for it.
+* Where two subscribers of one event must not wait for each other, move the work that takes long out of the subscriber, for example into a task.
+* A class that extends `RxEventBus` can no longer read its `subjects` map, which is gone.
+* No setting restores the previous behaviour.
 
 ==== A Scaffolded Controller With a Namespace Prefers the Scaffolded Template of Its Namespace
 
