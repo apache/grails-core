@@ -48,6 +48,7 @@ import org.grails.taglib.TagLibraryLookup
 import org.grails.taglib.TagLibraryMetaUtils
 import org.grails.web.mapping.ForwardUrlMappingInfo
 import org.grails.testing.GrailsUnitTest
+import org.grails.testing.UnitTestBeans
 import org.grails.web.servlet.mvc.GrailsWebRequest
 import org.grails.web.util.GrailsApplicationAttributes
 
@@ -133,10 +134,13 @@ trait GrailsWebUnitTest implements GrailsUnitTest {
     @CompileDynamic
     <T extends Controller> T mockController(Class<T> controllerClass) {
         createAndEnhanceController(controllerClass)
-        defineBeans {
-            "$controllerClass.name"(controllerClass) { bean ->
-                bean.scope = 'prototype' // A new instance is created for each request in tests to avoid state leakage between tests
-                bean.autowire = true
+        // A prototype, so the definition an earlier feature registered gives each request a new instance too
+        if (UnitTestBeans.registersOwn(applicationContext.beanFactory, controllerClass.name, false)) {
+            defineBeans {
+                "$controllerClass.name"(controllerClass) { bean ->
+                    bean.scope = 'prototype' // A new instance is created for each request in tests to avoid state leakage between tests
+                    bean.autowire = true
+                }
             }
         }
 

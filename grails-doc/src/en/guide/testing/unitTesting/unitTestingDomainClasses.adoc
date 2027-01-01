@@ -58,6 +58,12 @@ When mocking domain classes in a test for another artifact type (like a
 `ControllerUnitTest` test, for example), the test must implement the `DataTest`
 trait in order to mock the related domain classes.
 
+`DataTest` and `DomainUnitTest` register an in-memory datastore, `grailsDatastore`, with its mapping context,
+`grailsDomainClassMappingContext`, a constraints evaluator, `constraintRegistry` and a `transactionManager`, each only
+under a name nothing has registered. A bean the test registers under one of these names, however it registers it, is
+the one the test gets. The mapping context and constraints evaluator the domain class plugin registers are replaced
+with those of the in-memory datastore, which maps and validates the domain classes the test mocks. See <<unitTestingCommonFunctionality,Beans the testing traits register>>.
+
 [source,groovy]
 .src/test/groovy/demo/PersonControllerSpec.groovy
 ----

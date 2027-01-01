@@ -47,6 +47,14 @@ include::{functionalSourceDir}/demo33/src/test/groovy/demo/DemoControllerSpec.gr
 See the link:{api}grails/testing/web/controllers/ControllerUnitTest.html[`ControllerUnitTest`]
 docs for information on all of the available properties.
 
+The trait registers the beans a controller uses in an application, such as a URL mappings holder, a link generator and a
+locale resolver, only under a name nothing has registered. A bean the test registers under one of these names, however
+it registers it, is the one the controller gets, and so is one of the framework, such as the locale resolver that
+`grails.i18n.localeResolver` configures. Where the test includes the `controllers` or `urlMappings` plugin, the URL
+mappings holder and link generator of the URL mappings plugin are replaced with the trait's, so that `createLink` follows
+the application's `UrlMappings` and starts absolute links with `grails.serverURL`, or `http://localhost:8080` without it.
+See <<unitTestingCommonFunctionality,Beans the testing traits register>>.
+
 NOTE: In an effort to make testing controllers that render JSON views easy, a change was made that required the controller variable used in the test code to be a proxy that delegates to the real controller instance. If for some reason that causes an issue with your test, it is possible to disable the creation of a proxy by overriding a method.
 
 [source,groovy]

@@ -27,6 +27,7 @@ import org.spockframework.runtime.extension.IMethodInvocation
 
 import grails.testing.web.interceptor.InterceptorUnitTest
 import org.grails.plugins.web.interceptors.GrailsInterceptorHandlerInterceptorAdapter
+import org.grails.testing.UnitTestBeans
 
 @CompileStatic
 class InterceptorSetupSpecInterceptor implements IMethodInterceptor {
@@ -40,8 +41,11 @@ class InterceptorSetupSpecInterceptor implements IMethodInterceptor {
 
     @CompileStatic(TypeCheckingMode.SKIP)
     void setup(InterceptorUnitTest test) {
-        test.defineBeans {
-            grailsInterceptorHandlerInterceptorAdapter(GrailsInterceptorHandlerInterceptorAdapter)
+        // only under a name nothing has registered, as the web traits' other beans
+        if (UnitTestBeans.registersOwn(test.applicationContext.beanFactory, 'grailsInterceptorHandlerInterceptorAdapter', false)) {
+            test.defineBeans {
+                grailsInterceptorHandlerInterceptorAdapter(GrailsInterceptorHandlerInterceptorAdapter)
+            }
         }
     }
 }

@@ -53,6 +53,10 @@ dependencies {
     testImplementation testFixtures(project(':grails-core'))
     testImplementation testFixtures(project(':grails-web-common'))
     testImplementation 'org.spockframework:spock-core'
+    testImplementation 'org.junit.platform:junit-platform-testkit', {
+        // test: EngineTestKit, which EmbeddedSpecRunner runs a specification with, so that one feature runs a spec
+        // with bean definition overriding allowed and disabled
+    }
 
     testCompileOnly 'org.slf4j:slf4j-nop' // Prevents warning about missing slf4j implementation during compilation
 }
