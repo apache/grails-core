@@ -2133,6 +2133,13 @@ When `grails.transaction.chainedTransactionManager.enabled` is `true`, Grails 8.
 - Prototype and other non-singleton beans, prototype-scoped `FactoryBean` definitions, `FactoryBean` classes that override `isSingleton()` (including `AbstractFactoryBean` subclasses), `SmartFactoryBean` classes that override `isPrototype()`, factory-method definitions, and non-final supplier-backed definitions remain excluded unless already instantiated as singletons. Datasources configured with `transactional: false` or `readOnly: true` remain excluded as before.
 - Exclude any transaction manager bean that must stay independent of the chain by setting `grails.transaction.chainedTransactionManager.blacklistPattern` (for example, `blacklistPattern: 'transactionManager_custom'`), or restrict participation with `grails.transaction.chainedTransactionManager.whitelistPattern`.
 
+## GORM for Neo4j in a Spring Boot application: the auto-configuration is found
+
+- Only a Spring Boot application that uses GORM for Neo4j without Grails, through `grails-data-neo4j-spring-boot`, is affected. A Grails application is not: the `grails-data-neo4j` plugin registers its datastore itself.
+- The module registered `Neo4jAutoConfiguration` only in `META-INF/spring.factories`, which Spring Boot no longer reads for auto-configurations, so the application got no `Neo4jDatastore`, no `neo4jDatastoreTransactionManager` and no GORM data service beans unless it imported the auto-configuration itself. As of 8.0.3 it is registered in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`, as in the GORM for Hibernate and GORM for MongoDB modules.
+- Search for `@Import(Neo4jAutoConfiguration)` or `@ImportAutoConfiguration(Neo4jAutoConfiguration)`: the import can be removed, and keeping it changes nothing.
+- An application that declares a `Neo4jDatastore` bean keeps it. One that has the module on its classpath but builds its datastore without declaring it as a bean, or does not use GORM for Neo4j, now also gets the auto-configured datastore for the server its `grails.neo4j` configuration names (`bolt://localhost:7687` by default): remove the module or declare the datastore as a bean.
+
 # After the Upgrade
 
 ## Verification Checklist

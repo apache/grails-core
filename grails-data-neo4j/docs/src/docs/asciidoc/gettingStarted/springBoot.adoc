@@ -59,3 +59,5 @@ class Person {
 ----
 
 To configure GORM for Neo4j within Spring Boot create an `application.yml` file and populate your <<configurationOptions,configuration>> options within it.
+
+Spring Boot finds the auto-configuration of GORM for Neo4j on the classpath, so the application imports nothing: with `EnableAutoConfiguration`, or `SpringBootApplication`, it gets a `Neo4jDatastore` built from these options, its `neo4jDatastoreTransactionManager`, and a bean for each GORM data service. An application that declares a `Neo4jDatastore` bean of its own keeps it, and GORM declares none.
