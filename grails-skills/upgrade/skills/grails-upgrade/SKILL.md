@@ -1113,8 +1113,8 @@ An association block in a criteria query on the in-memory datastore, such as `Ow
 
 ## A where query held by a static field is on the class it names
 
-- Search domain classes for a static field or static property that holds a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`. A chain of such calls written in one expression still queries `Book`; write it in a method. A `where` on a field that holds a query on `Author`, as in `static older = recent.where { age > 3 }`, queries `Author`; it queried `Book`. With untyped fields, a further `where` on `older` held only its own condition; it now also holds the earlier ones, so it can return fewer results.
-- Search such fields and properties for a `find`, `findAll` or `where` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
+- Search domain classes for a static field or static property that holds a `where`, `whereLazy`, `whereAny`, `find` or `findAll` query on another domain class, such as `static recent = Author.where { name == 'x' }` in `Book`. It queried `Book`, the class that holds it, and now queries `Author`. To keep the previous result, name the holding class: `Book.where { ... }`. A chain of such calls written in one expression still queries `Book`; write it in a method. A `where` called by name on a field declared earlier in the same class that holds a query on `Author`, as in `static older = recent.where { age > 3 }`, queries `Author`; it queried `Book`.
+- Search such fields and properties for a `where`, `whereLazy`, `whereAny`, `find` or `findAll` call with a closure on a class that is not a domain class. The call is now left as written; it became a query on the holding class.
 
 ## GORM for Hibernate 5: setting for an association block inside `or`
 

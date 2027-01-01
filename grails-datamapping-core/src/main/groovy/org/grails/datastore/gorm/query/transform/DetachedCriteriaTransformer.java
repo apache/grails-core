@@ -261,13 +261,8 @@ public class DetachedCriteriaTransformer extends ClassCodeVisitorSupport {
                                 ClassNode type = ve.getType();
                                 if (type.equals(DETACHED_CRITERIA_CLASS_NODE)) {
                                     // don't turn into build method if the target is a DetachedCriteria instance
-                                    // typed, so that a where on this field is called on the query it holds. A field is visited
-                                    // once by each transform, so the type the first visit set is kept
                                     // find and findAll return instances, so only a where call holds a query
                                     if (namedClassNode != null && mce.getMethodAsString().startsWith("where")) {
-                                        if (node.isDynamicTyped() && !node.getType().equals(DETACHED_CRITERIA_CLASS_NODE)) {
-                                            node.setType(getParameterizedDetachedCriteriaClassNode(namedClassNode));
-                                        }
                                         staticDetachedCriteriaVariables.put(node.getName(), namedClassNode);
                                     }
                                     return;

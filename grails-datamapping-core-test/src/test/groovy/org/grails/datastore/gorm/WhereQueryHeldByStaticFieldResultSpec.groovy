@@ -32,9 +32,10 @@ class WhereQueryHeldByStaticFieldResultSpec extends Specification {
     @AutoCleanup
     SimpleMapDatastore datastore
 
-    private Class book(String authorMembers, String bookMembers) {
+    private Class book(String authorMembers, String bookMembers, String packageName = null) {
         GroovyClassLoader loader = new GroovyClassLoader()
         loader.parseClass("""
+${packageName ? "package $packageName" : ''}
 import grails.gorm.DetachedCriteria
 import grails.gorm.annotation.Entity
 
@@ -44,6 +45,10 @@ class Author {
     ${authorMembers}
 }
 
+class Cutoff {
+    static int minimum = 0
+}
+
 @Entity
 class Book {
     String title
@@ -51,8 +56,9 @@ class Book {
     ${bookMembers}
 }
 """)
-        Class author = loader.loadClass('Author')
-        Class book = loader.loadClass('Book')
+        String prefix = packageName ? "${packageName}." : ''
+        Class author = loader.loadClass(prefix + 'Author')
+        Class book = loader.loadClass(prefix + 'Book')
         datastore = new SimpleMapDatastore(author, book)
         book.withTransaction {
             [['n1', 1], ['n1', 5], ['n1', 8], ['n2', 9]].each { String title, int age ->
@@ -88,18 +94,67 @@ class Book {
     }
 
     @Unroll
-    void "each where on a #declaration field that holds a query keeps the earlier conditions, with #method"() {
+    void "each where on a typed field that holds a query keeps the earlier conditions, with #method"() {
         given:
         Class book = book('String title', """
-    ${declaration} recent = Book.where { age > 1 }
-    ${declaration} older = recent.where { title == 'n1' }
-    ${declaration} oldest = older.${method} { age < 7 }""")
+    static DetachedCriteria recent = Book.where { age > 1 }
+    static DetachedCriteria older = recent.where { title == 'n1' }
+    static DetachedCriteria oldest = older.${method} { age < 7 }""")
 
         expect:
         rows(book, book.older) == ['n1 5', 'n1 8']
         rows(book, book.oldest) == ['n1 5']
 
         where:
-        [declaration, method] << [['static', 'static final', 'static DetachedCriteria'], ['where', 'whereLazy']].combinations()
+        method << ['where', 'whereLazy']
+    }
+
+    @Unroll
+    void "#method on an untyped #declaration field that holds a second query runs after startup and holds its own condition"() {
+        given:
+        Class book = book('String title', """
+    ${declaration} recent = Book.where { age > 1 }
+    ${declaration} older = recent.where { title == 'n1' }
+    ${declaration} oldest = older.${method} { age < 7 }""")
+
+        expect: 'the second query holds both conditions, and the third its own, as before'
+        rows(book, book.older) == ['n1 5', 'n1 8']
+        rows(book, book.oldest) == ['n1 1', 'n1 5']
+
+        where:
+        [declaration, method] << [['static', 'static final'], ['where', 'whereLazy', 'find', 'findAll', 'whereAny']].combinations()
+    }
+
+    void "a lazy third query on an untyped field reads a value set after startup when it runs, not when the class starts"() {
+        given:
+        Class book = book('String title', """
+    static recent = Book.where { age > 1 }
+    static older = recent.where { title == 'n1' }
+    static oldest = older.whereLazy { age > Cutoff.minimum }""")
+
+        when: 'the value changes after the datastore has started'
+        book.classLoader.loadClass('Cutoff').minimum = 7
+
+        then:
+        rows(book, book.oldest) == ['n1 8', 'n2 9']
+    }
+
+    void "a lazy third query on an untyped field can use a property of an association"() {
+        given: 'a package of its own, as the properties of a class are remembered by its name'
+        Class book = book('String title', """
+    Author author
+    static recent = Book.where { age > 1 }
+    static older = recent.where { title == 'n1' }
+    static oldest = older.whereLazy { author.age > 7 }""", 'lazyassociation')
+        Class author = book.classLoader.loadClass('lazyassociation.Author')
+        book.withTransaction {
+            book.list().each {
+                it.author = author.newInstance(title: it.title, age: it.age).save(failOnError: true)
+                it.save(failOnError: true, flush: true)
+            }
+        }
+
+        expect:
+        rows(book, book.oldest) == ['n1 8', 'n2 9']
     }
 }

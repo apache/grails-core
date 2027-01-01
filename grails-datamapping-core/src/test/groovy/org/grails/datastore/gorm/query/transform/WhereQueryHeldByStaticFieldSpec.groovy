@@ -154,8 +154,8 @@ class ChainedBook {
         where:
         [declared, annotation] << [[
                 ['a typed field', 'static final DetachedCriteria', [ITEM_CRITERIA, RAW_CRITERIA, RAW_CRITERIA]],
-                ['a static property', 'static', [ITEM_CRITERIA] * 3],
-                ['a static final property', 'static final', [ITEM_CRITERIA] * 3],
+                ['a static property', 'static', [ITEM_CRITERIA, 'java.lang.Object', ITEM_CRITERIA]],
+                ['a static final property', 'static final', [ITEM_CRITERIA, 'java.lang.Object', ITEM_CRITERIA]],
         ], ['the annotation', 'the global transform alone']].combinations()
         kind = declared[0]
         declaration = declared[1]
@@ -264,6 +264,7 @@ class InheritedBase {
 @Entity
 class InheritedBook extends InheritedBase {
     static older = recent.where { age > 3 }
+    static oldest = older.where { age > 5 }
 }
 """
 
@@ -272,7 +273,7 @@ class InheritedBook extends InheritedBase {
         loader.parseClass(source)
 
         then:
-        loader.loadClass('InheritedBook').getDeclaredField('older').genericType.typeName == 'grails.gorm.DetachedCriteria<InheritedItem>'
+        loader.loadClass('InheritedBook').getDeclaredField('oldest').genericType.typeName == 'grails.gorm.DetachedCriteria<InheritedItem>'
     }
 
     void "a #method of a class that is not a domain class, held by a static #kind of a domain class, is left as written"() {
@@ -299,7 +300,7 @@ class HeldCallBook {
         loader.loadClass('HeldCallBook').found == 'own method'
 
         where:
-        [method, kind] << [['find', 'findAll', 'where'], ['field', 'property']].combinations()
+        [method, kind] << [['find', 'findAll', 'where', 'whereLazy', 'whereAny'], ['field', 'property']].combinations()
         declaration = kind == 'field' ? 'public static Object' : 'static'
     }
 }
