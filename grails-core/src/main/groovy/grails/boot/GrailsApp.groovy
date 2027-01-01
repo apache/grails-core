@@ -416,16 +416,21 @@ class GrailsApp extends SpringApplication {
                             List<File> refused = []
                             if (changed) {
                                 synchronized (RECOMPILE_LOCK) {
+                                    if (!watcherActive.get()) {
+                                        break
+                                    }
                                     // what was refused may compile now that another class has changed
                                     retried = pendingRecompilations.pendingExcluding(changed)
                                     try {
-                                        refused = recompile(changed, retried, compilerConfig, location, applicationClassLoader)
+                                        refused = recompile(changed, retried, compilerConfig, location, applicationClassLoader, watcherActive)
                                     }
                                     catch (IOException | RuntimeException | LinkageError e) {
                                         log.error('Development recompilation failed unexpectedly: {}', e.message, e)
                                         refused = (changed + retried).findAll { File file -> file.exists() }
                                     }
-                                    pendingRecompilations.record(changed + retried, refused)
+                                    if (watcherActive.get()) {
+                                        pendingRecompilations.record(changed + retried, refused)
+                                    }
                                 }
                             }
                             List<File> reloaded = (uniqueChangedFiles + retried - refused).toList()
@@ -546,7 +551,7 @@ class GrailsApp extends SpringApplication {
      * @return the files that do not compile
      */
     private List<File> recompile(List<File> changedFiles, List<File> refusedBefore, CompilerConfiguration compilerConfig,
-            String location, ClassLoader applicationClassLoader = null) {
+            String location, ClassLoader applicationClassLoader = null, AtomicBoolean activeGuard = null) {
         File application = new File(location).canonicalFile
         changedFiles.each { File changedFile -> println("File $changedFile changed, recompiling...") }
         List<File> pending = new ArrayList<>(new LinkedHashSet<>(changedFiles + refusedBefore))
@@ -554,7 +559,7 @@ class GrailsApp extends SpringApplication {
         if (!pending) {
             return []
         }
-        Map<File, Object> refused = compileBatch(pending, compilerConfig, application, applicationClassLoader)
+        Map<File, Object> refused = compileBatch(pending, compilerConfig, application, applicationClassLoader, activeGuard)
         if (refused) {
             logCompilationFailures(refused.subMap(changedFiles.intersect(refused.keySet())).values())
         }
@@ -577,7 +582,7 @@ class GrailsApp extends SpringApplication {
         File application = new File(location).canonicalFile
         println("File $canonical changed, recompiling...")
         Map<File, Object> refused = compileBatch([canonical], compilerConfig, application,
-                watchedClassLoader ?: Thread.currentThread().contextClassLoader)
+                watchedClassLoader ?: Thread.currentThread().contextClassLoader, null)
         if (refused) {
             Object failure = refused[canonical]
             if (failure instanceof CompilationFailedException) {
@@ -589,11 +594,15 @@ class GrailsApp extends SpringApplication {
         }
     }
 
-    private File resolveTargetDirectory(File project, File application, File loadedFrom) {
+    private File resolveTargetDirectory(File project, File application, File loadedFrom, Properties options) {
         // the classes path is that of the application: a plugin built elsewhere is written to where its build put it
-        boolean compiledThere = loadedFrom != null && ProjectCompilerConfiguration.projectCompiledTo(loadedFrom) == project
+        File canonicalLoaded = loadedFrom?.canonicalFile
+        boolean compiledThere = canonicalLoaded != null && (
+                ProjectCompilerConfiguration.projectCompiledTo(canonicalLoaded) == project ||
+                ProjectCompilerConfiguration.classesDirectory(options) == canonicalLoaded
+        )
         if (compiledThere) {
-            return loadedFrom.canonicalFile
+            return canonicalLoaded
         }
         if (project == application) {
             return resolveClassesDirectory(project)
@@ -609,13 +618,13 @@ class GrailsApp extends SpringApplication {
         boolean groovyOnRuntimeClasspath = canonicalGroovy in runtimeClasspathSet
 
         if (recordedJava != null && recordedGroovy == canonicalGroovy) {
-            if (recordedJava in runtimeClasspathSet || recordedJava.directory || !groovyOnRuntimeClasspath) {
+            if (recordedJava in runtimeClasspathSet || !groovyOnRuntimeClasspath) {
                 return recordedJava
             }
         }
 
         File siblingJava = siblingJavaClassesDirectory(canonicalGroovy)
-        if (siblingJava != null && (siblingJava in runtimeClasspathSet || siblingJava.directory)) {
+        if (siblingJava != null && (siblingJava in runtimeClasspathSet || (!groovyOnRuntimeClasspath && siblingJava.directory))) {
             return siblingJava
         }
 
@@ -636,7 +645,7 @@ class GrailsApp extends SpringApplication {
     }
 
     private Map<File, Object> compileBatch(List<File> pendingFiles, CompilerConfiguration compilerConfig,
-            File application, ClassLoader applicationClassLoader) {
+            File application, ClassLoader applicationClassLoader, AtomicBoolean activeGuard = null) {
         ClassLoader parentLoader = applicationClassLoader ?: watchedClassLoader ?: Thread.currentThread().contextClassLoader
         List<File> runtimeEntries = JavaCompiler.runtimeClasspathEntries(parentLoader, Thread.currentThread().contextClassLoader)
         Set<File> runtimeClasspathSet = new LinkedHashSet<>(runtimeEntries)
@@ -689,7 +698,7 @@ class GrailsApp extends SpringApplication {
             List<File> files = entry.value
             File loadedFrom = watchedPlugins[project]
             Properties options = ProjectCompilerConfiguration.recordedOptions(project, loadedFrom)
-            File groovyTargetDir = resolveTargetDirectory(project, application, loadedFrom)
+            File groovyTargetDir = resolveTargetDirectory(project, application, loadedFrom, options)
             File javaTargetDir = resolveJavaTargetDirectory(groovyTargetDir, options, runtimeClasspathSet)
             if (javaTargetDir != groovyTargetDir) {
                 extraLiveDirs.add(javaTargetDir)
@@ -721,13 +730,13 @@ class GrailsApp extends SpringApplication {
             }
 
             if (javaMainFiles) {
-                slots.add(new CompilationSlot(project, SlotKind.JAVA_MAIN, javaTargetDir, options, javaMainFiles))
+                slots.add(new CompilationSlot(project, SlotKind.JAVA_MAIN, javaTargetDir, javaTargetDir, options, javaMainFiles))
             }
             if (groovyJointJavaFiles) {
-                slots.add(new CompilationSlot(project, SlotKind.GROOVY_JOINT_JAVA, groovyTargetDir, options, groovyJointJavaFiles))
+                slots.add(new CompilationSlot(project, SlotKind.GROOVY_JOINT_JAVA, groovyTargetDir, javaTargetDir, options, groovyJointJavaFiles))
             }
             if (groovyFiles) {
-                slots.add(new CompilationSlot(project, SlotKind.GROOVY, groovyTargetDir, options, groovyFiles))
+                slots.add(new CompilationSlot(project, SlotKind.GROOVY, groovyTargetDir, javaTargetDir, options, groovyFiles))
             }
         }
 
@@ -738,6 +747,9 @@ class GrailsApp extends SpringApplication {
         Path stagingRoot = Files.createTempDirectory('grails-recompile')
         try {
             convergeSlots(slots, runtimeEntries, extraLiveDirs, compilerConfig, parentLoader, stagingRoot)
+            if (activeGuard != null && !activeGuard.get()) {
+                return preRefused
+            }
             publishSlots(slots)
 
             Map<File, Object> finalRefused = new LinkedHashMap<>(preRefused)
@@ -761,11 +773,9 @@ class GrailsApp extends SpringApplication {
 
         Map<File, Object> observedFailures = new LinkedHashMap<>()
         Set<List<Object>> seenStates = new LinkedHashSet<>()
-        List<Set<File>> previousRefusedSets = null
-        int stableRefusedRounds = 0
-        int maxStableRefusedRounds = slots.size() + 1
+        int maxRounds = Math.max(16, slots.size() * 4)
 
-        while (true) {
+        for (int round = 0; round < maxRounds; round++) {
             boolean anyRan = false
             for (int i = 0; i < slots.size(); i++) {
                 CompilationSlot slot = slots[i]
@@ -789,33 +799,34 @@ class GrailsApp extends SpringApplication {
             List<String> currentDigests = slots.collect { CompilationSlot s -> s.outputDigest }
             List<Object> stateKey = [currentRefusedSets, currentDigests] as List<Object>
 
-            if (currentRefusedSets == previousRefusedSets) {
-                stableRefusedRounds++
-                if (stableRefusedRounds >= maxStableRefusedRounds) {
-                    return
-                }
-            } else {
-                previousRefusedSets = currentRefusedSets
-                stableRefusedRounds = 0
-            }
-
             if (!seenStates.add(stateKey)) {
                 breakCycle(slots, observedFailures, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
                 return
             }
         }
+
+        // Unconditional iteration cap exhausted without digest convergence: refuse unconverged outputs
+        // rather than publishing incompatible bytecode.
+        breakCycle(slots, observedFailures, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
     }
 
     private void breakCycle(List<CompilationSlot> slots, Map<File, Object> observedFailures,
             List<File> runtimeEntries, Set<File> extraLiveDirs, CompilerConfiguration baseConfig,
             ClassLoader parentLoader, Path stagingRoot, int[] passCounter) {
         Map<CompilationSlot, Map<File, Object>> droppedBySlot = new LinkedHashMap<>()
-        for (CompilationSlot slot : slots) {
+        boolean droppedAny = false
+        for (int i = 0; i < slots.size(); i++) {
+            CompilationSlot slot = slots[i]
+            boolean slotOutOfDate = slot.lastSeenOtherDigests == null || slot.lastSeenOtherDigests != otherSlotDigests(slots, i)
             Map<File, Object> dropped = new LinkedHashMap<>()
             List<File> stable = []
             for (File file : slot.activeFiles) {
                 if (observedFailures.containsKey(file)) {
                     dropped[file] = observedFailures[file]
+                    droppedAny = true
+                } else if (observedFailures.isEmpty() && slotOutOfDate) {
+                    dropped[file] = 'Compilation did not converge across changed files'
+                    droppedAny = true
                 } else {
                     stable.add(file)
                 }
@@ -834,7 +845,7 @@ class GrailsApp extends SpringApplication {
             return
         }
 
-        boolean converged = convergeStableSubset(activeSlots, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
+        boolean converged = droppedAny && convergeStableSubset(activeSlots, runtimeEntries, extraLiveDirs, baseConfig, parentLoader, stagingRoot, passCounter)
         if (!converged) {
             for (CompilationSlot slot : activeSlots) {
                 slot.stagedDir = null
@@ -899,11 +910,10 @@ class GrailsApp extends SpringApplication {
         slot.deletedFactories = false
 
         if (slot.kind == SlotKind.GROOVY) {
-            List<File> effectiveClassDirs = effectiveClasspath.findAll { File entry -> entry != null && entry.directory }
             boolean[] deletedFactoriesOut = [false] as boolean[]
             Map<File, CompilationFailedException> groovyRefused = compileGroovySlot(
                     slot.activeFiles, stageDir, slot.liveTargetDir, baseConfig, slot.options,
-                    effectiveClassDirs, parentLoader, deletedFactoriesOut)
+                    effectiveClasspath, parentLoader, deletedFactoriesOut)
             slot.refused = new LinkedHashMap<File, Object>(groovyRefused)
             slot.deletedFactories = deletedFactoriesOut[0]
         } else {
@@ -999,21 +1009,23 @@ class GrailsApp extends SpringApplication {
     }
 
     private static void publishSlots(List<CompilationSlot> slots) {
-        // First publish all non-metadata outputs (.class files) so descriptors never reference missing classes.
+        // First publish all non-metadata outputs (.class files) atomically so concurrent class loaders
+        // never observe partially written classes and descriptors never reference missing classes.
         for (CompilationSlot slot : slots) {
             if (slot.stagedDir != null && slot.stagedDir.directory) {
-                copyDirectoryExcluding(slot.stagedDir.toPath(), slot.liveTargetDir.toPath(), MANAGED_METADATA_PATHS)
+                publishDirectoryAtomicallyExcluding(slot.stagedDir.toPath(), slot.liveTargetDir.toPath(), MANAGED_METADATA_PATHS)
             }
         }
         // Then publish updated metadata atomically.
         for (CompilationSlot slot : slots) {
             if (slot.kind == SlotKind.GROOVY && slot.stagedDir != null && slot.stagedDir.directory) {
-                publishGroovyMetadata(slot.stagedDir.toPath(), slot.liveTargetDir.toPath(), slot.deletedFactories)
+                publishGroovyMetadata(slot.stagedDir.toPath(), slot.liveTargetDir.toPath(),
+                        slot.companionJavaTargetDir?.toPath(), slot.deletedFactories)
             }
         }
     }
 
-    private static void publishGroovyMetadata(Path stagedDir, Path liveTargetDir, boolean deletedFactories) {
+    private static void publishGroovyMetadata(Path stagedDir, Path liveTargetDir, Path javaTargetDir, boolean deletedFactories) {
         publishMetadataFileIfChanged(stagedDir.resolve(PLUGIN_DESCRIPTOR_PATH), liveTargetDir.resolve(PLUGIN_DESCRIPTOR_PATH))
 
         Path stagedFactories = stagedDir.resolve(GRAILS_FACTORIES_PATH)
@@ -1026,7 +1038,7 @@ class GrailsApp extends SpringApplication {
 
         Path stagedImports = stagedDir.resolve(AUTO_CONFIGURATION_IMPORTS_PATH)
         if (Files.isRegularFile(stagedImports)) {
-            publishAutoConfigurationImports(stagedImports, liveTargetDir)
+            publishAutoConfigurationImports(stagedImports, liveTargetDir, javaTargetDir)
         }
     }
 
@@ -1041,15 +1053,17 @@ class GrailsApp extends SpringApplication {
         writeAtomically(liveFile, stagedBytes)
     }
 
-    private static void publishAutoConfigurationImports(Path stagedImports, Path liveTargetDir) {
+    private static void publishAutoConfigurationImports(Path stagedImports, Path liveTargetDir, Path javaTargetDir) {
         Set<String> merged = new TreeSet<>()
         Path liveImports = liveTargetDir.resolve(AUTO_CONFIGURATION_IMPORTS_PATH)
         if (Files.isRegularFile(liveImports)) {
             for (String line : Files.readAllLines(liveImports, StandardCharsets.UTF_8)) {
                 String trimmed = line.trim()
                 if (trimmed && !trimmed.startsWith('#')) {
-                    Path classFile = liveTargetDir.resolve(trimmed.replace('.', File.separator) + '.class')
-                    if (Files.isRegularFile(classFile)) {
+                    String relativeClass = trimmed.replace('.', File.separator) + '.class'
+                    boolean existsInGroovy = Files.isRegularFile(liveTargetDir.resolve(relativeClass))
+                    boolean existsInJava = javaTargetDir != null && Files.isRegularFile(javaTargetDir.resolve(relativeClass))
+                    if (existsInGroovy || existsInJava) {
                         merged.add(trimmed)
                     }
                 }
@@ -1107,8 +1121,26 @@ class GrailsApp extends SpringApplication {
     private static CompilerConfiguration javaConfig(CompilerConfiguration base, File targetDirectory, List<File> effectiveClasspath) {
         CompilerConfiguration copy = new CompilerConfiguration(base)
         copy.setTargetDirectory(targetDirectory)
-        List<String> classpath = effectiveClasspath.findAll { File dir -> dir != null }.collect { File dir -> dir.absolutePath }
-        copy.setClasspathList(classpath)
+        Set<String> classpath = new LinkedHashSet<>()
+        for (File dir : effectiveClasspath) {
+            if (dir != null) {
+                classpath.add(dir.absolutePath)
+            }
+        }
+        if (base.classpath) {
+            for (String entry : base.classpath) {
+                if (entry) {
+                    File file = new File(entry)
+                    try {
+                        classpath.add(file.canonicalPath)
+                    }
+                    catch (IOException ignored) {
+                        classpath.add(file.absolutePath)
+                    }
+                }
+            }
+        }
+        copy.setClasspathList(new ArrayList<>(classpath))
         copy
     }
 
@@ -1136,6 +1168,23 @@ class GrailsApp extends SpringApplication {
                 Path destination = target.resolve(relative)
                 Files.createDirectories(destination.parent)
                 Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
+    private static void publishDirectoryAtomicallyExcluding(Path source, Path target, Set<String> excludedRelativePaths) {
+        if (source == null || !Files.exists(source)) {
+            return
+        }
+        Files.walk(source).withCloseable { Stream<Path> paths ->
+            paths.filter { Path path -> Files.isRegularFile(path) }.forEach { Path file ->
+                Path relative = source.relativize(file)
+                String normalized = relative.toString().replace(File.separator, '/')
+                if (normalized in excludedRelativePaths) {
+                    return
+                }
+                Path destination = target.resolve(relative)
+                writeAtomically(destination, Files.readAllBytes(file))
             }
         }
     }
@@ -1256,6 +1305,10 @@ class GrailsApp extends SpringApplication {
         }
         finally {
             deleteRecursively(probeOverlay)
+        }
+        if (accepted.size() >= files.size()) {
+            files.each { File file -> refused[file] = fallbackMessage }
+            return refused
         }
         refused.putAll(compileJavaSlot(accepted, stageDir, liveTargetDir, baseConfig, effectiveClasspath))
         refused
@@ -1396,6 +1449,10 @@ class GrailsApp extends SpringApplication {
         finally {
             deleteRecursively(probeOverlay)
         }
+        if (accepted.size() >= files.size()) {
+            files.each { File file -> refused[file] = batchFailure }
+            return refused
+        }
         refused.putAll(compileGroovySlot(accepted, stageDir, liveGroovyTargetDir, baseConfig, options,
                 classDirectories, parentLoader, deletedFactoriesOut))
         refused
@@ -1457,13 +1514,12 @@ class GrailsApp extends SpringApplication {
     protected void compileGroovyFile(CompilerConfiguration compilerConfig, File changedFile) {
         File liveTargetDir = compilerConfig.targetDirectory
         ClassLoader parentLoader = watchedClassLoader ?: Thread.currentThread().contextClassLoader
-        List<File> runtimeDirs = JavaCompiler.runtimeClasspathEntries(parentLoader, Thread.currentThread().contextClassLoader)
-                .findAll { File entry -> entry.directory }
-        List<File> classDirectories = new ArrayList<>(runtimeDirs)
+        List<File> runtimeEntries = JavaCompiler.runtimeClasspathEntries(parentLoader, Thread.currentThread().contextClassLoader)
+        List<File> classpathEntries = new ArrayList<>(runtimeEntries)
         if (liveTargetDir != null) {
             File canonicalTarget = liveTargetDir.canonicalFile
-            if (!(canonicalTarget in classDirectories)) {
-                classDirectories.add(canonicalTarget)
+            if (!(canonicalTarget in classpathEntries)) {
+                classpathEntries.add(canonicalTarget)
             }
             Path stageDir = Files.createTempDirectory('grails-groovy-single')
             try {
@@ -1478,19 +1534,19 @@ class GrailsApp extends SpringApplication {
                     attemptConfig = new CompilerConfiguration(compilerConfig)
                     attemptConfig.setTargetDirectory(attemptDir.toFile())
                 }
-                compileGroovyFiles(attemptConfig, classDirectories, parentLoader, changedFile)
-                copyDirectoryExcluding(attemptDir, canonicalTarget.toPath(), MANAGED_METADATA_PATHS)
+                compileGroovyFiles(attemptConfig, classpathEntries, parentLoader, changedFile)
+                publishDirectoryAtomicallyExcluding(attemptDir, canonicalTarget.toPath(), MANAGED_METADATA_PATHS)
                 if (hadFactories && !Files.isRegularFile(attemptDir.resolve(GRAILS_FACTORIES_PATH))) {
                     deletedFactories = true
                 }
-                publishGroovyMetadata(attemptDir, canonicalTarget.toPath(), deletedFactories)
+                publishGroovyMetadata(attemptDir, canonicalTarget.toPath(), siblingJavaClassesDirectory(canonicalTarget)?.toPath(), deletedFactories)
             }
             finally {
                 deleteRecursively(stageDir)
             }
             return
         }
-        compileGroovyFiles(compilerConfig, classDirectories, parentLoader, changedFile)
+        compileGroovyFiles(compilerConfig, classpathEntries, parentLoader, changedFile)
     }
 
     private void compileGroovyFiles(CompilerConfiguration compilerConfig, List<File> classDirectories,
@@ -1773,40 +1829,104 @@ class GrailsApp extends SpringApplication {
     }
 
     /**
-     * Has the compiler read the class files of an application as they are now. Groovy keeps what it read of a class file
-     * by its URL for as long as the JVM runs, and the class loader of the application keeps the class it loaded, so a
-     * class would be checked against its collaborators as they were before they changed.
+     * Has the compiler read the class files of an application as they are now, preserving the exact
+     * runtime classpath order across both directories and JARs while letting staged overlays win
+     * ahead of their owning live directories. Groovy keeps what it read of a class file by its URL
+     * for as long as the JVM runs, and the class loader of the application keeps the class it
+     * loaded, so a class would otherwise be checked against its collaborators as they were before
+     * they changed.
      */
     @CompileStatic
     private static class ReloadingGroovyClassLoader extends GroovyClassLoader {
 
-        private final List<File> classDirectories
+        private final Map<File, Integer> entryPositions = new LinkedHashMap<>()
+        private final List<IndexedDirectory> indexedDirectories = []
 
-        ReloadingGroovyClassLoader(ClassLoader parent, CompilerConfiguration compilerConfig, List<File> classDirectories = []) {
+        ReloadingGroovyClassLoader(ClassLoader parent, CompilerConfiguration compilerConfig, List<File> classpathEntries = []) {
             super(parent, compilerConfig)
-            this.classDirectories = classDirectories
+            int index = 0
+            for (File entry : classpathEntries) {
+                if (entry == null) {
+                    continue
+                }
+                File normalized = normalizeEntry(entry)
+                if (!entryPositions.containsKey(normalized)) {
+                    entryPositions.put(normalized, index)
+                }
+                if (normalized.directory) {
+                    indexedDirectories.add(new IndexedDirectory(index, normalized))
+                }
+                index++
+            }
         }
 
         @Override
         URL getResource(String name) {
-            if (name != null && name.endsWith('.class')) {
-                String relative = name.startsWith('/') ? name.substring(1) : name
-                for (File directory in classDirectories) {
-                    if (directory == null) {
-                        continue
+            if (name == null || !name.endsWith('.class')) {
+                return super.getResource(name)
+            }
+            String relative = name.startsWith('/') ? name.substring(1) : name
+            URL parentResource = super.getResource(name)
+            int maxDirectoryRank = Integer.MAX_VALUE
+            if (parentResource != null) {
+                File backingEntry = backingClasspathEntry(parentResource, relative)
+                Integer rank = backingEntry != null ? entryPositions.get(backingEntry) : null
+                if (rank != null) {
+                    // For a JAR resource, only directories strictly before the JAR can shadow it;
+                    // for a directory resource, include its own rank so we return a versioned file URL.
+                    maxDirectoryRank = parentResource.protocol == 'jar' ? rank - 1 : rank
+                }
+            }
+            for (IndexedDirectory indexed : indexedDirectories) {
+                if (indexed.rank > maxDirectoryRank) {
+                    break
+                }
+                Path base = indexed.directory.toPath().normalize()
+                Path candidate = base.resolve(relative).normalize()
+                if (candidate.startsWith(base) && Files.isRegularFile(candidate)) {
+                    return versionedFileUrl(candidate.toFile())
+                }
+            }
+            if (parentResource?.protocol != 'file') {
+                return parentResource
+            }
+            versionedFileUrl(new File(parentResource.toURI()))
+        }
+
+        private static File backingClasspathEntry(URL resource, String relativePath) {
+            try {
+                if (resource.protocol == 'file') {
+                    File classFile = new File(resource.toURI())
+                    int segments = relativePath.split('/').length
+                    File root = classFile
+                    for (int i = 0; i < segments && root != null; i++) {
+                        root = root.parentFile
                     }
-                    Path base = directory.toPath().normalize()
-                    Path candidate = base.resolve(relative).normalize()
-                    if (candidate.startsWith(base) && Files.isRegularFile(candidate)) {
-                        return versionedFileUrl(candidate.toFile())
+                    return root != null ? normalizeEntry(root) : null
+                }
+                if (resource.protocol == 'jar') {
+                    String spec = resource.path
+                    int separator = spec.indexOf('!/')
+                    if (separator > 0) {
+                        URL jarUrl = URI.create(spec.substring(0, separator)).toURL()
+                        if (jarUrl.protocol == 'file') {
+                            return normalizeEntry(new File(jarUrl.toURI()))
+                        }
                     }
                 }
             }
-            URL resource = super.getResource(name)
-            if (resource?.protocol != 'file' || name == null || !name.endsWith('.class')) {
-                return resource
+            catch (URISyntaxException | IllegalArgumentException | IOException ignored) {
             }
-            versionedFileUrl(new File(resource.toURI()))
+            null
+        }
+
+        private static File normalizeEntry(File entry) {
+            try {
+                return entry.canonicalFile
+            }
+            catch (IOException ignored) {
+                return entry.absoluteFile
+            }
         }
 
         private static URL versionedFileUrl(File file) {
@@ -1819,6 +1939,18 @@ class GrailsApp extends SpringApplication {
             }
             // a fragment makes it another URL, of the same file
             new URL(file.toURI().toURL(), "#${crc.value}-${file.length()}")
+        }
+
+        @CompileStatic
+        private static final class IndexedDirectory {
+
+            final int rank
+            final File directory
+
+            IndexedDirectory(int rank, File directory) {
+                this.rank = rank
+                this.directory = directory
+            }
         }
     }
 
@@ -1835,6 +1967,7 @@ class GrailsApp extends SpringApplication {
         final File project
         final SlotKind kind
         final File liveTargetDir
+        final File companionJavaTargetDir
         final Properties options
         List<File> activeFiles
         File stagedDir
@@ -1843,10 +1976,12 @@ class GrailsApp extends SpringApplication {
         Map<Integer, String> lastSeenOtherDigests
         boolean deletedFactories
 
-        CompilationSlot(File project, SlotKind kind, File liveTargetDir, Properties options, List<File> activeFiles) {
+        CompilationSlot(File project, SlotKind kind, File liveTargetDir, File companionJavaTargetDir,
+                Properties options, List<File> activeFiles) {
             this.project = project
             this.kind = kind
             this.liveTargetDir = liveTargetDir
+            this.companionJavaTargetDir = companionJavaTargetDir
             this.options = options
             this.activeFiles = new ArrayList<>(activeFiles)
         }

@@ -40,6 +40,7 @@ import grails.plugins.GrailsPlugin
 import grails.plugins.GrailsPluginManager
 import grails.util.BuildSettings
 import grails.util.Environment
+import org.grails.boot.internal.JavaCompiler
 import org.grails.compiler.injection.CompileStaticArtefactInjector
 import org.grails.compiler.injection.TraitInjectionUtils
 import org.grails.plugins.BinaryGrailsPlugin
@@ -427,6 +428,142 @@ class GrailsAppRecompileSpec extends Specification {
         Files.readString(pluginXml) == originalXml
     }
 
+    void 'runtimeClasspathEntries preserves parent-first order when parent and child URLClassLoaders are both supplied'() {
+        given:
+        Path parentDir = Files.createDirectories(tempDir.toRealPath().resolve('parent-classes'))
+        Path childDir = Files.createDirectories(tempDir.toRealPath().resolve('child-classes'))
+        URLClassLoader parentLoader = new URLClassLoader([parentDir.toUri().toURL()] as URL[], getClass().classLoader)
+        URLClassLoader childLoader = new URLClassLoader([childDir.toUri().toURL()] as URL[], parentLoader)
+
+        when:
+        List<File> entries = JavaCompiler.runtimeClasspathEntries(parentLoader, childLoader)
+
+        then:
+        entries.indexOf(parentDir.toFile().canonicalFile) >= 0
+        entries.indexOf(childDir.toFile().canonicalFile) > entries.indexOf(parentDir.toFile().canonicalFile)
+
+        cleanup:
+        childLoader.close()
+        parentLoader.close()
+    }
+
+    void 'Groovy reload respects JAR shadowing over a later classes directory on the runtime classpath'() {
+        given: 'a dependency JAR preceding the application classes directory, both defining demo.JarShadowed'
+        Path application = project('app')
+        Path groovyClasses = Files.createDirectories(application.resolve(BuildSettings.BUILD_CLASSES_PATH))
+        record(application, 'build', BuildSettings.BUILD_CLASSES_PATH, 'true')
+
+        Path jarStaging = Files.createTempDirectory(tempDir.toRealPath(), 'jar-shadow-staging')
+        CompilerConfiguration jarConfig = new CompilerConfiguration()
+        jarConfig.targetDirectory = jarStaging.toFile()
+        GroovyClassLoader jarCompiler = new GroovyClassLoader(getClass().classLoader, jarConfig)
+        jarCompiler.parseClass('package demo\nclass JarShadowed { int count() { 1 } }')
+        jarCompiler.close()
+
+        Path shadowJar = tempDir.toRealPath().resolve('shadow.jar')
+        new JarOutputStream(Files.newOutputStream(shadowJar)).withCloseable { JarOutputStream jos ->
+            jos.putNextEntry(new JarEntry('demo/JarShadowed.class'))
+            jos.write(Files.readAllBytes(jarStaging.resolve('demo/JarShadowed.class')))
+            jos.closeEntry()
+        }
+
+        CompilerConfiguration dirConfig = new CompilerConfiguration()
+        dirConfig.targetDirectory = groovyClasses.toFile()
+        GroovyClassLoader dirCompiler = new GroovyClassLoader(getClass().classLoader, dirConfig)
+        dirCompiler.parseClass('package demo\nclass JarShadowed { long count() { 2L }\n String onlyInDir() { "dir" } }')
+        dirCompiler.close()
+
+        URLClassLoader runtimeLoader = new URLClassLoader(
+                [shadowJar.toUri().toURL(), groovyClasses.toUri().toURL()] as URL[],
+                getClass().classLoader)
+        GrailsApp app = watchingWithClassLoader(application, runtimeLoader)
+
+        when: 'a static service calls a method that exists only in the shadowed directory copy'
+        Path invalidService = Files.createDirectories(application.resolve('grails-app/services/demo')).resolve('JarShadowInvalidService.groovy')
+        Files.writeString(invalidService, 'package demo\nclass JarShadowInvalidService { String run() { new JarShadowed().onlyInDir() } }\n')
+        app.recompile(invalidService.toFile(), new CompilerConfiguration(), application.toString())
+
+        then: 'static checking rejects it because the earlier JAR shadows the directory copy'
+        def error = thrown(MultipleCompilationErrorsException)
+        error.message.contains('onlyInDir')
+
+        when: 'a static service calls the method declared by the JAR'
+        Path validService = application.resolve('grails-app/services/demo/JarShadowValidService.groovy')
+        Files.writeString(validService, 'package demo\nclass JarShadowValidService { long run() { new JarShadowed().count() } }\n')
+        app.recompile(validService.toFile(), new CompilerConfiguration(), application.toString())
+
+        then:
+        Files.isRegularFile(groovyClasses.resolve('demo/JarShadowValidService.class'))
+
+        cleanup:
+        runtimeLoader.close()
+    }
+
+    void 'an existing Java output directory that is not on the runtime classpath does not divert updates away from the live Groovy directory'() {
+        given:
+        Path application = project('app')
+        Path groovyClasses = Files.createDirectories(application.resolve(BuildSettings.BUILD_CLASSES_PATH))
+        Path offClasspathJava = Files.createDirectories(application.resolve('build/classes/java/main'))
+        Files.write(application.resolve('build').resolve(BuildSettings.COMPILE_STATIC_OPTIONS_FILE), [
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_PROJECT}=${application.toString().replace(File.separator, '/')}",
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_CLASSES}=${groovyClasses.toString().replace(File.separator, '/')}",
+                "${BuildSettings.COMPILE_STATIC_OPTIONS_JAVA_CLASSES}=${offClasspathJava.toString().replace(File.separator, '/')}"
+        ]*.toString())
+
+        URLClassLoader runtimeLoader = new URLClassLoader([groovyClasses.toUri().toURL()] as URL[], getClass().classLoader)
+        GrailsApp app = watchingWithClassLoader(application, runtimeLoader)
+
+        when:
+        Path javaSource = Files.createDirectories(application.resolve('src/main/java/demo')).resolve('LiveVisibleJava.java')
+        Files.writeString(javaSource, 'package demo;\npublic class LiveVisibleJava { public int value() { return 7; } }\n')
+        app.recompile(javaSource.toFile(), new CompilerConfiguration(), application.toString())
+
+        then:
+        Files.isRegularFile(groovyClasses.resolve('demo/LiveVisibleJava.class'))
+        !Files.exists(offClasspathJava.resolve('demo/LiveVisibleJava.class'))
+
+        cleanup:
+        runtimeLoader.close()
+    }
+
+    void 'Java recompilation preserves extra classpath entries configured on CompilerConfiguration'() {
+        given:
+        Path application = project('app')
+        Path groovyClasses = Files.createDirectories(application.resolve(BuildSettings.BUILD_CLASSES_PATH))
+        Path extraDepDir = Files.createDirectories(tempDir.toRealPath().resolve('extra-dep'))
+        CompilerConfiguration depConfig = new CompilerConfiguration()
+        depConfig.targetDirectory = extraDepDir.toFile()
+        GroovyClassLoader depCompiler = new GroovyClassLoader(getClass().classLoader, depConfig)
+        depCompiler.parseClass('package dep\nclass ExtraLib { static String greet() { "hi" } }')
+        depCompiler.close()
+
+        GrailsApp app = watching(application)
+        CompilerConfiguration compileConfig = new CompilerConfiguration()
+        compileConfig.classpathList = [extraDepDir.toString()]
+
+        when:
+        Path javaSource = Files.createDirectories(application.resolve('src/main/groovy/demo')).resolve('ExtraDepCaller.java')
+        Files.writeString(javaSource, 'package demo;\npublic class ExtraDepCaller { public String run() { return dep.ExtraLib.greet(); } }\n')
+        app.recompile(javaSource.toFile(), compileConfig, application.toString())
+
+        then:
+        Files.isRegularFile(groovyClasses.resolve('demo/ExtraDepCaller.class'))
+    }
+
+    void 'a plugin compiling to a custom Groovy output outside its build directory keeps that output location'() {
+        given:
+        Path application = project('app')
+        Path pluginProject = project('custom-plugin')
+        Path customClasses = Files.createDirectories(pluginProject.resolve('out/custom-classes'))
+        recordIn(pluginProject.resolve('build'), pluginProject, customClasses, 'true')
+        BinaryGrailsPlugin plugin = plugin('CustomOut', customClasses)
+        GrailsApp app = watching(application, plugin)
+
+        expect:
+        reload(app, application, pluginProject) == customClasses
+        reloadRefuses(app, application, pluginProject)
+    }
+
     void 'an options file that cannot be read does not stop reloading'() {
         given:
         Path application = project('app')
@@ -501,12 +638,18 @@ class GrailsAppRecompileSpec extends Specification {
 
     /** An application that has started to watch its own sources and those of the plugins. */
     private GrailsApp watching(Path application, GrailsPlugin... plugins) {
+        watchingWithClassLoader(application, null, plugins)
+    }
+
+    private GrailsApp watchingWithClassLoader(Path application, ClassLoader classLoader, GrailsPlugin... plugins) {
         GrailsPluginManager pluginManager = Stub(GrailsPluginManager) {
             getAllPlugins() >> plugins
         }
+        DefaultGrailsApplication grailsApplication = classLoader != null ?
+                new DefaultGrailsApplication(new Class[0], classLoader) : new DefaultGrailsApplication()
         ConfigurableApplicationContext context = Stub(ConfigurableApplicationContext) {
             getBean(GrailsPluginManager) >> pluginManager
-            getBean(GrailsApplication) >> new DefaultGrailsApplication()
+            getBean(GrailsApplication) >> grailsApplication
         }
         Environment.DEVELOPMENT.@reloadLocation = application.toString()
         GrailsApp app = new GrailsApp(Object)

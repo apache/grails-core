@@ -95,27 +95,29 @@ class JavaCompiler {
     /**
      * Returns the runtime classpath entries visible to the supplied class loaders in runtime
      * resolution order: child-first class loaders (such as Spring Boot DevTools'
-     * {@code RestartClassLoader}) first, followed by {@code java.class.path} and parent-to-child
-     * {@link URLClassLoader} entries.
+     * {@code RestartClassLoader}) first, followed by {@code java.class.path} and each loader's
+     * parent-to-child {@link URLClassLoader} hierarchy.
      */
     static List<File> runtimeClasspathEntries(ClassLoader... loaders) {
         Set<File> entries = new LinkedHashSet<>()
-        List<ClassLoader> chain = []
         for (ClassLoader loader : loaders) {
-            if (loader != null) {
-                collectClassLoaderChain(loader, chain)
-            }
-        }
-        for (ClassLoader loader : chain) {
-            if (isChildFirstClassLoader(loader)) {
-                addUrlClassLoaderEntries(loader, entries)
+            for (ClassLoader current = loader; current != null; current = current.parent) {
+                if (isChildFirstClassLoader(current)) {
+                    addUrlClassLoaderEntries(current, entries)
+                }
             }
         }
         addSystemClasspathEntries(entries)
-        for (int i = chain.size() - 1; i >= 0; i--) {
-            ClassLoader loader = chain.get(i)
-            if (!isChildFirstClassLoader(loader)) {
-                addUrlClassLoaderEntries(loader, entries)
+        for (ClassLoader loader : loaders) {
+            List<ClassLoader> hierarchy = []
+            for (ClassLoader current = loader; current != null; current = current.parent) {
+                hierarchy.add(current)
+            }
+            for (int i = hierarchy.size() - 1; i >= 0; i--) {
+                ClassLoader current = hierarchy.get(i)
+                if (!isChildFirstClassLoader(current)) {
+                    addUrlClassLoaderEntries(current, entries)
+                }
             }
         }
         new ArrayList<>(entries)
@@ -146,21 +148,6 @@ class JavaCompiler {
             options.add(classpathEntries.join(File.pathSeparator))
         }
         options
-    }
-
-    private static void collectClassLoaderChain(ClassLoader loader, List<ClassLoader> chain) {
-        for (ClassLoader current = loader; current != null; current = current.parent) {
-            boolean present = false
-            for (ClassLoader existing : chain) {
-                if (existing.is(current)) {
-                    present = true
-                    break
-                }
-            }
-            if (!present) {
-                chain.add(current)
-            }
-        }
     }
 
     private static boolean isChildFirstClassLoader(ClassLoader loader) {
