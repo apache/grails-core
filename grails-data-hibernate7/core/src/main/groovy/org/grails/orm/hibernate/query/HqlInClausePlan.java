@@ -50,6 +50,7 @@ import jakarta.annotation.Nullable;
 final class HqlInClausePlan {
 
     static final int MAX_PADDED_IN_SIZE = 64;
+    static final int MAX_TOTAL_PARAMETERS = 512;
     private static final int BUCKET_COUNT = 7; // 1, 2, 4, 8, 16, 32, 64
     private static final String DEFAULT_PREFIX = "__gorm_in_";
     private static final int PRECOMPUTED_PARAM_SLOTS = 4;
@@ -250,9 +251,18 @@ final class HqlInClausePlan {
         if (elements == null) {
             return null;
         }
+        if (named.size() > 1 && hasUnexpandedMultiValuedBinding(named, paramName)) {
+            return null;
+        }
 
         int size = elements.length;
         int paddedSize = nextPowerOfTwo(size);
+        long totalStatementBindings = (long) occurrences.length * paddedSize +
+                (named.size() - 1L) +
+                parameters.positional().size();
+        if (totalStatementBindings > MAX_TOTAL_PARAMETERS) {
+            return null;
+        }
         int bucket = Integer.numberOfTrailingZeros(paddedSize);
 
         boolean needsCustomPrefix = hasDefaultPrefixCollision || hasKeyWithPrefix(named, DEFAULT_PREFIX);
@@ -306,17 +316,35 @@ final class HqlInClausePlan {
             if (HqlQueryMethods.INTERNAL_SETTINGS.contains(paramName)) {
                 continue;
             }
-            Object[] elements = extractEligibleElements(named.get(paramName));
+            Object rawValue = named.get(paramName);
+            Object[] elements = extractEligibleElements(rawValue);
             if (elements != null) {
                 extracted[p] = elements;
                 int padded = nextPowerOfTwo(elements.length);
                 paddedSizes[p] = padded;
                 expandedCount++;
                 totalAddedSlots += padded;
+            } else if (isMultiValuedBinding(rawValue)) {
+                // Another multi-valued parameter stays bound via setParameterList, so Hibernate
+                // will bypass SelectQueryPlan caching regardless; keep original HQL untouched.
+                return null;
             }
         }
 
         if (expandedCount == 0) {
+            return null;
+        }
+        if (named.size() > expandedCount && hasUnexpandedMultiValuedBinding(named, extracted)) {
+            return null;
+        }
+
+        long totalStatementBindings = (named.size() - (long) expandedCount) + parameters.positional().size();
+        for (Occurrence occ : occurrences) {
+            if (extracted[occ.paramIndex] != null) {
+                totalStatementBindings += paddedSizes[occ.paramIndex];
+            }
+        }
+        if (totalStatementBindings > MAX_TOTAL_PARAMETERS) {
             return null;
         }
 
@@ -651,6 +679,42 @@ final class HqlInClausePlan {
 
     private static boolean isParamPart(char c) {
         return Character.isLetterOrDigit(c) || c == '_' || c == '$';
+    }
+
+    private static boolean isMultiValuedBinding(@Nullable Object value) {
+        return value instanceof Collection<?> || value instanceof Object[];
+    }
+
+    private static boolean hasUnexpandedMultiValuedBinding(Map<String, Object> named, String expandedParam) {
+        for (Map.Entry<String, Object> entry : named.entrySet()) {
+            String key = entry.getKey();
+            if (!expandedParam.equals(key) &&
+                    !HqlQueryMethods.INTERNAL_SETTINGS.contains(key) &&
+                    isMultiValuedBinding(entry.getValue())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasUnexpandedMultiValuedBinding(Map<String, Object> named, Object[][] extracted) {
+        for (Map.Entry<String, Object> entry : named.entrySet()) {
+            String key = entry.getKey();
+            if (HqlQueryMethods.INTERNAL_SETTINGS.contains(key) || !isMultiValuedBinding(entry.getValue())) {
+                continue;
+            }
+            boolean expanded = false;
+            for (int p = 0; p < eligibleParamNames.length; p++) {
+                if (extracted[p] != null && eligibleParamNames[p].equals(key)) {
+                    expanded = true;
+                    break;
+                }
+            }
+            if (!expanded) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private record RawOccurrence(String paramName, int replaceStart, int replaceEnd) {}

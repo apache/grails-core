@@ -413,6 +413,49 @@ class HqlQueryContextSpec extends Specification {
         afterFlood.hql() == beforeFlood.hql()
         afterFlood.targetClass() == Object
     }
+
+    void "prepare skips IN expansion when another multi-valued parameter remains unexpanded"() {
+        given:
+        List<Long> small = [1L, 2L, 3L]
+        List<Long> oversized = (1L..65L).toList()
+
+        when:
+        def oversizedOther = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) and b.pages in (:refs)",
+                [ids: small, refs: oversized], null, [:], [:], false, false)
+        def uneligibleOther = HqlQueryContext.prepare(bookEntity,
+                "from HqlQueryContextSpecBook b where b.id in (:ids) and (:refs is null or b.pages in (:refs))",
+                [ids: small, refs: small], null, [:], [:], false, false)
+
+        then:
+        oversizedOther.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) and b.pages in (:refs)"
+        oversizedOther.parameters().named() == [ids: small, refs: oversized]
+        uneligibleOther.hql() == "from HqlQueryContextSpecBook b where b.id in (:ids) and (:refs is null or b.pages in (:refs))"
+        uneligibleOther.parameters().named() == [ids: small, refs: small]
+    }
+
+    void "prepare skips IN expansion when statement-wide padded parameters would exceed the safe parameter budget"() {
+        given:
+        List<Long> thirtyThree = (1L..33L).toList()
+        String repeatedSingleHql = "from HqlQueryContextSpecBook b where " +
+                (1..9).collect { "b.id in (:ids)" }.join(" or ")
+        String multiParamHql = "from HqlQueryContextSpecBook b where " +
+                (1..9).collect { "b.id in (:p${it})" }.join(" or ")
+        Map<String, Object> multiParams = (1..9).collectEntries { ["p${it}".toString(), thirtyThree] }
+
+        when:
+        def repeatedSingleCtx = HqlQueryContext.prepare(bookEntity,
+                repeatedSingleHql, [ids: thirtyThree], null, [:], [:], false, false)
+        def multiParamCtx = HqlQueryContext.prepare(bookEntity,
+                multiParamHql, multiParams, null, [:], [:], false, false)
+
+        then:
+        // 9 * 64 = 576 > 512 statement-wide budget -> falls back unchanged
+        repeatedSingleCtx.hql() == repeatedSingleHql
+        repeatedSingleCtx.parameters().named() == [ids: thirtyThree]
+        multiParamCtx.hql() == multiParamHql
+        multiParamCtx.parameters().named() == multiParams
+    }
 }
 
 @Entity
