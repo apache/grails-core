@@ -164,7 +164,7 @@ A bean the test registers under one of these names is the one it gets, however t
 
 The bean a trait replaces is removed before the trait registers its own, so no bean is defined twice, and the context of a test whose own beans define no name twice starts with `spring.main.allow-bean-definition-overriding` set to `false`. A bean that a `BeanDefinitionRegistryPostProcessor` of the test registers is registered after the test's configuration is read, as the framework's late beans are, and is kept or replaced as one of the framework's.
 
-A `UrlMappingsUnitTest` replaces the URL mappings holder for each feature with one for the URL mappings it tests, whoever registered the holder. A controller or tag library a test mocks is registered once; a service, interceptor or domain class is registered again each time it is mocked. So a test of URL mappings or of an interceptor, or a test that mocks a service or a domain class in more than one feature, still needs bean definition overriding.
+A `UrlMappingsUnitTest` replaces the URL mappings holder for each feature with one for the URL mappings it tests, whoever registered the holder, and removes the holder before it registers its own. A controller or tag library a test mocks is registered once. A service or interceptor a test mocks again, as `ServiceUnitTest` and `InterceptorUnitTest` mock the class they test in each feature, is a new one each time, created from the definition registered when it was first mocked; a domain class mocked again is mapped anew, and its beans are registered in place of the earlier ones. So none of these tests needs bean definition overriding either.
 
 ==== Other Spring configuration
 

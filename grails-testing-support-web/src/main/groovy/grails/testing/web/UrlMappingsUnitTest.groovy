@@ -35,6 +35,7 @@ import org.grails.core.artefact.ControllerArtefactHandler
 import org.grails.core.artefact.UrlMappingsArtefactHandler
 import org.grails.gsp.GroovyPagesTemplateEngine
 import org.grails.testing.ParameterizedGrailsUnitTest
+import org.grails.testing.UnitTestBeans
 import org.grails.web.mapping.UrlMappingsHolderFactoryBean
 import org.grails.web.mapping.mvc.GrailsControllerUrlMappingInfo
 
@@ -473,14 +474,10 @@ trait UrlMappingsUnitTest<T> implements ParameterizedGrailsUnitTest<T>, GrailsWe
         }
         grailsApplication.addArtefact(UrlMappingsArtefactHandler.TYPE, urlMappingsClass)
 
-        // Destroy the cached holder so that defineBeans rebuilds it from the freshly registered
-        // artefacts. Re-registering the bean definition alone does not evict the cached singleton
-        // from the bean factory, so without this another spec's holder may stay live after we
-        // redefine the bean definition.
-        def beanFactory = applicationContext.beanFactory
-        if (beanFactory.containsSingleton('grailsUrlMappingsHolder')) {
-            beanFactory.destroySingleton('grailsUrlMappingsHolder')
-        }
+        // Whoever registered the holder, the test gets one built from the freshly registered artefacts: the
+        // definition under its name is removed with its singleton, so that the trait's is registered in its
+        // place rather than over it
+        UnitTestBeans.remove(applicationContext.beanFactory, 'grailsUrlMappingsHolder')
 
         defineBeans {
             grailsUrlMappingsHolder(UrlMappingsHolderFactoryBean) {

@@ -28,6 +28,7 @@ import grails.util.GrailsNameUtils
 import org.grails.core.artefact.ServiceArtefactHandler
 import org.grails.core.exceptions.GrailsConfigurationException
 import org.grails.testing.ParameterizedGrailsUnitTest
+import org.grails.testing.UnitTestBeans
 
 @CompileStatic
 trait ServiceUnitTest<T> extends ParameterizedGrailsUnitTest<T> {
@@ -57,7 +58,8 @@ trait ServiceUnitTest<T> extends ParameterizedGrailsUnitTest<T> {
         try {
             final serviceArtefact = grailsApplication.addArtefact(ServiceArtefactHandler.TYPE, serviceClass)
 
-            defineBeans {
+            // mocked again, as in each feature, the service is a new one from the definition registered before
+            UnitTestBeans.defineMock(this, serviceArtefact.propertyName, serviceClass) {
                 "${serviceArtefact.propertyName}"(serviceClass) { bean ->
                     bean.autowire = true
                 }

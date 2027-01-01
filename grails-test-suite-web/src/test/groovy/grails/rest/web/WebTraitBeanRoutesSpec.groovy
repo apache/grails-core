@@ -35,16 +35,21 @@ import org.springframework.core.type.AnnotationMetadata
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.web.servlet.i18n.SessionLocaleResolver
+import spock.lang.Shared
 import spock.lang.Specification
 import spock.util.EmbeddedSpecRunner
 import spock.util.environment.RestoreSystemProperties
 
 import grails.artefact.Artefact
+import grails.artefact.Interceptor
 import grails.config.Settings
 import grails.persistence.Entity
 import grails.rest.web.routes.scanned.ScannedRouteUrlMappingsHolder
 import grails.testing.gorm.DataTest
+import grails.testing.services.ServiceUnitTest
+import grails.testing.web.UrlMappingsUnitTest
 import grails.testing.web.controllers.ControllerUnitTest
+import grails.testing.web.interceptor.InterceptorUnitTest
 import grails.web.mapping.LinkGenerator
 import grails.web.mapping.UrlMappingsHolder
 import org.grails.datastore.mapping.model.MappingContext
@@ -119,6 +124,60 @@ class WebTraitBeanRoutesSpec extends Specification {
     void "a controller the test uses in each feature is registered once, with bean definition overriding #mode"() {
         expect:
         runs(ControllerInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a URL mappings test gets a URL mappings holder of the URL mappings it tests in each feature, with bean definition overriding #mode"() {
+        expect:
+        runs(UrlMappingsInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a URL mappings test replaces the URL mappings holder the test registers, with bean definition overriding #mode"() {
+        expect:
+        runs(UrlMappingsReplaceDeclaredHolderRouteSpec, overriding)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "an interceptor the test mocks in each feature is a new one in each, with bean definition overriding #mode"() {
+        expect:
+        runs(InterceptorInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a service the test mocks in each feature is a new one in each, with bean definition overriding #mode"() {
+        expect:
+        runs(ServiceInEachFeatureRouteSpec, overriding, 2)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a service the test mocks replaces the bean the test registers under its name, with bean definition overriding #mode"() {
+        expect:
+        runs(ServiceReplaceDeclaredRouteSpec, overriding)
+
+        where:
+        overriding << [true, false]
+        mode = overriding ? 'allowed' : 'disabled'
+    }
+
+    void "a domain class the test mocks in each feature is mapped and validated anew in each, with bean definition overriding #mode"() {
+        expect:
+        runs(DomainInEachFeatureRouteSpec, overriding, 2)
 
         where:
         overriding << [true, false]
@@ -355,6 +414,168 @@ class ControllerInEachFeatureRouteSpec extends Specification implements Controll
     }
 }
 
+class UrlMappingsInEachFeatureRouteSpec extends Specification implements UrlMappingsUnitTest<TraitRouteUrlMappings> {
+
+    @Shared
+    UrlMappingsHolder firstHolder
+
+    Class[] getControllersToMock() {
+        [TraitRouteController] as Class[]
+    }
+
+    void 'the URL mappings are mapped for the first feature'() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        assertUrlMapping('/route-each', controller: 'traitRoute', action: 'index')
+        applicationContext.getBean('grailsLinkGenerator', LinkGenerator).link(controller: 'traitRoute', action: 'index') == '/route-each'
+
+        cleanup:
+        firstHolder = urlMappingsHolder
+    }
+
+    void 'and for the second, by another URL mappings holder, which the link generator links with'() {
+        expect:
+        !urlMappingsHolder.is(firstHolder)
+        assertUrlMapping('/route-each', controller: 'traitRoute', action: 'index')
+        applicationContext.getBean('grailsLinkGenerator', LinkGenerator).link(controller: 'traitRoute', action: 'index') == '/route-each'
+    }
+}
+
+class UrlMappingsReplaceDeclaredHolderRouteSpec extends Specification implements UrlMappingsUnitTest<TraitRouteUrlMappings> {
+
+    Closure doWithSpring() {
+        { ->
+            grailsUrlMappingsHolder(RouteUrlMappingsHolder)
+        }
+    }
+
+    Class[] getControllersToMock() {
+        [TraitRouteController] as Class[]
+    }
+
+    void 'the URL mappings holder the test registers is replaced with one of the URL mappings it tests'() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        !(urlMappingsHolder instanceof RouteUrlMappingsHolder)
+        assertForwardUrlMapping('/route-each', controller: 'traitRoute', action: 'index')
+    }
+}
+
+class InterceptorInEachFeatureRouteSpec extends Specification implements InterceptorUnitTest<TraitRouteInterceptor> {
+
+    @Shared
+    TraitRouteInterceptor first
+
+    void 'the interceptor is created for the first feature'() {
+        given:
+        TraitRouteInterceptor mocked = interceptor
+
+        when:
+        withInterceptors(controller: 'traitRoute') { 'index' }
+
+        then:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        mocked.calls == 1
+
+        cleanup:
+        first = mocked
+    }
+
+    void 'and a new one for the second, which is the one the request runs'() {
+        given:
+        TraitRouteInterceptor mocked = interceptor
+
+        when:
+        withInterceptors(controller: 'traitRoute') { 'index' }
+
+        then:
+        !mocked.is(first)
+        mocked.calls == 1
+    }
+}
+
+class ServiceInEachFeatureRouteSpec extends Specification implements ServiceUnitTest<TraitRouteService> {
+
+    @Shared
+    TraitRouteService first
+
+    void 'the service is created for the first feature'() {
+        when:
+        service.count()
+
+        then:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        service.calls == 1
+        applicationContext.getBean('traitRouteService').is(service)
+
+        cleanup:
+        first = service
+    }
+
+    void 'and a new one for the second, which is the bean the context has'() {
+        when:
+        service.count()
+
+        then:
+        !service.is(first)
+        service.calls == 1
+        applicationContext.getBean('traitRouteService').is(service)
+    }
+}
+
+class ServiceReplaceDeclaredRouteSpec extends Specification implements ServiceUnitTest<TraitRouteService> {
+
+    Closure doWithSpring() {
+        { ->
+            traitRouteService(RouteOwnService)
+        }
+    }
+
+    void 'the service the test mocks is the bean the context has under its name'() {
+        expect:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        service.getClass() == TraitRouteService
+        applicationContext.getBean('traitRouteService').is(service)
+    }
+}
+
+class DomainInEachFeatureRouteSpec extends Specification implements DataTest {
+
+    @Shared
+    Object firstValidator
+
+    void setup() {
+        mockDomain(TraitRouteAuthor)
+    }
+
+    void 'the domain class is mocked for the first feature'() {
+        when:
+        new TraitRouteAuthor(name: 'first').save(flush: true)
+
+        then:
+        ((DefaultListableBeanFactory) applicationContext.beanFactory).allowBeanDefinitionOverriding ==
+                Boolean.parseBoolean(System.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, 'true'))
+        TraitRouteAuthor.count() == 1
+        !new TraitRouteAuthor(name: 'too long').validate()
+
+        cleanup:
+        firstValidator = applicationContext.getBean("${TraitRouteAuthor.name}Validator")
+    }
+
+    void 'and again for the second, with a new validator'() {
+        expect:
+        !applicationContext.getBean("${TraitRouteAuthor.name}Validator").is(firstValidator)
+        TraitRouteAuthor.count() == 0
+        !new TraitRouteAuthor(name: 'too long').validate()
+        new TraitRouteAuthor(name: 'second').save(flush: true)
+    }
+}
+
 /** The assertions of a route of DataTest, which hold with bean definition overriding allowed and disabled. */
 abstract class DataTraitRouteSpec extends Specification implements DataTest {
 
@@ -450,6 +671,48 @@ class TraitRouteController {
 @Entity
 class TraitRouteBook {
     String title
+}
+
+@Entity
+class TraitRouteAuthor {
+    String name
+
+    static constraints = {
+        name maxSize: 6
+    }
+}
+
+class TraitRouteUrlMappings {
+
+    static mappings = {
+        '/route-each'(controller: 'traitRoute', action: 'index')
+    }
+}
+
+class TraitRouteInterceptor implements Interceptor {
+
+    int calls
+
+    TraitRouteInterceptor() {
+        match(controller: 'traitRoute')
+    }
+
+    boolean before() {
+        calls++
+        true
+    }
+}
+
+class TraitRouteService {
+
+    int calls
+
+    int count() {
+        ++calls
+    }
+}
+
+class RouteOwnService {
 }
 
 class RouteUrlMappingsHolder extends DefaultUrlMappingsHolder {

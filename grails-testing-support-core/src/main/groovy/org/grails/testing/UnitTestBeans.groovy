@@ -27,6 +27,7 @@ import org.springframework.beans.factory.config.BeanDefinition
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor
+import org.springframework.beans.factory.support.DefaultSingletonBeanRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.context.annotation.AnnotationConfigRegistry
 import org.springframework.context.annotation.Configuration
@@ -51,6 +52,9 @@ import org.springframework.core.type.AnnotationMetadata
 final class UnitTestBeans {
 
     private static final String BEFORE_TEST_CONFIGURATION = UnitTestBeans.name + '.beforeTestConfiguration'
+
+    /** The attribute of the definition of a bean a unit test trait mocks, naming the class it mocks. */
+    private static final String MOCKED = UnitTestBeans.name + '.mocked'
 
     private UnitTestBeans() {
     }
@@ -87,6 +91,53 @@ final class UnitTestBeans {
         }
         // a singleton registered by hand, which has no definition to take the place of
         false
+    }
+
+    /**
+     * Removes whatever is registered under a name, so that a unit test trait that replaces the bean of the name, whoever
+     * registered it, registers its own in its place rather than over it, and the context need not allow a bean
+     * definition to be overridden: the alias of the name, or the definition under it, whose singleton is destroyed with
+     * it, or a singleton registered by hand.
+     *
+     * @param beanFactory the bean factory of the test's context
+     * @param name the name, or an alias, of the bean
+     */
+    static void remove(ConfigurableListableBeanFactory beanFactory, String name) {
+        BeanDefinitionRegistry registry = (BeanDefinitionRegistry) beanFactory
+        if (registry.isAlias(name)) {
+            registry.removeAlias(name)
+        } else if (registry.containsBeanDefinition(name)) {
+            registry.removeBeanDefinition(name)
+        } else if (beanFactory.containsSingleton(name) && beanFactory instanceof DefaultSingletonBeanRegistry) {
+            ((DefaultSingletonBeanRegistry) beanFactory).destroySingleton(name)
+        }
+    }
+
+    /**
+     * Registers the bean of a class a unit test trait mocks, which a test may mock again, as each of its features does
+     * when the trait mocks the class it tests. The first time, whatever is registered under the name is removed, as
+     * {@link #remove} removes it, and the trait's definition registered in its place. When the class is mocked again
+     * under the name, the definition is kept and its singleton destroyed instead, so the test gets a new bean, as it
+     * would from a new definition, without the context having to allow a bean definition to be overridden. Either way
+     * the singletons are then created, as {@link GrailsUnitTest#defineBeans(Closure)} creates them.
+     *
+     * @param test the test
+     * @param name the name of the bean
+     * @param type the class mocked
+     * @param beans the definition of the bean, in the bean builder DSL
+     */
+    static void defineMock(GrailsUnitTest test, String name, Class<?> type, Closure beans) {
+        ConfigurableListableBeanFactory beanFactory = test.applicationContext.beanFactory
+        if (beanFactory.containsBeanDefinition(name) && beanFactory.getBeanDefinition(name).getAttribute(MOCKED) == type.name) {
+            if (beanFactory.containsSingleton(name) && beanFactory instanceof DefaultSingletonBeanRegistry) {
+                ((DefaultSingletonBeanRegistry) beanFactory).destroySingleton(name)
+            }
+            beanFactory.preInstantiateSingletons()
+            return
+        }
+        remove(beanFactory, name)
+        test.defineBeans(beans)
+        beanFactory.getBeanDefinition(name).setAttribute(MOCKED, type.name)
     }
 
     /**

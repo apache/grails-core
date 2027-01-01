@@ -38,6 +38,7 @@ import org.grails.datastore.mapping.model.PersistentEntity
 import org.grails.datastore.mapping.model.lifecycle.Initializable
 import org.grails.datastore.mapping.services.Service
 import org.grails.testing.GrailsUnitTest
+import org.grails.testing.UnitTestBeans
 import org.grails.testing.gorm.MockCascadingDomainClassValidator
 import org.grails.testing.gorm.spock.DataTestSetupSpecInterceptor
 import org.grails.validation.ConstraintEvalUtils
@@ -121,6 +122,10 @@ trait DataTest extends GrailsUnitTest {
     @CompileDynamic
     private Validator registerDomainClassValidator(PersistentEntity domain) {
         String validationBeanName = "${domain.javaClass.name}Validator"
+        // A domain class mocked again, as in each feature, is mapped anew, and its beans registered in place of the
+        // earlier ones rather than over them
+        UnitTestBeans.remove(applicationContext.beanFactory, domain.javaClass.name)
+        UnitTestBeans.remove(applicationContext.beanFactory, validationBeanName)
         defineBeans {
             "${domain.javaClass.name}"(domain.javaClass) { bean ->
                 bean.singleton = false
