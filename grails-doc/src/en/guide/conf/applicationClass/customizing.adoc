@@ -58,19 +58,79 @@ class Application extends GrailsAutoConfiguration {
 [id=bean-overriding-and-circular-references]
 === Bean Definition Overriding and Circular References
 
-By default Grails starts the application context with bean definition overriding and circular references enabled, because many plugins rely on contributing or replacing beans during startup. These two behaviors map onto the standard Spring Boot `spring.main` properties and both default to `true` in Grails.
+By default Grails starts the application context with bean definition overriding enabled, because many plugins rely on contributing or replacing beans during startup, and with circular references between beans disallowed, as a Spring Boot application does. These two behaviors map onto the standard Spring Boot `spring.main` properties: `spring.main.allow-bean-definition-overriding` defaults to `true` in Grails, and `spring.main.allow-circular-references` defaults to `false`, as it does in Spring Boot.
 
-If you want stricter startup semantics — for example to catch an accidental bean name clash or an unintended circular dependency — you can disable either behavior in `application.yml`:
+If you want stricter startup semantics, for example to catch an accidental bean name clash, you can disable bean definition overriding in `application.yml`:
 
 [source,yaml]
 ----
 spring:
   main:
     allow-bean-definition-overriding: false
-    allow-circular-references: false
 ----
 
-NOTE: These default to `true` in Grails to preserve compatibility, which differs from a plain Spring Boot application where both default to `false`. Disabling them can cause startup failures if a plugin (or your own configuration) registers a bean that is already defined or depends on a circular reference, so change these values with care.
+NOTE: Bean definition overriding defaults to `true` in Grails to preserve compatibility, which differs from a plain Spring Boot application, where it defaults to `false`. Disabling it can cause startup failures if a plugin (or your own configuration) registers a bean that is already defined, so change this value with care.
+
+Because circular references are disallowed, beans that need one another while they are being created, such as two services that each have the other injected, cannot be created. Spring Boot names the beans of such a cycle when the application fails to start:
+
+----
+***************************
+APPLICATION FAILED TO START
+***************************
+
+Description:
+
+The dependencies of some of the beans in the application context form a cycle:
+
+┌─────┐
+|  orderService
+↑     ↓
+|  invoiceService
+└─────┘
+
+
+Action:
+
+Relying upon circular references is discouraged and they are prohibited by default. Update your application to remove the dependency cycle between beans. As a last resort, it may be possible to break the cycle automatically by setting spring.main.allow-circular-references to true.
+----
+
+Services and controllers are created when they are first needed, so a cycle between them can also show up after the application has started, when one of them is first used, as a `BeanCreationException` caused by a `BeanCurrentlyInCreationException`:
+
+----
+Error creating bean with name 'orderService': Error creating bean with name 'invoiceService': Error creating bean with name 'orderService': Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?
+----
+
+Remove the cycle where you can: have one of the beans look the other up when it first needs it, rather than being given it when it is created, for example through an {springapi}org/springframework/beans/factory/ObjectProvider.html[ObjectProvider]:
+
+[source,groovy]
+.grails-app/services/myapp/InvoiceService.groovy
+----
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Autowired
+
+class InvoiceService {
+
+    @Autowired
+    ObjectProvider<OrderService> orderServiceProvider
+
+    String invoice(Long orderId) {
+        orderServiceProvider.getObject().describe(orderId)
+    }
+}
+----
+
+`OrderService` keeps its `invoiceService` property. Give the provider a property name that is not the name of a bean, such as `orderServiceProvider`, because services are autowired by name.
+
+An application that cannot do without a cycle, for example one that a plugin it uses introduces, allows circular references again:
+
+[source,yaml]
+----
+spring:
+  main:
+    allow-circular-references: true
+----
+
+The same can be done in code with `setAllowCircularReferences(true)` on the `GrailsApp`, or `allowCircularReferences(true)` on a `GrailsAppBuilder`. When the property is set as well, the property wins, as in Spring Boot. The context of a unit test disallows circular references too, unless the property, for example in `application.yml`, allows them.
 
 [id=customizing-the-banner]
 === Customizing the Banner

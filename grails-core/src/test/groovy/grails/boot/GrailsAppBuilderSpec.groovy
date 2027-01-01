@@ -86,7 +86,7 @@ class GrailsAppBuilderSpec extends Specification {
 
         and: 'with the Grails defaults for bean overriding and circular references'
         ((DefaultListableBeanFactory) context.beanFactory).allowBeanDefinitionOverriding
-        ((DefaultListableBeanFactory) context.beanFactory).allowCircularReferences
+        !((DefaultListableBeanFactory) context.beanFactory).allowCircularReferences
 
         and: 'the Grails environment as an active profile'
         context.environment.activeProfiles.contains(Environment.TEST.name)

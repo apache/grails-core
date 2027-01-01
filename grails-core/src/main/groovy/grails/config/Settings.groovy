@@ -67,8 +67,8 @@ interface Settings {
 
     /**
      * Whether the application context allows circular references between beans. Maps to the Spring Boot
-     * {@code spring.main.allow-circular-references} property; Grails defaults it to {@code true}
-     * (Spring Boot defaults it to {@code false}).
+     * {@code spring.main.allow-circular-references} property, which defaults to {@code false} in Grails as
+     * in Spring Boot, for an application and for the context of a unit test.
      */
     String SPRING_MAIN_ALLOW_CIRCULAR_REFERENCES = 'spring.main.allow-circular-references'
 

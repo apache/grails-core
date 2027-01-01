@@ -194,12 +194,12 @@ class GrailsApplicationBuilder {
         def beanFactory = context.beanFactory as DefaultListableBeanFactory
         // Initialize the environment before any bean definitions are registered so that the spring.main.*
         // bean definition overriding and circular reference settings govern the whole context lifecycle
-        // rather than being applied after beans have already been defined. Both default to true (the
-        // historical Grails behavior) and can be turned off via the standard spring.main.* properties.
+        // rather than being applied after beans have already been defined. They default as in a Grails
+        // application: bean definition overriding allowed, circular references disallowed.
         new ConfigDataApplicationContextInitializer().initialize(context)
         def environment = context.environment
         beanFactory.allowBeanDefinitionOverriding = environment.getProperty(Settings.SPRING_MAIN_ALLOW_BEAN_DEFINITION_OVERRIDING, Boolean, Boolean.TRUE)
-        beanFactory.allowCircularReferences = environment.getProperty(Settings.SPRING_MAIN_ALLOW_CIRCULAR_REFERENCES, Boolean, Boolean.TRUE)
+        beanFactory.allowCircularReferences = environment.getProperty(Settings.SPRING_MAIN_ALLOW_CIRCULAR_REFERENCES, Boolean, Boolean.FALSE)
 
         def classLoader = this.class.classLoader
         // The test's own configuration first, as an application's comes before auto-configuration:

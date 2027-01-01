@@ -129,7 +129,7 @@ class ReportingCommandSpec extends Specification {
         DefaultListableBeanFactory beanFactory = (DefaultListableBeanFactory) context.beanFactory
         context.environment.activeProfiles.contains(Environment.current.name) &&
                 beanFactory.allowBeanDefinitionOverriding &&
-                beanFactory.allowCircularReferences
+                !beanFactory.allowCircularReferences
     }
 
     void 'closing the Grails parent closes the command'() {
