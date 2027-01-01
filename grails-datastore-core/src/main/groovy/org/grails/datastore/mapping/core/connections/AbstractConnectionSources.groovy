@@ -22,8 +22,12 @@ package org.grails.datastore.mapping.core.connections
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
 
+import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.env.PropertyResolver
+import org.springframework.core.env.PropertySource
 
+import org.grails.datastore.mapping.config.DatastoreEnvironment
 import org.grails.datastore.mapping.core.DatastoreUtils
 
 /**
@@ -65,13 +69,37 @@ abstract class AbstractConnectionSources <T, S extends ConnectionSourceSettings>
     /**
      * Implementors should provide a method to lookup the data source names, which could be read from a database, configuration etc.
      *
+     * <p>A Spring environment, such as that of a Spring Boot application, holds each property under its full name and
+     * no map under the key of the connections, so the connections of such an environment are those its property sources
+     * name below that key. A {@link DatastoreEnvironment}, which GORM builds from a map, holds the map and answers
+     * with it.</p>
+     *
      * @param connectionSourceFactory The factory class for construction {@link ConnectionSource} instances
      * @param configuration The root configuration
      * @return An iterable of connection source names. Should never return null.
      */
     protected Iterable<String> getConnectionSourceNames(ConnectionSourceFactory<T, S> connectionSourceFactory, PropertyResolver configuration) {
-        Map<String, Object> allConnectionSources = configuration.getProperty(connectionSourceFactory.getConnectionSourcesConfigurationKey().toString(), Map, Collections.emptyMap())
+        String key = connectionSourceFactory.getConnectionSourcesConfigurationKey().toString()
+        Map<String, Object> allConnectionSources = configuration.getProperty(key, Map, Collections.emptyMap())
+        if (allConnectionSources.isEmpty() && configuration instanceof ConfigurableEnvironment && !(configuration instanceof DatastoreEnvironment)) {
+            return namesBelow((ConfigurableEnvironment) configuration, key)
+        }
         return toValidConnectionSourceNames(allConnectionSources)
+    }
+
+    private static Set<String> namesBelow(ConfigurableEnvironment environment, String key) {
+        String prefix = key + '.'
+        Map<String, Object> below = new LinkedHashMap<>()
+        for (PropertySource<?> propertySource : environment.getPropertySources()) {
+            if (propertySource instanceof EnumerablePropertySource) {
+                for (String name : ((EnumerablePropertySource<?>) propertySource).getPropertyNames()) {
+                    if (name.length() > prefix.length() && name.startsWith(prefix)) {
+                        below.put(name.substring(prefix.length()), name)
+                    }
+                }
+            }
+        }
+        return toValidConnectionSourceNames(below)
     }
 
     static Set<String> toValidConnectionSourceNames(Map<String, Object> allConnectionSources) {

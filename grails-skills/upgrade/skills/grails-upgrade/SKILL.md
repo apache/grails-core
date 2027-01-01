@@ -1252,6 +1252,13 @@ Grails 7.0.19 manages JAXB 4.0.10, which rejects a `<!DOCTYPE>` in a document th
 - `grails.mongodb.requireEmbeddedValueForNegation: true` leaves that owner out, as Hibernate does; `false` is the default in Grails 7 and 8 and keeps the previous result; Grails 9 turns it on and Grails 10 removes it. Search for `ne`, `not`, `notIn` and `!=` on embedded properties before turning it on. An owner whose embedded value exists with the property unset still matches.
 - With or without the setting: a `not` or an `or` inside an embedded block now returns the owners that satisfy it instead of none, a subquery inside an association block is run, and `eqProperty` and the other property comparisons inside an embedded block now throw `UnsupportedOperationException` where they matched no owner.
 
+## GORM for MongoDB in a Spring Boot application: connections under `grails.mongodb.connections`
+
+- Only a Spring Boot application that uses GORM for MongoDB without Grails (`grails-data-mongodb-spring-boot`), or code that gives a GORM datastore a Spring `Environment` as its configuration, is affected. A Grails application is not: its configuration holds the connections as a map, which GORM reads as before.
+- GORM looked up the connections as a map under `grails.mongodb.connections`, which a Spring `Environment` does not return, so the datastore had only its default connection and an entity mapped to another connection (such as `connection 'moreBooks'` in `mapping`) made the application fail to start with `ConfigurationException: Invalid connection [...] configured for class [...]`. As of 7.0.19 the names come from the properties below the key, so every declared connection is created and the entity is stored in its database.
+- Environment variables alone do not declare a connection; `application.yml`, command-line arguments, JVM system properties and other property sources that list their properties do. A datastore created from a `Map` has the connections of the map only, as before.
+- Search for connections under `grails.mongodb.connections` that the application does not use: each now gets a client at startup; remove the ones it does not need. GORM for Hibernate `dataSources` are not affected.
+
 # After the Upgrade
 
 ## Verification Checklist
