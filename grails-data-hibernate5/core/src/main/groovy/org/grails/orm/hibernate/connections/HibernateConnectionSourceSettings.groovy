@@ -44,7 +44,7 @@ import org.grails.orm.hibernate.support.AbstractClosureEventTriggeringIntercepto
  * @author Graeme Rocher
  * @since 6.0
  */
-@Builder(builderStrategy = SimpleStrategy, prefix = '')
+@Builder(builderStrategy = SimpleStrategy, prefix = '', excludes = 'asyncBootstrap')
 @AutoClone
 class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
 
@@ -52,6 +52,16 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
      * Whether to prepare the datastore for runtime reloading
      */
     boolean enableReload = false
+    /**
+     * Whether the session factory is built in the background: the mapping metadata on the thread that creates
+     * the datastore, and the session factory from it, including the schema management of
+     * {@code hibernate.hbm2ddl.auto}, on another thread while that thread goes on. Read from
+     * {@code grails.gorm.hibernate.asyncBootstrap}, or {@code dataSources.<name>.hibernate.asyncBootstrap} for a named data source.
+     *
+     * @since 10.0
+     */
+    boolean asyncBootstrap = false
+
     /**
      * Settings for the dataSource
      */
@@ -88,15 +98,6 @@ class HibernateConnectionSourceSettings extends ConnectionSourceSettings {
          * Whether Hibernate should be in read-only mode
          */
         boolean readOnly = false
-
-        /**
-         * Whether the session factory is built in the background: the mapping metadata on the thread that creates
-         * the datastore, and the session factory from it, including the schema management of
-         * {@code hibernate.hbm2ddl.auto}, on another thread while that thread goes on.
-         *
-         * @since 10.0
-         */
-        boolean backgroundBootstrap = false
 
         /**
          * Whether to use Hibernate's dirty checking instead of Grails'
