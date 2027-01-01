@@ -18,13 +18,17 @@
  */
 package grails.plugin.hibernate
 
+import org.hibernate.SessionFactory
+
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.condition.ConditionEvaluationReport
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.context.annotation.ImportCandidates
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.core.env.MapPropertySource
+import org.springframework.transaction.PlatformTransactionManager
 
 import grails.plugins.ConditionalOnGrailsPlugin
 import grails.plugins.GrailsPluginManager
@@ -97,6 +101,21 @@ class HibernateDatastoreAutoConfigurationSpec extends Specification {
 
         and: 'the plugin is loaded before they are read'
         context.containsBean(ConditionalApplication.ON_HIBERNATE_PLUGIN)
+    }
+
+    void 'a context assembled by hand from the application class registers the beans of GORM'() {
+        when: 'the context is started without SpringApplication, the plugin lifecycle initializer not applied'
+        context = HibernatePluginContexts.startByHand([HibernateGrailsPlugin], AutoConfigurationApplication,
+                HibernatePluginContexts.dataSourceSettings('autoConfigurationByHand', false), false)
+
+        then: 'the plugin was loaded when Spring Boot read the auto-configuration'
+        ConditionEvaluationReport.get(context.beanFactory)
+                .conditionAndOutcomesBySource[HibernateDatastoreAutoConfiguration.name]*.outcome*.match == [true]
+
+        and: 'the beans of GORM are registered'
+        HibernateDatastore datastore = context.getBean('hibernateDatastore', HibernateDatastore)
+        context.getBean('sessionFactory', SessionFactory).is(datastore.sessionFactory)
+        context.getBean('transactionManager', PlatformTransactionManager).is(datastore.transactionManager)
     }
 
     @Unroll

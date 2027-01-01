@@ -121,9 +121,6 @@ class CoreGrailsPlugin extends Plugin {
         // proxies under this name, from a plugin's beanRegistrar() or doWithSpring, which run
         // earlier; this one is for an application that has none. Being a condition evaluated after
         // every plugin has registered its beans, it does not depend on the load order of the plugins.
-        // A context started without SpringApplication reads this block before the Grails application
-        // exists, so the block stands down there, and GrailsApplicationPostProcessor registers the
-        // default under the same rule once the plugins have registered their beans.
         bean('proxyHandler', DefaultProxyHandler).conditionalOnMissingBeanName()
 
         // A static factory method reading the Environment, rather than an instance method reading an
@@ -192,9 +189,10 @@ class CoreGrailsPlugin extends Plugin {
             // is added with addBeanFactoryPostProcessor and so runs before Spring's own processor,
             // and it runs whenever PluginDiscovery was promoted to the bean factory -- which
             // GrailsBootstrapRegistryInitializer does, from spring.factories, for every
-            // SpringApplication. A context assembled without SpringApplication would have Spring's
-            // processor already finished by the time these definitions arrive, and would need this
-            // one; it would also not be a Grails application started any supported way.
+            // SpringApplication. A context that initializer was not applied to, such as one assembled
+            // by hand from the application class, runs the same phase while Spring's processor reads
+            // the application class, before the auto-configurations: that processor has not finished,
+            // and reads a configuration class registered here in its next pass over the registry.
             if (!AotDetector.useGeneratedArtifacts() && !hasConfigurationClassPostProcessor(application)) {
                 registry.registerBean('grailsConfigurationClassPostProcessor', ConfigurationClassPostProcessor)
             }

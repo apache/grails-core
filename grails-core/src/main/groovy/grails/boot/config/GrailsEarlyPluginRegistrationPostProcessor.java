@@ -75,6 +75,13 @@ import org.grails.spring.RuntimeSpringConfiguration;
  * not sort manually-added post-processors by {@code getOrder()}, so this class deliberately does not
  * implement {@code PriorityOrdered}.
  *
+ * <p>A context no initializer is applied to - one assembled by hand from the application class, or a
+ * Spring Boot application that imports the application class rather than naming it as a source - runs
+ * the same phase from {@code GrailsEarlyPluginRegistrationImportSelector}, which
+ * {@link GrailsAutoConfiguration} imports, once Spring has read the application's configuration classes
+ * and before it reads the auto-configurations. That selector names the application class, which is then
+ * a Grails application whatever the sources of the context are.
+ *
  * <p>This phase builds the one true {@link GrailsApplication} and {@link GrailsPluginManager}: plugins
  * are discovered via the promoted {@link PluginDiscovery} singleton and instantiated exactly once.
  * Artefact discovery also happens here, mirroring
@@ -119,16 +126,31 @@ public class GrailsEarlyPluginRegistrationPostProcessor
 
     private final ConfigurableApplicationContext applicationContext;
 
+    /**
+     * The application class whose configuration Spring was reading when the phase was asked for, or
+     * {@code null} when the phase runs ahead of every configuration class.
+     */
+    private final Class<?> importingApplicationClass;
+
     public GrailsEarlyPluginRegistrationPostProcessor(ConfigurableApplicationContext applicationContext) {
+        this(applicationContext, null);
+    }
+
+    /**
+     * For {@code GrailsEarlyPluginRegistrationImportSelector}, which runs the phase while Spring reads
+     * the given application class: the class is one of the application's sources, whether or not the
+     * context was given it as one.
+     */
+    GrailsEarlyPluginRegistrationPostProcessor(ConfigurableApplicationContext applicationContext,
+            Class<?> importingApplicationClass) {
         this.applicationContext = applicationContext;
+        this.importingApplicationClass = importingApplicationClass;
     }
 
     @Override
     public void postProcessBeanDefinitionRegistry(BeanDefinitionRegistry registry) throws BeansException {
-        // Check the LOCAL singleton only — a parent context's discovery must not cause us to re-run
-        // the early phase in a child context (containsBean/getBean would delegate to the parent).
-        Object discovery = applicationContext.getBeanFactory().getSingleton(PluginDiscovery.BEAN_NAME);
-        if (!(discovery instanceof PluginDiscovery pluginDiscovery)) {
+        PluginDiscovery pluginDiscovery = localPluginDiscovery();
+        if (pluginDiscovery == null) {
             // No plugin discovery promoted to this context (e.g. unit-test slice) — nothing to do.
             return;
         }
@@ -222,6 +244,22 @@ public class GrailsEarlyPluginRegistrationPostProcessor
         }
     }
 
+    /**
+     * The plugin discovery of this context: the singleton {@code SpringApplication}'s bootstrap promotes,
+     * or the bean an application that assembles its context by hand registers, which is created here.
+     * Only this context's own counts - a parent context's discovery must not make a child run the phase
+     * (containsBean/getBean would delegate to the parent).
+     */
+    private PluginDiscovery localPluginDiscovery() {
+        ConfigurableListableBeanFactory beanFactory = applicationContext.getBeanFactory();
+        Object discovery = beanFactory.getSingleton(PluginDiscovery.BEAN_NAME);
+        if (discovery == null && beanFactory.containsBeanDefinition(PluginDiscovery.BEAN_NAME) &&
+                beanFactory.isTypeMatch(PluginDiscovery.BEAN_NAME, PluginDiscovery.class)) {
+            discovery = beanFactory.getBean(PluginDiscovery.BEAN_NAME);
+        }
+        return discovery instanceof PluginDiscovery pluginDiscovery ? pluginDiscovery : null;
+    }
+
     private static boolean containsApplicationClass(Class<?>[] sources) {
         for (Class<?> source : sources) {
             if (GrailsApplicationClass.class.isAssignableFrom(source)) {
@@ -276,14 +314,22 @@ public class GrailsEarlyPluginRegistrationPostProcessor
      * — no stash exists (a plain {@code SpringApplication}), or the application class was supplied as
      * a {@code String} source alongside other {@code Class} sources — any {@link GrailsApplicationClass}
      * is additionally recovered from the registry, where the primary sources are already registered
-     * as bean definitions by the time this phase runs.
+     * as bean definitions by the time this phase runs. The application class Spring was reading when
+     * the phase was asked for is one of them, though it is registered only later when it is imported.
      */
     private Class<?>[] resolveApplicationSourceClasses(BeanDefinitionRegistry registry) {
         List<Class<?>> sources = new ArrayList<>();
         boolean haveApplicationClass = false;
+        if (importingApplicationClass != null) {
+            sources.add(importingApplicationClass);
+            haveApplicationClass = GrailsApplicationClass.class.isAssignableFrom(importingApplicationClass);
+        }
         Object stashedSources = applicationContext.getBeanFactory().getSingleton(APPLICATION_SOURCE_CLASSES_BEAN_NAME);
         if (stashedSources instanceof Class<?>[] stashed) {
             for (Class<?> source : stashed) {
+                if (sources.contains(source)) {
+                    continue;
+                }
                 sources.add(source);
                 if (GrailsApplicationClass.class.isAssignableFrom(source)) {
                     haveApplicationClass = true;

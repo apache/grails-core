@@ -24,6 +24,7 @@ import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
 import org.springframework.aot.AotDetector
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 
@@ -38,11 +39,17 @@ import org.grails.spring.aop.autoproxy.GroovyAwareAutoProxyCreators
 /**
  * A base class for configurations that bootstrap a Grails application
  *
+ * <p>It imports what runs the plugin lifecycle ahead of the auto-configurations in a context that did not run it
+ * before reading its configuration classes, such as one assembled by hand from the application class; in a context
+ * {@code GrailsApp} starts, the lifecycle has run by the time Spring reads this class, and the import does
+ * nothing.</p>
+ *
  * @since 3.0
  * @author Graeme Rocher
  *
  */
 @CompileStatic
+@Import(GrailsEarlyPluginRegistrationImportSelector)
 // WARNING: Never add logging to the source of this class, early initialization causes problems
 class GrailsAutoConfiguration implements GrailsApplicationClass, ApplicationContextAware {
 

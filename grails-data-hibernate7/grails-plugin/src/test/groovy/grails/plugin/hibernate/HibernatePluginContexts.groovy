@@ -94,6 +94,33 @@ class HibernatePluginContexts {
         context
     }
 
+    /**
+     * Starts an application context assembled by hand from the application class, as an application that embeds
+     * Grails assembles one: plugin discovery registered, and the application class registered as a configuration
+     * class with the auto-configuration of the Hibernate plugin, but neither the application class stashed nor the
+     * plugin lifecycle initializer applied, which {@code SpringApplication} and {@code GrailsApp} do.
+     */
+    static ConfigurableApplicationContext startByHand(List<Class> pluginClasses, Class application,
+                                                      Map<String, Object> properties, boolean allowBeanDefinitionOverriding) {
+        GenericApplicationContext context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = allowBeanDefinitionOverriding
+        context.environment.propertySources.addFirst(new MapPropertySource('hibernatePluginContexts', properties))
+        DefaultPluginDiscovery discovery = new DefaultPluginDiscovery(pluginClasses as Class<?>[])
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(context.environment)
+        context.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
+        context.registerBean('propertySourcesPlaceholderConfigurer', PropertySourcesPlaceholderConfigurer)
+        new AnnotatedBeanDefinitionReader(context).register(application, HibernatePluginAutoConfigurations)
+        try {
+            context.refresh()
+        }
+        catch (BeansException | IllegalStateException e) {
+            reset()
+            throw e
+        }
+        context
+    }
+
     static void close(ConfigurableApplicationContext context) {
         context?.close()
         reset()

@@ -183,10 +183,12 @@ class GrailsResourceConversionSpec extends Specification {
     }
 
     void 'the application lifecycle expands patterns when the early registration phase does not run'() {
-        given: 'an application context without the early phase, converting as Spring Boot wires it'
+        given: 'an application context without the early phase, converting as Spring Boot wires it: its post-processor is registered on its own, without the application class that would run the phase'
         AnnotationConfigApplicationContext context = bootConversionContext()
-        context.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery(context))
-        context.register(ResourceConversionApplication)
+        PluginDiscovery pluginDiscovery = discovery(context)
+        context.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, pluginDiscovery)
+        context.registerBean('grailsApplicationPostProcessor', GrailsApplicationPostProcessor,
+                () -> new GrailsApplicationPostProcessor(new ResourceConversionApplication(), context, pluginDiscovery))
 
         when:
         context.refresh()

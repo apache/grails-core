@@ -21,6 +21,7 @@ package org.grails.plugins
 
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
+import org.springframework.beans.factory.support.BeanDefinitionOverrideException
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean
@@ -45,7 +46,7 @@ import spock.lang.Specification
  * core auto-configuration, to show which {@code proxyHandler} an application ends up with: the one a
  * plugin registers, whichever hook it uses and wherever it loads relative to core, or the default.
  * The same holds for a context assembled by hand from the application class, where the plugin
- * lifecycle runs after the auto-configurations have been read.
+ * lifecycle runs while Spring reads the application class, before the auto-configurations.
  */
 class CoreProxyHandlerSpec extends Specification {
 
@@ -87,29 +88,51 @@ class CoreProxyHandlerSpec extends Specification {
         when: 'the context is assembled from the application class, with no plugin that registers a proxy handler'
         context = startWithoutLifecycleInitializer(ApplicationWithoutProxyHandler, CoreGrailsPlugin)
 
-        then: 'the core plugin\'s block stood down, the Grails application not existing yet when it was read'
-        !context.containsBean('grailsConfigProperties')
+        then: 'the core plugin\'s block was read, the Grails application existing when it was'
+        context.containsBean('grailsConfigProperties')
 
-        and: 'the application has the default proxy handler all the same'
+        and: 'the application has the default proxy handler'
         context.getBean('proxyHandler').getClass() == DefaultProxyHandler
         context.getBeanNamesForType(ProxyHandler) as List == ['proxyHandler']
     }
 
-    void 'the proxy handler #registration registers is kept in a context not started through SpringApplication'() {
+    void 'the proxy handler #registration registers is kept in #how'() {
         when: 'the context does not allow a bean to be defined twice'
-        context = startWithoutLifecycleInitializer(applicationClass, pluginClasses as Class<?>[])
+        context = start.call(applicationClass, pluginClasses as Class<?>[])
 
         then: 'it starts, and the proxy handler is that one'
         context.getBean('proxyHandler') instanceof PluginProxyHandler
         context.getBeanNamesForType(ProxyHandler) as List == ['proxyHandler']
 
         where:
-        registration                             | applicationClass                     | pluginClasses
-        'a plugin, from beanRegistrar(),'        | ApplicationWithoutProxyHandler       | [CoreGrailsPlugin, ProxyHandlerRegistrarGrailsPlugin]
-        'a plugin, from doWithSpring,'           | ApplicationWithoutProxyHandler       | [CoreGrailsPlugin, ProxyHandlerDoWithSpringGrailsPlugin]
-        'the application, from a @Bean method,'  | ApplicationWithProxyHandlerBean      | [CoreGrailsPlugin]
-        'the application, from beanRegistrar(),' | ApplicationWithProxyHandlerRegistrar | [CoreGrailsPlugin]
+        registration                            | applicationClass                | pluginClasses                                            | how                                               | start
+        'a plugin, from beanRegistrar(),'       | ApplicationWithoutProxyHandler  | [CoreGrailsPlugin, ProxyHandlerRegistrarGrailsPlugin]    | 'an application started as GrailsApp starts one'  | STARTED_AS_GRAILS_APP_DOES
+        'a plugin, from doWithSpring,'          | ApplicationWithoutProxyHandler  | [CoreGrailsPlugin, ProxyHandlerDoWithSpringGrailsPlugin] | 'an application started as GrailsApp starts one'  | STARTED_AS_GRAILS_APP_DOES
+        'the application, from a @Bean method,' | ApplicationWithProxyHandlerBean | [CoreGrailsPlugin]                                       | 'an application started as GrailsApp starts one'  | STARTED_AS_GRAILS_APP_DOES
+        'a plugin, from beanRegistrar(),'       | ApplicationWithoutProxyHandler  | [CoreGrailsPlugin, ProxyHandlerRegistrarGrailsPlugin]    | 'a context not started through SpringApplication' | STARTED_BY_HAND
+        'a plugin, from doWithSpring,'          | ApplicationWithoutProxyHandler  | [CoreGrailsPlugin, ProxyHandlerDoWithSpringGrailsPlugin] | 'a context not started through SpringApplication' | STARTED_BY_HAND
+        'the application, from a @Bean method,' | ApplicationWithProxyHandlerBean | [CoreGrailsPlugin]                                       | 'a context not started through SpringApplication' | STARTED_BY_HAND
     }
+
+    void 'the proxy handler the application registers from beanRegistrar() is defined over the default in #how, which a context that allows no overriding refuses'() {
+        when: 'the application registers its proxy handler after the core plugin\'s block has registered the default'
+        context = start.call(ApplicationWithProxyHandlerRegistrar, [CoreGrailsPlugin] as Class<?>[])
+
+        then: 'the context does not start, whichever way it was started'
+        BeanDefinitionOverrideException e = thrown()
+        e.beanName == 'proxyHandler'
+
+        where:
+        how                                               | start
+        'an application started as GrailsApp starts one'  | STARTED_AS_GRAILS_APP_DOES
+        'a context not started through SpringApplication' | STARTED_BY_HAND
+    }
+
+    private static final Closure<AnnotationConfigApplicationContext> STARTED_AS_GRAILS_APP_DOES =
+            { Class<?> applicationClass, Class<?>[] pluginClasses -> startAsGrailsAppDoes(applicationClass, pluginClasses) }
+
+    private static final Closure<AnnotationConfigApplicationContext> STARTED_BY_HAND =
+            { Class<?> applicationClass, Class<?>[] pluginClasses -> startWithoutLifecycleInitializer(applicationClass, pluginClasses) }
 
     /**
      * Starts a context with the given plugins, promoting plugin discovery and stashing the
@@ -132,11 +155,31 @@ class CoreProxyHandlerSpec extends Specification {
     }
 
     /**
+     * Starts a context with the given plugins from the application class, as {@code GrailsApp} starts one:
+     * plugin discovery promoted, the application class stashed as {@code GrailsApp} stashes it, and the
+     * context initializer that runs the plugin lifecycle before the configuration classes are read applied.
+     */
+    private static AnnotationConfigApplicationContext startAsGrailsAppDoes(Class<?> applicationClass,
+                                                                          Class<?>... pluginClasses) {
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        DefaultPluginDiscovery discovery = new DefaultPluginDiscovery(pluginClasses)
+        discovery.loadPluginsFromClasspath = false
+        discovery.init(context.environment)
+        context.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
+        context.beanFactory.registerSingleton(GrailsEarlyPluginRegistrationPostProcessor.APPLICATION_SOURCE_CLASSES_BEAN_NAME,
+                [applicationClass] as Class<?>[])
+        new GrailsPluginLifecycleInitializer().initialize(context)
+        context.register(applicationClass)
+        refresh(context)
+    }
+
+    /**
      * Starts a context with the given plugins from the application class alone, as a context assembled
      * by hand is, rather than by {@code SpringApplication}: plugin discovery is promoted, but the
      * context initializer that runs the plugin lifecycle before the configuration classes are read is
-     * not applied, so the application's {@code GrailsApplicationPostProcessor} runs it, after the core
-     * auto-configuration the application class imports has been read.
+     * not applied, so the plugin lifecycle runs while Spring reads the application class, before the
+     * core auto-configuration the application class imports is read.
      */
     private static AnnotationConfigApplicationContext startWithoutLifecycleInitializer(Class<?> applicationClass,
                                                                                       Class<?>... pluginClasses) {
@@ -147,7 +190,18 @@ class CoreProxyHandlerSpec extends Specification {
         discovery.init(context.environment)
         context.beanFactory.registerSingleton(PluginDiscovery.BEAN_NAME, discovery)
         context.register(applicationClass)
-        context.refresh()
+        refresh(context)
+    }
+
+    private static AnnotationConfigApplicationContext refresh(AnnotationConfigApplicationContext context) {
+        try {
+            context.refresh()
+        }
+        catch (RuntimeException e) {
+            Holders.clear()
+            GrailsEnvironment.setInitializing(false)
+            throw e
+        }
         context
     }
 
