@@ -157,18 +157,6 @@ class DottedAssociationStoredValueSpec extends AutoStartedMongoSpec {
         'eq'     | ['east']
         'ne'     | ['west']
     }
-}
-
-enum ValueShade {
-    RED, BLUE
-}
-
-class ValueBadge {
-    String name
-}
-
-class ValueTag {
-    String name
 
     void 'the advice for a renamed collection gives queries that find the instance'() {
         given:
@@ -195,6 +183,18 @@ class ValueTag {
         ValueRenamed.withNewSession { ValueRenamed.createCriteria().count { eq('crewRefs.$id', red.id) } } == 1
         ValueRenamed.withNewSession { ValueRenamed.createCriteria().count { eq('members', red) } } == 1
     }
+}
+
+enum ValueShade {
+    RED, BLUE
+}
+
+class ValueBadge {
+    String name
+}
+
+class ValueTag {
+    String name
 }
 
 @Entity

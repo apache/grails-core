@@ -816,7 +816,7 @@ public abstract class BsonQuery extends Query {
         }
         String advice = "To restrict by the associated instance, query the association itself, as in eq('" + name + "', value).";
         return renamedCollection ? advice + " The 'mapping' engine stores this collection as '" + name + "' and reads it as '" +
-                field + "', so there no criterion on it finds the instance." : advice;
+                field + "', so there only a position can be queried, as in eq('" + name + ".0', id), which matches the first element only." : advice;
     }
 
     /**

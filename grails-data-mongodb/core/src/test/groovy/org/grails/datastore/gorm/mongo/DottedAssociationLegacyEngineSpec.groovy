@@ -58,6 +58,29 @@ class DottedAssociationLegacyEngineSpec extends AutoStartedMongoSpec {
         } == 1
     }
 
+    void 'a position of a renamed collection of identifiers reaches that element only, and the warning says so'() {
+        given:
+        LegacyTeam red
+        LegacyTeam blue
+        LegacyRoster.withNewSession {
+            LegacyRoster.DB.drop()
+            red = new LegacyTeam(name: 'red').save(flush: true, failOnError: true)
+            blue = new LegacyTeam(name: 'blue').save(flush: true, failOnError: true)
+            new LegacyRoster(label: 'East', teams: [red, blue]).save(flush: true, failOnError: true)
+        }
+
+        when:
+        DottedWarnings run = DottedWarnings.during {
+            LegacyRoster.withNewSession { LegacyRoster.createCriteria().count { eq('teams.name', 'red') } }
+        }
+
+        then:
+        run.messages[0].contains("as in eq('teams.0', id), which matches the first element only")
+        LegacyRoster.withNewSession { LegacyRoster.createCriteria().count { eq('teams.0', red.id) } } == 1
+        LegacyRoster.withNewSession { LegacyRoster.createCriteria().count { eq('teams.0', blue.id) } } == 0
+        LegacyRoster.withNewSession { LegacyRoster.createCriteria().count { eq('teams', red) } } == 0
+    }
+
     void 'a part of a reference in a renamed collection is reached under the name of the property: #part'() {
         given:
         LegacyTarget target
