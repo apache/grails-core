@@ -239,13 +239,12 @@ ported, but still has no datastore implementation behind it and is proposed for 
 xref:upgrading#upgrading90x[upgrade guide] for the import and blocking-call changes an application that
 uses either needs. See <<rxjava,RxJava Support>>.
 
-==== RxJava 1 and RxJava 2 Modules Deprecated
+==== RxJava 1 and RxJava 2 Modules Removed
 
 The RxJava 1 and RxJava 2 implementations of the Grails promise and event bus APIs, `grails-async-rxjava`,
-`grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2`, are deprecated for removal
-since Grails 9.0. Both RxJava versions are no longer maintained. The implementations keep working, and they
-log a warning when their promise factory or event bus is created. The RxJava 3 implementations,
-`grails-async-rxjava3` and `grails-events-rxjava3`, remain supported and are the replacements:
+`grails-async-rxjava2`, `grails-events-rxjava` and `grails-events-rxjava2`, are removed in Grails 9.0. Both
+RxJava versions are no longer maintained. The RxJava 3 implementations, `grails-async-rxjava3` and
+`grails-events-rxjava3`, remain supported and are the replacements:
 
 [source,groovy]
 .build.gradle
@@ -254,8 +253,41 @@ runtimeOnly 'org.apache.grails.async:grails-async-rxjava3'
 runtimeOnly 'org.apache.grails.events:grails-events-rxjava3'
 ----
 
-The `Promise` and `EventBus` APIs an application uses are the same, so an application that only uses the
-Grails APIs needs no code change. See <<asyncPromises,Promises>> and <<events,Events>>.
+The `Promise` and `EventBus` APIs an application uses are the same. See <<asyncPromises,Promises>> and <<events,Events>>.
+
+==== Promises and Events on Project Reactor
+
+Two new modules implement the Grails promise and event bus APIs with https://projectreactor.io[Project Reactor],
+at the version the Grails BOM manages through Spring Boot: `grails-async-reactor` provides the `PromiseFactory`
+and `grails-events-reactor` the `EventBus`.
+
+[source,groovy]
+.build.gradle
+----
+runtimeOnly 'org.apache.grails.async:grails-async-reactor'
+runtimeOnly 'org.apache.grails.events:grails-events-reactor'
+----
+
+Tasks and event subscribers run on Reactor's bounded elastic scheduler. See <<reactor,Reactor Support>>.
+
+==== One Contract for the Groovy, RxJava 3 and Reactor Promise Factories and Event Buses
+
+A promise factory and an event bus are selected by the module an application adds, so code written against
+`Promise` and `EventBus`, in an application or in a plugin, has to get the same result from each of them. The
+Groovy, RxJava 3 and Reactor modules now follow one contract:
+
+* `get()` and `waitAll` report the failure of a task as an `ExecutionException`, the `onError` of a promise
+  recovers with the result of its callback, and a promise created without a task has no value until `accept`
+  gives it one.
+* A promise is cancelled as `java.util.concurrent.Future` specifies: it is done, `get()` throws a
+  `CancellationException`, and `cancel(false)` lets a running task finish.
+* The events of an id are delivered in the order they were published, and the subscribers of an event are called
+  one after another, in the order they subscribed. A subscriber that throws stays subscribed.
+
+The new Reactor modules were written to it. The RxJava 3 modules had a contract of their own, which contradicted
+what `Future` and the `Promise` API state, and changed to it, so that the two replacements for the removed modules
+give the same results as each other. The xref:upgrading#upgrading90x[upgrade guide] lists the results that change
+for an application that uses the RxJava 3 modules, and the reason for each.
 
 ==== Plugin Beans Register Before Spring Boot Auto-Configuration
 

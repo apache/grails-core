@@ -28,4 +28,44 @@ Popular asynchronous libraries include:
 
 By building on top of these various libraries the Async features of Grails aim to simplify concurrent programming within the framework, include the concept of Promises, and a unified event model.
 
+Grails has modules for three of these libraries. Each has a section of its own, which describes its promise factory and its event bus, the threads they run on, and how to add them to an application:
+
+* <<rxjava,RxJava Support>>: `grails-async-rxjava3` and `grails-events-rxjava3`, on RxJava 3.
+* <<reactor,Reactor Support>>: `grails-async-reactor` and `grails-events-reactor`, on Project Reactor.
+* <<groovyConcurrent,Groovy Concurrency Support>>: `grails-async-groovy-concurrent` and `grails-events-groovy-concurrent`, on Groovy's own `groovy.concurrent`.
+
+An application that adds none of them uses the default promise factory and event bus, which <<asyncPromises,Promises>> and <<events,Events>> describe.
+
+The three share the failure contract of promises, which <<asyncPromises,Promises>> describes, and the way events are delivered, which <<events,Events>> describes. They differ in the following:
+
+.How the RxJava, Reactor and Groovy Concurrency Modules Differ
+|===
+|Difference |RxJava 3 |Reactor |Groovy concurrency
+
+|Library the application adds
+|RxJava 3
+|Reactor
+|None: the toolkit is part of Groovy
+
+|Threads of tasks and subscribers
+|`Schedulers.io()`: platform threads
+|`Schedulers.boundedElastic()`: platform threads, or virtual threads when Reactor is set to use them
+|The executor Groovy uses for `async` blocks: virtual threads by default
+
+|`cancel(true)` on a task that is running
+|Interrupts it. On a scheduler that wraps an executor, only when the scheduler was made with `Schedulers.from(executor, true)`
+|Interrupts it
+|Lets it finish
+
+|A subscriber that takes long
+|Holds back the events of its own id
+|Holds back the events of its own id
+|Holds back the events of every id
+
+|An event published to a closed bus
+|Is ignored
+|Is ignored
+|Throws an `IllegalStateException`
+|===
+
 In general, since the Reactive programming model is an evolving space, Grails tries to provide generic support for integrating a range of asynchronous libraries and doesn't recommend any single library as they all have various advantages and disadvantages.

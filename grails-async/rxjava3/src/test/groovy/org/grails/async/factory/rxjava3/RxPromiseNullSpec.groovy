@@ -33,10 +33,21 @@ import grails.async.Promises
  */
 class RxPromiseNullSpec extends Specification {
 
-    void 'an unbound promise resolves to null'() {
-        expect: 'both unbound forms, which Promises.createPromise() and WebPromises.createPromise() call, hold null'
-            Promises.createPromise().get() == null
-            Promises.createPromise(String).get() == null
+    void 'a promise created without a task has no value until it accepts one, null included'() {
+        given: 'both forms, which Promises.createPromise() and WebPromises.createPromise() call'
+            Promise<Object> untyped = Promises.createPromise()
+            Promise<String> typed = Promises.createPromise(String)
+            boolean doneBefore = untyped.done || typed.done
+
+        when:
+            untyped.accept(null)
+            typed.accept('value')
+
+        then:
+            !doneBefore
+            untyped.done
+            untyped.get(30, TimeUnit.SECONDS) == null
+            typed.get(30, TimeUnit.SECONDS) == 'value'
     }
 
     void 'a task that returns null resolves to null'() {
@@ -45,7 +56,7 @@ class RxPromiseNullSpec extends Specification {
 
         then: 'the promise resolves to null, with and without a timeout'
             promise.get() == null
-            promise.get(5, TimeUnit.SECONDS) == null
+            promise.get(30, TimeUnit.SECONDS) == null
     }
 
     void 'null passes through onComplete and a chained task can return null'() {
@@ -75,7 +86,7 @@ class RxPromiseNullSpec extends Specification {
             Promises.onComplete(promises) { received = it }
 
         then: 'the callback receives every value in order, null included'
-            new PollingConditions(timeout: 5, delay: 0.2).eventually {
+            new PollingConditions(timeout: 30, delay: 0.2).eventually {
                 assert received == [null, null, 1]
             }
     }

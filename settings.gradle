@@ -146,8 +146,7 @@ include(
         'grails-events-gpars',
         'grails-events-groovy-concurrent',
         'grails-events-spring',
-        'grails-events-rxjava',
-        'grails-events-rxjava2',
+        'grails-events-reactor',
         'grails-events-rxjava3',
         'grails-events',
 
@@ -155,8 +154,7 @@ include(
         'grails-async-core',
         'grails-async-gpars',
         'grails-async-groovy-concurrent',
-        'grails-async-rxjava',
-        'grails-async-rxjava2',
+        'grails-async-reactor',
         'grails-async-rxjava3',
         'grails-async',
 
@@ -257,16 +255,14 @@ project(':grails-events-transforms').projectDir = file('grails-events/transforms
 project(':grails-events-gpars').projectDir = file('grails-events/gpars')
 project(':grails-events-groovy-concurrent').projectDir = file('grails-events/groovy-concurrent')
 project(':grails-events-spring').projectDir = file('grails-events/spring')
-project(':grails-events-rxjava').projectDir = file('grails-events/rxjava')
-project(':grails-events-rxjava2').projectDir = file('grails-events/rxjava2')
+project(':grails-events-reactor').projectDir = file('grails-events/reactor')
 project(':grails-events-rxjava3').projectDir = file('grails-events/rxjava3')
 project(':grails-events').projectDir = file('grails-events/plugin')
 
 project(':grails-async-core').projectDir = file('grails-async/core')
 project(':grails-async-gpars').projectDir = file('grails-async/gpars')
 project(':grails-async-groovy-concurrent').projectDir = file('grails-async/groovy-concurrent')
-project(':grails-async-rxjava').projectDir = file('grails-async/rxjava')
-project(':grails-async-rxjava2').projectDir = file('grails-async/rxjava2')
+project(':grails-async-reactor').projectDir = file('grails-async/reactor')
 project(':grails-async-rxjava3').projectDir = file('grails-async/rxjava3')
 project(':grails-async').projectDir = file('grails-async/plugin')
 

@@ -58,7 +58,7 @@ onComplete([p1,p2,p3]) { List results ->
 }
 ----
 
-The `waitAll` method will throw an exception if an error occurs executing one of the promises. The originating exception will be thrown. The `onComplete` method, however, will simply not execute the passed closure if an exception occurs. You can register an `onError` listener if you wish to handle exceptions without blocking:
+The `waitAll` method will throw an `ExecutionException` if an error occurs executing one of the promises, with the originating exception as its cause. The `onComplete` method, however, will simply not execute the passed closure if an exception occurs. You can register an `onError` listener if you wish to handle exceptions without blocking:
 
 [source,groovy]
 ----
@@ -127,7 +127,7 @@ Grails learns that the container is done with the request when the container end
 
 If Boot does not provide a bean named `applicationTaskExecutor`, Grails uses its managed `grailsPromiseExecutor`, with eight core threads and an unbounded queue. Other executor and scheduler beans do not change that selection. Tune the Boot executor using `spring.task.execution` for application workloads; blocking on tasks queued to the same saturated pool can deadlock. A standalone factory continues to use a cached pool, and standalone `WebPromises` propagate request context without requiring the plugin. Without the plugin, nothing tells their work that the container is done with the request, so it keeps the web request then.
 
-With the default and virtual-thread factories, direct and chained `get()` calls (including timed calls) report failures as `ExecutionException`, with the original failure as the cause, including checked exceptions such as `IOException`. Error callbacks, including list callbacks, receive the original failure, preserving its own cause chain. A single-promise `onError` can recover with its callback result; aggregate `onError` observes the failure and leaves the returned promise failed. Third-party factories retain their own contracts.
+With the default and virtual-thread factories, direct and chained `get()` calls (including timed calls) report failures as `ExecutionException`, with the original failure as the cause, including checked exceptions such as `IOException`. Error callbacks, including list callbacks, receive the original failure, preserving its own cause chain. A single-promise `onError` can recover with its callback result; aggregate `onError` observes the failure and leaves the returned promise failed. The Groovy, RxJava 3 and Reactor factories follow the same contract, and give the same results as each other beyond it, for example for a promise created without a task and for cancellation; see <<rxjava,RxJava Support>> and <<reactor,Reactor Support>>. The deprecated GPars factory retains its own.
 
 The default promise is also a JDK `CompletionStage`. Asynchronous stage operations such as `thenApplyAsync` continue to use Boot's `applicationTaskExecutor`, so they retain the same lifecycle, virtual-thread, and context-propagation configuration as Groovy `then` callbacks.
 
@@ -139,7 +139,7 @@ However, the design of the Grails promises framework is such that you can swap o
 runtimeOnly 'org.apache.grails.async:grails-async-rxjava3'
 ----
 
-With the above in place RxJava 3 will be used to create `Promise` instances.
+With the above in place RxJava 3 will be used to create `Promise` instances. The other implementations in the table below are selected the same way, and each library has a section that describes its factory: <<rxjava,RxJava Support>>, <<reactor,Reactor Support>> and <<groovyConcurrent,Groovy Concurrency Support>>.
 
 NOTE: Since Grails 8, an opt-in Java 21 virtual-thread promise factory is also available.
 To use it, set the JVM system property `grails.async.promiseFactory=virtual-thread`.
@@ -162,27 +162,23 @@ The following table summarizes the available implementation and the dependency t
 |`grails-async-gpars`
 |`org.grails.async.factory.gpars.GparsPromiseFactory`
 
-|RxJava 1.x (deprecated, see below)
-|`grails-async-rxjava`
-|`org.grails.async.factory.rxjava.RxPromiseFactory`
-
-|RxJava 2.x (deprecated, see below)
-|`grails-async-rxjava2`
-|`org.grails.async.factory.rxjava2.RxPromiseFactory`
-
 |RxJava 3.x
 |`grails-async-rxjava3`
 |`org.grails.async.factory.rxjava3.RxPromiseFactory`
 
+|Reactor 3.x
+|`grails-async-reactor`
+|`org.grails.async.factory.reactor.ReactorPromiseFactory`
+
 |===
 
-The `grails-async-groovy-concurrent` dependency selects a factory built on Groovy's own https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[`groovy.concurrent`] API, the toolkit that replaces GPars in Groovy 6. Tasks run through link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable], unfulfilled promises are link:{groovyapi}groovy/concurrent/DataflowVariable.html[DataflowVariable] instances, and every promise it creates is itself an `Awaitable`, so it can be passed to Groovy's `await` and to combinators such as `Awaitable.all` without conversion. Tasks are submitted to the executor Groovy uses for `async` blocks, which runs on virtual threads by default. Configure it with link:{groovyapi}groovy/concurrent/Awaitable.html[Awaitable.setExecutor], for example from `Application` before the context starts.
+The `grails-async-groovy-concurrent` dependency selects a factory built on Groovy's own https://groovy-lang.org/releasenotes/groovy-6.0.html#concurrency-toolkit[`groovy.concurrent`] API, the toolkit that replaces GPars in Groovy 6; see <<groovyConcurrent,Groovy Concurrency Support>>.
 
-NOTE: Like the GPars and RxJava factories, a service-loaded factory is created by the framework, so in a Grails application it does not use Boot's `applicationTaskExecutor` or the `TaskDecorator` beans that the default factory receives. `Awaitable.setExecutor` is the supported way to change where its tasks run.
+NOTE: A service-loaded factory, which each of the factories in the table is, is created by the framework, so in a Grails application it does not use Boot's `applicationTaskExecutor` or the `TaskDecorator` beans that the default factory receives. The section of each library says where its tasks run and how to change that.
 
 The GPars integration in `grails-async-gpars` is deprecated and will be removed in a future release, because Groovy 6 folds the GPars patterns into `groovy.concurrent`. It logs a warning when it is selected. Replace the dependency with `grails-async-groovy-concurrent`; do not add both, since only one service-loaded `PromiseFactory` is used.
 
-The RxJava 1 and RxJava 2 integrations in `grails-async-rxjava` and `grails-async-rxjava2` are deprecated and will be removed in a future release, because neither RxJava version is maintained any more. Their promise factories log a warning when they are created. Replace either dependency with `grails-async-rxjava3`; the `Promise` API an application uses is the same, and a promise that holds `null` resolves to `null` with the RxJava 3 factory as it does with every other.
+The RxJava 1 and RxJava 2 integrations, `grails-async-rxjava` and `grails-async-rxjava2`, were removed in Grails 9, because neither RxJava version is maintained any more. Replace either dependency with `grails-async-rxjava3` or `grails-async-reactor`; the `Promise` API an application uses is the same, and a promise that holds `null` resolves to `null` with both factories as it does with every other.
 
 You can also override the `grails.async.PromiseFactory` class used by `Promises` by setting the `promiseFactory` static field.
 

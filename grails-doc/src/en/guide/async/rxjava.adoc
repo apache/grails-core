@@ -17,11 +17,11 @@ specific language governing permissions and limitations
 under the License.
 ////
 
-Grails integrates https://github.com/ReactiveX/RxJava[RxJava] 3 at three points. Each is a separate module that an application adds to `build.gradle`; Grails itself does not depend on RxJava.
+Grails integrates https://github.com/ReactiveX/RxJava[RxJava] 3 at three points. Each is a separate module that an application adds to `build.gradle`; Grails itself does not depend on RxJava. RxJava 3 is the RxJava version Grails supports: the modules for RxJava 1 and RxJava 2 were removed in Grails 9.
 
 ==== Promises on RxJava
 
-`grails-async-rxjava3` provides a `grails.async.PromiseFactory` backed by RxJava 3, so every `Promise` the application creates is an RxJava subscription:
+`grails-async-rxjava3` provides a `grails.async.PromiseFactory` that runs each task using an RxJava 3 `Single`:
 
 [source,groovy]
 .build.gradle
@@ -29,7 +29,18 @@ Grails integrates https://github.com/ReactiveX/RxJava[RxJava] 3 at three points.
 runtimeOnly 'org.apache.grails.async:grails-async-rxjava3'
 ----
 
-See <<asyncPromises,Promises>>.
+A task starts when its promise is created and runs once, however many callbacks are chained to it. Tasks run on link:{rxjava3docs}/io/reactivex/rxjava3/schedulers/Schedulers.html[Schedulers.io()], the scheduler RxJava provides for work that may block, so a task can call GORM or another blocking API. Like every service-loaded factory, it does not use Boot's `applicationTaskExecutor`. The threads of `Schedulers.io()` are platform threads, also when `spring.threads.virtual.enabled` is set, and RxJava's schedulers are configured through link:{rxjava3docs}/io/reactivex/rxjava3/plugins/RxJavaPlugins.html[RxJavaPlugins].
+
+The factory follows the failure contract of the default factory, which <<asyncPromises,Promises>> describes: `get()`, with or without a timeout, throws an `ExecutionException` whose cause is the failure of the task, the `onError` of a promise recovers with the result of its callback, and the `onError` of a list of promises observes the failure and leaves the returned promise failed. It also keeps to the following:
+
+* The timeout passed to `waitAll` applies to the whole list.
+* `cancel(false)` skips a queued task and lets a running task finish without interruption. `cancel(true)` also interrupts a running task. An `RxPromiseFactory` created with a scheduler that wraps an executor interrupts the task only when the scheduler was made with `Schedulers.from(executor, true)`: RxJava does not interrupt the tasks of `Schedulers.from(executor)`, so there `cancel(true)` cancels the promise and the task runs to its end.
+* A cancelled promise is done, and `get()` on it throws a `java.util.concurrent.CancellationException`.
+* A task that the scheduler does not accept fails its promise with a `java.util.concurrent.RejectedExecutionException`.
+* A promise that holds `null` resolves to `null`, as with every other factory, although an RxJava 3 stream cannot carry `null` itself.
+* A promise created without a task, with `Promises.createPromise()` or `Promises.createPromise(Class)`, has no value until `accept` gives it one, and takes only one. `accept` also gives a task that is still running its value, and the result of the task is then not used. A task that has finished keeps its result.
+
+Add only one promise factory module to an application: the first `PromiseFactory` found on the classpath is used. See <<asyncPromises,Promises>>.
 
 ==== Events on RxJava
 
@@ -40,6 +51,10 @@ See <<asyncPromises,Promises>>.
 ----
 runtimeOnly 'org.apache.grails.events:grails-events-rxjava3'
 ----
+
+Subscribers are called on `Schedulers.io()`, off the publishing thread. The events of an id are delivered one at a time, in the order they were published, and events published from several threads at once are all delivered. The subscribers of an event are called one after another, in the order they subscribed, as the default event bus calls them, so a subscriber that takes long holds back the subscribers after it and the next events of that id, while the events of other ids are still delivered. An event waits in a queue without a bound while the subscribers are busy, and an id that has nothing to deliver holds no thread of the scheduler. If the scheduler rejects delivery, the bus logs a warning and retries that event until the scheduler accepts it, before delivering the next one; RxJava also reports each rejected attempt to its own error handler, `RxJavaPlugins.onError`. A subscriber that throws stays subscribed, and the subscribers after it still receive the event. As with the default event bus, only a closure subscriber replies to `sendAndReceive`: its return value goes to the reply, and so does its failure when the reply accepts a `Throwable`; any other failure is logged.
+
+An `RxEventBus` created with a scheduler that runs its work on the calling thread, such as `Schedulers.trampoline()`, delivers an event that a subscriber publishes to its own id at once. The subscribers after that one then receive the new event before the one the subscriber was handling.
 
 See <<events,Events>>.
 

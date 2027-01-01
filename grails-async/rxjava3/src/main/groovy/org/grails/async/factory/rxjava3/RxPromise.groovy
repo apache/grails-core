@@ -19,31 +19,34 @@
 
 package org.grails.async.factory.rxjava3
 
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 import groovy.transform.AutoFinal
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 
-import io.reactivex.rxjava3.core.Observable
-import io.reactivex.rxjava3.core.Observer
 import io.reactivex.rxjava3.core.Scheduler
 import io.reactivex.rxjava3.core.Single
 import io.reactivex.rxjava3.core.SingleEmitter
-import io.reactivex.rxjava3.core.SingleOnSubscribe
 import io.reactivex.rxjava3.disposables.Disposable
-import io.reactivex.rxjava3.functions.Consumer
-import io.reactivex.rxjava3.functions.Function
-import io.reactivex.rxjava3.subjects.ReplaySubject
-import io.reactivex.rxjava3.subjects.Subject
 
 import grails.async.Promise
-import org.grails.async.factory.BoundPromise
+import org.grails.async.factory.future.CompletableFuturePromise
 
 /**
  * Promise based on RxJava 3.x
+ *
+ * <p>The promise subscribes to its source when it is created, so a task starts at once and runs once however many
+ * callbacks are chained to it.
+ *
+ * <p>A failure is reported as the default promise factory reports it: {@link #get()} throws an
+ * {@link ExecutionException} whose cause is the failure, and {@link #onError(Closure)} gives the returned promise the
+ * result of its callback.
  *
  * <p>RxJava 3 does not allow {@code null} to travel through a stream, so a {@code null} value is carried through the
  * stream as {@link #NULL_VALUE} and turned back into {@code null} wherever a value leaves it: in {@link #get()} and in
@@ -55,97 +58,164 @@ import org.grails.async.factory.BoundPromise
 @AutoFinal
 @CompileStatic
 @PackageScope
-class RxPromise<T>  implements Promise<T> {
+class RxPromise<T> implements Promise<T> {
 
     /**
      * Stands in for {@code null} inside the RxJava stream, which cannot carry {@code null} itself.
      */
     static final Object NULL_VALUE = new Object()
 
-    protected final Subject<T> subject
     protected final RxPromiseFactory promiseFactory
-    protected final Observable<T> observable
-
-    protected Disposable subscription
-    protected boolean finished = false
+    private volatile boolean started
+    private final boolean withoutTask
+    private final Disposable subscription
+    protected final CompletableFuture<Object> future = new CompletableFuture<>()
+    protected final Single<Object> result
 
     RxPromise(RxPromiseFactory promiseFactory, Closure callable, Scheduler scheduler) {
-        this(promiseFactory, Single.create({ SingleEmitter<? super T> singleSubscriber ->
-            try {
-                singleSubscriber.onSuccess((T) runCallable(callable))
-            } catch (Throwable t) {
-                singleSubscriber.onError(t)
-            }
-        } as SingleOnSubscribe<T>)
-                .subscribeOn(scheduler))
-    }
-
-    RxPromise(RxPromiseFactory promiseFactory, Observable single) {
-        this(promiseFactory, single, ReplaySubject.create(1))
-    }
-
-    RxPromise(RxPromiseFactory promiseFactory, Single single) {
-        this(promiseFactory, single, ReplaySubject.create(1))
-    }
-
-    RxPromise(RxPromiseFactory promiseFactory, Single single, Subject subject) {
-        this(promiseFactory, single.toObservable(), subject)
-    }
-
-    RxPromise(RxPromiseFactory promiseFactory, Observable observable, Subject subject) {
-        this.observable = observable
         this.promiseFactory = promiseFactory
-        observable.subscribe(new Observer<T>() {
-            @Override
-            void onSubscribe(Disposable d) {
-                subscription = d
-            }
+        this.withoutTask = false
+        this.result = Single.fromCompletionStage(future)
+        this.subscription = subscribe(onScheduler(scheduler, Single.fromCallable {
+            started = true
+            future.isCancelled() ? NULL_VALUE : outcome { callable.call() }
+        }))
+    }
 
-            @Override
-            void onNext(T t) {
-                subject.onNext(t)
-            }
+    RxPromise(RxPromiseFactory promiseFactory, Single<?> source) {
+        this.promiseFactory = promiseFactory
+        this.withoutTask = false
+        this.subscription = subscribe(source)
+        this.result = Single.fromCompletionStage(future)
+    }
 
-            @Override
-            void onError(Throwable e) {
-                subject.onError(e)
-            }
+    /**
+     * Creates a promise without a task, which has no value until {@link #accept(Object)} gives it one.
+     */
+    RxPromise(RxPromiseFactory promiseFactory) {
+        this.promiseFactory = promiseFactory
+        this.withoutTask = true
+        this.subscription = Disposable.disposed()
+        this.result = Single.fromCompletionStage(future)
+    }
 
-            @Override
-            void onComplete() {
-                finished = true
-                subject.onComplete()
+    private Disposable subscribe(Single<?> source) {
+        source.subscribe({ Object value ->
+            value instanceof Failure ? fail(((Failure) value).cause) : future.complete(value)
+        }, { Throwable failure -> fail(failure) })
+    }
+
+    /**
+     * Fails this promise with the failure a task or a callback ended with. Code that waits for another future
+     * throws the failure of that future inside a {@code CompletionException} or an {@link ExecutionException},
+     * and the promise fails with the failure itself, as with the default and Groovy promise factories.
+     */
+    private boolean fail(Throwable failure) {
+        return future.completeExceptionally(CompletableFuturePromise.unwrap(failure))
+    }
+
+    /**
+     * Subscribes to the source on the scheduler, as {@code subscribeOn} does, and fails with a
+     * {@link RejectedExecutionException} when the scheduler does not accept the work. RxJava reports a task its
+     * scheduler rejects to {@code RxJavaPlugins} and signals nothing, which would leave the promise without a
+     * result for ever.
+     */
+    static <R> Single<R> onScheduler(Scheduler scheduler, Single<R> source) {
+        return Single.<R>create { SingleEmitter<R> emitter ->
+            AtomicBoolean ran = new AtomicBoolean()
+            Disposable task = scheduler.scheduleDirect {
+                ran.set(true)
+                source.subscribe({ R value -> emitter.onSuccess(value) }, { Throwable failure -> emitter.tryOnError(failure) })
             }
-        })
-        this.subject = subject
+            emitter.setDisposable(task)
+            if (task.disposed && !ran.get()) {
+                emitter.tryOnError(new RejectedExecutionException('The scheduler did not accept the task'))
+            }
+        }
+    }
+
+    /**
+     * Runs the code of the application and returns what it produced, a failure as a {@link Failure}. RxJava
+     * rethrows an error it considers fatal to the JVM, such as a {@link LinkageError}, on the thread that runs
+     * the operator instead of signalling it, which would leave the promise without a result for ever.
+     */
+    private static Object outcome(Closure<?> code) {
+        try {
+            return wrap(code.call())
+        }
+        catch (Throwable failure) {
+            return new Failure(failure)
+        }
+    }
+
+    private static final class Failure {
+
+        final Throwable cause
+
+        Failure(Throwable cause) {
+            this.cause = cause
+        }
     }
 
     /**
      * @return the result of this promise, which replays the value once it is known, rather than its source, which
-     * would run a task again for every subscriber
+     * would run a task again for every subscriber. The value is as it travels through the stream, so {@code null}
+     * is {@link #NULL_VALUE}. A subscriber that disposes leaves the promise running.
      */
-    Observable<T> toObservable() {
-        return this.subject
+    Single<Object> toSingle() {
+        return result
     }
 
+    /**
+     * Gives this promise the value when it has no result yet. A promise created without a task takes its one value
+     * this way, so giving it another fails, as with the Groovy promise factory. A task that is still running
+     * finishes without its result being used, and a task that has finished keeps its result.
+     */
     @Override
     Promise<T> accept(T value) {
-        return new BoundPromise<T>(value)
+        if (!future.complete(wrap(value)) && withoutTask) {
+            throw new IllegalStateException('The promise already has a value')
+        }
+        return this
     }
 
     @Override
     Promise<T> onComplete(Closure<T> callable) {
-        def decoratedCallable = promiseFactory.applyDecorators(callable, null)
-        Function<T, T> restoringCallable = { T value ->
-            (T) wrap(decoratedCallable.call(unwrap(value)))
-        } as Function<T, T>
-        return new RxPromise<T>(promiseFactory, subject.map(restoringCallable))
+        Closure<T> decoratedCallable = promiseFactory.applyDecorators(callable, null)
+        return new RxPromise<T>(promiseFactory, result.map { Object value ->
+            outcome { decoratedCallable.call(unwrap(value)) }
+        })
     }
 
+    /**
+     * Calls the given closure with the failure of this promise, and gives the returned promise what the closure
+     * returns, so the closure recovers from the failure, as with the default promise factory. A closure that
+     * throws fails the returned promise with what it threw.
+     */
     @Override
     Promise<T> onError(Closure<T> callable) {
-        def decoratedCallable = promiseFactory.applyDecorators(callable, null)
-        return new RxPromise<T>(promiseFactory, subject.doOnError(decoratedCallable as Consumer<Throwable>))
+        Closure<T> decoratedCallable = promiseFactory.applyDecorators(callable, null)
+        return new RxPromise<T>(promiseFactory, result.onErrorResumeNext { Throwable failure ->
+            Single.just(outcome { decoratedCallable.call(failure) })
+        })
+    }
+
+    /**
+     * Calls the given closure with the failure of this promise and leaves the returned promise failed, which is
+     * what the error callback of a list of promises does with the default promise factory. A closure that throws
+     * fails the returned promise with what it threw.
+     */
+    Promise<T> observeError(Closure<?> callable) {
+        Closure<?> decoratedCallable = promiseFactory.applyDecorators(callable, null)
+        return new RxPromise<T>(promiseFactory, result.onErrorResumeNext { Throwable failure ->
+            try {
+                decoratedCallable.call(failure)
+            }
+            catch (Throwable callbackFailure) {
+                return Single.<Object>just(new Failure(callbackFailure))
+            }
+            return Single.<Object>error(failure)
+        })
     }
 
     @Override
@@ -153,51 +223,39 @@ class RxPromise<T>  implements Promise<T> {
         return onComplete(callable)
     }
 
+    Promise<T> leftShift(Closure<T> callable) {
+        return then(callable)
+    }
+
     @Override
-    boolean cancel(boolean mayInterruptIfRunning) {
-        if (subscription != null) {
-            subscription.dispose()
-            return subscription.isDisposed()
+    synchronized boolean cancel(boolean mayInterruptIfRunning) {
+        if (future.isDone() || !future.cancel(false)) {
+            return false
         }
-        return false
+        if (mayInterruptIfRunning || !started) {
+            subscription.dispose()
+        }
+        return true
     }
 
     @Override
     boolean isCancelled() {
-        if (subscription == null) {
-            return false
-        }
-        else {
-            return subscription.isDisposed()
-        }
+        return future.isCancelled()
     }
 
     @Override
     boolean isDone() {
-        return finished
+        return future.isDone()
     }
 
     @Override
     T get() throws InterruptedException, ExecutionException {
-        return (T) unwrap(subject.blockingFirst())
+        return (T) unwrap(future.get())
     }
 
     @Override
     T get(long timeout, TimeUnit unit) throws InterruptedException, ExecutionException, TimeoutException {
-        try {
-            return (T) unwrap(subject.timeout(timeout, unit).blockingFirst())
-        } catch (Throwable e) {
-            if (e.cause instanceof TimeoutException) {
-                throw e.cause
-            }
-            else {
-                throw e
-            }
-        }
-    }
-
-    static Object runCallable(Closure callable) {
-        return wrap(callable.call())
+        return (T) unwrap(future.get(timeout, unit))
     }
 
     /**
@@ -211,6 +269,6 @@ class RxPromise<T>  implements Promise<T> {
      * @return the value as the promise hands it out: {@code null} for {@link #NULL_VALUE}, the value itself otherwise
      */
     static Object unwrap(Object value) {
-        return value.is(NULL_VALUE) ? null : value
+        return value === NULL_VALUE ? null : value
     }
 }

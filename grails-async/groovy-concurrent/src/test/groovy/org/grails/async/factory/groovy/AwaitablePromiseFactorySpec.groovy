@@ -18,10 +18,14 @@
  */
 package org.grails.async.factory.groovy
 
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -103,6 +107,11 @@ class AwaitablePromiseFactorySpec extends Specification {
         cleanup:
         Awaitable.executor = original
         executor.shutdownNow()
+    }
+
+    void 'a task runs on a virtual thread by default'() {
+        expect:
+        Promises.createPromise { Thread.currentThread().virtual }.get(30, TimeUnit.SECONDS)
     }
 
     void 'an unfulfilled promise is a dataflow variable completed by accept'() {
@@ -470,5 +479,236 @@ class AwaitablePromiseFactorySpec extends Specification {
         cleanup:
         blocker.cancel(true)
         executor.shutdownNow()
+    }
+
+    void 'a cancelled promise is done, and reading it fails'() {
+        given: 'a task that does not finish by itself'
+        def release = new CountDownLatch(1)
+        Promise<Object> promise = Promises.createPromise { release.await(60, TimeUnit.SECONDS) }
+        boolean doneBefore = promise.done
+
+        when: 'the promise is cancelled and then read'
+        boolean cancelled = promise.cancel(true)
+        promise.get(30, TimeUnit.SECONDS)
+
+        then:
+        thrown(CancellationException)
+        !doneBefore
+        cancelled
+        promise.cancelled
+        promise.done
+
+        cleanup:
+        release.countDown()
+    }
+
+    void 'cancel skips a task that has not started'() {
+        given: 'an executor with one thread, which a first task keeps busy'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        PromiseFactory factory = new AwaitablePromiseFactory(executor)
+        def started = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def ran = new LinkedBlockingQueue<String>()
+        def running = factory.createPromise {
+            started.countDown()
+            release.await(60, TimeUnit.SECONDS)
+            ran.add('running')
+        }
+        assert started.await(30, TimeUnit.SECONDS)
+        def queued = factory.createPromise { ran.add('queued') }
+
+        when: 'the task that waits is cancelled, and the thread is free again'
+        boolean cancelled = queued.cancel(false)
+        release.countDown()
+        running.get(30, TimeUnit.SECONDS)
+        factory.createPromise { ran.add('last') }.get(30, TimeUnit.SECONDS)
+
+        then: 'it never runs'
+        cancelled
+        queued.cancelled
+        ran.toList() == ['running', 'last']
+
+        cleanup:
+        release.countDown()
+        executor.shutdownNow()
+    }
+
+    void 'waitAll fails when the list takes longer than the timeout, although each promise takes less'() {
+        given:
+        def release = new CountDownLatch(1)
+        List<Promise<Integer>> tasks = [Promises.createPromise { 1 }, Promises.createPromise { release.await(60, TimeUnit.SECONDS); 2 }]
+
+        when:
+        Promises.waitAll(tasks, 200, TimeUnit.MILLISECONDS)
+
+        then:
+        thrown(TimeoutException)
+
+        cleanup:
+        release.countDown()
+    }
+
+    void 'accept gives a task that has not finished its value, which its callbacks receive'() {
+        given: 'a task that has not finished, with a callback chained to it'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        PromiseFactory factory = new AwaitablePromiseFactory(executor)
+        def release = new CountDownLatch(1)
+        def started = new CountDownLatch(1)
+        Promise<String> promise = factory.createPromise {
+            started.countDown()
+            release.await(60, TimeUnit.SECONDS)
+            'task'
+        }
+        Promise<String> chained = promise.then { "$it callback".toString() }
+        assert started.await(30, TimeUnit.SECONDS)
+
+        when: 'the promise is given a value, and the task then finishes'
+        Promise<String> accepted = promise.accept('accepted')
+        boolean doneAtOnce = promise.done
+        release.countDown()
+        factory.createPromise { true }.get(30, TimeUnit.SECONDS)
+
+        then: 'the same promise holds the value it was given, not what the task returned'
+        accepted.is(promise)
+        doneAtOnce
+        !promise.cancelled
+        promise.get(30, TimeUnit.SECONDS) == 'accepted'
+        chained.get(30, TimeUnit.SECONDS) == 'accepted callback'
+
+        cleanup:
+        release.countDown()
+        executor.shutdownNow()
+    }
+
+    void 'accept leaves a promise that has finished as it is'() {
+        given:
+        Promise<String> promise = Promises.createPromise { 'task' }
+        promise.get(30, TimeUnit.SECONDS)
+
+        when:
+        Promise<String> accepted = promise.accept('accepted')
+
+        then:
+        accepted.is(promise)
+        promise.get(30, TimeUnit.SECONDS) == 'task'
+    }
+
+    /**
+     * Code that waits for another future throws the failure of that future inside a wrapper: {@code join()} throws
+     * a {@code CompletionException} and {@code get()} an {@code ExecutionException}. Whether a task, a
+     * {@code then} callback or an {@code onError} callback throws it, the promise fails with the failure itself.
+     * The specs of the RxJava 3 and Reactor factories have the same rows.
+     */
+    void '#observation when the #site throws what #waiting throws for a failed future'() {
+        expect:
+        observedFailure(new AwaitablePromiseFactory(), waiting, site, observation) == expected
+
+        where:
+        [waiting, site, observation, expected] << wrappedFailures()
+    }
+
+    void 'cancel(true) does not interrupt a running task of the #type'() {
+        given: 'a task that waits, and records how its wait ended'
+        ExecutorService executor = Executors.newSingleThreadExecutor()
+        PromiseFactory factory = factoryOn(executor)
+        def started = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def ended = new LinkedBlockingQueue<String>()
+        Promise<Object> promise = factory.createPromise {
+            started.countDown()
+            try {
+                release.await(60, TimeUnit.SECONDS)
+                ended.add('finished')
+            }
+            catch (InterruptedException ignored) {
+                ended.add('interrupted')
+            }
+        }
+        boolean running = started.await(30, TimeUnit.SECONDS)
+
+        when: 'the promise is cancelled while the task runs'
+        boolean cancelled = promise.cancel(true)
+        String atOnce = ended.poll(1, TimeUnit.SECONDS)
+        release.countDown()
+
+        then: 'the promise is cancelled, and the task runs to its end'
+        running
+        cancelled
+        promise.cancelled
+        atOnce == null
+        ended.poll(30, TimeUnit.SECONDS) == 'finished'
+
+        cleanup:
+        release.countDown()
+        executor.shutdownNow()
+
+        where:
+        type                                    | factoryOn
+        'Groovy factory'                        | { ExecutorService pool -> new AwaitablePromiseFactory() }
+        'Groovy factory on a supplied executor' | { ExecutorService pool -> new AwaitablePromiseFactory(pool) }
+    }
+
+    private static List<List> wrappedFailures() {
+        List<List> rows = []
+        ['join()', 'get()'].each { String waiting ->
+            ['task', 'then callback', 'onError callback'].each { String site ->
+                ['onError receives', 'the onError of a list receives', 'an onError after then receives'].each { String observation ->
+                    rows << [waiting, site, observation, 'IOException']
+                }
+                ['get() throws', 'waitAll throws'].each { String observation ->
+                    rows << [waiting, site, observation, 'ExecutionException > IOException']
+                }
+            }
+        }
+        return rows
+    }
+
+    /**
+     * @return what the observation sees of the failure, as the class names of the failure and of its causes
+     */
+    private static String observedFailure(PromiseFactory factory, String waiting, String site, String observation) {
+        Closure waits = waiting == 'join()' ?
+                { CompletableFuture.failedFuture(new IOException('upstream')).join() } :
+                { CompletableFuture.failedFuture(new IOException('upstream')).get() }
+        Promise promise
+        if (site == 'task') {
+            promise = factory.createPromise { waits() }
+        }
+        else if (site == 'then callback') {
+            promise = factory.createPromise { 1 }.then { waits() }
+        }
+        else {
+            promise = factory.createPromise { throw new IllegalStateException('first') }.onError { waits() }
+        }
+        if (observation.endsWith('throws')) {
+            try {
+                observation == 'get() throws' ? promise.get(30, TimeUnit.SECONDS) : factory.waitAll([promise], 30, TimeUnit.SECONDS)
+                return 'nothing'
+            }
+            catch (Throwable failure) {
+                return causes(failure)
+            }
+        }
+        def received = new LinkedBlockingQueue<Throwable>()
+        if (observation == 'onError receives') {
+            promise.onError { Throwable failure -> received.add(failure) }
+        }
+        else if (observation == 'the onError of a list receives') {
+            factory.onError([promise]) { Throwable failure -> received.add(failure) }
+        }
+        else {
+            promise.then { it }.onError { Throwable failure -> received.add(failure) }
+        }
+        return causes(received.poll(30, TimeUnit.SECONDS))
+    }
+
+    private static String causes(Throwable failure) {
+        List<String> names = []
+        Throwable current = failure
+        while (current != null) {
+            names << current.getClass().simpleName
+            current = current.cause
+        }
+        return names.join(' > ')
     }
 }
