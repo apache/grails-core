@@ -70,6 +70,8 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
 
     private static final String AOT_PROCESSING = 'spring.aot.processing'
 
+    private static final String ASYNC_BOOTSTRAP = 'grails.gorm.hibernate.asyncBootstrap'
+
     /** The mapping context being built. */
     final BackgroundMappingContext backgroundMappingContext
 
@@ -96,6 +98,11 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
         if (!persistentClasses || AotDetector.useGeneratedArtifacts() || Boolean.getBoolean(AOT_PROCESSING)) {
             return null
         }
+        PropertyResolver datastoreConfiguration = DatastoreUtils.preparePropertyResolver(configuration, 'dataSource', 'hibernate', 'grails')
+        // the setting of the default data source, read before the settings are built, so that without it nothing else is done
+        if (!datastoreConfiguration.getProperty(ASYNC_BOOTSTRAP, Boolean, false)) {
+            return null
+        }
         ConfigurableListableBeanFactory beanFactory = applicationContext.beanFactory
         if (beanFactory.containsLocalBean(BEAN_NAME) || REQUIRED_BEANS.any { String name -> beanFactory.containsLocalBean(name) }) {
             return null
@@ -103,7 +110,7 @@ class HibernateMappingContextPreinitializer implements BeanFactoryPostProcessor,
         Class[] classes = persistentClasses as Class[]
         // a factory of the settings only, which needs no bytecode provider
         HibernateConnectionSourceSettings settings = new HibernateConnectionSourceFactory((GrailsBytecodeProvider) null, classes).buildSettings(ConnectionSource.DEFAULT,
-                DatastoreUtils.preparePropertyResolver(configuration, 'dataSource', 'hibernate', 'grails'))
+                datastoreConfiguration)
         if (!settings.asyncBootstrap) {
             return null
         }
