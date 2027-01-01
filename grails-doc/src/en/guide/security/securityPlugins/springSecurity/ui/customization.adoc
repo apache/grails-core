@@ -322,7 +322,31 @@ Each interface has a default implementation, e.g. `DefaultAclStrategy`, `Default
 * `uiRoleStrategy`
 * `uiUserStrategy`
 
-To override the functionality defined in one of the strategy interfaces, register your own implementation of the interface in your application's `grails-app/conf/spring/resources.groovy`, e.g.
+The plugin registers these beans, and its `springSecurityUiInterceptor` bean, only while it is loaded and Spring Security is active, and each only when the application has no bean of that name.
+
+To override the functionality defined in one of the strategy interfaces, register your own implementation of the interface as a bean of the same name, and yours will be used instead. A bean declared in the `beans` block or by an `@Bean` method of your `Application` class, or registered by another plugin from its `doWithSpring` or `beanRegistrar()`, takes the name before the plugin's bean is registered, so the plugin registers none:
+
+[source,groovy]
+.grails-app/init/com/myapp/Application.groovy
+----
+package com.myapp
+
+import grails.boot.GrailsApp
+import grails.boot.config.GrailsAutoConfiguration
+
+class Application extends GrailsAutoConfiguration {
+
+    static void main(String[] args) {
+        GrailsApp.run(Application, args)
+    }
+
+    def beans = {
+        bean('uiRequestmapStrategy', MyRequestmapStrategy)
+    }
+}
+----
+
+A bean of your application's `grails-app/conf/spring/resources.groovy`, of its `doWithSpring` or of its `beanRegistrar()` is registered after the plugin's bean and replaces it, which an application that sets `spring.main.allow-bean-definition-overriding` to `false` refuses:
 
 [source,groovy]
 ----
@@ -332,8 +356,6 @@ beans = {
    uiRequestmapStrategy(MyRequestmapStrategy)
 }
 ----
-
-and yours will be used instead.
 
 To change only part of the error or property handling, extend `DefaultErrorsStrategy` or `DefaultPropertiesStrategy` and override the methods to change. A bean of a subclass is given the beans the default implementation needs without any wiring: `messageSource` for `DefaultErrorsStrategy`, and `grailsApplication` and `uiErrorsStrategy` for `DefaultPropertiesStrategy`. For example, to report every exception before it is handled the default way:
 

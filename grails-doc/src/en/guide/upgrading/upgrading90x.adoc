@@ -1944,6 +1944,21 @@ The Spring Security REST plugin and its GORM, Redis, Memcached and Grails cache 
 
 None for a plugin that replaces one of these beans from its `doWithSpring`: its bean is the one the application gets, and it no longer has to load after the REST plugin or a token storage plugin for that. A plugin that reads the settings of the REST plugin from its `doWithSpring` loads the defaults first, with `SpringSecurityUtils.loadSecondaryConfig('DefaultRestSecurityConfig')`, or reads them from its own `beanRegistrar()`, which runs after the REST plugin's when the plugin loads after the REST plugin. An application with the ACL and REST plugins that encodes passwords with `argon2` defines its own `passwordEncoder` in `grails-app/conf/spring/resources.groovy`.
 
+==== The Spring Security UI Plugin Declares Its Beans in a `beans` Block
+
+The Spring Security UI plugin declares its strategy beans, such as `uiUserStrategy`, `uiErrorsStrategy` and `uiMailStrategy`, and its `springSecurityUiInterceptor` bean in its `beans` block, which compiles to the auto-configuration `grails.plugin.springsecurity.ui.SpringSecurityUiAutoConfiguration`, instead of `doWithSpring`. The beans have the same names and classes as before, and the plugin loads its default settings as before. They are registered only while the plugin is loaded and Spring Security is active, as before, and each only when the application context has no bean of its name. Spring Boot reads the auto-configuration after the application's own configuration classes, so:
+
+* A bean that the application declares under one of these names with an `@Bean` method, or in the `beans` block of its `Application` class, is the one the application gets, and the plugin registers none. In Grails 8 the plugin's bean was the one the application got, the `@Bean` method being left out, and an application that sets `spring.main.allow-bean-definition-overriding` to `false` did not start.
+* A bean that a plugin defines under one of these names in `doWithSpring` or from its `beanRegistrar()` is the one the application gets, whatever order the plugins load in. In Grails 8 the bean of the plugin that loaded last was the one the application got.
+* The beans of `grails-app/conf/spring/resources.groovy`, of the application's `doWithSpring` and of its `beanRegistrar()` are registered after the plugin's and replace them, as before, which an application that sets `spring.main.allow-bean-definition-overriding` to `false` refuses, as before.
+* Each bean is defined by an `@Bean` method of `SpringSecurityUiAutoConfiguration`. The definition of `uiMailStrategy` no longer autowires by name; the bean is still given the `mailService` and `uiErrorsStrategy` beans by the names of its properties, where there are such beans.
+* The beans are registered after the application's configuration classes are read, so a condition on one of their names in a configuration class of the application, such as `@ConditionalOnBean(name = 'uiErrorsStrategy')`, no longer sees them.
+* `spring.autoconfigure.exclude` can name `grails.plugin.springsecurity.ui.SpringSecurityUiAutoConfiguration` to leave out all of these beans.
+
+===== Required Actions
+
+None for an application that replaces one of these beans: an `@Bean` method or a `beans` block bean now takes the place of the plugin's, where Grails 8 left it out. An application that declared such a bean and relied on the plugin's bean being used instead removes its own declaration.
+
 ==== GSP, REST Rendering and Spring Security UI Start Without Circular References
 
 The beans of GSP, of REST rendering and of the Spring Security UI plugin no longer depend on one another in a cycle, so they start in an application that sets `spring.main.allow-circular-references` to `false`, as a Spring Boot application does by default (see xref:conf#bean-overriding-and-circular-references[Bean Definition Overriding and Circular References]). Grails still sets the property to `true` by default. To that end:
