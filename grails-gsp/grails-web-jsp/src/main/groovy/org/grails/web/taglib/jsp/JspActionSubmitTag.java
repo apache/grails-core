@@ -19,7 +19,7 @@
 package org.grails.web.taglib.jsp;
 
 /**
- * JSP facade onto the GSP formActionSubmit tag. Set the action as an attribute: it is not taken from the value.
+ * JSP facade onto the GSP actionSubmit tag
  *
  * @author Graeme Rocher
  * @since 28-Feb-2006
@@ -27,7 +27,7 @@ package org.grails.web.taglib.jsp;
 public class JspActionSubmitTag extends JspInvokeGrailsTagLibTag {
     private static final long serialVersionUID = 8087116162719522950L;
 
-    private static final String TAG_NAME = "formActionSubmit";
+    private static final String TAG_NAME = "actionSubmit";
 
     private String value;
 
