@@ -149,8 +149,8 @@ class GormEntityIdentityAndVersionSpec extends Specification {
         'an entity that declares an Integer version'    | 'java.lang.Long'       | 'Book'       | 'java.lang.Integer' | 'Book'            | '@grails.gorm.annotation.Entity class Book { Integer version; String title }'
         'an entity with a composite id'                 | 'java.lang.Long'       | 'Book'       | 'java.lang.Long'    | 'Book'            | '@grails.gorm.annotation.Entity class Book implements Serializable { String isbn; Integer edition; static mapping = { id composite: [\'isbn\', \'edition\'] } }'
         'a subclass of an entity'                       | 'java.lang.Long'       | 'Base'       | 'java.lang.Long'    | 'Base'            | '@grails.gorm.annotation.Entity class Base { String name }\n@grails.gorm.annotation.Entity class Book extends Base { String title }'
-        'a subclass of an abstract class'               | 'java.lang.Long'       | 'Base'       | 'java.lang.Long'    | 'Base'            | 'abstract class Base { String name }\n@grails.gorm.annotation.Entity class Book extends Base { String title }'
-        'a subclass of a class with a generic id'       | 'java.io.Serializable' | 'Keyed'      | 'java.lang.Long'    | 'Keyed'           | 'abstract class Keyed<K extends Serializable> { K id }\n@grails.gorm.annotation.Entity class Book extends Keyed<String> { String title }'
+        'a subclass of an abstract class'               | 'java.lang.Long'       | 'Book'       | 'java.lang.Long'    | 'Book'            | 'abstract class Base { String name }\n@grails.gorm.annotation.Entity class Book extends Base { String title }'
+        'a subclass of a class with a generic id'       | 'java.io.Serializable' | 'Keyed'      | 'java.lang.Long'    | 'Book'            | 'abstract class Keyed<K extends Serializable> { K id }\n@grails.gorm.annotation.Entity class Book extends Keyed<String> { String title }'
     }
 
     @Unroll
