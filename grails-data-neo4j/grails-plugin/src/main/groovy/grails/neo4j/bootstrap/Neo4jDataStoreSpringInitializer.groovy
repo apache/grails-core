@@ -65,12 +65,6 @@ class Neo4jDataStoreSpringInitializer extends AbstractDatastoreInitializer {
     /**
      * Refuses to generate code for a definition that would carry the build machine's settings.
      *
-     * <p>The datastore below is given the resolved configuration rather than a reference to the
-     * environment, because the method that names the environment instead was added to
-     * {@code AbstractDatastoreInitializer} and this build resolves that class from a released
-     * artifact rather than from the source beside it -- so the call compiles here and goes missing
-     * at run time.</p>
-     *
      * <p>Generating code for a definition means writing out what it holds, and what this one holds
      * is a {@code PropertyResolver}: the build machine's environment, its environment variables
      * among them, written into the application's generated source and shipped in it. Refusing is
@@ -99,9 +93,6 @@ class Neo4jDataStoreSpringInitializer extends AbstractDatastoreInitializer {
             // definition, and generating code for a definition means writing out what it holds --
             // which a publisher bound to a running context is not.
             //
-            // The choice is made here rather than through AbstractDatastoreInitializer, because this
-            // build resolves that class from a released grails-datamapping-core rather than from
-            // the source beside it, and a method added there is not one this can call.
             // Both halves of the condition, because this bean is registered under one name by four
             // initializers and whichever drains last defines it for all of them. The other three
             // resolve the class through AbstractDatastoreInitializer.findEventPublisherClass, which

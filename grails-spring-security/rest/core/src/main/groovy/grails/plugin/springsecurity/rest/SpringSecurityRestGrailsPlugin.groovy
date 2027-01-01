@@ -31,6 +31,7 @@ import com.nimbusds.jose.JWSAlgorithm
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
+import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
 import org.springframework.security.web.access.ExceptionTranslationFilter
@@ -65,6 +66,7 @@ import grails.plugin.springsecurity.rest.token.generation.jwt.SignedJwtTokenGene
 import grails.plugin.springsecurity.rest.token.reader.HttpHeaderTokenReader
 import grails.plugin.springsecurity.rest.token.rendering.DefaultAccessTokenJsonRenderer
 import grails.plugin.springsecurity.rest.token.storage.jwt.JwtTokenStorageService
+import grails.plugin.springsecurity.userdetails.NoStackUsernameNotFoundException
 import grails.plugins.Plugin
 
 import static grails.plugin.springsecurity.SpringSecurityBeanDefinitionsPostProcessor.ref
@@ -251,6 +253,8 @@ class SpringSecurityRestGrailsPlugin extends Plugin {
             beans.bean('restSecurityEventListener', RestSecurityEventListener)
 
             beans.bean('authenticationEventPublisher', DefaultRestAuthenticationEventPublisher)
+                    .property('additionalExceptionMappings',
+                            ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties))
         } else {
             beans.bean('authenticationEventPublisher', NullRestAuthenticationEventPublisher)
         }

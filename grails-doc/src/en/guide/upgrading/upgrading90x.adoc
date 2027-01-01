@@ -175,6 +175,16 @@ The setting did nothing, because the plugin's security interceptor went straight
 An application that sets it now has the `Authentication` of a request to a secured URL authenticated again, while it still holds its credentials, as it does with `providerManager.eraseCredentialsAfterAuthentication` set to `false`.
 By default the credentials are erased at sign-in, so a user signed in through a form is not authenticated again.
 
+* *`securityEventListenerBeanClass` in the Spring Security plugin sets the class of the `securityEventListener` bean.*
+The plugin read `authenticationEventPublisherBeanClass` for that bean, so `securityEventListenerBeanClass` had no effect, and an application that set `authenticationEventPublisherBeanClass` to a publisher class got an instance of it as its `securityEventListener` too.
+Each setting now applies to its own bean.
+
+* *The Spring Security REST plugin's event publisher maps the same exceptions as the core plugin's.*
+With `useSecurityEventListener` enabled, the core plugin's `authenticationEventPublisher` publishes a `NoStackUsernameNotFoundException`, which the default user details service throws for an unknown user, as an `AuthenticationFailureBadCredentialsEvent`.
+The REST plugin replaces that bean with its own publisher and did not configure this mapping, so an application with the REST plugin published no such event for an unknown user.
+The REST plugin's publisher now has the same mapping.
+The REST plugin still defines its own `authenticationEventPublisher` class, so `authenticationEventPublisherBeanClass` does not apply to it.
+
 [TIP]
 ====
 The Spring Boot properties migrator, described in the link:upgrading.html#upgrading80x[Grails 8 upgrade guide], finds the configuration properties Spring Boot 4.2 renames, such as `server.tomcat.use-relative-redirects`.

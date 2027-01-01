@@ -25,6 +25,7 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
+import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder
 import org.springframework.security.crypto.password.NoOpPasswordEncoder
 import org.springframework.security.web.access.AccessDeniedHandlerImpl
@@ -60,6 +61,7 @@ import grails.plugin.springsecurity.rest.token.generation.jwt.IssuerClaimProvide
 import grails.plugin.springsecurity.rest.token.generation.jwt.SignedJwtTokenGenerator
 import grails.plugin.springsecurity.rest.token.reader.HttpHeaderTokenReader
 import grails.plugin.springsecurity.rest.token.storage.jwt.JwtTokenStorageService
+import grails.plugin.springsecurity.userdetails.NoStackUsernameNotFoundException
 import grails.plugin.springsecurity.web.GrailsSecurityFilterChain
 import grails.plugins.Plugin
 import grails.util.Environment
@@ -226,6 +228,15 @@ class RestPluginBeanRegistrationSpec extends Specification {
         definition('authenticationEventPublisher').beanClass == DefaultRestAuthenticationEventPublisher
         definedBy('authenticationEventPublisher') == 'springSecurityRest'
         definition('restSecurityEventListener').beanClass == RestSecurityEventListener
+    }
+
+    void 'the REST event publisher maps the exceptions the core event publisher maps'() {
+        when:
+        start(['rest.token.storage.jwt.secret': SECRET, useSecurityEventListener: true])
+
+        then:
+        property('authenticationEventPublisher', 'additionalExceptionMappings') ==
+                ([(NoStackUsernameNotFoundException.name): AuthenticationFailureBadCredentialsEvent.name] as Properties)
     }
 
     void 'the class of the password encoder can be configured'() {

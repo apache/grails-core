@@ -21,6 +21,7 @@ package grails.plugin.springsecurity
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.springframework.security.access.expression.DenyAllPermissionEvaluator
+import org.springframework.security.authentication.DefaultAuthenticationEventPublisher
 import org.springframework.security.authentication.TestingAuthenticationProvider
 import org.springframework.security.core.userdetails.UserDetails
 import org.springframework.security.core.userdetails.UserDetailsService
@@ -95,15 +96,28 @@ class PluginBeanRegistrationSpec extends Specification {
         definedBy('userDetailsService') == null
     }
 
+    void 'the classes configured for the security event listener and the authentication event publisher are used each for its own bean'() {
+        when:
+        start([SpringSecurityCoreGrailsPlugin], false, SecurityApplication, [
+                'grails.plugin.springsecurity.useSecurityEventListener'             : true,
+                'grails.plugin.springsecurity.securityEventListenerBeanClass'       : CustomSecurityEventListener.name,
+                'grails.plugin.springsecurity.authenticationEventPublisherBeanClass': CustomAuthenticationEventPublisher.name])
+
+        then:
+        context.getBean('securityEventListener') instanceof CustomSecurityEventListener
+        context.getBean('authenticationEventPublisher') instanceof CustomAuthenticationEventPublisher
+    }
+
     private void start(List<Class> pluginClasses, boolean allowBeanDefinitionOverriding,
-                       Class<? extends GrailsAutoConfiguration> applicationClass = SecurityApplication) {
+                       Class<? extends GrailsAutoConfiguration> applicationClass = SecurityApplication,
+                       Map<String, Object> extraConfig = [:]) {
         context = new AnnotationConfigApplicationContext()
         context.allowBeanDefinitionOverriding = allowBeanDefinitionOverriding
         context.environment.propertySources.addFirst(new MapPropertySource('security', [
                 'grails.plugin.springsecurity.securityConfigType': 'InterceptUrlMap',
                 'grails.plugin.springsecurity.printStatusMessages': false,
                 'grails.plugin.springsecurity.interceptUrlMap'   : [[pattern: '/**', access: ['permitAll']]]
-        ]))
+        ] + extraConfig))
         def discovery = new DefaultPluginDiscovery(pluginClasses as Class<?>[])
         discovery.loadPluginsFromClasspath = false
         discovery.init(context.environment)
@@ -171,4 +185,10 @@ class ExtendingUserDetailsService implements UserDetailsService {
 }
 
 class ExtendingAuthenticationEventPublisher extends NullAuthenticationEventPublisher {
+}
+
+class CustomSecurityEventListener extends SecurityEventListener {
+}
+
+class CustomAuthenticationEventPublisher extends DefaultAuthenticationEventPublisher {
 }

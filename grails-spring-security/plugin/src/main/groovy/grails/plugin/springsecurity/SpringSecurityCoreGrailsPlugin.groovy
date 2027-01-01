@@ -561,7 +561,7 @@ class SpringSecurityCoreGrailsPlugin extends Plugin {
         // SecurityEventListener
         if (conf.useSecurityEventListener) {
             log.trace 'Configuring SecurityEventListener'
-            beans.bean('securityEventListener', classFor('authenticationEventPublisher', SecurityEventListener))
+            beans.bean('securityEventListener', classFor('securityEventListener', SecurityEventListener))
 
             beans.bean('authenticationEventPublisher', classFor('authenticationEventPublisher', DefaultAuthenticationEventPublisher))
                     .property('additionalExceptionMappings',
