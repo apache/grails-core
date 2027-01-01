@@ -236,7 +236,9 @@ public final class PluginVerification {
         }
         if (source instanceof EnumerablePropertySource<?> enumerable) {
             for (String propertyName : enumerable.getPropertyNames()) {
-                if (propertyName.equals(SPRING_PROFILES_GROUP) || propertyName.startsWith(SPRING_PROFILES_GROUP_PREFIX)) {
+                if (propertyName.equals(SPRING_PROFILES_GROUP) ||
+                        propertyName.startsWith(SPRING_PROFILES_GROUP_PREFIX) ||
+                        propertyName.startsWith(SPRING_PROFILES_GROUP + "[")) {
                     throw new PluginException("Property [" + propertyName +
                             "] cannot be set in profile-specific configuration [" + source.getName() + "]");
                 }

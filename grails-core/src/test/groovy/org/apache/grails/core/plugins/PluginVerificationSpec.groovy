@@ -340,6 +340,17 @@ class PluginVerificationSpec extends Specification {
         PluginException groupError = thrown()
         groupError.message.contains('spring.profiles.group.extra')
         groupError.message.contains('application-extra.yml')
+
+        when:
+        Files.delete(root.resolve('application-extra.yml'))
+        write(root, 'application-extra.properties', 'spring.profiles.group[extra][0]=grouped\n')
+        loader.close()
+        PluginVerification.verify(classPath(), ['production'])
+
+        then:
+        PluginException bracketGroupError = thrown()
+        bracketGroupError.message.contains('spring.profiles.group[extra][0]')
+        bracketGroupError.message.contains('application-extra.properties')
     }
 
     void 'verification isolates consecutive custom environments and restores the caller even after failure'() {
