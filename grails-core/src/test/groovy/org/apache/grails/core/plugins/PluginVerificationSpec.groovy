@@ -280,7 +280,7 @@ class PluginVerificationSpec extends Specification {
         !orders.production.contains('includeLost')
     }
 
-    void 'rejects spring.profiles.include and spring.profiles.active declared inside profile-specific files'() {
+    void 'rejects Spring Boot profile configuration properties declared inside profile-specific files'() {
         given:
         write(root, 'application.yml', '''
             spring:
@@ -313,6 +313,33 @@ class PluginVerificationSpec extends Specification {
         PluginException activeError = thrown()
         activeError.message.contains('spring.profiles.active')
         activeError.message.contains('application-extra.properties')
+
+        when:
+        write(root, 'application-extra.properties', 'spring.profiles.default=fallback\n')
+        loader.close()
+        PluginVerification.verify(classPath(), ['production'])
+
+        then:
+        PluginException defaultError = thrown()
+        defaultError.message.contains('spring.profiles.default')
+        defaultError.message.contains('application-extra.properties')
+
+        when:
+        Files.delete(root.resolve('application-extra.properties'))
+        write(root, 'application-extra.yml', '''
+            spring:
+                profiles:
+                    group:
+                        extra:
+                            - grouped
+        '''.stripIndent())
+        loader.close()
+        PluginVerification.verify(classPath(), ['production'])
+
+        then:
+        PluginException groupError = thrown()
+        groupError.message.contains('spring.profiles.group.extra')
+        groupError.message.contains('application-extra.yml')
     }
 
     void 'verification isolates consecutive custom environments and restores the caller even after failure'() {

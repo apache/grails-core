@@ -34,6 +34,7 @@ import java.util.Set;
 
 import org.springframework.boot.env.PropertiesPropertySourceLoader;
 import org.springframework.boot.env.PropertySourceLoader;
+import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
@@ -63,7 +64,9 @@ public final class PluginVerification {
     private static final String[] CONFIGURATION_EXTENSIONS = {".yml", ".yaml", ".properties", ".groovy"};
     private static final String SPRING_PROFILES_ACTIVE = "spring.profiles.active";
     private static final String SPRING_PROFILES_INCLUDE = "spring.profiles.include";
-    private static final String SPRING_PROFILES_GROUP_PREFIX = "spring.profiles.group.";
+    private static final String SPRING_PROFILES_DEFAULT = "spring.profiles.default";
+    private static final String SPRING_PROFILES_GROUP = "spring.profiles.group";
+    private static final String SPRING_PROFILES_GROUP_PREFIX = SPRING_PROFILES_GROUP + ".";
 
     private PluginVerification() {
     }
@@ -225,12 +228,22 @@ public final class PluginVerification {
     }
 
     private static void validateProfileSpecificSource(PropertySource<?> source) {
-        if (containsProfileProperty(source, SPRING_PROFILES_ACTIVE)) {
-            throw new PluginException("Property [" + SPRING_PROFILES_ACTIVE +
-                    "] cannot be set in profile-specific configuration [" + source.getName() + "]");
+        for (String forbidden : List.of(SPRING_PROFILES_ACTIVE, SPRING_PROFILES_INCLUDE, SPRING_PROFILES_DEFAULT)) {
+            if (containsProfileProperty(source, forbidden)) {
+                throw new PluginException("Property [" + forbidden +
+                        "] cannot be set in profile-specific configuration [" + source.getName() + "]");
+            }
         }
-        if (containsProfileProperty(source, SPRING_PROFILES_INCLUDE)) {
-            throw new PluginException("Property [" + SPRING_PROFILES_INCLUDE +
+        if (source instanceof EnumerablePropertySource<?> enumerable) {
+            for (String propertyName : enumerable.getPropertyNames()) {
+                if (propertyName.equals(SPRING_PROFILES_GROUP) || propertyName.startsWith(SPRING_PROFILES_GROUP_PREFIX)) {
+                    throw new PluginException("Property [" + propertyName +
+                            "] cannot be set in profile-specific configuration [" + source.getName() + "]");
+                }
+            }
+        }
+        else if (containsProfileProperty(source, SPRING_PROFILES_GROUP)) {
+            throw new PluginException("Property [" + SPRING_PROFILES_GROUP +
                     "] cannot be set in profile-specific configuration [" + source.getName() + "]");
         }
     }
