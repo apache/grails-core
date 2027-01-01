@@ -302,8 +302,8 @@ interface Settings {
     /**
      * Whether the exception resolver should append the current auditor (resolved via a
      * registered {@code org.grails.datastore.gorm.timestamp.AuditorAware} bean) to the
-     * exception log line. Defaults to {@code true}; set to {@code false} to keep user
-     * identifiers out of exception logs. When no {@code AuditorAware} bean is registered
+     * exception log line. Defaults to {@code false}; set to {@code true} to include user
+     * identifiers in exception logs. When no {@code AuditorAware} bean is registered
      * the log line is unchanged regardless of this setting.
      */
     String SETTING_LOG_AUDITOR = 'grails.exceptionresolver.logAuditor'
