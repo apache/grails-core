@@ -492,6 +492,37 @@ class ReactorEventBusSpec extends Specification {
             scheduler.dispose()
     }
 
+    void 'an event the scheduler rejected goes to the subscriber that replaced a cancelled one, and later events follow it'() {
+        given: 'a full scheduler, and a subscriber whose event it rejects'
+            def scheduler = Schedulers.newBoundedElastic(1, 1, 'saturated')
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            scheduler.schedule { started.countDown(); release.await() }
+            assert started.await(30, TimeUnit.SECONDS)
+            scheduler.schedule { }
+            def bus = new ReactorEventBus(scheduler)
+            def first = new LinkedBlockingQueue()
+            def second = new LinkedBlockingQueue()
+            def cancelled = bus.on('test') { first.add(it) }
+            bus.notify('test', 1)
+
+        when: 'the subscriber is cancelled and another takes its place before the scheduler has room'
+            cancelled.cancel()
+            bus.on('test') { second.add(it) }
+            release.countDown()
+            bus.notify('test', 2)
+
+        then: 'the new subscriber receives the event that waited, and the one after it'
+            second.poll(30, TimeUnit.SECONDS) == 1
+            second.poll(30, TimeUnit.SECONDS) == 2
+            first.empty
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            scheduler.dispose()
+    }
+
     void 'Spring destroys the bus and cancels both kinds of subscriber'() {
         given:
             def factory = new EventBusFactoryBean()

@@ -22,14 +22,21 @@ package org.grails.events.rxjava3
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 import groovy.transform.AutoFinal
 import groovy.transform.CompileStatic
 import groovy.util.logging.Slf4j
 
+import io.reactivex.rxjava3.core.Completable
+import io.reactivex.rxjava3.core.CompletableEmitter
+import io.reactivex.rxjava3.core.Flowable
 import io.reactivex.rxjava3.core.Scheduler
 import io.reactivex.rxjava3.disposables.Disposable
+import io.reactivex.rxjava3.functions.Action
 import io.reactivex.rxjava3.functions.Consumer
 import io.reactivex.rxjava3.schedulers.Schedulers
 import io.reactivex.rxjava3.subjects.PublishSubject
@@ -50,6 +57,10 @@ import org.grails.events.registry.EventSubscriberSubscription
  * order they subscribed, as the default event bus calls them. An event waits in the queue of its id, which has no
  * bound, while a subscriber is busy, so no event is dropped, and the events of other ids are delivered meanwhile.
  * A subscriber that throws stays subscribed, and the subscribers after it still receive the event.
+ *
+ * <p>An id takes a worker of the scheduler for each event and gives it back once the event is delivered, so an id
+ * that has nothing to deliver holds none. When the scheduler does not accept the delivery of an event, the bus
+ * tries again until it does, and the events after it wait.
  */
 @Slf4j
 @AutoFinal
@@ -129,12 +140,53 @@ class RxEventBus extends AbstractEventBus implements Closeable {
 
     private Channel channelOf(String key) {
         Channel channel = new Channel()
-        channel.delivery = channel.sink.observeOn(scheduler).subscribe({ Notification signal ->
-            deliver(signal)
-        } as Consumer<Notification>, { Throwable error ->
+        channel.delivery = channel.sink.concatMapCompletable { Notification signal ->
+            deliverOnScheduler(signal).retryWhen { Flowable<Throwable> failures -> retries(key, failures) }
+        }.subscribe({ } as Action, { Throwable error ->
             log.error("Delivery stopped for event [$key]", error)
         } as Consumer<Throwable>)
         return channel
+    }
+
+    /**
+     * Delivers the signal on the scheduler, with a task of its own, so that no worker is held between events, and
+     * completes once the subscribers have returned. RxJava reports a task its scheduler rejects to
+     * {@code RxJavaPlugins} and signals nothing, which would leave the events of the id waiting for ever, so the
+     * rejection is signalled here.
+     */
+    private Completable deliverOnScheduler(Notification signal) {
+        return Completable.create { CompletableEmitter emitter ->
+            AtomicBoolean ran = new AtomicBoolean()
+            Disposable task = scheduler.scheduleDirect {
+                ran.set(true)
+                if (!emitter.disposed) {
+                    deliver(signal)
+                }
+                emitter.onComplete()
+            }
+            emitter.setDisposable(task)
+            if (task.disposed && !ran.get()) {
+                emitter.tryOnError(new RejectedExecutionException('The scheduler did not accept the delivery'))
+            }
+        }
+    }
+
+    /**
+     * Tries a rejected delivery again, after 10 milliseconds at first and up to a second later on, until the
+     * scheduler accepts it or the bus is closed. Any other failure ends the delivery of the id.
+     */
+    private Flowable<Long> retries(String key, Flowable<Throwable> failures) {
+        AtomicInteger attempts = new AtomicInteger()
+        return failures.flatMap { Throwable failure ->
+            if (!(failure instanceof RejectedExecutionException)) {
+                return Flowable.<Long>error(failure)
+            }
+            int attempt = attempts.getAndIncrement()
+            if (attempt == 0) {
+                log.warn('The scheduler rejected the delivery of an event [{}]; retrying until it is accepted', key)
+            }
+            return Flowable.timer(Math.min(1000L, 10L << Math.min(attempt, 7)), TimeUnit.MILLISECONDS)
+        }
     }
 
     /**

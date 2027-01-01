@@ -18,16 +18,25 @@
  */
 package org.grails.events.rxjava3
 
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
+import io.reactivex.rxjava3.core.Scheduler
+import io.reactivex.rxjava3.disposables.Disposable
+import io.reactivex.rxjava3.plugins.RxJavaPlugins
 import io.reactivex.rxjava3.schedulers.Schedulers
 import spock.lang.Specification
+import spock.util.concurrent.PollingConditions
 
 import grails.events.Event
 import grails.events.bus.EventBus
@@ -36,11 +45,16 @@ import grails.events.subscriber.EventSubscriber
 import grails.events.subscriber.MethodSubscriber
 import grails.events.subscriber.Subscriber
 import grails.events.subscriber.Subscription
+import org.grails.async.factory.rxjava3.RxPromiseFactory
 import org.grails.events.bus.ExecutorEventBus
 import org.grails.events.bus.SynchronousEventBus
 import org.grails.events.bus.spring.EventBusFactoryBean
 
 class RxEventBusSpec extends Specification {
+
+    void cleanup() {
+        RxJavaPlugins.setErrorHandler(null)
+    }
 
     void 'Test rx event bus with single arg'() {
 
@@ -463,6 +477,124 @@ class RxEventBusSpec extends Specification {
             received == [1]
     }
 
+    void 'a full scheduler retries the rejected event and keeps the subscription'() {
+        given: 'a scheduler with one thread, which is busy, and room for one waiting task, which is taken'
+            def reported = new ConcurrentLinkedQueue<Throwable>()
+            RxJavaPlugins.setErrorHandler { Throwable error -> reported.add(error) }
+            def executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(1))
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            executor.execute { started.countDown(); release.await() }
+            assert started.await(30, TimeUnit.SECONDS)
+            executor.execute { }
+            def bus = new RxEventBus(Schedulers.from(executor))
+            def received = new LinkedBlockingQueue()
+            def subscription = bus.on('test') { received.add(it) }
+
+        when:
+            bus.notify('test', 1)
+            release.countDown()
+            bus.notify('test', 2)
+
+        then:
+            received.poll(30, TimeUnit.SECONDS) == 1
+            received.poll(30, TimeUnit.SECONDS) == 2
+            !subscription.cancelled
+
+        and: 'the scheduler did reject the first delivery'
+            reported.any { it instanceof RejectedExecutionException || it.cause instanceof RejectedExecutionException }
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            executor?.shutdownNow()
+    }
+
+    void 'an event the scheduler rejected goes to the subscriber that replaced a cancelled one, and later events follow it'() {
+        given: 'a full scheduler, and a subscriber whose event it rejects'
+            RxJavaPlugins.setErrorHandler { }
+            def executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(1))
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            executor.execute { started.countDown(); release.await() }
+            assert started.await(30, TimeUnit.SECONDS)
+            executor.execute { }
+            def bus = new RxEventBus(Schedulers.from(executor))
+            def first = new LinkedBlockingQueue()
+            def second = new LinkedBlockingQueue()
+            def cancelled = bus.on('test') { first.add(it) }
+            bus.notify('test', 1)
+
+        when: 'the subscriber is cancelled and another takes its place before the scheduler has room'
+            cancelled.cancel()
+            bus.on('test') { second.add(it) }
+            release.countDown()
+            bus.notify('test', 2)
+
+        then: 'the new subscriber receives the event that waited, and the one after it'
+            second.poll(30, TimeUnit.SECONDS) == 1
+            second.poll(30, TimeUnit.SECONDS) == 2
+            first.empty
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            executor?.shutdownNow()
+    }
+
+    void 'closing the bus ends the retries of a rejected delivery'() {
+        given: 'a full scheduler, and an event whose delivery it keeps rejecting'
+            def reported = new ConcurrentLinkedQueue<Throwable>()
+            RxJavaPlugins.setErrorHandler { Throwable error -> reported.add(error) }
+            def executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(1))
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            executor.execute { started.countDown(); release.await() }
+            assert started.await(30, TimeUnit.SECONDS)
+            executor.execute { }
+            def bus = new RxEventBus(Schedulers.from(executor))
+            def received = new LinkedBlockingQueue()
+            bus.on('test') { received.add(it) }
+            bus.notify('test', 1)
+            new PollingConditions(timeout: 30).eventually { assert reported.size() >= 3 }
+
+        when: 'the bus is closed, and the scheduler then has room'
+            bus.close()
+            int attempts = reported.size()
+            release.countDown()
+
+        then: 'the delivery is not tried again, and the event is not delivered'
+            received.poll(1500, TimeUnit.MILLISECONDS) == null
+            reported.size() == attempts
+
+        cleanup:
+            release.countDown()
+            executor?.shutdownNow()
+    }
+
+    void 'an id whose events are delivered holds no worker of the scheduler'() {
+        given:
+            def scheduler = new CountingScheduler()
+            def bus = new RxEventBus(scheduler)
+
+        when: 'ten ids are subscribed to, published to and cancelled, one after another'
+            (1..10).each { int i ->
+                String id = "id$i".toString()
+                def delivered = new CountDownLatch(1)
+                def subscription = bus.on(id) { delivered.countDown() }
+                bus.notify(id, i)
+                assert delivered.await(30, TimeUnit.SECONDS)
+                subscription.cancel()
+            }
+
+        then:
+            scheduler.created.get() > 0
+            new PollingConditions(timeout: 30).eventually { assert scheduler.live.get() == 0 }
+
+        cleanup:
+            bus?.close()
+    }
+
     void 'Spring destroys the bus and cancels both kinds of subscriber'() {
         given:
             def factory = new EventBusFactoryBean()
@@ -593,6 +725,41 @@ class RxEventBusSpec extends Specification {
             unexpected.empty
             live.empty
             delivered.empty
+    }
+
+    void 'events wait for a scheduler that promise tasks fill and are delivered once it has room'() {
+        given: 'a scheduler with one thread and room for one waiting task, shared by a promise factory and a bus'
+            RxJavaPlugins.setErrorHandler { }
+            def executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<Runnable>(1))
+            def scheduler = Schedulers.from(executor)
+            def promises = new RxPromiseFactory(scheduler)
+            def bus = new RxEventBus(scheduler)
+            def release = new CountDownLatch(1)
+            def started = new CountDownLatch(1)
+            def received = new LinkedBlockingQueue()
+            def subscription = bus.on('test') { received.add(it) }
+
+        and: 'a task that holds the thread and a task that waits for it'
+            def running = promises.createPromise { started.countDown(); release.await(60, TimeUnit.SECONDS); 'running' }
+            assert started.await(30, TimeUnit.SECONDS)
+            def waiting = promises.createPromise { 'waiting' }
+
+        when: 'an event is published before the thread is free, and one after'
+            bus.notify('test', 1)
+            release.countDown()
+            bus.notify('test', 2)
+
+        then: 'both tasks resolve, and both events arrive in order'
+            running.get(30, TimeUnit.SECONDS) == 'running'
+            waiting.get(30, TimeUnit.SECONDS) == 'waiting'
+            received.poll(30, TimeUnit.SECONDS) == 1
+            received.poll(30, TimeUnit.SECONDS) == 2
+            !subscription.cancelled
+
+        cleanup:
+            release.countDown()
+            bus?.close()
+            executor?.shutdownNow()
     }
 
     void 'the subscribers of an event are called one after another, in the order they subscribed'() {
@@ -728,6 +895,43 @@ class RxEventBusSpec extends Specification {
             type          | busOn
             'default bus' | { ExecutorService pool -> new ExecutorEventBus(pool) }
             'Rx bus'      | { ExecutorService pool -> new RxEventBus(Schedulers.from(pool)) }
+    }
+
+    /**
+     * A scheduler on the IO scheduler that counts the workers it has handed out and not got back.
+     */
+    private static class CountingScheduler extends Scheduler {
+
+        final AtomicInteger created = new AtomicInteger()
+        final AtomicInteger live = new AtomicInteger()
+
+        @Override
+        Scheduler.Worker createWorker() {
+            Scheduler.Worker worker = Schedulers.io().createWorker()
+            AtomicBoolean returned = new AtomicBoolean()
+            created.incrementAndGet()
+            live.incrementAndGet()
+            return new Scheduler.Worker() {
+
+                @Override
+                Disposable schedule(Runnable run, long delay, TimeUnit unit) {
+                    worker.schedule(run, delay, unit)
+                }
+
+                @Override
+                void dispose() {
+                    if (returned.compareAndSet(false, true)) {
+                        live.decrementAndGet()
+                    }
+                    worker.dispose()
+                }
+
+                @Override
+                boolean isDisposed() {
+                    worker.isDisposed()
+                }
+            }
+        }
     }
 
     static class TypedListeners {
