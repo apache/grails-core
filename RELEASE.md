@@ -398,11 +398,23 @@ Run the release action (https://github.com/apache/grails-static-website/actions/
 
 Then run the publish action (https://github.com/apache/grails-static-website/actions/workflows/publish.yml) to update https://github.com/apache/grails-website/tree/asf-site-production/ and publish to https://grails.apache.org
 
-Create a new `.md` file in the `/posts` directory announcing the release.  When the PR is merged it will deploy to https://grails.apache.org
+Optionally, for a release that should have a blog post, create a new `.md` file in the `/posts` directory announcing the release.  When the PR is merged it will deploy to https://grails.apache.org
 
 ### Flag release in `grails-core` as latest
 
 Update the release in `grails-core` to be flagged as 'latest'
+
+### Update the release notes
+
+The notes of the GitHub release are still the list of pull request titles that was generated when the release was
+created. Rewrite them for the users of the release before you send the announcement, which links to them. The
+documentation of the release has to be published first, so that the links to it can be checked.
+
+The `📝 MANUAL - Update the release notes` step in the `Close Release` job prints a prompt for this, filled in for the
+release, that you can give to an AI coding agent. The prompt is in
+[`release_notes_prompt.txt`](.github/vote_templates/release_notes_prompt.txt). It asks the agent to back up the current
+notes and to wait for your approval before it replaces them. Check the new notes yourself: the release manager is
+responsible for what they say.
 
 ### Announce the release
 
