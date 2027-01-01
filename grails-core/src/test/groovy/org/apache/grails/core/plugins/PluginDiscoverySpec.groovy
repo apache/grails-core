@@ -569,14 +569,15 @@ class PluginDiscoverySpec extends Specification {
         metadata.pluginVersion == null
     }
 
-    def 'a plugin class registered directly takes its version from its descriptor on the class path'() {
+    def 'a plugin class registered directly uses its compiled descriptor from the class path'() {
         given:
         def root = File.createTempDir()
-        def gcl = PluginClassFixtures.versionedPluginLoader(root.toPath(), [VersionedProbeGrailsPlugin: '4.5.6'])
-        def pluginClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(root.toPath(), '4.5.6', 'VersionedProbeGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['other:${plugin.version}'])
             class VersionedProbeGrailsPlugin extends grails.plugins.Plugin { }
         ''')
+        def loader = PluginClassFixtures.loaderOver(root.toPath())
+        def pluginClass = loader.loadClass('VersionedProbeGrailsPlugin')
 
         when:
         def definition = PluginUtils.definitionOf(pluginClass)
@@ -586,7 +587,7 @@ class PluginDiscoverySpec extends Specification {
         definition.dependsOn == [other: '4.5.6']
 
         cleanup:
-        gcl?.close()
+        loader?.close()
         root.deleteDir()
     }
 
@@ -886,15 +887,19 @@ class PluginDiscoverySpec extends Specification {
     def 'stops discovery with one exception naming every missing or incompatible plugin dependency'() {
         given: 'a discovery bean with one available and one unresolved plugin, versioned by their descriptors'
         def root = File.createTempDir()
-        def gcl = PluginClassFixtures.versionedPluginLoader(root.toPath(), [AvailableDependencyGrailsPlugin: '1.0.0', UnresolvedDependenciesGrailsPlugin: '4.0.0'])
-        def availableDependencyClass = gcl.parseClass('''
+        def depDir = new File(root, 'available')
+        def unresolvedDir = new File(root, 'unresolved')
+        PluginClassFixtures.compileVersioned(depDir.toPath(), '1.0.0', 'AvailableDependencyGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor
             class AvailableDependencyGrailsPlugin extends grails.plugins.Plugin { }
         ''')
-        def unresolvedDependenciesClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(unresolvedDir.toPath(), '4.0.0', 'UnresolvedDependenciesGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['missingDependency:1.0.0', 'availableDependency:2.0.0'])
             class UnresolvedDependenciesGrailsPlugin extends grails.plugins.Plugin { }
         ''')
+        def loader = PluginClassFixtures.loaderOver(depDir.toPath(), unresolvedDir.toPath())
+        def availableDependencyClass = loader.loadClass('AvailableDependencyGrailsPlugin')
+        def unresolvedDependenciesClass = loader.loadClass('UnresolvedDependenciesGrailsPlugin')
         def discovery = directDiscovery(availableDependencyClass, unresolvedDependenciesClass)
 
         when: 'the public discovery API initializes the plugin set'
@@ -913,22 +918,24 @@ class PluginDiscoverySpec extends Specification {
         thrown(IllegalStateException)
 
         cleanup:
-        gcl?.close()
+        loader?.close()
         root.deleteDir()
     }
 
     def 'names every plugin that cannot be loaded, reporting a dependency that failed to load as failed rather than missing'() {
         given: 'a plugin whose only dependency itself fails to load due to a genuinely missing dependency, versioned by their descriptors'
         def root = File.createTempDir()
-        def gcl = PluginClassFixtures.versionedPluginLoader(root.toPath(), [FailingDependencyGrailsPlugin: '1.0.0', DependentOnFailedGrailsPlugin: '1.0.0'])
-        def failingDependencyClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(root.toPath(), '1.0.0', 'FailingDependencyGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['reallyMissing:1.0.0'])
             class FailingDependencyGrailsPlugin extends grails.plugins.Plugin { }
         ''')
-        def dependentClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(root.toPath(), '1.0.0', 'DependentOnFailedGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['failingDependency:1.0.0'])
             class DependentOnFailedGrailsPlugin extends grails.plugins.Plugin { }
         ''')
+        def loader = PluginClassFixtures.loaderOver(root.toPath())
+        def failingDependencyClass = loader.loadClass('FailingDependencyGrailsPlugin')
+        def dependentClass = loader.loadClass('DependentOnFailedGrailsPlugin')
         def discovery = directDiscovery(failingDependencyClass, dependentClass)
 
         when:
@@ -949,21 +956,24 @@ class PluginDiscoverySpec extends Specification {
         !dependent.contains('is missing')
 
         cleanup:
+        loader?.close()
         root.deleteDir()
     }
 
     def 'reports a dependency with the wrong version that cannot load itself either by the version that was found, whatever order the plugins are found in'() {
         given: 'a plugin that requires a newer version of a dependency which is itself still waiting on a missing plugin'
         def root = File.createTempDir()
-        def gcl = PluginClassFixtures.versionedPluginLoader(root.toPath(), [NeedsNewerPendingGrailsPlugin: '1.0.0', PendingDependencyGrailsPlugin: '1.0.0'])
-        def dependentClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(root.toPath(), '1.0.0', 'NeedsNewerPendingGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['pendingDependency:2.0.0'])
             class NeedsNewerPendingGrailsPlugin extends grails.plugins.Plugin { }
         ''')
-        def pendingDependencyClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(root.toPath(), '1.0.0', 'PendingDependencyGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(dependsOn = ['reallyMissing:1.0.0'])
             class PendingDependencyGrailsPlugin extends grails.plugins.Plugin { }
         ''')
+        def loader = PluginClassFixtures.loaderOver(root.toPath())
+        def dependentClass = loader.loadClass('NeedsNewerPendingGrailsPlugin')
+        def pendingDependencyClass = loader.loadClass('PendingDependencyGrailsPlugin')
 
         and:
         def discovery = directDiscovery(classes(dependentClass, pendingDependencyClass) as List<Class<?>>)
@@ -982,7 +992,7 @@ class PluginDiscoverySpec extends Specification {
         !dependent.contains('is missing')
 
         cleanup:
-        gcl?.close()
+        loader?.close()
         root.deleteDir()
 
         where:

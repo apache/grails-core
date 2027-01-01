@@ -224,8 +224,11 @@ public final class PluginUtils {
     }
 
     /**
-     * The definition of a plugin class registered directly, read from its {@link GrailsPluginDescriptor}.
-     * Its version is the one the class's own descriptor records, when the class path holds it.
+     * The definition of a plugin class registered directly. Uses the matching compiled
+     * {@code META-INF/grails/plugins/<name>/plugin.json} descriptor from the plugin class's
+     * class loader when available (so compiler-derived metadata such as generated
+     * {@code autoConfiguration}, build version, and artefacts match classpath discovery),
+     * falling back to reading {@link GrailsPluginDescriptor} when no descriptor is present.
      *
      * @throws PluginException if the class is not a Grails plugin
      */
@@ -234,6 +237,14 @@ public final class PluginUtils {
             throw new PluginException("Class [" + pluginClass.getName() + "] is not a Grails plugin: a plugin is a " +
                     "concrete grails.plugins.Plugin subclass annotated with @GrailsPluginDescriptor");
         }
+        PublishedDescriptor published = findPublishedDescriptor(pluginClass);
+        if (published != null) {
+            return published.definition();
+        }
+        return definitionFromAnnotation(pluginClass);
+    }
+
+    private static PluginDefinition definitionFromAnnotation(Class<?> pluginClass) {
         GrailsPluginDescriptor annotation = pluginClass.getAnnotation(GrailsPluginDescriptor.class);
         Map<String, Object> attributes = new LinkedHashMap<>();
         attributes.put("name", annotation.name());
@@ -251,32 +262,43 @@ public final class PluginUtils {
         attributes.put("providedArtefacts", Arrays.stream(annotation.providedArtefacts()).map(Class::getName).toList());
         attributes.put("autoConfigurations", Arrays.stream(annotation.autoConfigurations()).map(Class::getName).toList());
         return PluginDefinition.fromDeclaration(
-                pluginClass.getName(), attributes, publishedVersion(pluginClass), Environment.getGrailsVersion(), null, Map.of());
+                pluginClass.getName(), attributes, null, Environment.getGrailsVersion(), null, Map.of());
     }
 
-    private static @Nullable String publishedVersion(Class<?> pluginClass) {
+    private static @Nullable PublishedDescriptor findPublishedDescriptor(Class<?> pluginClass) {
         ClassLoader loader = pluginClass.getClassLoader();
         if (loader == null) {
             return null;
         }
         String name = getLogicalPluginName(pluginClass);
-        URL url = loader.getResource(getPluginDescriptorPath(name));
-        if (url == null) {
-            return null;
+        for (URL url : resources(loader, getPluginDescriptorPath(name))) {
+            PluginDefinition published = readDefinition(name, url);
+            if (pluginClass.getName().equals(published.getPluginClass())) {
+                return new PublishedDescriptor(published, new UrlResource(url));
+            }
         }
-        PluginDefinition published = readDefinition(name, url);
-        return pluginClass.getName().equals(published.getPluginClass()) ? published.getPluginVersion() : null;
+        return null;
+    }
+
+    private record PublishedDescriptor(PluginDefinition definition, Resource resource) {
     }
 
     /**
-     * The plugin a class registered directly is: its definition is read from its {@link GrailsPluginDescriptor},
-     * and its configuration from its class loader.
+     * The plugin a class registered directly is: uses its matching compiled descriptor when available
+     * on its class loader, otherwise reads its {@link GrailsPluginDescriptor}, and loads its
+     * configuration from its class loader.
      *
      * @throws PluginException if the class is not a Grails plugin
      */
     public static PluginInfo createPluginInfo(Class<?> pluginClass) {
-        PluginDefinition definition = definitionOf(pluginClass);
-        return new PluginInfo(definition, pluginClass, null,
+        if (!isGrailsPlugin(pluginClass)) {
+            throw new PluginException("Class [" + pluginClass.getName() + "] is not a Grails plugin: a plugin is a " +
+                    "concrete grails.plugins.Plugin subclass annotated with @GrailsPluginDescriptor");
+        }
+        PublishedDescriptor published = findPublishedDescriptor(pluginClass);
+        PluginDefinition definition = published != null ? published.definition() : definitionFromAnnotation(pluginClass);
+        Resource descriptorResource = published != null ? published.resource() : null;
+        return new PluginInfo(definition, pluginClass, descriptorResource,
                 readPluginConfiguration(definition.getPluginName(), pluginClass.getClassLoader()));
     }
 

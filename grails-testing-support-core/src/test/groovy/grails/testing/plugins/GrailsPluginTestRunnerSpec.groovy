@@ -217,4 +217,51 @@ class GrailsPluginTestRunnerSpec extends Specification {
         cleanup:
         gcl.close()
     }
+
+    void 'compiled plugin with a generated beans block registers its beans in both direct and classpath modes'() {
+        given: 'a compiled plugin declaring a beans block whose descriptor records its generated auto-configuration'
+        File root = File.createTempDir('beans-probe', '')
+        def configuration = new org.codehaus.groovy.control.CompilerConfiguration(targetDirectory: root)
+        def unit = new org.codehaus.groovy.control.CompilationUnit(
+                configuration, null, new GroovyClassLoader(getClass().classLoader))
+        unit.addSource('BeansProbe.groovy', '''
+            package demo
+            @grails.compiler.beans.GrailsBeans
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor
+            class BeansProbe extends grails.plugins.Plugin {
+                def beans = {
+                    bean('greeting', String) { 'hello-from-beans-block' }
+                }
+            }
+        ''')
+        unit.compile()
+        URLClassLoader loader = new URLClassLoader([root.toURI().toURL()] as URL[], getClass().classLoader)
+        Class<?> beansProbe = loader.loadClass('demo.BeansProbe')
+
+        expect: 'direct plugin registration loads the compiled descriptor and registers its generated beans'
+        baseRunner.withClassLoader(loader)
+                .withPlugins(beansProbe)
+                .run { ctx ->
+                    assert ctx.hasStarted()
+                    assert ctx.hasPlugin('beansProbe')
+                    assert ctx.containsBean('greeting')
+                    assert ctx.getBean('greeting', String) == 'hello-from-beans-block'
+                }
+
+        and: 'classpath discovery with grails.plugin.includes registers the same generated beans'
+        baseRunner.withClassLoader(loader)
+                .withClasspathPlugins(true)
+                .withPropertyValues('grails.plugin.includes=beansProbe')
+                .run { ctx ->
+                    assert ctx.hasStarted()
+                    assert ctx.hasPlugin('beansProbe')
+                    assert ctx.containsBean('greeting')
+                    assert ctx.getBean('greeting', String) == 'hello-from-beans-block'
+                }
+
+        cleanup:
+        loader?.close()
+        root.deleteDir()
+    }
 }

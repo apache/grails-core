@@ -20,7 +20,9 @@ package org.grails.plugins
 
 import spock.lang.Specification
 
+import grails.plugins.metadata.GrailsPluginDescriptor
 import grails.plugins.metadata.PluginDefinition
+import grails.util.Environment
 import grails.util.GrailsUtil
 import org.apache.grails.core.plugins.PluginUtils
 
@@ -33,7 +35,25 @@ class CoreGrailsPluginDescriptorSpec extends Specification {
 
     void 'the checked-in descriptor of the core plugin agrees with its annotation'() {
         given:
-        PluginDefinition declared = PluginUtils.definitionOf(CoreGrailsPlugin)
+        GrailsPluginDescriptor annotation = CoreGrailsPlugin.getAnnotation(GrailsPluginDescriptor)
+        Map<String, Object> attributes = [
+                name             : annotation.name(),
+                grailsVersion    : annotation.grailsVersion(),
+                after            : annotation.after().toList(),
+                before           : annotation.before().toList(),
+                dependsOn        : annotation.dependsOn().toList(),
+                provides         : annotation.provides().toList(),
+                requires         : annotation.requires().toList(),
+                evict            : annotation.evict().toList(),
+                observe          : annotation.observe().toList(),
+                watchedResources : annotation.watchedResources().toList(),
+                basePackages     : annotation.basePackages().toList(),
+                pluginExcludes   : annotation.pluginExcludes().toList(),
+                providedArtefacts: annotation.providedArtefacts()*.name,
+                autoConfigurations: annotation.autoConfigurations()*.name
+        ]
+        PluginDefinition declared = PluginDefinition.fromDeclaration(
+                CoreGrailsPlugin.name, attributes, GrailsUtil.grailsVersion, Environment.grailsVersion, null, [:])
         PluginDefinition published = getClass().classLoader.getResource(PluginUtils.getPluginDescriptorPath('core')).withReader('UTF-8') {
             Reader reader -> PluginDefinition.read('core', reader)
         }
@@ -52,6 +72,7 @@ class CoreGrailsPluginDescriptorSpec extends Specification {
         published.watchedResources == declared.watchedResources
         published.pluginExcludes == declared.pluginExcludes
         published.providedArtefacts == declared.providedArtefacts
+        PluginUtils.definitionOf(CoreGrailsPlugin) == published
     }
 
     void 'the checked-in descriptor records the version grails-core is built at'() {

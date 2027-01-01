@@ -28,6 +28,7 @@ import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
 
 import grails.plugins.metadata.PluginDefinition
+import grails.util.BuildSettings
 
 /**
  * Plugin classes compiled into a directory of their own, laid out as a plugin's build lays them out, so that
@@ -58,6 +59,26 @@ class PluginClassFixtures {
         CompilationUnit unit = new CompilationUnit(configuration, null, new GroovyClassLoader(PluginClassFixtures.classLoader))
         unit.addSource(fileName, source)
         unit.compile()
+    }
+
+    /**
+     * Compiles Groovy source into {@code root} with {@link BuildSettings#PLUGIN_VERSION} set to
+     * {@code version}, so the compiler writes the plugin's full descriptor with that version.
+     */
+    static synchronized void compileVersioned(Path root, String version, String fileName, String source) {
+        String previous = System.getProperty(BuildSettings.PLUGIN_VERSION)
+        System.setProperty(BuildSettings.PLUGIN_VERSION, version)
+        try {
+            compile(root, fileName, source)
+        }
+        finally {
+            if (previous == null) {
+                System.clearProperty(BuildSettings.PLUGIN_VERSION)
+            }
+            else {
+                System.setProperty(BuildSettings.PLUGIN_VERSION, previous)
+            }
+        }
     }
 
     /**

@@ -359,4 +359,44 @@ class PluginUtilsSpec extends Specification {
         'CoreLikeGrailsPlugin'               | ''                       || 'coreLike'
         'RenamedGrailsPlugin'                | "(name = 'my-plugin')"   || 'myPlugin'
     }
+
+    def "definitionOf prefers the compiled descriptor with generated autoConfiguration and falls back to annotation without one"() {
+        given: 'a compiled plugin with a beans block whose descriptor records its generated auto-configuration'
+        Path root = temp.resolve('beans-probe')
+        PluginClassFixtures.compile(root, 'BeansProbeGrailsPlugin.groovy', '''
+            package demo
+            @grails.compiler.beans.GrailsBeans
+            @org.springframework.boot.autoconfigure.AutoConfiguration
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'beansProbe')
+            class BeansProbeGrailsPlugin extends grails.plugins.Plugin {
+                def beans = {
+                    bean('greeting', String) { 'hello' }
+                }
+            }
+        ''')
+        URLClassLoader loader = PluginClassFixtures.loaderOver(root)
+        Class<?> compiledClass = loader.loadClass('demo.BeansProbeGrailsPlugin')
+        Class<?> uncompiledClass = parsePlugin('''
+            @grails.plugins.metadata.GrailsPluginDescriptor(name = 'fallbackProbe', after = ['core'])
+            class FallbackProbeGrailsPlugin extends grails.plugins.Plugin { }
+        ''')
+
+        when:
+        def compiledInfo = PluginUtils.createPluginInfo(compiledClass)
+        def fallbackInfo = PluginUtils.createPluginInfo(uncompiledClass)
+
+        then: 'the compiled plugin reuses its compiled plugin.json including its generated auto-configuration'
+        compiledInfo.definition.autoConfiguration == 'demo.BeansProbeAutoConfiguration'
+        compiledInfo.definition.allAutoConfigurations == ['demo.BeansProbeAutoConfiguration']
+        compiledInfo.descriptorResource != null
+
+        and: 'a class without a compiled descriptor falls back to its @GrailsPluginDescriptor annotation'
+        fallbackInfo.definition.pluginName == 'fallbackProbe'
+        fallbackInfo.definition.after == ['core']
+        fallbackInfo.definition.autoConfiguration == null
+        fallbackInfo.descriptorResource == null
+
+        cleanup:
+        loader?.close()
+    }
 }

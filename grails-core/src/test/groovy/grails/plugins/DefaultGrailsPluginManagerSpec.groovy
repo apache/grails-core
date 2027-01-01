@@ -124,15 +124,19 @@ class DefaultGrailsPluginManagerSpec extends Specification {
 
     def "per-plugin loaded messages are DEBUG and a single INFO summary reports the plugin order"() {
         given: 'a discovery bean with two plugins registered in reverse of their order'
-        def gcl = PluginClassFixtures.versionedPluginLoader(temp, [AlphaProbeGrailsPlugin: '1.0.0', BetaProbeGrailsPlugin: '2.0.0'])
-        def alphaClass = gcl.parseClass('''
+        def alphaDir = temp.resolve('alpha')
+        def betaDir = temp.resolve('beta')
+        PluginClassFixtures.compileVersioned(alphaDir, '1.0.0', 'AlphaProbeGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor
             class AlphaProbeGrailsPlugin extends grails.plugins.Plugin { }
         ''')
-        def betaClass = gcl.parseClass('''
+        PluginClassFixtures.compileVersioned(betaDir, '2.0.0', 'BetaProbeGrailsPlugin.groovy', '''
             @grails.plugins.metadata.GrailsPluginDescriptor(after = ['alphaProbe'])
             class BetaProbeGrailsPlugin extends grails.plugins.Plugin { }
         ''')
+        def loader = PluginClassFixtures.loaderOver(alphaDir, betaDir)
+        def alphaClass = loader.loadClass('AlphaProbeGrailsPlugin')
+        def betaClass = loader.loadClass('BetaProbeGrailsPlugin')
         def application = new DefaultGrailsApplication(mainContext: new GenericApplicationContext())
         def discovery = new DefaultPluginDiscovery([betaClass, alphaClass] as Class<?>[]).tap {
             loadPluginsFromClasspath = false
@@ -172,7 +176,7 @@ class DefaultGrailsPluginManagerSpec extends Specification {
 
         cleanup:
         logCapture.close()
-        gcl?.close()
+        loader?.close()
     }
 
     def "getPluginForClass resolves overlapping artefacts deterministically in favor of the later plugin"() {
