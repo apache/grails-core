@@ -498,15 +498,23 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         !parent.child.admin
     }
 
-    void 'a property override translating an existing child source keeps the parent selection'() {
+    void 'a property override translating #input for the #attachment child keeps the parent selection (deny by default: #deny)'() {
         given:
-        grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, true)
-        def parent = new GeneratedBindingParent(child: new GeneratedBindingChild(name: 'Original'))
+        grailsApplication.config.setAt(Settings.DATABINDING_DENY_BY_DEFAULT, deny)
+        def parent = new GeneratedBindingParent()
+        if (attachment != 'new') {
+            parent.child = new GeneratedBindingChild(name: 'Original')
+        }
+        boolean attachChild = attachment != 'existing'
         def translatingBinder = new GrailsWebDataBinder(grailsApplication) {
             @Override
             protected setPropertyValue(obj, DataBindingSource source, MetaProperty property, value, DataBindingListener listener) {
                 if (property.name == 'child') {
-                    super.bind(obj.child, new SimpleMapDataBindingSource([admin: value.alias, name: value.name]), listener)
+                    if (attachChild) {
+                        obj.child = new GeneratedBindingChild(name: 'Original')
+                    }
+                    def admin = value instanceof Map ? value.alias : value
+                    super.bind(obj.child, new SimpleMapDataBindingSource([admin: admin, name: 'Changed']), listener)
                 } else {
                     super.setPropertyValue(obj, source, property, value, listener)
                 }
@@ -514,11 +522,20 @@ class GrailsWebDataBinderSpec extends Specification implements DataTest {
         }
 
         when:
-        translatingBinder.bind(parent, new SimpleMapDataBindingSource([child: [alias: true, name: 'Changed']]), ['child.admin'])
+        translatingBinder.bind(parent, new SimpleMapDataBindingSource([child: input]), ['child.admin'])
 
         then:
+        !parent.errors.hasErrors()
         parent.child.admin
         parent.child.name == 'Original'
+
+        where:
+        attachment    | input         | deny
+        'existing'    | [alias: true] | true
+        'new'         | [alias: true] | true
+        'replacement' | [alias: true] | true
+        'existing'    | 'true'        | true
+        'existing'    | 'true'        | false
     }
 
     void 'the second pass of a child bind keeps the explicit parent selection: #includes'() {

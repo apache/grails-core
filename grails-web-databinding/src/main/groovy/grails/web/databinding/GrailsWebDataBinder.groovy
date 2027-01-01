@@ -117,17 +117,17 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     protected void bindChild(Object obj, DataBindingSource source) {
-        withChildIncludes(obj) { bind(obj, source) }
+        withChildIncludes({ obj }) { bind(obj, source) }
     }
 
     @Override
     protected void bindChild(Object obj, DataBindingSource source, DataBindingListener listener) {
-        withChildIncludes(obj) { bind(obj, source, listener) }
+        withChildIncludes({ obj }) { bind(obj, source, listener) }
     }
 
-    private void withChildIncludes(Object child, Closure dispatch) {
+    private void withChildIncludes(Closure currentChild, Closure dispatch) {
         PendingChildBind previous = pendingChildBind.get()
-        pendingChildBind.set(new PendingChildBind(child, nestedBindingIncludeList.get()))
+        pendingChildBind.set(new PendingChildBind(currentChild, nestedBindingIncludeList.get()))
         try {
             dispatch.call()
         } finally {
@@ -145,7 +145,7 @@ class GrailsWebDataBinder extends SimpleDataBinder {
             bind(target, source, null, getBindingIncludeList(target), null, listener)
             return
         }
-        if (pending.includes() != null && isChildTarget(target, pending.target())) {
+        if (pending.includes() != null && isChildTarget(target, pending.currentChild().call())) {
             // A six-argument override may translate the source and delegate back to a short overload.
             bind(target, source, null, pending.includes(), null, listener)
             return
@@ -159,6 +159,9 @@ class GrailsWebDataBinder extends SimpleDataBinder {
     }
 
     private boolean isChildTarget(Object target, Object child) {
+        if (child == null) {
+            return false
+        }
         if (target.is(child)) {
             return true
         }
@@ -172,7 +175,7 @@ class GrailsWebDataBinder extends SimpleDataBinder {
         handler != null && handler.isProxy(child) && handler.isInitialized(child) && target.is(handler.unwrap(child))
     }
 
-    private static record PendingChildBind(Object target, List includes) { }
+    private static record PendingChildBind(Closure currentChild, List includes) { }
 
     @Override
     void bind(obj, DataBindingSource source, List whiteList) {
@@ -971,13 +974,13 @@ class GrailsWebDataBinder extends SimpleDataBinder {
 
     @Override
     protected void assignProperty(Object obj, DataBindingSource source, MetaProperty metaProperty, Object propertyValue, DataBindingListener listener) {
-        if (nestedBindingIncludeList.get() != null && (propertyValue instanceof Map || propertyValue instanceof DataBindingSource) &&
+        if (nestedBindingIncludeList.get() != null &&
                 !(metaProperty instanceof MetaBeanProperty && !metaProperty.getter && !metaProperty.field)) {
-            Object child = getMetaPropertyValue(metaProperty, obj)
-            if (child != null) {
-                withChildIncludes(child) { setPropertyValue(obj, source, metaProperty, propertyValue, listener) }
-                return
+            // The override can attach a different child before delegating to bind.
+            withChildIncludes({ getMetaPropertyValue(metaProperty, obj) }) {
+                setPropertyValue(obj, source, metaProperty, propertyValue, listener)
             }
+            return
         }
         super.assignProperty(obj, source, metaProperty, propertyValue, listener)
     }

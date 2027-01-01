@@ -1723,7 +1723,7 @@ The string and list forms of the constraint, such as `url: /pattern/`, also acce
 
 If a custom `GrailsWebDataBinder` override or a binding listener calls `bind` on another object without an include list while binding a child, that object no longer inherits the child's includes. For example, when the parent includes only `address.postalCode`, a separate bind on an audit object can now set its bindable `note` property; previously `note` was skipped. Delegating to `super.bind` for the address itself still honors `address.postalCode`, even if the override translates the input first.
 
-Review these separate calls and pass an explicit include list if they should bind fewer properties than the target normally allows.
+The separate bind can also set fewer properties. With deny-by-default enabled, a parent include of `address` or `address.*` previously allowed a separate bind to set a property not marked `bindable: true`; that property is now skipped. Review separate calls and pass an explicit include list if they should bind a different set of properties than the target normally allows.
 
 ==== The `grails.gorm.leftJoinAssociationSort` Setting Is Removed
 
