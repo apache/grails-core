@@ -175,7 +175,8 @@ public class JSON extends AbstractConverter<JSONWriter> implements IncludeExclud
     private void finalizeRender(Writer out) {
         try {
             jsonWriter.flush();
-            out.flush();
+            // Do not flush out before closing: close() flushes buffered output and lets servlet
+            // containers compute Content-Length and commit the response in a single socket write.
             out.close();
         }
         catch (Exception e) {
