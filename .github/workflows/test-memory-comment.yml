@@ -1,0 +1,69 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Writes the memory of the test JVMs of a pull request to one comment on it, a section for each workflow that runs
+# tests, compared with the baseline of that workflow on the base branch; see the "Test memory report" section of
+# AGENTS.md. The comment is rebuilt as a whole from the latest run of each of those workflows for the head commit of
+# the pull request whenever one of them finishes, so the workflows can finish in any order, a workflow still running
+# is shown as pending, and nothing of an earlier commit is kept. Nothing is written for a pull request that has moved
+# on to another commit, that runs no CI (the "no ci" label, or a draft without "run ci"), or that has neither a report
+# nor a comment yet.
+#
+# A pull_request run from a fork gets a read-only token that cannot comment, so the test workflows only upload their
+# reports, and this workflow, started by their completion (workflow_run), writes the comment. It runs the workflow
+# file and the scripts of the default branch with a token of this repository, and it never checks out or runs anything
+# of the pull request: it reads the report of the pull request's run as data, checks every value of it before writing
+# it, and takes the pull request, the runs and the branches from the API. A workflow_run workflow only runs from the
+# default branch, so a change of it takes effect once it is there.
+name: "Test Memory Comment"
+on:
+  workflow_run:
+    # The names of the workflows whose test jobs upload a memory report; TEST_WORKFLOWS in
+    # .github/scripts/test-memory-github.sh lists their files.
+    workflows: [ "CI", "CI - Groovy Joint Validation Build" ]
+    types: [ completed ]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+# One comment update at a time for each pull request, so that two workflows finishing together cannot overwrite each
+# other's section; the update that waits rebuilds the whole comment anyway.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+jobs:
+  comment:
+    name: "Comment the test memory report"
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: "📥 Checkout the scripts of the default branch"
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: "🧠 Comment the test memory report"
+        # The head of the run reaches the script only through the environment, never through expression
+        # interpolation into the script.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          if ! .github/scripts/test-memory-github.sh comment; then
+            echo "::warning title=Test memory report::Could not write the memory comment"
+          fi
