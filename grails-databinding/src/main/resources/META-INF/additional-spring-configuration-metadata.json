@@ -37,6 +37,12 @@
             "defaultValue": false
         },
         {
+            "name": "grails.databinding.parsePlainNumbersFirst",
+            "type": "java.lang.Boolean",
+            "description": "Whether a number in the plain form that a number input submits, such as 1280.5, is read in that form before the request locale's number format is tried. With false, every number is parsed in the request locale, as before Grails 9.",
+            "defaultValue": true
+        },
+        {
             "name": "grails.databinding.denyByDefault",
             "type": "java.lang.Boolean",
             "description": "Whether mass data binding is denied for properties without an explicit bindable: true constraint or other allowlist entry.",

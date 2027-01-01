@@ -1701,9 +1701,11 @@ The provider of the decision model is selected with `spring.ai.model.decision`, 
 
 `compileGroovyPages` and `compileWebappGroovyPages` compare the project's own classes by their ABI, as Gradle compares the classpath of a Java compilation. This includes the classes, their members and signatures, and their annotations. A change to a method body or a private member of an application class normally leaves the compiled pages up to date. Libraries supplied by other projects in the build are also compared by ABI, with their resources compared by content except for packaged assets and compiled page data. All these libraries are compared by content when the build detects compile-time code in a project library or the project's classes, when the project's `ast` source set has nonempty output, or when an `application.groovy` file exists. An empty `ast` source set alone does not enable this fallback. External libraries and the whole output of the project's `ast` source set are compared by content, including resources that register transformations and extension modules. Files other than classes in the project's classes directories are also compared by content. An application with a `grails-app/conf/application.groovy` keeps all of its classes compared by content, since that configuration runs with them and sets the codecs and other settings of the pages. `generateScaffoldedViews` compares application classes by ABI and separately tracks namespace declarations, including private declarations that a plugin's controller can inherit.
 
+When a page uses `@ASTTest` or declares a type-checking extension, its compilation task compares both application classes and project libraries by content. Changing only the body of a helper can then trigger recompilation, even in a single-project build without `application.groovy`. The word `extensions` in ordinary page text or a runtime property such as `${params.extensions}` does not trigger this comparison.
+
 ===== Required Actions
 
-* To have the pages compiled again when an AST transformation they apply changes what it does, keep it in the `ast` source set, as a plugin's build does, or in a library. One compiled with the application's main sources is compared by its ABI only, so the pages keep what its previous version did until a change they can see, or a `clean`, compiles them again.
+* To have the pages compiled again when an AST transformation they apply changes what it does, keep it in the `ast` source set, as a plugin's build does, or in a library. One compiled with the application's main sources is normally compared by its ABI only, so the pages keep what its previous version did until a change they can see, or a `clean`, compiles them again.
 * If an external AST transformation calls a project library through an interface that names no Groovy AST type, changes to that library's implementation can go undetected. To compare project libraries by content, add `tasks.withType(org.grails.gradle.plugin.views.gsp.GroovyPageForkCompileTask).configureEach { projectLibraries.setFrom() }` to the Groovy build script.
 * A `GroovyPageForkCompileTask` the build registers itself compares its whole `classpath` by content when both `projectClasses` and `projectLibraries` are empty. Setting either collection enables ABI comparison for its entries, subject to the content checks described above.
 
@@ -1774,6 +1776,139 @@ The library no longer sets the `grails.mongodb.url` system property, and `StartM
 * A specification that reads the database `myDb` directly, through a `MongoClient` of its own, reads the database of the application's configuration instead, and one that reads the `grails.mongodb.url` system property reads the URL from the application's configuration.
 * An application whose integration tests ran against the server its `grails.mongodb.url` names, while another MongoDB listened on `localhost:27017`, now runs them against the container, or against `localhost:27017` with `mongodbUseRunningServer`.
 * An application that reads `spring.data.mongodb.uri` itself sets it in the configuration of its `test` environment.
+
+==== `traceNativeMetadata` Runs an AOT-Processed Application With AOT Enabled
+
+`traceNativeMetadata` now runs an archive that holds the output of AOT processing with `-Dspring.aot.enabled=true`, as a native image runs it. Grails 8 ran it without. An archive holds that output when the project applies `org.graalvm.buildtools.native` or `org.springframework.boot.aot`; any other is traced as before.
+
+===== Required Actions
+
+* Fix what stops an application from starting with AOT enabled, such as a circular dependency between beans: the trace fails on it now, where its image failed to start before.
+* To trace without AOT, as Grails 8 did, add `-Dspring.aot.enabled=false` to `grails.nativeMetadata.jvmArguments`, which wins over the default. Setting that list replaces its default, `-Dgrails.env=production`, so keep that argument in it.
+
+See <<deploymentAot,Ahead-of-Time Processing>>.
+
+==== Numbers in Forms: Number Inputs Get a Plain Value, Which Data Binding Reads in Every Locale
+
+A browser shows a `number` or `range` input in the user's locale, but its `value` attribute, and what it submits, is always a plain number as HTML defines it: ASCII digits, an optional leading `-`, a `.` as decimal separator and no grouping, such as `1280.5`. Grails 9.0.0 renders and binds numbers in that form.
+
+*Rendering.* With `grails.plugin.fields.localizeNumbers` on, its default, `f:field`, `f:widget` and `f:all` formatted the value of a numeric property with the request locale also in a `number` or `range` input. In English an `Integer` 1280 rendered as `value="1,280"`, which browsers discard: a `number` input showed the field empty (a required field blocked the submit, and an optional one was submitted empty and bound as `null`), while a `range` input cannot be empty and fell back to a browser-chosen default midpoint based on its bounds, submitting a different number without user edits. In German it rendered as `1.280`, which browsers read as 1.28.
+
+* A `number` or `range` input now gets the plain value, such as `1280` or `1280.5`, regardless of `grails.plugin.fields.localizeNumbers`. That applies to every numeric property the plugin gives such an input, and to a numeric property whose `type` attribute is `number` or `range`. A `BigDecimal` is written without an exponent, so `1E+3` renders as `1000` (using a shorter lossless form when the plain string would exceed data binding's 1000-character limit), and a decimal is no longer rounded to three fraction digits. When a `BigDecimal` or `BigInteger` value falls outside the finite IEEE 754 floating-point range that native number inputs accept (and no explicit `type` is supplied), the default widget falls back to an unlocalized `text` input so browsers do not clear the value. An infinite or `NaN` `Double` or `Float` also gets a `text` input when no `type` is supplied, with the value written as the request locale does, such as `∞`, unless `localizeNumbers` is `false`.
+* With `localizeNumbers` on, a `value` given to `f:field` or `f:widget` for a numeric property that has a value was ignored, and the property's own value was rendered. A `number` or `range` input now shows the given value. An input given another type, such as `type="text"`, still shows the property's value.
+* A number given to the widget of an integral property, such as `value="${1.000}"` for an `Integer`, is written as digits only, `1`, without its fraction, since data binding reads any other text for a `Short`, `Integer`, `Long` or `BigInteger` in the request locale: `1.000` is 1000 in German. A string `value` or `default` other than digits with an optional leading `-`, such as `'1.000'`, gives such a property a `text` input that keeps the text, unless a `type` is supplied: with `type="number"` it is written as `1`.
+* A `BigDecimal`, `Double` or `Float` property now renders as `<input type="number" step="any">`, where it rendered as `type="number decimal"`, a type browsers do not know and show as a text field with a localized value. A `scale` constraint still sets the `step`, such as `step="0.01"` for a scale of 2 or `step="1"` for a scale of 0 — unless `min` or `value` is not a multiple of that step (for example `scale: 2` with `min: 0.005`, `value: 0.005`, or `min: 0` and `value: 0.005`) or `scale > 15` (a conservative cutoff safely below browsers' 18-digit decimal step parser limit, where higher scales parse as zero and fall back to step 1), in which case `step="any"` is used so valid scaled values and existing values are not rejected as a step mismatch — and an explicit `step` attribute now wins over the step generated from `scale`, where `scale` previously overwrote it. The range input of such a property with a `range` constraint gets the same `step`, where it had none and so moved a stored fraction to the nearest whole number.
+* Only an input given another type, such as `type="text"`, is still localized, with grouping omitted for decimal properties (`BigDecimal`, `Double`, `Float`, and primitive `double` and `float`) so that a value without fraction digits, such as 1000.0, renders as `1000` rather than `1.000` in German and binds back as 1000. With `localizeNumbers: false` every value is plain, as before.
+
+*Binding.* A text is bound to a numeric property with a registered locale-aware converter (`Short`, `Integer`, `Long`, `BigInteger`, `Float`, `Double`, `BigDecimal`, and their primitive equivalents) by reading it in the plain form first, and with the request locale's number format otherwise. (`Byte` and `byte` properties do not have registered locale-aware converters and are converted in plain form by Spring's conversion service.) In a locale with a comma as decimal separator, data binding used to read the `1280.5` that a number input submits with the locale's number format: as 12805 in German, where `0.5` became 5, and as a type mismatch in French.
+
+* A `Double`, `Float` or `BigDecimal` property is given a text in the plain form as that number, such as `1280.5`, `-0.5` or `1e3`, in every locale. A `BigDecimal` is read exactly. A plain number beyond the range of a `Double` or `Float`, such as `1E400`, is a type mismatch; when `NumberFormat` consumed the full string (as with an uppercase exponent like `1E400`), it used to bind as infinity.
+* An `Integer`, `Long`, `Short`, `BigInteger` (or primitive `int`, `long`, `short`) property reads the plain form only for digits with an optional leading `-`, such as `1280`. A plain number that does not fit the type, such as `3000000000` for an `Integer`, is a type mismatch; it used to bind as a number that had wrapped around.
+* Every other text is parsed with the request locale's number format, as before, so a text field can still hold `1.280,5` in German or `1,280.5` in English. In German, `1.280` and `1.000.000` still bind as 1280 and 1000000 to an integral property.
+* One text reads differently: a decimal property is given `1.280` as 1.28, where it used to bind as 1280 in a locale that groups digits with a `.`, such as German, Italian or Spanish. A text field there meant 1280; a number input means 1.28. This affects both values typed by a user and values written by `g:fieldValue`, which formats a decimal with grouping (so `<g:textField name="price" value="${fieldValue(bean: book, field: 'price')}"/>` writes `1.000` in German for 1000.0).
+* A blank text (empty or whitespace) now converts to `null` for `BigDecimal`, `BigInteger`, `Double` and `Float` targets, where the converter used to throw (matching `Short`, `Integer` and `Long`), and is rejected as a type mismatch for primitive `double` and `float` targets, where it used to convert to `NaN`. This applies even when `grails.databinding.parsePlainNumbersFirst` is `false`.
+
+This applies wherever a text is bound to a numeric property of an object: domain classes and command objects bound from request parameters, `bindData` and `properties`, a quoted numeric string in a JSON request body (such as `{"amount": "1.280"}`), and ordinary unquoted element text in an XML request body (such as `<order><amount>1.280</amount></order>`, which XML binding reads as the string `'1.280'`). A number in a JSON body that is not quoted is bound as before, and so are action arguments of a numeric type and the `params` conversion methods such as `params.int('max')`, which never used the locale.
+
+===== Required Actions
+
+* Search the views for text inputs that take a decimal, such as `<g:textField>`, `<input type="text">`, `f:field` with `widget-type="text"` (or `<prefix>type="text"` when `grails.plugin.fields.widgetPrefix` is customized), `f:widget` with `type="text"`, and scripts that post such a field. Where users of a locale that groups digits with a `.` type `1.280` meaning 1280, or where a text input is populated with `g:fieldValue` (for example `<g:textField name="price" value="${fieldValue(bean: book, field: 'price')}"/>`, which formats a decimal with grouping and writes `1.000` in German for 1000.0), either replace the text input with a proper number input or set `grails.databinding.parsePlainNumbersFirst: false` together with `type="text"` on decimal fields. When switching to a number input:
+** For `f:field` / `f:widget`, remove `widget-type="text"` (or `<prefix>type="text"`) / `type="text"` so the plugin emits a plain value and appropriate `step`.
+** Replace `<g:textField>` rather than adding `type="number"` to it (`<g:textField>` always renders `type="text"`). Use `<g:field type="number" name="amount" value="${bean.amount}" step="any"/>` or a handwritten `<input type="number" name="amount" value="${bean.amount}" step="any">` with a plain (unlocalized) value and `step="any"` (or a compatible numeric step such as `step="0.01"`): without a fractional `step`, a handwritten number input defaults to whole-number steps and rejects decimals such as `1280.5`, and does not normalize localized values. For a `BigDecimal` property, `value="${bean.amount?.toPlainString()}"` can be used to avoid scientific notation such as `1E+3` (`Double` and `Float` do not define `toPlainString()` and render plainly with `${bean.amount}`).
+** Alternatively, setting `grails.databinding.parsePlainNumbersFirst: false` (default `true`) parses every number with the request locale's number format, as before Grails 9.0.0. Because a default `f:field` or `f:widget` on a decimal property now renders `type="number"` with a plain value such as `1280.5`, which the locale path reads as 12805 in German and rejects in French, this setting restores the old binding only together with `type="text"` (such as `widget-type="text"` on `f:field` or `type="text"` on `f:widget`) on decimal fields.
+* Search functional and view tests for the `value` of a numeric `number` or `range` input asserted with a locale's separators, such as `value="1,280"` or `10,000`, and update those assertions to expect the plain number. Separately, search for `type="number decimal"` on decimal properties and update them to expect `type="number"`, adding `step="any"` for unconstrained decimal inputs without an explicit `step` (integer inputs have no `step`, `range` inputs keep `type="range"`, explicit `step` attributes now win over the step generated from `scale` where `scale` previously overwrote them, and `scale`-constrained inputs use their scale-derived `step` unless `min` or `value` is not a multiple of that step or `scale > 15`, in which case they fall back to `step="any"`). Search stylesheets and scripts for selectors on `number decimal`, such as `input[type="number decimal"]`.
+* Search tests that bind a number too large for its property, such as `3000000000` for an `Integer` or `1E400` for a `Double`, for the value they expect; it is now a type mismatch.
+
+See link:theWebLayer.html#dataBinding[Data Binding] for how numbers are bound.
+
+==== GORM's Version Classes and `HibernateVersionSupport.isAtLeastVersion` Are Removed
+
+The following public API is removed:
+
+* `org.grails.datastore.mapping.core.grailsversion.GrailsVersion`
+* `org.grails.datastore.mapping.core.grailsversion.Snapshot`
+* `org.grails.orm.hibernate.support.HibernateVersionSupport.isAtLeastVersion(String)` of GORM for Hibernate 5. The other methods of `HibernateVersionSupport` remain.
+
+GORM no longer reads or compares versions. Grails versions are read and compared by `org.apache.grails.version.GrailsVersion` of the new `org.apache.grails:grails-version` library, which the Grails BOM manages and which has no dependencies. It reads the versions Grails publishes, `X.Y.Z`, `X.Y.Z-M<n>`, `X.Y.Z-RC<n>` and `X.Y.Z-SNAPSHOT`, with the qualifier after a `-` or a `.`, so `7.0.0.RC1` is `7.0.0-RC1`, and `BUILD-SNAPSHOT` as a snapshot, so `3.0.0.BUILD-SNAPSHOT` is a snapshot of `3.0.0`. It does not read other formats, such as `5.6.15.Final`, which GORM's class read.
+
+* `GrailsVersion.parse(text)` reads a version and throws an `IllegalArgumentException` for any other text; `GrailsVersion.tryParse(text)` returns an empty `Optional` instead.
+* Versions compare by their numbers first, then from a snapshot, a milestone and a release candidate to the release of the same numbers, so `9.0.0-SNAPSHOT < 9.0.0-M1 < 9.0.0-RC1 < 9.0.0`. `GrailsVersion.BUILD_ORDER` orders them by how recent the code of a build is instead, with a snapshot after the milestones and release candidates of its version: `9.0.0-M1 < 9.0.0-RC1 < 9.0.0-SNAPSHOT < 9.0.0`.
+* `version.meetsMinimum(minimum)` answers `YES`, `NO` or `UNKNOWN` (`org.apache.grails.version.GrailsVersionCheck`). A snapshot and a published version with the same numbers, such as `9.0.0-SNAPSHOT` and `9.0.0-RC1`, are `UNKNOWN`, since a snapshot can hold the code of any build of its version.
+
+===== Required Actions
+
+Replace the uses of the removed API:
+
+* `GrailsVersion.isAtLeast(version, required)` becomes `GrailsVersion.BUILD_ORDER.compare(GrailsVersion.parse(version), GrailsVersion.parse(required)) >= 0`: a snapshot is at least the milestones and release candidates of its version, and is not at least its release. The result is the same as before for every pair of Grails versions but one kind: the removed class read a version with its qualifier after a `.` with the patch number `0`, so `3.3.10.BUILD-SNAPSHOT` was not at least `3.3.1`, and `grails-version` reads its patch number, `10`. Code that should not decide between a snapshot and a published version with the same numbers uses `GrailsVersion.parse(version).meetsMinimum(GrailsVersion.parse(required))` instead, and chooses what `UNKNOWN` means for it.
+* `GrailsVersion.isAtLeastMajorMinor(version, major, minor)` becomes a comparison of `getMajor()` and `getMinor()` of `GrailsVersion.parse(version)`.
+* `GrailsVersion.getCurrent()`, `GrailsVersion.isAtLeast(required)` and `GrailsVersion.isAtLeastMajorMinor(major, minor)` read the running Grails version, which `grails.util.GrailsUtil.getGrailsVersion()` returns.
+* `HibernateVersionSupport.isAtLeastVersion(required)` has no replacement in Grails. Hibernate reports its own version with `org.hibernate.Version.getVersionString()`, for an application to compare as it needs.
+
+Add `implementation 'org.apache.grails:grails-version'` to the build of a project that uses the library directly.
+
+==== A Snapshot and a Release of the Same Grails Version Are Compatible Plugin Versions
+
+A plugin declares the Grails versions it supports with its `grailsVersion` property, such as `def grailsVersion = '9.0.0 > *'`, and Grails logs a warning when the application's Grails version is outside it. A snapshot and a published version with the same numbers are now taken as compatible, since a snapshot can hold the code of any build of its version:
+
+[cols="1,1,1,1"]
+|===
+| Application | Plugin `grailsVersion` | Grails 8 | Grails 9
+
+| `9.0.0-SNAPSHOT`
+| `9.0.0 > *`
+| warning
+| compatible
+
+| `9.0.0-RC1`
+| `9.0.0-SNAPSHOT > *`
+| warning
+| compatible
+
+| `9.0.0-M1`
+| `9.0.0-SNAPSHOT > *`
+| warning
+| compatible
+
+| `9.0.0-SNAPSHOT`
+| `9.0.0`
+| warning
+| compatible
+
+| `9.0.0`
+| `9.0.0-SNAPSHOT`
+| warning
+| compatible
+|===
+
+Other versions are compared as before: `9.0.0-RC1` still does not meet `9.0.0 > *`. A qualifier after a `.` instead of a `-`, such as in `9.0.0.RC1`, or without either, such as in `9.0.0RC1`, is read as in `9.0.0-RC1`, and `9.0.0.BUILD-SNAPSHOT` is a snapshot of `9.0.0`.
+
+===== Required Actions
+
+None.
+
+==== A Plugin's `grailsVersion` Is Either `A > *` or `A`
+
+A plugin declares the Grails versions it supports with its `grailsVersion` property in one of two forms: `"A > *"` for Grails version `A` or later, and `"A"` for exactly Grails version `A`. `A` is a Grails version: `X.Y.Z`, optionally followed by `M<n>`, `RC<n>` or `SNAPSHOT`, after a `-` or a `.`, such as `7.0.0`, `7.0.0-RC1` or `7.0.0.RC1`; `BUILD-SNAPSHOT` counts as `SNAPSHOT`, so `"3.0.0.BUILD-SNAPSHOT > *"` remains valid.
+
+Earlier versions also accepted a `grailsVersion` with an upper bound, such as `"9.0.1 > 9.0.2"`, and checked it only against its lower bound, and compared a version that is not a Grails version, such as `"3.0 > *"`, by its parts. Such a `grailsVersion`, and any other form that is not one of the two, is now reported as an invalid specification at the `ERROR` level, naming the plugin, its version and the `grailsVersion`. An application whose Grails version is not a Grails version is reported at the `ERROR` level too. The plugin still loads.
+
+===== Required Actions
+
+A plugin with another form of `grailsVersion` declares `"A > *"` or `"A"`, with `A` a Grails version, instead.
+
+==== The Documentation Engine Is Published Without a Template
+
+The engine Grails renders its user guide with is published as `org.apache.grails:grails-docs-core`. It carries none of the look of the Grails guide: a build that publishes a guide with its `grails.doc.gradle.PublishGuideTask` sets the task's `template` to a directory holding the `css`, `fonts`, `img`, `js` and `style` directories, with the page templates `guideItem.html`, `section.html`, `referenceItem.html` and `layout.html` under `style`. Images, stylesheets, fonts, scripts and page templates in the task's `resourcesDir` are copied over the template.
+
+`grails.doc.dropdown.CreateReleaseDropDownTask`, which adds the version dropdown to the pages of a guide, takes the URL the documentation of every version is published under from its `docBaseUrl`, which has no default, and lists every version among the tags unless its `minimumVersion` is set, such as `minimumVersion = '5.0.0'`. A tag is a version when it is `v` followed by a version of three numbers, such as `v7.0.0` or `v7.0.0-RC1`; other tags, such as `v1.0` or `v1.0.RC1`, are not listed. A `minimumVersion` that is not a version, such as `5.0`, fails the task.
+
+==== The Classes of the Grails Wrapper Are Not a Public API
+
+The `org.apache.grails:grails-wrapper` jar is the Grails wrapper, the executable that `grailsw` and `grailsw.bat` run. Its classes are not a public API: they may change in any release, as they do in this one, without being deprecated first.
+
+===== Required Actions
+
+None for a project that runs the wrapper through `grailsw`, `grailsw.bat` or `java -jar grails-wrapper.jar`. A build or tool that calls the classes of the wrapper jar runs the wrapper instead.
 
 ==== Unit Tests With `@Import` Cannot Declare `@Bean` Methods
 

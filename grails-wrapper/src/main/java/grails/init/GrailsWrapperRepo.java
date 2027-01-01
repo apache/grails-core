@@ -24,6 +24,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.apache.grails.version.GrailsVersion;
+
 /**
  * Helper class to locate the remote or local repository for the `grails-cli`
  */
@@ -62,7 +64,7 @@ public class GrailsWrapperRepo {
      * @return the url to the version specific metadata-maven.xml file
      */
     String getMetadataUrl(GrailsVersion version) {
-        return join(getUrl(), version.version, metadataName);
+        return join(getUrl(), version.toString(), metadataName);
     }
 
     /**
@@ -73,7 +75,7 @@ public class GrailsWrapperRepo {
      * @return the file url to the `grails-cli` jar
      */
     String getFileUrl(GrailsVersion version, String name) {
-        return join(getUrl(), version.version, name);
+        return join(getUrl(), version.toString(), name);
 
     }
 

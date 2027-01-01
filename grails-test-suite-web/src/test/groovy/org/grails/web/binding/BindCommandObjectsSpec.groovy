@@ -25,6 +25,7 @@ import grails.persistence.Entity
 import grails.testing.gorm.DomainUnitTest
 import grails.testing.web.controllers.ControllerUnitTest
 import grails.validation.Validateable
+import grails.web.databinding.DataBindingUtils
 import spock.lang.Issue
 import spock.lang.Specification
 
@@ -54,6 +55,21 @@ class BindCommandObjectsSpec extends Specification implements ControllerUnitTest
         model.domain.name == BindCommandObjectsSpec.NAME
         model.command.name == BindCommandObjectsSpec.NAME
         model.command.placeOfBirth
+    }
+
+    void 'blank element in repeated boxed integer parameters binds null without truncating collection'() {
+        given:
+        def command = new ValidateableIndexedChildCommand()
+
+        when:
+        DataBindingUtils.bindObjectToInstance(command, [counts: input], ['counts'], [], null)
+
+        then:
+        !command.hasErrors()
+        command.counts == [1, null, 3]
+
+        where:
+        input << [['1', '', '3'] as String[], ['1', '   ', '3']]
     }
 }
 
@@ -99,6 +115,13 @@ class MyCity {
     String name
 }
 
+class ValidateableIndexedChildCommand implements Validateable {
+    List<Integer> counts = []
+
+    static constraints = {
+        counts nullable: true
+    }
+}
 
 class AuthorFieldCommand implements Validateable{
     MyCity placeOfBirth
@@ -107,4 +130,3 @@ class AuthorFieldCommand implements Validateable{
         placeOfBirth nullable:true
     }
 }
-

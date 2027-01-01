@@ -24,6 +24,34 @@ Two things follow from it: startup does less work, and the application becomes e
 AOT is opt-in.
 
 
+=== Generating an application for a native image
+
+
+Grails Forge prepares a new application for a native image with the `grails-native-image` feature:
+
+[source,console]
+----
+grails -t forge create-app --data=mongodb --features=grails-native-image com.example.demo
+----
+
+It applies GraalVM's Gradle plugin, compiles the application statically by adding the `grails-compile-static` feature, and lists the first paths for `traceNativeMetadata`, which <<recordingNativeMetadata,Recording reflection for a native image>> describes. The generated `README.md` names the commands. Building the image takes GraalVM 25.2 or later. The feature is for web applications and REST APIs with an embedded server, and requires MongoDB as the Grails Data implementation, because Hibernate does not start in a native image yet.
+
+In an existing application, apply GraalVM's plugin after the Grails plugins and the asset pipeline. The build does not configure when it is applied before them, as it is from the `plugins` block unless `apply false` is given there:
+
+[source,groovy]
+.build.gradle
+----
+plugins {
+    id 'org.graalvm.buildtools.native' version '1.1.12' apply false
+}
+
+apply plugin: 'org.apache.grails.gradle.grails-web'
+apply plugin: 'org.apache.grails.gradle.grails-gsp'
+apply plugin: 'cloud.wondrify.asset-pipeline'
+apply plugin: 'org.graalvm.buildtools.native'
+----
+
+
 === Enabling AOT
 
 
@@ -112,17 +140,23 @@ Starting an application needs reflection the framework does on its own behalf, a
 
 * the plugin descriptors and the plugin classes they name, which is how the plugins are found at all;
 * each plugin's own configuration, its `plugin.yml`, which is otherwise read from beside the plugin's classes, in its JAR -- and an image has no JARs, so it is copied under the plugin's name while the code is generated;
+* the classes of every plugin that is not part of Grails itself, whatever package they are in, so that a call one makes without static compilation finds the method it names -- the plugin does not have to be built for this, and a class that names an optional dependency the application does not have is left out;
 * the classes listed in `META-INF/grails.factories`, such as the artefact handlers;
 * the beans the plugins declare, through a `BeanRegistrar` or the bean DSL, which are declared again as the application starts and created and wired from there;
 * the artefacts the application holds -- including ones it did not write, such as the default URL mappings -- and the artefacts the plugins provide, such as the codecs;
+* the closures of the framework and of every plugin, whatever package they are in, because Groovy calls a closure reflectively, even one that statically compiled code passes to a method such as `each`;
 * what Groovy does reflectively even for statically compiled classes, in the framework and in the application's own packages: creating a Groovy enum's constants, initializing a trait from a class that implements it, and turning a closure or a map into an interface, wherever statically compiled code passes or assigns a closure to one and wherever any code names the interface with `as`, whatever it knows about the value;
+* the MongoDB driver's options classes, which GORM for MongoDB creates and fills from a map, as it does for each index a domain class declares;
 * the build information that says which environment the application was packaged for, and the default validation messages.
 
 The list covers starting the application. What a request reaches is still recorded, as described below, and that covers two things: the framework's own reflection along the request's path, and the reflection the application's own dynamically compiled code does. A call written without static compilation is resolved where it is made, against whatever it is made on, and only a run shows what that is. That includes a closure such code passes to a method taking an interface: the closure becomes that interface through a proxy, and nothing in the compiled call names which. Compiling the application's code statically, as a generated application's `Application` class is, takes its own calls out of what has to be recorded, but not the framework's reflection on a request's path.
 
+You can start a native image from the project directory with the executable in its build output directory. In a native image, `BuildSettings` disables development project detection and uses the executable's directory as `BASE_DIR`, falling back to the working directory if the path of the executable is unavailable. The `base.dir` system property overrides that choice. Keep the executable outside the project root to avoid exposing project files to components that inspect `BASE_DIR` directly. The process working directory is unchanged, so application-relative paths and components that inspect the working directory independently can still access files there.
+
+[[recordingNativeMetadata]]
 ==== Recording reflection for a native image
 
-Some of that metadata is written for you. The build reads its own output — the compiled artefacts, and the manifest naming each compiled page — and registers them, so a controller, a domain class or a GSP survives into an image without anything having to run.
+Some of that metadata is written for you. The build registers its own compiled artefacts and the classes named in its compiled page manifest, so a controller, a domain class or a GSP survives into an image without anything having to run. It also registers the classes in the classes directories exposed by the other projects of the build the application depends on at run time, directly or transitively, such as a plugin developed beside it. This scan skips projects that expose only a JAR, and published plugins and libraries. The compiled GSPs listed in the page manifests of dependency JARs are registered separately, including those of published plugins.
 
 What that cannot describe is the framework reflecting on its own behalf while a request is served: a controller method reached through Groovy's dispatch, a conversion asked for while a form is bound. Those are not the application's classes, so nothing in the build output names them. An image built without them starts, serves its home page, and fails on the first request that takes such a path — with `MissingReflectionRegistrationError`, naming a method nobody wrote.
 
@@ -143,7 +177,11 @@ grails {
 ./gradlew traceNativeMetadata
 ----
 
-The result is merged into `src/native/resources/META-INF/native-image`, alongside the source rather than under `build`, because which paths an image was built to cover is worth reviewing and worth committing. `nativeCompile` builds the image with it. A different `outputDirectory` has to be under a `META-INF/native-image` directory, which is where an image reads metadata from, and the build fails if it is not.
+The result is merged into `src/native/resources/META-INF/native-image`, alongside the source rather than under `build`, because which paths an image was built to cover is worth reviewing and worth committing. `nativeCompile` builds the image with it, when it is run after the trace has finished, in a command of its own. A different `outputDirectory` has to be under a `META-INF/native-image` directory, which is where an image reads metadata from, and the build fails if it is not.
+
+Both tasks can be given in one command, `./gradlew traceNativeMetadata nativeCompile`: the image is then built after the trace has finished, with what it recorded. `nativeCompile` on its own does not run the trace.
+
+In a build with several projects, only an application is traced. A Grails plugin builds no executable jar unless its `bootJar` is enabled again, so the task is skipped there, and `./gradlew traceNativeMetadata` at the root of the build traces the application.
 
 `paths` are asked for. `forms` are asked for *and submitted*: the page is read, the fields the form declares are filled in, and they are posted to the action the form names. Submitting matters separately from rendering, because binding a form is a different half of the framework from rendering one — and it is the half that converts. A checkbox arrives as a string and lands on a boolean property, so a form submitted without one never asks the conversion service anything, and the image is built without the answer.
 
@@ -165,7 +203,31 @@ grails {
 }
 ----
 
-Each names its `method` and `path`, and may name its `contentType`, `body` and `accept`. A request that does not, or that names anything else, fails the trace before the application is started, and one that answers with an error fails it too.
+Each names its `method` and `path`, and may name its `contentType`, `body` and `accept`, further `headers`, and the `status` it is expected to be answered with. A request that does not, or that names anything else, fails the trace before the application is started, and one that answers with an error fails it too, unless that error is the `status` it names.
+
+`headers` reaches what answers only a client that sends them, such as an endpoint behind a bearer token or a file served in ranges:
+
+[source,groovy]
+----
+requests = [
+    [method: 'GET', path: '/api/books', headers: [Authorization: 'Bearer a-token']],
+    [method: 'GET', path: '/book/1/cover', headers: [Range: 'bytes=0-99'], status: 206]
+]
+----
+
+A header the HTTP client sets itself, such as `Host` or `Content-Length`, cannot be given and fails the trace before the application is started.
+
+`status` records an error the application answers on purpose, such as the JSON of a 404 or of a validation failure:
+
+[source,groovy]
+----
+requests = [
+    [method: 'GET', path: '/api/books/0', accept: 'application/json', status: 404],
+    [method: 'POST', path: '/api/books', contentType: 'application/json', body: '{}', status: 422]
+]
+----
+
+Only that status counts then: a request that is answered with any other, a successful one included, fails the trace. Redirects are followed, so it is the status of the last answer.
 
 ==== Pages behind a login
 
@@ -213,9 +275,71 @@ Where the wanted form is not the fullest, name it by its `id`:
 forms = ['/book/create#bookForm']
 ----
 
+==== What the trace did not run
+
+When it is done, the trace names the controller actions of the application that nothing in it ran, those a controller inherits included:
+
+[source]
+----
+The trace did not run 3 of the 12 controller actions of the application. An image can fail on those that no earlier trace ran either. List requests that reach them in grails.nativeMetadata:
+  admin/report: export
+  book: delete, update
+----
+
+A controller in a namespace is named with it, as `admin/report` is. An action an interceptor kept a request from has not run, and one that was forwarded to has. This is a warning and does not fail the build, since an application can have actions it does not want traced, such as one that takes a payment.
+
+It is a list of what is missing and not a measure of what is covered:
+
+* An action that ran is not named, although only the branches its request took were recorded.
+* A URL mapped to a view, a redirect, or anything other than a controller is not named, and neither are the controllers of plugins, those developed in the same build included.
+* It is about this trace alone. What earlier traces recorded is still in the metadata.
+
+The names are read from what the application logs, for which the trace starts it with two loggers of the framework at `debug`. An application whose logging configuration keeps those messages from the console is traced as before, and the trace says that it cannot tell. It says so too when no request reached a controller at all.
+
+==== Finding what an image is missing
+
+An image fails where it first needs something that was not registered, so fixing one failure at a time costs a build for each. An image built with GraalVM's `--exact-reachability-metadata` can instead report what it misses and go on. Build one for that purpose only, for example when a property is given:
+
+[source,groovy]
+----
+graalvmNative {
+    binaries {
+        main {
+            if (project.hasProperty('exactMetadata')) {
+                buildArgs.add('--exact-reachability-metadata')
+            }
+        }
+    }
+}
+----
+
+Start it with `-XX:MissingRegistrationReportingMode=Warn`, make the requests the application has to answer, and read what it printed to its standard output:
+
+[source,bash]
+----
+./gradlew nativeCompile -PexactMetadata
+build/native/nativeCompile/myapp -XX:MissingRegistrationReportingMode=Warn > image.log
+
+grep -oE "Cannot .*\. To allow" image.log | sort -u |
+    grep -vE "BeanInfo'|Customizer'|groovy\.runtime\.metaclass\.|com\.oracle\.svm|views\.properties'|plugin\.(yml|groovy)'|config/application-"
+----
+
+Each report names a class, a member or a resource, and in the log it is followed by the metadata that registers it and the first lines of its stack trace. `-XX:MissingRegistrationWarnContextLines=200` prints more of them, which a call from dynamically compiled Groovy needs before the application's own code appears.
+
+A report is not always a fault. Spring, Groovy and Grails look for many classes and resources that are optional, and an image in this mode reports each one that is not registered, although the application works without it. The second `grep` leaves out the most common of these. Start with what remains of the requests that failed. It goes by names alone, so it can leave out one of your own as well, such as a `com.example.InvoiceCustomizer`: read the log without it when nothing that remains explains a failure.
+
+The report does not replace a run through the application:
+
+* `Warn` does not supply what is missing. A request that needs it still fails, and reports nothing it would have needed later, while the requests after it are answered and reported as usual. A startup that fails for it still ends the application.
+* For a class, the metadata printed is often its type alone, which lets it be looked up but not used: the next image then reports its constructor. Register the members with it, as in `{ "type": "com.example.Report", "allPublicConstructors": true, "allPublicMethods": true }`, or list the request in `grails.nativeMetadata` and trace it.
+
+Do not deploy such an image. Without `Warn` it throws an error for the optional lookups as well, and usually does not start. Without `--exact-reachability-metadata` the option reports very little, because a class that is not registered is then simply not found, and Groovy fails with an error of its own, such as `Could not find matching constructor`.
+
+NOTE: This was verified with GraalVM 25.6.5.1. An image built this way with GraalVM 25.2.4 does not start, even with `Warn`: it fails with `Grails was unable to load plugins dynamically`, because of an error in that GraalVM.
+
 ==== When the trace fails
 
-The task fails if what was recorded is not what was asked for: a request that answers with an error or a not-found, a page listed under `forms` that carries no form, a named form that is not on the page, or a form page that answered from somewhere else.
+The task fails if what was recorded is not what was asked for: a request that answers with an error or a not-found it does not name as its status, or with any other status than the one it names, a page listed under `forms` that carries no form, a named form that is not on the page, or a form page that answered from somewhere else.
 
 That last one is the case worth knowing about. A form page reached without whatever makes it reachable answers from the login form instead, and every check after that passes — the page it landed on has a form, its fields are filled in, it posts, and it answers successfully. What would be reported is the login form submitted a second time under the name of the page that was wanted, while the binding the page was listed for went unexercised. So a form that answers from anywhere other than where it was asked for fails the trace, and the message names where it landed.
 
@@ -223,6 +347,8 @@ Redirects are followed, so an application that sends `/` to its real home page r
 
 NOTE: The agent ships with GraalVM rather than with a JDK, and it must trace the archive the image will be built from — which is compiled for GraalVM's Java. The task uses the project toolchain, which for a project that builds an image is already a GraalVM; `grails.nativeMetadata.javaExecutable` points it elsewhere.
 
+NOTE: An image always starts from the bean definitions AOT processing generated, so the trace runs the archive with `-Dspring.aot.enabled=true` where it holds them, as it does in a project that applies GraalVM's plugin or `org.springframework.boot.aot`. An application that cannot start that way fails the trace, as its image would fail to start. To trace it without, set the property yourself: `grails.nativeMetadata.jvmArguments = ['-Dspring.aot.enabled=false', '-Dgrails.env=production']`.
+
 WARNING: The agent records only what ran. A path that is not listed is not covered, and it will be missing in the way that only appears when somebody uses that page. Treat the list as the coverage it is, and extend it as the application grows.
 
-The trace fails on a request that answers with an error, so what the framework does to answer one is registered for you where it writes one itself, as it does for an exception written as an RFC 9457 problem with `grails.exceptionresolver.problemDetails`.
+The trace fails on a request that answers with an error it does not name as its `status`, so what the framework does to answer one is registered for you where it writes one itself, as it does for an exception written as an RFC 9457 problem with `grails.exceptionresolver.problemDetails`.

@@ -70,6 +70,9 @@ buildCache {
 
 rootProject.name = 'grails-gradle'
 
+include 'grails-docs-core'
+project(':grails-docs-core').projectDir = file('docs-core')
+
 include 'grails-gradle-common'
 project(':grails-gradle-common').projectDir = file('common')
 
@@ -84,6 +87,9 @@ project(':grails-gradle-model').projectDir = file('model')
 
 include 'grails-gradle-tasks'
 project(':grails-gradle-tasks').projectDir = file('tasks')
+
+include 'grails-version'
+project(':grails-version').projectDir = file('version')
 
 // Due to https://github.com/gradle/gradle/issues/2986 , we can't change the global exclude for profiles, it must be done everywhere
 for (String pattern in DirectoryScanner.defaultExcludes) {

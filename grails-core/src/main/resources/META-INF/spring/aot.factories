@@ -13,6 +13,7 @@ org.apache.grails.core.aot.GrailsPluginRuntimeHints,\
 org.apache.grails.core.aot.GrailsResourceRuntimeHints,\
 org.apache.grails.core.aot.GroovyExtensionModuleRuntimeHints,\
 org.apache.grails.core.aot.JdkDispatchRuntimeHints,\
+org.apache.grails.core.aot.PluginClassesRuntimeHints,\
 org.apache.grails.core.aot.PropertyEditorRuntimeHints
 
 org.springframework.beans.factory.aot.BeanRegistrationAotProcessor=\

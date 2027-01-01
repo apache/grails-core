@@ -1,0 +1,29 @@
+// The classes generateNativeMetadata records of the other projects of the build.
+//
+// The library is reached only through the plugin, as one plugin's use of another is, and the last project is not on
+// the runtime classpath, so nothing of it is in the image either.
+plugins {
+    id 'org.apache.grails.gradle.grails-app'
+    id 'org.graalvm.buildtools.native' version '1.1.7'
+}
+
+// The build has no repositories, so nothing external is declared.
+grails {
+    bom = null
+    cliAutoProvision = false
+}
+
+subprojects {
+    apply plugin: 'java-library'
+}
+
+project(':plugin') {
+    dependencies {
+        implementation project(':library')
+    }
+}
+
+dependencies {
+    implementation project(':plugin')
+    compileOnly project(':compile-only')
+}

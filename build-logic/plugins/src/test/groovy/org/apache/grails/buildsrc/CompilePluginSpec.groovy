@@ -18,6 +18,9 @@
  */
 package org.apache.grails.buildsrc
 
+import groovy.json.JsonSlurper
+import groovy.xml.XmlSlurper
+
 import org.gradle.api.Project
 import org.gradle.api.tasks.compile.GroovyCompile
 import org.gradle.testfixtures.ProjectBuilder
@@ -157,6 +160,61 @@ class CompilePluginSpec extends Specification {
         []                      | '[]'
         ['-PgrailsIndy=true']   | '[]'
         ['-PgrailsIndy=false']  | '[org.apache.groovy:groovy-callsite:6.0.0]'
+    }
+
+    def "declares no groovy-callsite on the source sets #sourceSets the build script leaves out"() {
+        given: 'the source sets named after the plugin is applied, as a build script names them'
+        testProjectDir.resolve('build.gradle').toFile().append("""
+            ext.bomDependencyVersions = ['groovy.version': '6.0.0']
+            ext.sourceSetsWithoutGroovyCallSite = ${sourceSets}
+        """)
+
+        when:
+        def result = run(['printCallSiteModule', '-PgrailsIndy=false'])
+
+        then:
+        result.task(':printCallSiteModule').outcome == TaskOutcome.SUCCESS
+        result.output.contains("CALL_SITE_MODULE=[main=${main}, test=${test}]")
+
+        where:
+        sourceSets         | main                                         | test
+        "['main']"         | '[]'                                         | '[org.apache.groovy:groovy-callsite:6.0.0]'
+        "['test']"         | '[org.apache.groovy:groovy-callsite:6.0.0]'  | '[]'
+        "['main', 'test']" | '[]'                                         | '[]'
+    }
+
+    def "publishes groovy-callsite only from a main source set the build script does not leave out: #sourceSets"() {
+        given: 'a published component, as the publish plugin configures it'
+        testProjectDir.resolve('build.gradle').toFile().append("""
+            apply plugin: 'maven-publish'
+            group = 'org.example'
+            version = '1.0.0'
+            ext.bomDependencyVersions = ['groovy.version': '6.0.0']
+            ext.sourceSetsWithoutGroovyCallSite = ${sourceSets}
+            publishing {
+                publications {
+                    maven(MavenPublication) {
+                        from components.java
+                    }
+                }
+            }
+        """)
+
+        when:
+        run(['generatePomFileForMavenPublication', 'generateMetadataFileForMavenPublication', '-PgrailsIndy=false'])
+        def pom = new XmlSlurper().parse(testProjectDir.resolve('build/publications/maven/pom-default.xml').toFile())
+        def module = new JsonSlurper().parse(testProjectDir.resolve('build/publications/maven/module.json').toFile()) as Map
+
+        then: 'the POM and every variant of the Gradle module metadata declare the same dependencies'
+        pom.dependencies.dependency.collect { "${it.groupId}:${it.artifactId}:${it.version}" as String } == expected
+        (module.variants as List<Map>).collectMany { Map variant ->
+            (variant.dependencies ?: []).collect { Map dependency -> "${dependency.group}:${dependency.module}:${dependency.version.requires}" as String }
+        } == expected
+
+        where:
+        sourceSets | expected
+        '[]'       | ['org.apache.groovy:groovy-callsite:6.0.0']
+        "['main']" | []
     }
 
     def "declares no groovy-callsite in the #build build, whose code runs inside Gradle"() {
