@@ -23,15 +23,19 @@ import javax.sql.DataSource
 import grails.gorm.annotation.Entity
 import grails.spring.BeanBuilder
 import org.grails.datastore.gorm.bootstrap.support.InstanceFactoryBean
+import org.grails.datastore.gorm.events.AutoTimestampEventListener
 import org.grails.datastore.gorm.services.DefaultTransactionService
 import org.grails.datastore.mapping.core.DatastoreUtils
 import org.grails.datastore.mapping.core.connections.ConnectionSource
+import org.grails.datastore.mapping.engine.event.DatastoreInitializedEvent
 import org.grails.orm.hibernate.HibernateDatastore
 import org.hibernate.Session
 import org.hibernate.SessionFactory
 import org.hibernate.dialect.H2Dialect
+import org.springframework.beans.factory.config.RuntimeBeanReference
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.ApplicationListener
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -354,6 +358,61 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
         !context.getBean(HibernateDatastore).transactionManager.is(transactionManager)
     }
 
+    @Unroll
+    void "the beans of the initializer start with circular references allowed #allowCircularReferences, and a bean that needs the datastore #withRecorder"() {
+        given: 'a context with or without a listener bean of its own that needs the datastore, registered before the initializer\'s beans'
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(
+                ['dataSource.url': "jdbc:h2:mem:initializerCircular${allowCircularReferences}${withRecorder};LOCK_TIMEOUT=10000".toString()], Person)
+        def context = new GenericApplicationContext()
+        context.allowCircularReferences = allowCircularReferences
+        if (withRecorder) {
+            def recorder = new RootBeanDefinition(InitializerEventRecorder)
+            recorder.constructorArgumentValues.addGenericArgumentValue(new RuntimeBeanReference('hibernateDatastore'))
+            context.registerBeanDefinition('initializedEventRecorder', recorder)
+        }
+        applicationContext = context
+
+        when:
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        context.refresh()
+        def hibernateDatastore = context.getBean(HibernateDatastore)
+
+        then: 'the context starts, and the listener bean heard the datastore initialized'
+        hibernateDatastore.mappingContext.getPersistentEntity(Person.name) != null
+        !withRecorder || context.getBean(InitializerEventRecorder).sources == [hibernateDatastore]
+
+        where:
+        allowCircularReferences | withRecorder
+        false                   | false
+        false                   | true
+        true                    | false
+        true                    | true
+    }
+
+    void "an autoTimestampEventListener the beanDefinitions of the initializer define is kept, and the datastore's listener keeps its own name"() {
+        given: 'an initializer whose own bean definitions define an autoTimestampEventListener that needs the datastore'
+        def datastoreInitializer = new HibernateDatastoreSpringInitializer(['dataSource.url': 'jdbc:h2:mem:initializerOwnListener;LOCK_TIMEOUT=10000'], Person)
+        datastoreInitializer.beanDefinitions = { ->
+            delegate.autoTimestampEventListener(AutoTimestampEventListener, delegate.ref('hibernateDatastore'))
+        }
+        def context = new GenericApplicationContext()
+        context.allowBeanDefinitionOverriding = false
+        context.allowCircularReferences = false
+        applicationContext = context
+
+        when:
+        datastoreInitializer.configureForBeanDefinitionRegistry(context)
+        context.refresh()
+        def hibernateDatastore = context.getBean(HibernateDatastore)
+
+        then: 'the name is the initializer\'s own bean, not an alias of the datastore\'s listener'
+        !context.isAlias('autoTimestampEventListener')
+        !context.getBean('autoTimestampEventListener').is(hibernateDatastore.autoTimestampEventListener)
+
+        and: 'the datastore\'s listener is registered under its own name'
+        context.getBean('hibernateAutoTimestampEventListener').is(hibernateDatastore.autoTimestampEventListener)
+    }
+
     void "configured into a context that has already started, the initializer adds the datastore beans and keeps the context's own"() {
         given: 'a started context with a transactionManager, that does not allow bean definition overriding'
         def context = new GenericApplicationContext()
@@ -382,6 +441,22 @@ class HibernateDatastoreSpringInitializerSpec extends Specification{
         context.getBean('transactionManager_books', PlatformTransactionManager).is(hibernateDatastore.getDatastoreForConnection('books').transactionManager)
     }
 }
+/** Hears each datastore initialized, and needs the Hibernate datastore to be created. */
+class InitializerEventRecorder implements ApplicationListener<DatastoreInitializedEvent> {
+
+    final HibernateDatastore datastore
+    final List<Object> sources = []
+
+    InitializerEventRecorder(HibernateDatastore datastore) {
+        this.datastore = datastore
+    }
+
+    @Override
+    void onApplicationEvent(DatastoreInitializedEvent event) {
+        sources << event.source
+    }
+}
+
 @Entity
 class Person {
     Long id

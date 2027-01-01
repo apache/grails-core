@@ -26,6 +26,7 @@ import org.grails.datastore.mapping.reflect.ClassUtils
 import org.hibernate.SessionFactory
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.beans.factory.support.RootBeanDefinition
+import org.springframework.context.expression.StandardBeanExpressionResolver
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.PlatformTransactionManager
 import spock.lang.Unroll
@@ -88,6 +89,21 @@ class HibernateDatastoreConnectionSourcesRegistrarSpec extends HibernateGormData
         // (they are usually registered elsewhere for the default connection)
         !registry.containsBeanDefinition("sessionFactory_dataSource")
         !registry.containsBeanDefinition("transactionManager_dataSource")
+    }
+
+    void "a lookup by type learns what each bean is from its definition, without creating the factory bean to evaluate its expression"() {
+        given: 'the definitions in a factory that evaluates expressions, and none of the beans the expressions name'
+        def registry = new DefaultListableBeanFactory()
+        registry.beanExpressionResolver = new StandardBeanExpressionResolver()
+        new HibernateDatastoreConnectionSourcesRegistrar([Settings.SETTING_DATASOURCE, 'readOnly']).postProcessBeanDefinitionRegistry(registry)
+
+        expect: 'each is found by the type it produces'
+        registry.getBeanNamesForType(DataSource) as Set == [Settings.SETTING_DATASOURCE, "${Settings.SETTING_DATASOURCE}_readOnly".toString()] as Set
+        registry.getBeanNamesForType(SessionFactory) as List == ['sessionFactory_readOnly']
+        registry.getBeanNamesForType(PlatformTransactionManager) as List == ['transactionManager_readOnly']
+
+        and: 'no factory bean was created to ask it'
+        registry.singletonCount == 0
     }
 
     @Unroll
