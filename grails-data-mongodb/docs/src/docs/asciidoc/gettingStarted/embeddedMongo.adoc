@@ -88,7 +88,7 @@ operators are unsupported
 
 |Reported version
 |`5.0.0`
-|The version started, `8.0` by default
+|The version started, `V8_0` (MongoDB 8.0) by default
 |===
 
 `in-memory` is used unless flapdoodle is on the classpath, in which case flapdoodle is
@@ -122,7 +122,8 @@ otherwise `in-memory`.
 this; the `in-memory` backend reports an error rather than discarding the data silently.
 
 |`embedded.mongodb.version`
-|The MongoDB version for backends that can choose one, such as `V8_0` for flapdoodle.
+|The MongoDB version for backends that can choose one. For flapdoodle, a release line such as
+`V8_0` or an exact version such as `9.0.9`. See <<embeddedMongoVersion,Choosing a MongoDB version>>.
 
 |`embedded.mongodb.replica-set`
 |The name of the replica set to run as, such as `rs0`. Unset, the server is standalone
@@ -132,6 +133,32 @@ unless `grails.mongodb.transactional` is `true`, which asks for one implicitly.
 |Comma separated properties that may name an embedded server. Defaults to
 `grails.mongodb.url`.
 |===
+
+[[embeddedMongoVersion]]
+==== Choosing a MongoDB version
+
+The flapdoodle backend defaults to `V8_0` (MongoDB 8.0) unless `embedded.mongodb.version` asks for
+another version, in either of two ways:
+
+* A release line, such as `V7_0` or `V8_0`, runs the release assigned to that name by the flapdoodle
+library on the classpath.
+* An exact version, such as `9.0.9` or `6.0.28`, runs that specific patch release directly rather
+than the release assigned to a release-line name. The flapdoodle library does not need to list it,
+so a newer patch or a MongoDB released after the library can be used without waiting for an update
+of it.
+
+[source,yaml]
+----
+embedded:
+    mongodb:
+        version: 9.0.9
+----
+
+An exact version needs all three numbers of a final release (pre-release versions such as release
+candidates are not supported). MongoDB has to offer it for the operating system the
+application runs on: MongoDB 9.0 has no build for Ubuntu 20.04, for example. When no package can be
+resolved for the platform or its download fails, startup fails with an error naming the requested
+version and platform or the failed download URL.
 
 ==== Transactions
 

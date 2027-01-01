@@ -18,8 +18,14 @@
  */
 package org.grails.datastore.gorm.mongodb.embedded
 
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
 
 import org.bson.Document
 
@@ -27,10 +33,9 @@ import org.springframework.context.aot.AbstractAotProcessor
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.env.MapPropertySource
 
+import spock.lang.Isolated
 import spock.lang.Specification
 import spock.lang.TempDir
-
-import java.nio.file.Path
 
 /**
  * Exercises both backends against real servers, and stops every one of them.
@@ -40,6 +45,7 @@ import java.nio.file.Path
  * feature. And the worker exits through {@code System.exit}, which waits for every shutdown hook to
  * finish: a stop that hangs there keeps a build whose tests have all passed from ever finishing.
  */
+@Isolated
 class EmbeddedMongoInitializerSpec extends Specification {
 
     @TempDir
@@ -517,24 +523,225 @@ class EmbeddedMongoInitializerSpec extends Specification {
         context.environment.getProperty('grails.mongodb.url') == 'mongodb://localhost:28000/test'
     }
 
-    void 'a MongoDB version flapdoodle does not know is reported before anything is downloaded'() {
+    void 'a MongoDB version flapdoodle does not accept (#version) is reported before anything is downloaded'() {
         given:
         GenericApplicationContext context = contextWith([
                 (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
-                (EmbeddedMongoInitializer.VERSION): 'V9_9',
+                (EmbeddedMongoInitializer.VERSION): version,
                 'grails.mongodb.url'              : 'mongodb://embedded:27993',
         ])
 
         when:
         new EmbeddedMongoInitializer().initialize(context)
 
-        then: 'the constant it needed, rather than a download that fails halfway'
+        then: 'the version error is reported directly, without suggesting a port conflict'
         IllegalStateException e = thrown()
-        e.message.contains('is not a Version.Main constant')
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=$version")
+        e.message.contains('is neither a Version.Main constant nor an exact version')
         e.message.contains('V8_0')
+        !e.message.contains('something else may already be using')
 
         and:
         !listening(27993)
+
+        where:
+        version << ['V9_9', '9.0.2200000000', '7.0.27-rc0']
+    }
+
+    void 'an exact version with no package template for the platform reports version and platform instead of a port conflict'() {
+        given: 'Amazon Linux 2023 ARM64 has no MongoDB 6.0 package or earlier fallback template'
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-unresolved'))
+        String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
+        System.setProperty('de.flapdoodle.os.override', 'Linux|ARM_64|Amazon|AmazonLinux2023')
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '6.0.0',
+                'grails.mongodb.url'              : 'mongodb://embedded:27964',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then: 'version and platform are identified with the original cause, without suggesting a port change'
+        IllegalStateException e = thrown()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=6.0.0")
+        e.message.contains('no MongoDB package could be resolved for platform')
+        e.message.contains('AmazonLinux2023')
+        e.message.contains('ARM_64')
+        !e.message.contains('could not be downloaded')
+        !e.message.contains('something else may already be using')
+        !e.message.contains('port')
+        hasCause(e, IllegalArgumentException)
+
+        and:
+        !listening(27964)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
+    }
+
+    void 'a failed MongoDB HTTP download keeps its actual URL through the initializer'() {
+        given: 'a local HTTP server rejecting the resolved archive path with HTTP 403'
+        List<String> requestedPaths = new CopyOnWriteArrayList<>()
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            requestedPaths.add(exchange.requestURI.rawPath)
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-90999'))
+        String baseUrl = "http://127.0.0.1:${server.address.port}"
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '9.0.999',
+                'grails.mongodb.url'              : 'mongodb://embedded:27963',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then: 'the actual HTTP download URL survives without being replaced by a port-conflict message'
+        IllegalStateException e = thrown()
+        requestedPaths.size() == 1
+        requestedPaths[0].contains('9.0.999')
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.999 could not be downloaded")
+        e.message.contains(baseUrl + requestedPaths[0])
+        !e.message.contains('something else may already be using')
+        e.cause != null
+
+        and:
+        !listening(27963)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
+        server?.stop(0)
+    }
+
+    void 'a failed MongoDB 9.0.9 HTTP download on Ubuntu 20.04 keeps the ubuntu2004 URL through the initializer'() {
+        given: 'Ubuntu 20.04 has no published MongoDB 9.0.9 archive, returning HTTP 403'
+        List<String> requestedPaths = new CopyOnWriteArrayList<>()
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            requestedPaths.add(exchange.requestURI.rawPath)
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        Path artifactsDir = Files.createDirectories(temp.resolve('artifacts-ubuntu2004'))
+        String baseUrl = "http://127.0.0.1:${server.address.port}"
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', baseUrl)
+        System.setProperty('de.flapdoodle.os.override', 'Linux|X86_64|Ubuntu|Ubuntu_20_04')
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+        String expectedPath = '/linux/mongodb-linux-x86_64-ubuntu2004-9.0.9.tgz'
+        String expectedUrl = baseUrl + expectedPath
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '9.0.9',
+                'grails.mongodb.url'              : 'mongodb://embedded:27961',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then:
+        IllegalStateException e = thrown()
+        requestedPaths == [expectedPath]
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.9 could not be downloaded")
+        e.message.contains(expectedUrl)
+        !e.message.contains('something else may already be using')
+        e.cause != null
+
+        and:
+        !listening(27961)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
+        server?.stop(0)
+    }
+
+    void 'a failed MongoDB HTTP download omits credentials and query tokens from message and stack trace (#label)'() {
+        given: 'a local HTTP mirror configured with credentials or query tokens returning HTTP 403'
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName('127.0.0.1'), 0), 0)
+        server.createContext('/') { HttpExchange exchange ->
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        Path artifactsDir = Files.createDirectories(temp.resolve("artifacts-$label"))
+        String sanitizedHost = "127.0.0.1:${server.address.port}"
+        String mirrorBaseUrl = mirrorTemplate.replace('{host}', sanitizedHost)
+        String previousBaseUrl = System.getProperty('de.flapdoodle.embed.mongo.baseUrl')
+        String previousOverride = System.getProperty('de.flapdoodle.os.override')
+        String previousArtifacts = System.getProperty('de.flapdoodle.embed.mongo.artifacts')
+        System.setProperty('de.flapdoodle.embed.mongo.baseUrl', mirrorBaseUrl)
+        System.setProperty('de.flapdoodle.os.override', 'Linux|X86_64|Ubuntu|Ubuntu_20_04')
+        System.setProperty('de.flapdoodle.embed.mongo.artifacts', artifactsDir.toAbsolutePath().toString())
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                (EmbeddedMongoInitializer.VERSION): '9.0.9',
+                'grails.mongodb.url'              : 'mongodb://embedded:27960',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then:
+        IllegalStateException e = thrown()
+        StringWriter stackTrace = new StringWriter()
+        e.printStackTrace(new PrintWriter(stackTrace))
+        String rendered = stackTrace.toString()
+        e.message.contains("${EmbeddedMongoInitializer.VERSION}=9.0.9 could not be downloaded")
+        e.message.contains(sanitizedHost)
+        !rendered.contains(secret)
+
+        cleanup:
+        restoreSystemProperty('de.flapdoodle.os.override', previousOverride)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.baseUrl', previousBaseUrl)
+        restoreSystemProperty('de.flapdoodle.embed.mongo.artifacts', previousArtifacts)
+        server?.stop(0)
+
+        where:
+        label                 | mirrorTemplate                                     | secret
+        'userinfo'            | 'http://mirror-user:super-secret@{host}'           | 'super-secret'
+        'uppercase-scheme'    | 'HTTP://mirror-user:upper-secret@{host}'           | 'upper-secret'
+        'apostrophe-password' | "http://mirror-user:pa'ss-secret@{host}"           | "pa'ss-secret"
+        'brace-password'      | 'http://mirror-user:pa}ss-secret@{host}'           | 'pa}ss-secret'
+        'at-sign-password'    | 'http://mirror-user:p@ss-secret@{host}'            | 'p@ss-secret'
+        'semicolon-query'     | 'http://{host}/mirror?x=1;token=query-secret'      | 'query-secret'
+    }
+
+    void 'a port held by another process still reports a possible port conflict for flapdoodle'() {
+        given: 'an unrelated listener holding the port requested for flapdoodle'
+        ServerSocket intruder = new ServerSocket(27962, 1, InetAddress.getByName('localhost'))
+        GenericApplicationContext context = contextWith([
+                (EmbeddedMongoInitializer.BACKEND): FlapdoodleMongoBackend.NAME,
+                'grails.mongodb.url'              : 'mongodb://embedded:27962/bookstore',
+        ])
+
+        when:
+        new EmbeddedMongoInitializer().initialize(context)
+
+        then: 'genuine startup failures keep the port-conflict diagnostic'
+        IllegalStateException e = thrown()
+        e.message.contains('Failed to start the flapdoodle embedded MongoDB on port 27962')
+        e.message.contains('something else may already be using')
+
+        cleanup:
+        intruder.close()
     }
 
     void 'a database directory that cannot be created is reported by path'() {
@@ -615,6 +822,24 @@ class EmbeddedMongoInitializerSpec extends Specification {
 
         cleanup:
         System.clearProperty(AbstractAotProcessor.AOT_PROCESSING)
+    }
+
+    private static boolean hasCause(Throwable failure, Class<? extends Throwable> type) {
+        for (Throwable cause = failure; cause != null; cause = cause.cause) {
+            if (type.isInstance(cause)) {
+                return true
+            }
+        }
+        false
+    }
+
+    private static void restoreSystemProperty(String key, String previous) {
+        if (previous == null) {
+            System.clearProperty(key)
+        }
+        else {
+            System.setProperty(key, previous)
+        }
     }
 
     private static boolean listening(int port) {

@@ -19,18 +19,28 @@
 package org.grails.datastore.gorm.mongodb.embedded;
 
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import de.flapdoodle.embed.mongo.commands.ImmutableMongodArguments;
 import de.flapdoodle.embed.mongo.commands.MongodArguments;
 import de.flapdoodle.embed.mongo.commands.ServerAddress;
 import de.flapdoodle.embed.mongo.config.Net;
 import de.flapdoodle.embed.mongo.config.Storage;
+import de.flapdoodle.embed.mongo.distribution.IFeatureAwareVersion;
 import de.flapdoodle.embed.mongo.distribution.Version;
+import de.flapdoodle.embed.mongo.distribution.Versions;
 import de.flapdoodle.embed.mongo.transitions.ImmutableMongod;
 import de.flapdoodle.embed.mongo.transitions.Mongod;
+import de.flapdoodle.embed.mongo.transitions.PackageOfCommandDistribution;
 import de.flapdoodle.embed.mongo.transitions.RunningMongodProcess;
 import de.flapdoodle.embed.mongo.types.DatabaseDir;
 import de.flapdoodle.reverse.TransitionWalker;
@@ -65,6 +75,17 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
     private static final String DEFAULT_VERSION = "V8_0";
 
+    /** The number of one final release, such as {@code 9.0.9}. */
+    private static final Pattern EXACT_VERSION = Pattern.compile("\\d+\\.\\d+\\.\\d+");
+
+    private static final String UNRESOLVED_CATALOG_PREFIX = "could not resolve package for ";
+
+    private static final Pattern HTTP_URL = Pattern.compile("(?i)https?://\\S+");
+
+    private static final Pattern FALLBACK_URL_USERINFO = Pattern.compile("(?i)(https?://)[^/\\s]+@");
+
+    private static final Pattern FALLBACK_URL_QUERY_OR_FRAGMENT = Pattern.compile("(?i)(https?://[^\\s?#]+)[?#]\\S*");
+
     /** What runs {@code replSetInitiate}, which only a driver can send. */
     private static final String MONGO_CLIENTS_CLASS = "com.mongodb.client.MongoClients";
 
@@ -85,17 +106,15 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
     public RunningEmbeddedMongo start(EmbeddedMongoSettings settings) {
         String versionName = settings.getVersion() != null ? settings.getVersion() : DEFAULT_VERSION;
 
-        Version.Main version;
-        try {
-            version = Version.Main.valueOf(versionName);
-        }
-        catch (IllegalArgumentException ex) {
-            throw new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
-                    " is not a Version.Main constant. Use a name such as V8_0 or V7_0.", ex);
-        }
+        IFeatureAwareVersion version = versionNamed(versionName);
 
         ImmutableMongod mongod = Mongod.instance()
                 .withNet(Start.to(Net.class).initializedWith(Net.of("localhost", settings.getPort(), false)));
+        if (!(version instanceof Version.Main)) {
+            mongod = mongod.withPackageOfDistribution(PackageOfCommandDistribution.builder()
+                    .commandPackageResolver(ExactVersionPackageResolver::new)
+                    .build());
+        }
 
         ImmutableMongodArguments arguments = MongodArguments.defaults();
         if (settings.isPersistent()) {
@@ -110,7 +129,227 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         }
         mongod = mongod.withMongodArguments(Start.to(MongodArguments.class).initializedWith(arguments));
 
-        return new RunningMongod(this, mongod, version, settings.getReplicaSet());
+        try {
+            return new RunningMongod(this, mongod, version, settings.getReplicaSet());
+        }
+        catch (RuntimeException ex) {
+            throw translateStartFailure(ex, versionName);
+        }
+    }
+
+    /**
+     * Distinguishes package-resolution exhaustion and failed HTTP downloads from genuine startup
+     * failures (such as a port already in use), translating the former two into
+     * {@link IllegalStateException}s that {@link EmbeddedMongoInitializer} propagates unchanged.
+     */
+    private static RuntimeException translateStartFailure(RuntimeException failure, String versionName) {
+        boolean redactCause = containsSensitiveUrl(failure);
+        ExactVersionPackageResolver.UnresolvedPackageException unresolved = unresolvedPackage(failure);
+        if (unresolved != null) {
+            String resolvedVersion = unresolved.distribution().version().asInDownloadPath();
+            String versionLabel = versionName.equals(resolvedVersion) ?
+                    versionName :
+                    versionName + " (" + resolvedVersion + ")";
+            String message = EmbeddedMongoInitializer.VERSION + "=" + versionLabel +
+                    ": no MongoDB package could be resolved for platform " +
+                    unresolved.distribution().platform() + ".";
+            return redactCause ?
+                    new IllegalStateException(message) :
+                    new IllegalStateException(message, failure);
+        }
+        String unresolvedCatalog = unresolvedCatalogPackage(failure);
+        if (unresolvedCatalog != null) {
+            String message = EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    ": no MongoDB package could be resolved for " + sanitizeUrls(unresolvedCatalog) + ".";
+            return redactCause ?
+                    new IllegalStateException(message) :
+                    new IllegalStateException(message, failure);
+        }
+        String failedDownload = failedDownload(failure);
+        if (failedDownload != null) {
+            String message = EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    " could not be downloaded. Either MongoDB does not offer it for this platform or its " +
+                    "download server cannot be reached: " + failedDownload;
+            return redactCause ?
+                    new IllegalStateException(message) :
+                    new IllegalStateException(message, failure);
+        }
+        if (redactCause) {
+            String detail = failure.getMessage() != null ?
+                    sanitizeUrls(failure.getMessage()) :
+                    failure.getClass().getSimpleName();
+            return new RuntimeException(detail);
+        }
+        return failure;
+    }
+
+    private static ExactVersionPackageResolver.UnresolvedPackageException unresolvedPackage(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof ExactVersionPackageResolver.UnresolvedPackageException unresolved) {
+                return unresolved;
+            }
+        }
+        return null;
+    }
+
+    private static String unresolvedCatalogPackage(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof IllegalArgumentException && cause.getMessage() != null &&
+                    cause.getMessage().startsWith(UNRESOLVED_CATALOG_PREFIX)) {
+                String firstLine = cause.getMessage().lines().findFirst().orElse("");
+                int platformIndex = firstLine.indexOf("Platform{");
+                if (platformIndex >= 0) {
+                    return "platform " + firstLine.substring(platformIndex);
+                }
+                return firstLine.substring(UNRESOLVED_CATALOG_PREFIX.length());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * What flapdoodle says of a download that failed, or null when something else went wrong. It has
+     * no exception of its own for this. Left to the caller, the failure would be reported as a port
+     * that is already in use, which is the usual reason a server does not start.
+     */
+    private static String failedDownload(RuntimeException failure) {
+        if (hasFileSystemException(failure)) {
+            return null;
+        }
+        String archiveTransitionFallback = null;
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message == null) {
+                continue;
+            }
+            if (message.startsWith("could not download ")) {
+                String sanitized = sanitizeUrls(message);
+                if (!sanitized.equals(message)) {
+                    int hintIndex = sanitized.indexOf(" (");
+                    if (hintIndex > 0) {
+                        return sanitized.substring(0, hintIndex);
+                    }
+                }
+                return sanitized;
+            }
+            if (archiveTransitionFallback == null &&
+                    message.startsWith("rollback after error on transition to State(Archive)")) {
+                Matcher urlMatcher = HTTP_URL.matcher(message);
+                if (urlMatcher.find()) {
+                    archiveTransitionFallback = "could not download " +
+                            stripTrailingWrapperPunctuation(sanitizeUrlToken(urlMatcher.group()));
+                }
+            }
+        }
+        return archiveTransitionFallback;
+    }
+
+    private static boolean hasFileSystemException(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof FileSystemException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripTrailingWrapperPunctuation(String token) {
+        int end = token.length();
+        while (end > 0) {
+            char last = token.charAt(end - 1);
+            if (last == '}' || last == ')' || last == ',') {
+                end--;
+            }
+            else {
+                break;
+            }
+        }
+        return token.substring(0, end);
+    }
+
+    private static boolean containsSensitiveUrl(Throwable failure) {
+        return containsSensitiveUrl(failure, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private static boolean containsSensitiveUrl(Throwable failure, Set<Throwable> seen) {
+        if (failure == null || !seen.add(failure)) {
+            return false;
+        }
+        String message = failure.getMessage();
+        if (message != null && !message.equals(sanitizeUrls(message))) {
+            return true;
+        }
+        if (containsSensitiveUrl(failure.getCause(), seen)) {
+            return true;
+        }
+        for (Throwable suppressed : failure.getSuppressed()) {
+            if (containsSensitiveUrl(suppressed, seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String sanitizeUrls(String message) {
+        Matcher matcher = HTTP_URL.matcher(message);
+        if (!matcher.find()) {
+            return message;
+        }
+        StringBuilder sanitized = new StringBuilder(message.length());
+        matcher.reset();
+        while (matcher.find()) {
+            matcher.appendReplacement(sanitized, Matcher.quoteReplacement(sanitizeUrlToken(matcher.group())));
+        }
+        matcher.appendTail(sanitized);
+        return sanitized.toString();
+    }
+
+    private static String sanitizeUrlToken(String token) {
+        try {
+            URI uri = URI.create(token);
+            if (uri.getScheme() != null && uri.getHost() != null) {
+                if (uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+                    return token;
+                }
+                StringBuilder rebuilt = new StringBuilder();
+                rebuilt.append(uri.getScheme()).append("://").append(uri.getHost());
+                if (uri.getPort() != -1) {
+                    rebuilt.append(':').append(uri.getPort());
+                }
+                if (uri.getRawPath() != null) {
+                    rebuilt.append(uri.getRawPath());
+                }
+                return rebuilt.toString();
+            }
+        }
+        catch (IllegalArgumentException ignored) {
+            // Fall through to regex-based stripping for non-RFC URLs (e.g. unencoded '@' in passwords).
+        }
+        String withoutUserInfo = FALLBACK_URL_USERINFO.matcher(token).replaceAll("$1");
+        return FALLBACK_URL_QUERY_OR_FRAGMENT.matcher(withoutUserInfo).replaceAll("$1");
+    }
+
+    /**
+     * A version is either a {@link Version.Main} release-line name, which selects the release
+     * assigned to that name by the flapdoodle library on the classpath, or an exact final release
+     * number, which the library need not list.
+     */
+    private static IFeatureAwareVersion versionNamed(String versionName) {
+        try {
+            if (EXACT_VERSION.matcher(versionName).matches()) {
+                return Versions.withFeatures(de.flapdoodle.embed.process.distribution.Version.of(versionName));
+            }
+            return Version.Main.valueOf(versionName);
+        }
+        catch (IllegalArgumentException ex) {
+            throw new IllegalStateException(EmbeddedMongoInitializer.VERSION + "=" + versionName +
+                    " is neither a Version.Main constant nor an exact version. Use a name such as V8_0 or V7_0, " +
+                    "or a full version number such as 9.0.9.", ex);
+        }
     }
 
     /**
@@ -157,7 +396,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
 
         private final FlapdoodleMongoBackend backend;
 
-        private final Version.Main version;
+        private final IFeatureAwareVersion version;
 
         private final String replicaSet;
 
@@ -166,7 +405,7 @@ public class FlapdoodleMongoBackend implements EmbeddedMongoBackend {
         private final ServerAddress address;
 
         private RunningMongod(FlapdoodleMongoBackend backend, ImmutableMongod mongod,
-                Version.Main version, String replicaSet) {
+                IFeatureAwareVersion version, String replicaSet) {
             this.backend = backend;
             this.mongod = mongod;
             this.version = version;

@@ -91,7 +91,8 @@ import org.springframework.util.ClassUtils;
  * <tr><td>{@code embedded.mongodb.database-dir}</td><td>keeps the data after the server
  *     stops, which only the flapdoodle backend can do</td></tr>
  * <tr><td>{@code embedded.mongodb.version}</td><td>the MongoDB version, where the backend
- *     can choose one</td></tr>
+ *     can choose one: a release line such as {@code V8_0}, or an exact version such as
+ *     {@code 9.0.9}</td></tr>
  * </table>
  *
  * <p>A host genuinely named {@code embedded} cannot be reached through these properties; name it
