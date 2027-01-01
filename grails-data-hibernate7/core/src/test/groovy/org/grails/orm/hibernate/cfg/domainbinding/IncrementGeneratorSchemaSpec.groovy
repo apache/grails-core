@@ -36,6 +36,7 @@ class IncrementGeneratorSchemaSpec extends Specification {
             (Settings.SETTING_DB_CREATE): 'create-drop',
             'hibernate.default_schema': 'fleet'
     ],
+            CommaTableIncrementOrder,
             SameSchemaIncrementVehicle,
             SameSchemaIncrementRover,
             SameSchemaIncrementSpaceship,
@@ -45,6 +46,19 @@ class IncrementGeneratorSchemaSpec extends Specification {
 
     @Shared
     PlatformTransactionManager transactionManager = datastore.transactionManager
+
+    @Rollback
+    void 'increment reads a quoted table containing a comma in the default schema'() {
+        when:
+        def first = new CommaTableIncrementOrder(name: 'first').save(flush: true)
+        def second = new CommaTableIncrementOrder(name: 'second').save(flush: true)
+        datastore.sessionFactory.currentSession.clear()
+
+        then:
+        [first.id, second.id] == [1L, 2L]
+        CommaTableIncrementOrder.get(1L).name == 'first'
+        CommaTableIncrementOrder.get(2L).name == 'second'
+    }
 
     @Rollback
     void 'increment generator qualifies concrete tables when the abstract root uses another schema'() {
@@ -77,6 +91,16 @@ class IncrementGeneratorSchemaSpec extends Specification {
         then:
         spaceship.id == 41L
         DefaultSchemaIncrementSpaceship.get(41L).name == 'Heart of Gold'
+    }
+}
+
+@Entity
+class CommaTableIncrementOrder {
+    String name
+
+    static mapping = {
+        table '`order,detail`'
+        id generator: 'INCREMENT'
     }
 }
 

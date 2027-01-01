@@ -109,7 +109,9 @@ public class GrailsIncrementGenerator extends IncrementGenerator {
                     .map(table -> new TableNamespace(table.getCatalogIdentifier(), table.getSchemaIdentifier()))
                     .distinct()
                     .count() > 1;
-            if (heterogeneousNamespaces || !identityTables.contains(context.getRootClass().getTable())) {
+            // Hibernate splits TABLES at commas even inside a quoted identifier.
+            boolean containsSeparator = identityTables.stream().anyMatch(table -> table.getName().contains(","));
+            if (heterogeneousNamespaces || containsSeparator || !identityTables.contains(context.getRootClass().getTable())) {
                 Map<String, QualifiedTableName> qualifiedTables = new LinkedHashMap<>();
                 int tableIndex = 0;
                 for (var table : identityTables) {
