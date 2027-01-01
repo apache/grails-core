@@ -182,6 +182,20 @@ import org.codehaus.groovy.transform.GroovyASTTransformationClass;
  * {@code BeanPostProcessor} beans, which must be creatable without instantiating their declaring
  * class, and rejected at compile time when such a bean is declared without it.</dd>
  *
+ * <dt>{@code .autowireByName()}</dt>
+ * <dd>Gives the bean, once its method has created it, the beans named after its properties, as a bean
+ * builder definition with {@code bean.autowire = 'byName'} is given them: each property with a setter
+ * whose type is not a simple one (a primitive, a {@code String}, a number, a date, a class, an enum)
+ * gets the bean of its name when there is one and keeps its value otherwise, with no dependency check.
+ * A property the construction names, as {@code new Strategy(errors: errors)} names {@code errors}, keeps
+ * the value it was given, as a property a bean builder definition sets does; a property the body sets
+ * any other way, or a constructor or a field initializer sets, is given the bean of its name. A setter
+ * an {@code Aware} interface declares is left alone. The bean factory becomes a parameter of the
+ * generated method, after the closure's parameters, which the bean still takes. The properties are set
+ * while the method runs, before Spring holds the bean, so when a bean that a property brings into being
+ * needs the bean being created, it cannot be given it, even where circular references are allowed; a
+ * bean builder definition is populated after Spring holds an early reference to it.</dd>
+ *
  * <dt>{@code .typeArguments(Type, ...)}</dt>
  * <dd>Type arguments for the declared type, where the construction does not already settle them.
  * This matters because Spring resolves an injection point by its full generic type, and the type in

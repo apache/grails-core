@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -63,7 +64,9 @@ import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
+import org.codehaus.groovy.ast.expr.ArrayExpression;
 import org.codehaus.groovy.ast.expr.BinaryExpression;
+import org.codehaus.groovy.ast.expr.CastExpression;
 import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstantExpression;
@@ -75,6 +78,7 @@ import org.codehaus.groovy.ast.expr.MapEntryExpression;
 import org.codehaus.groovy.ast.expr.MapExpression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
 import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
@@ -83,6 +87,7 @@ import org.codehaus.groovy.ast.stmt.ExpressionStatement;
 import org.codehaus.groovy.ast.stmt.ReturnStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
 import org.codehaus.groovy.ast.tools.GenericsUtils;
+import org.codehaus.groovy.classgen.ReturnAdder;
 import org.codehaus.groovy.control.CompilationUnit;
 import org.codehaus.groovy.control.CompilePhase;
 import org.codehaus.groovy.control.CompilerConfiguration;
@@ -97,6 +102,7 @@ import org.codehaus.groovy.transform.GroovyASTTransformation;
 import org.codehaus.groovy.transform.StaticTypesTransformation;
 import org.codehaus.groovy.transform.sc.StaticCompileTransformation;
 
+import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
@@ -136,7 +142,8 @@ import grails.compiler.beans.GrailsBeans;
  * {@code .conditionalOnMissingBeanName(...)} (backs off by this bean's own name, set
  * automatically), {@code .primary()}, {@code .lazy()},
  * {@code .scope("name")}, {@code .staticMethod()} (a static factory method, for
- * {@code BeanFactoryPostProcessor}/{@code BeanPostProcessor} beans), and (repeatably)
+ * {@code BeanFactoryPostProcessor}/{@code BeanPostProcessor} beans), {@code .autowireByName()} (the
+ * bean's properties given the beans named after them, see {@link AutowireByNameSupport}), and (repeatably)
  * {@code .annotate(AnnotationType[, attr: value, ...])}. Synthesises a public method, returning
  * the declared type, annotated {@code @org.springframework.context.annotation.Bean("name")} plus
  * whichever qualifiers were chained. Its parameters are always the DSL closure's own, annotations
@@ -225,11 +232,12 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
     private static final String TYPE_ARGUMENTS_CALL = "typeArguments";
     private static final String ALIASES_CALL = "aliases";
     private static final String CONDITIONAL_ON_GRAILS_ENV_CALL = "conditionalOnGrailsEnv";
+    private static final String AUTOWIRE_BY_NAME_CALL = "autowireByName";
     private static final Set<String> BEAN_QUALIFIER_CALL_NAMES = Set.of(
             CONDITIONAL_ON_BEAN_CALL, CONDITIONAL_ON_MISSING_BEAN_CALL, CONDITIONAL_ON_MISSING_BEAN_NAME_CALL,
             CONDITIONAL_ON_PROPERTY_CALL, CONDITIONAL_ON_EXPRESSION_CALL, CONDITIONAL_ON_CLASS_CALL,
             PRIMARY_CALL, LAZY_CALL, SCOPE_CALL, STATIC_METHOD_CALL,
-            ANNOTATE_CALL, TYPE_ARGUMENTS_CALL, CONDITIONAL_ON_GRAILS_ENV_CALL, ALIASES_CALL);
+            ANNOTATE_CALL, TYPE_ARGUMENTS_CALL, CONDITIONAL_ON_GRAILS_ENV_CALL, ALIASES_CALL, AUTOWIRE_BY_NAME_CALL);
     // field(...) and method(...) declare plain class members, not beans - bean-specific
     // qualifiers don't apply; .value(...) (@Value config injection) is field-only.
     private static final Set<String> FIELD_QUALIFIER_CALL_NAMES = Set.of(ANNOTATE_CALL, VALUE_CALL, TYPE_ARGUMENTS_CALL);
@@ -1414,7 +1422,125 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
             return;
         }
 
+        if (hasQualifier(qualifierCalls, AUTOWIRE_BY_NAME_CALL)) {
+            autowireByName(beanMethod, typeAndName.name, baseCall);
+        }
+
         classNode.addMethod(beanMethod);
+    }
+
+    private static boolean hasQualifier(List<MethodCallExpression> qualifierCalls, String name) {
+        for (MethodCallExpression qualifierCall : qualifierCalls) {
+            if (name.equals(qualifierCall.getMethodAsString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final ClassNode AUTOWIRE_BY_NAME_SUPPORT_TYPE = ClassHelper.make(AutowireByNameSupport.class);
+    private static final ClassNode BEAN_FACTORY_TYPE = ClassHelper.make(BeanFactory.class);
+    private static final String AUTOWIRE_BY_NAME_METHOD = "autowire";
+    private static final String BEAN_FACTORY_PARAMETER = "beanFactory$autowireByName";
+
+    /**
+     * Compiles {@code .autowireByName()}: the bean method is given the bean factory as a parameter of its
+     * own, after the closure's, and every value it returns is handed to
+     * {@link AutowireByNameSupport#autowire}, which gives the bean the beans named after its properties
+     * before Spring gets it, as Spring gives a bean builder definition with {@code autowire = 'byName'}.
+     *
+     * <p>It is done in the method rather than by giving the bean definition Spring's by-name autowire
+     * mode, because Spring has one autowire mode per bean and resolves the parameters of a {@code @Bean}
+     * method only in the constructor mode: a bean autowired by name could take no closure parameters.</p>
+     *
+     * <p>The properties a returned construction names, as {@code new Strategy(errors: errors)} names
+     * {@code errors}, are passed along and keep their values, as the properties a bean builder definition
+     * sets do.</p>
+     */
+    private void autowireByName(MethodNode beanMethod, String beanName, ASTNode origin) {
+        Set<String> parameterNames = new HashSet<>();
+        for (Parameter parameter : beanMethod.getParameters()) {
+            parameterNames.add(parameter.getName());
+        }
+        String factoryName = BEAN_FACTORY_PARAMETER;
+        for (int index = 0; parameterNames.contains(factoryName); index++) {
+            factoryName = BEAN_FACTORY_PARAMETER + index;
+        }
+        Parameter beanFactory = new Parameter(BEAN_FACTORY_TYPE, factoryName);
+        beanFactory.setSourcePosition(origin);
+        Parameter[] parameters = Arrays.copyOf(beanMethod.getParameters(), beanMethod.getParameters().length + 1);
+        parameters[parameters.length - 1] = beanFactory;
+        beanMethod.setParameters(parameters);
+
+        ClassNode returnType = beanMethod.getReturnType();
+        if (ClassHelper.isPrimitiveType(returnType)) {
+            return; // a primitive has no properties to be given
+        }
+        // The body's last statement returns its value without saying so; make every return explicit so
+        // each can be wrapped. The compiler does the same to the method later, and leaves these as they are.
+        new ReturnAdder().visitMethod(beanMethod);
+        beanMethod.getCode().visit(new CodeVisitorSupport() {
+            @Override
+            public void visitClosureExpression(ClosureExpression expression) {
+                // a return inside a nested closure returns from the closure, not from the bean method
+            }
+
+            @Override
+            public void visitReturnStatement(ReturnStatement statement) {
+                super.visitReturnStatement(statement);
+                Expression returned = statement.getExpression();
+                if (returned == null || (returned instanceof ConstantExpression &&
+                        ((ConstantExpression) returned).isNullExpression())) {
+                    return;
+                }
+                // Converted to the bean's type first, as the return would have converted it, and cast back
+                // strictly afterwards: the value handed back is the one handed in
+                ArgumentListExpression arguments = new ArgumentListExpression();
+                arguments.addExpression(withPositionOf(new CastExpression(returnType, returned), returned));
+                arguments.addExpression(withPositionOf(new ConstantExpression(beanName), returned));
+                arguments.addExpression(withPositionOf(new VariableExpression(beanFactory), returned));
+                List<Expression> declared = new ArrayList<>();
+                for (String propertyName : declaredProperties(returned)) {
+                    declared.add(withPositionOf(new ConstantExpression(propertyName), returned));
+                }
+                arguments.addExpression(withPositionOf(new ArrayExpression(ClassHelper.STRING_TYPE, declared), returned));
+                arguments.setSourcePosition(returned);
+                StaticMethodCallExpression autowire = new StaticMethodCallExpression(
+                        AUTOWIRE_BY_NAME_SUPPORT_TYPE, AUTOWIRE_BY_NAME_METHOD, arguments);
+                autowire.setSourcePosition(returned);
+                CastExpression autowired = new CastExpression(returnType, autowire);
+                autowired.setStrict(true);
+                statement.setExpression(withPositionOf(autowired, returned));
+            }
+        });
+    }
+
+    /**
+     * The properties a construction names with Groovy's named arguments, {@code new Type(name: value)},
+     * which a bean builder definition would have set as property values.
+     */
+    private static List<String> declaredProperties(Expression returned) {
+        List<String> names = new ArrayList<>();
+        if (!(returned instanceof ConstructorCallExpression) ||
+                !(((ConstructorCallExpression) returned).getArguments() instanceof TupleExpression)) {
+            return names;
+        }
+        List<Expression> arguments = ((TupleExpression) ((ConstructorCallExpression) returned).getArguments()).getExpressions();
+        if (arguments.size() != 1 || !(arguments.get(0) instanceof MapExpression)) {
+            return names;
+        }
+        for (MapEntryExpression entry : ((MapExpression) arguments.get(0)).getMapEntryExpressions()) {
+            if (entry.getKeyExpression() instanceof ConstantExpression &&
+                    ((ConstantExpression) entry.getKeyExpression()).getValue() instanceof String) {
+                names.add((String) ((ConstantExpression) entry.getKeyExpression()).getValue());
+            }
+        }
+        return names;
+    }
+
+    private static <T extends ASTNode> T withPositionOf(T node, ASTNode origin) {
+        node.setSourcePosition(origin);
+        return node;
     }
 
     private static final String BEAN_FACTORY_POST_PROCESSOR = "org.springframework.beans.factory.config.BeanFactoryPostProcessor";
@@ -2882,6 +3008,14 @@ public class GrailsBeansASTTransformation implements ASTTransformation, Compilat
         }
         if (CONDITIONAL_ON_GRAILS_ENV_CALL.equals(name)) {
             return applyConditionalOnGrailsEnvQualifier(beanMethod, qualifierCall, args, source);
+        }
+        // Applied once the method's body is final, by autowireByName(...)
+        if (AUTOWIRE_BY_NAME_CALL.equals(name)) {
+            if (!args.isEmpty()) {
+                addError(qualifierCall, source, ".autowireByName() takes no arguments");
+                return false;
+            }
+            return true;
         }
         return applyGenericAnnotation(beanMethod, qualifierCall, args, source);
     }
