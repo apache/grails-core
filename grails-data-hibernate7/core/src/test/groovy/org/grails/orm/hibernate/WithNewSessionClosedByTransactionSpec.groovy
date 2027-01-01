@@ -60,6 +60,30 @@ class WithNewSessionClosedByTransactionSpec extends Specification {
         translated.cause instanceof SQLException
     }
 
+    void 'withNewSession returns the result of a closure that closes its session, #how'() {
+        given:
+        start(true, autoClose)
+
+        when:
+        String result = ClosedByTransactionBook.withNewSession { session ->
+            if (how == 'after a nested scope') {
+                ClosedByTransactionBook.withNewSession { nested ->
+                    def transaction = nested.beginTransaction()
+                    nested.persist(new ClosedByTransactionBook(title: 'kept'))
+                    transaction.commit()
+                }
+            }
+            session.close()
+            'completed'
+        }
+
+        then:
+        result == 'completed'
+
+        where:
+        [how, autoClose] << [['itself', 'after a nested scope'], [true, false]].combinations()
+    }
+
     void 'withNewSession returns the result of a closure that ends its own transaction: #end, lazy #lazy, auto close #autoClose'() {
         given:
         start(lazy, autoClose)
